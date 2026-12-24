@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::lang::tr;
 
+use super::guard::Who;
 use super::*;
 
 /// origin's branches as `origin/<name>`, sorted, without `origin/HEAD`. Empty when there is no origin.
@@ -65,14 +66,14 @@ pub(super) fn known_branch(path: &str, branch: &str) -> Result<(), String> {
 /// or when another worktree has the branch checked out.
 pub(super) fn switch(path: &str, branch: &str) -> Result<(), String> {
     known_branch(path, branch)?;
-    git(path, &["switch", "-q", branch]).map(|_| ())
+    press(path, &["switch", "-q", branch]).map(|_| ())
 }
 
 /// Merges a local branch into the current one. On conflicts the merge stays open: the files show as conflicted,
 /// and the user fixes and commits them, or aborts.
 pub(super) fn merge(path: &str, branch: &str) -> Result<(), String> {
     known_branch(path, branch)?;
-    git(path, &["merge", "--no-edit", branch]).map(|_| ())
+    press(path, &["merge", "--no-edit", branch]).map(|_| ())
 }
 
 #[tauri::command(async)]
@@ -92,23 +93,17 @@ pub fn git_merge(path: String, branch: String) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub fn git_merge_abort(path: String) -> Result<(), String> {
-    git(&path, &["merge", "--abort"]).map(|_| ())
+    press(&path, &["merge", "--abort"]).map(|_| ())
 }
 
-/// Updates the remote branches. Changes nothing in the worktree. `auto` is a timer's call, not a button's: see `timed_pin`.
+/// Updates the remote branches. Changes nothing in the worktree. `auto` is a timer's call, not a button's.
 #[tauri::command(async)]
-pub fn git_fetch(app: tauri::AppHandle, path: String, auto: Option<bool>) -> Result<(), String> {
-    fetch_as(&path, auto, &crate::state::data_dir(&app)?)
+pub fn git_fetch(path: String, auto: bool) -> Result<(), String> {
+    fetch(&path, Who::of(auto))
 }
 
-/// `git_fetch` with the app's data folder: only a call that says it is a timer's is pinned.
-pub(super) fn fetch_as(path: &str, auto: Option<bool>, data: &std::path::Path) -> Result<(), String> {
-    let pin = auto_pin(auto, data)?;
-    fetch(path, &pin)
-}
-
-pub(super) fn fetch(path: &str, pin: &[String]) -> Result<(), String> {
-    git(path, &pinned(pin, &["fetch", "-q", "--prune"])).map(|_| ())
+pub(super) fn fetch(path: &str, who: Who) -> Result<(), String> {
+    git_as(path, &["fetch", "-q", "--prune"], who).map(|_| ())
 }
 
 /// Pulls the upstream. By default only a fast-forward, so a pull never starts a merge or a rebase on its own; once
@@ -121,12 +116,12 @@ pub fn git_pull(path: String, how: Option<String>) -> Result<(), String> {
         Some("merge") => "--no-rebase",
         Some(other) => return Err(format!("unknown pull mode {other}")),
     };
-    git(&path, &["pull", "-q", "--no-edit", mode]).map(|_| ())
+    press(&path, &["pull", "-q", "--no-edit", mode]).map(|_| ())
 }
 
 /// A name git accepts for a new branch, and none it would read as an option.
 fn valid_new_branch(path: &str, name: &str) -> Result<(), String> {
-    if name.starts_with('-') || git(path, &["check-ref-format", "--branch", name]).is_err() {
+    if name.starts_with('-') || !answers(path, &["check-ref-format", "--branch", name], Who::Auto)? {
         return Err(tr(format!("Tên branch không hợp lệ: {name}"), format!("Invalid branch name: {name}")));
     }
     if branches(path)?.local.iter().any(|b| b == name) {
@@ -144,7 +139,7 @@ pub fn git_branch_create(path: String, name: String, base: String, switch: bool)
     if !(commit && git(&path, &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")]).is_ok()) {
         known_branch(&path, &base)?;
     }
-    git(&path, &["branch", &name, &base])?;
+    press(&path, &["branch", &name, &base])?;
     if switch {
         self::switch(&path, &name)?;
     }
@@ -167,7 +162,7 @@ pub fn git_branch_delete(path: String, branch: String, force: bool) -> Result<()
     if branches(&path)?.current.as_deref() == Some(branch.as_str()) {
         return Err(tr("Không xoá được branch đang dùng.", "The branch in use cannot be deleted."));
     }
-    git(&path, &["branch", if force { "-D" } else { "-d" }, &branch]).map(|_| ())
+    press(&path, &["branch", if force { "-D" } else { "-d" }, &branch]).map(|_| ())
 }
 
 /// Settles a conflicted file with one side whole: `ours` (the current branch) or `theirs` (the branch merged in), and
@@ -180,14 +175,14 @@ pub fn git_resolve(path: String, file: String, side: String) -> Result<(), Strin
     if file.starts_with('-') {
         return Err("bad file".into());
     }
-    git(&path, &["checkout", &format!("--{side}"), "--", &file])?;
-    git(&path, &["add", "--", &file]).map(|_| ())
+    press(&path, &["checkout", &format!("--{side}"), "--", &file])?;
+    press(&path, &["add", "--", &file]).map(|_| ())
 }
 
 /// Finishes a merge whose conflicts are all resolved, with git's own merge message. Git refuses while one is left.
 #[tauri::command(async)]
 pub fn git_merge_continue(path: String) -> Result<(), String> {
-    git(&path, &["commit", "-q", "--no-edit"]).map(|_| ())
+    press(&path, &["commit", "-q", "--no-edit"]).map(|_| ())
 }
 
 /// Writes the settled text of a conflicted file and stages it. Only a file that is there, inside the worktree (also
@@ -201,5 +196,5 @@ pub fn git_write_resolved(path: String, file: String, text: String) -> Result<()
     }
     let real = std::fs::canonicalize(std::path::Path::new(&path).join(&file)).map_err(|e| e.to_string())?;
     std::fs::write(&real, text).map_err(|e| e.to_string())?;
-    git(&path, &["add", "--", &file]).map(|_| ())
+    press(&path, &["add", "--", &file]).map(|_| ())
 }

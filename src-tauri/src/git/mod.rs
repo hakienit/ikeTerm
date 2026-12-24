@@ -2,6 +2,8 @@
 
 use std::process::Command;
 
+use self::guard::Who;
+
 use crate::pty::login_path;
 use crate::lang::tr;
 
@@ -13,6 +15,9 @@ mod checks;
 #[cfg(feature = "gui")]
 mod commit;
 mod diff;
+pub(crate) mod guard;
+#[cfg(test)]
+mod guard_scan_tests;
 pub mod hardened;
 #[cfg(feature = "gui")]
 mod history;
@@ -48,8 +53,18 @@ pub use worktrees::*;
 
 /// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.
 fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    git_as(path, args, Who::Auto)
+}
+
+/// `git` for one command of a button the owner pressed (`guard::Who`). Written at each such call.
+#[cfg(feature = "gui")]
+fn press(path: &str, args: &[&str]) -> Result<String, String> {
+    git_as(path, args, Who::Press)
+}
+
+fn git_as(path: &str, args: &[&str], who: Who) -> Result<String, String> {
     // Only the end is trimmed: `status --porcelain` lines start with a significant space.
-    git_bytes(path, args).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
+    git_bytes_as(path, args, &[], who).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
 }
 
 /// Repo config cannot make a poll run a program: `core.fsmonitor` may name a hook command. Diffs also pass
@@ -82,9 +97,9 @@ pub(crate) fn ignore_dirty<'a>(args: &[&'a str]) -> Vec<&'a str> {
 #[cfg(test)]
 pub(crate) static HANDED: std::sync::Mutex<Vec<(std::path::PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 
-/// A `git` command of the app in `dir`, the one way it starts git: the fixed `-c` set, `ignore_dirty`, no variable that steers git (the
+/// A `git` command of the app in `dir`, built for `guard::at`, the one way the app starts git: the fixed `-c` set, `ignore_dirty`, no variable that steers git (the
 /// owner's ssh and askpass stay), and no prompt nobody sees.
-pub(crate) fn command(dir: &std::path::Path, args: &[&str]) -> Command {
+fn command(dir: &std::path::Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     crate::platform::hide_window(&mut cmd);
     for (name, _) in std::env::vars_os() {
@@ -102,21 +117,13 @@ pub(crate) fn command(dir: &std::path::Path, args: &[&str]) -> Command {
 
 /// The `-c` settings of a command a timer runs: hooks come from the host's empty folder, no submodule is gone into and no automatic
 /// maintenance starts. `Err` when that folder cannot be had: the command is then not run.
-#[cfg(feature = "gui")]
 pub(crate) fn timed_pin(data: &std::path::Path) -> Result<Vec<String>, String> {
     let hooks = format!("core.hooksPath={}", hardened::hooks_dir(data)?.display());
     Ok([&hooks, "submodule.recurse=false", "gc.auto=0", "maintenance.auto=false"].into_iter().flat_map(|c| ["-c".to_string(), c.to_string()]).collect())
 }
 
-/// `timed_pin` when the page says a command is automatic, else nothing.
-#[cfg(feature = "gui")]
-pub(crate) fn auto_pin(auto: Option<bool>, data: &std::path::Path) -> Result<Vec<String>, String> {
-    if auto == Some(true) { timed_pin(data) } else { Ok(vec![]) }
-}
-
 /// `args` under `pin` (`timed_pin`; empty for a command the owner pressed, which changes nothing). A timer's `fetch` also says it goes into
 /// no submodule.
-#[cfg(feature = "gui")]
 pub(crate) fn pinned<'a>(pin: &'a [String], args: &[&'a str]) -> Vec<&'a str> {
     let mut all: Vec<&str> = pin.iter().map(String::as_str).chain(args.iter().copied()).collect();
     // the command only: a branch or a folder may be named `fetch`
@@ -126,26 +133,58 @@ pub(crate) fn pinned<'a>(pin: &'a [String], args: &[&'a str]) -> Vec<&'a str> {
     all
 }
 
-/// Like `git`, but stdout comes back untouched. A patch needs its trailing whitespace and non-UTF-8 bytes.
-fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    git_bytes_env(path, args, &[])
-}
-
-/// Like `git`, with extra environment variables: a rebase is steered through `GIT_SEQUENCE_EDITOR` and `GIT_EDITOR`.
-fn git_env(path: &str, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
-    git_bytes_env(path, args, env).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
-}
-
-fn git_bytes_env(path: &str, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, String> {
-    let mut cmd = command(std::path::Path::new(path), args);
-    // the caller's own after `command` took the ones that steer git
-    cmd.envs(env.iter().copied());
+/// Whether git says yes to a question. `Err`: it was not asked (the guard's sentence), or git does not work here. The page gets that
+/// sentence, and not the caller's own about a name or a base.
+#[cfg(feature = "gui")]
+fn answers(path: &str, args: &[&str], who: Who) -> Result<bool, String> {
+    let mut cmd = guard::at(std::path::Path::new(path), args, who)?;
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
     }
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        // git's own ways of saying no. With words it may still be one (a warning about the config), or a git that does not work: a Mac
+        // whose command line tools are broken answers 1 too, and fails this plain question as well
+        Some(1) if out.stderr.is_empty() || git_as(path, &["rev-parse", "--git-dir"], who).is_ok() => Ok(false),
+        Some(128 | 129) => Ok(false),
+        code => Err(guard::said(code, &String::from_utf8_lossy(&out.stderr)).into()),
+    }
+}
+
+/// Like `git`, but stdout comes back untouched. A patch needs its trailing whitespace and non-UTF-8 bytes.
+fn git_bytes(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    git_bytes_as(path, args, &[], Who::Auto)
+}
+
+/// `press` with extra environment variables: a rebase is steered through `GIT_SEQUENCE_EDITOR` and `GIT_EDITOR`.
+#[cfg(feature = "gui")]
+fn press_env(path: &str, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
+    git_bytes_as(path, args, env, Who::Press).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
+}
+
+fn git_bytes_as(path: &str, args: &[&str], env: &[(&str, &str)], who: Who) -> Result<Vec<u8>, String> {
+    let dir = std::path::Path::new(path);
+    let mut cmd = guard::at(dir, args, who)?;
+    // the caller's own after the ones that steer git are taken off
+    cmd.envs(env.iter().copied());
+    run(cmd, dir, args, who)
+}
+
+/// The command `guard::at` built for `args` in `dir`, run: its stdout, or why there is none.
+fn run(mut cmd: Command, dir: &std::path::Path, args: &[&str], who: Who) -> Result<Vec<u8>, String> {
+    if let Some(p) = login_path() {
+        cmd.env("PATH", p);
+    }
+    let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        // a partial clone that may not fetch by itself: git's words would not say why
+        if who == Who::Auto
+            && let Some(why) = guard::missing(dir)
+        {
+            return Err(why);
+        }
         return Err(if err.is_empty() { tr(format!("git {} lỗi", args.join(" ")), format!("git {} failed", args.join(" "))) } else { err });
     }
     Ok(out.stdout)

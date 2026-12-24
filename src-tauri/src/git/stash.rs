@@ -70,7 +70,7 @@ pub fn git_stash_push(path: String, message: Option<String>, untracked: bool, st
     if let Some(m) = &message {
         args.extend(["-m", m]);
     }
-    git(&path, &args)?;
+    press(&path, &args)?;
     // With nothing to stash git still exits 0.
     if git_stash_list(path)?.len() == before {
         return Err(tr("Không có thay đổi để stash.", "No changes to stash."));
@@ -102,7 +102,7 @@ pub fn git_stash_diff(path: String, index: u32, file: String) -> Result<String, 
     }
     let at = stash_ref(index);
     // A stash is a commit on top of HEAD as it was; its untracked files sit in a third parent, a commit of only them.
-    let diff = |from: &str, to: &str| git_bytes(&path, &["diff", "--no-ext-diff", "--no-textconv", from, to, "--", &file]);
+    let diff = |from: &str, to: &str| git_bytes(&path, &["diff", from, to, "--", &file]);
     let mut out = diff(&format!("{at}^1"), &at)?;
     if out.is_empty() && git(&path, &["rev-parse", "-q", "--verify", &format!("{at}^3")]).is_ok() {
         // the empty tree, so the untracked file shows as all new
@@ -116,13 +116,13 @@ pub fn git_stash_diff(path: String, index: u32, file: String) -> Result<String, 
 #[tauri::command(async)]
 pub fn git_stash_apply(path: String, index: u32, pop: bool, hash: Option<String>) -> Result<(), String> {
     let at = located(&path, index, hash)?;
-    git(&path, &["stash", if pop { "pop" } else { "apply" }, "-q", &at]).map(|_| ())
+    press(&path, &["stash", if pop { "pop" } else { "apply" }, "-q", &at]).map(|_| ())
 }
 
 #[tauri::command(async)]
 pub fn git_stash_drop(path: String, index: u32, hash: Option<String>) -> Result<(), String> {
     let at = located(&path, index, hash)?;
-    git(&path, &["stash", "drop", "-q", &at]).map(|_| ())
+    press(&path, &["stash", "drop", "-q", &at]).map(|_| ())
 }
 
 /// The stash's ref now. With its hash, the stash is found wherever it moved to, and refused when it is gone, so a list

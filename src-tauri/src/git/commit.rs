@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::lang::tr;
 
+use super::guard::Who;
 use super::*;
 
 /// Copies one changed file of worktree `from` onto worktree `to` as a patch (`git diff`, then `git apply`).
@@ -19,14 +20,14 @@ pub(super) fn apply_change(repo: &str, from: &str, to: &str, file: &str, untrack
     if from == to || !live(from) || !live(to) {
         return Err(tr("Cần hai worktree khác nhau của cùng repo.", "Needs two different worktrees of the same repo."));
     }
-    if !git(to, &["--no-optional-locks", "status", "--porcelain", "--", file])?.is_empty() {
+    if !press(to, &["--no-optional-locks", "status", "--porcelain", "-unormal", "--", file])?.is_empty() {
         return Err(tr(format!("Worktree đích đã có thay đổi ở {file}."), format!("The target worktree already has changes in {file}.")));
     }
-    let patch = if untracked { diff_untracked_bytes(from, "--binary", file)? } else { git_bytes(from, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--binary", "--no-color", "HEAD", "--", file])? };
+    let patch = if untracked { diff_untracked_bytes(from, "--binary", file, Who::Press)? } else { git_bytes_as(from, &["--no-optional-locks", "diff", "--binary", "--no-color", "HEAD", "--", file], &[], Who::Press)? };
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let patch_file = std::env::temp_dir().join(format!("iketerm-apply-{}-{nanos}.patch", std::process::id()));
     fs::write(&patch_file, &patch).map_err(|e| e.to_string())?;
-    let applied = git(to, &["apply", &patch_file.to_string_lossy()]);
+    let applied = press(to, &["apply", &patch_file.to_string_lossy()]);
     let _ = fs::remove_file(&patch_file);
     applied.map(|_| ())
 }
@@ -43,7 +44,7 @@ pub(super) fn checked(files: &[String]) -> Result<Vec<&str>, String> {
 pub(super) fn stage(path: &str, files: &[String]) -> Result<(), String> {
     let mut args = vec!["add", "-A", "--"];
     args.extend(if files.is_empty() { vec!["."] } else { checked(files)? });
-    git(path, &args).map(|_| ())
+    press(path, &args).map(|_| ())
 }
 
 /// Takes the files out of the index, or every file when `files` is empty. The working tree keeps the edits.
@@ -52,7 +53,7 @@ pub(super) fn unstage(path: &str, files: &[String]) -> Result<(), String> {
     let mut args = vec!["restore", "--staged", "--"];
     args.extend(&files);
     // A repo with no commit yet has no HEAD to restore from.
-    git(path, &args).or_else(|_| git(path, &[["rm", "--cached", "-r", "-q", "--"].as_slice(), &files].concat())).map(|_| ())
+    press(path, &args).or_else(|_| press(path, &[["rm", "--cached", "-r", "-q", "--"].as_slice(), &files].concat())).map(|_| ())
 }
 
 /// Throws away the file's changes: back to HEAD, or deleted when git does not track it. Cannot be undone.
@@ -66,7 +67,7 @@ pub(super) fn discard(path: &str, file: &str, untracked: bool) -> Result<(), Str
         }
         return fs::remove_file(target).map_err(|e| e.to_string());
     }
-    git(path, &["restore", "--source=HEAD", "--staged", "--worktree", "--", file]).map(|_| ())
+    press(path, &["restore", "--source=HEAD", "--staged", "--worktree", "--", file]).map(|_| ())
 }
 
 /// Commits what is staged. The repo's own commit hooks run, as on the command line.
@@ -74,7 +75,7 @@ pub(super) fn commit(path: &str, message: &str) -> Result<String, String> {
     if message.trim().is_empty() {
         return Err(tr("Cần nội dung commit.", "A commit message is needed."));
     }
-    git(path, &["commit", "-q", "-m", message])?;
+    press(path, &["commit", "-q", "-m", message])?;
     git(path, &["rev-parse", "--short", "HEAD"])
 }
 
@@ -82,7 +83,7 @@ pub(super) fn commit(path: &str, message: &str) -> Result<String, String> {
 pub(super) fn push(path: &str) -> Result<(), String> {
     let has_upstream = git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok();
     let args: &[&str] = if has_upstream { &["push", "-q"] } else { &["push", "-q", "-u", "origin", "HEAD"] };
-    git(path, args).map(|_| ())
+    press(path, args).map(|_| ())
 }
 
 /// Splits a one-file diff into its header (`diff --git` … `+++`) and its hunks, each starting at an `@@` line.
@@ -105,12 +106,12 @@ pub(super) fn split_hunks(diff: &str) -> (String, Vec<String>) {
 /// out of the index. The working tree is never touched. Hunks count as `git diff` shows them, without `-w`.
 pub(super) fn stage_hunk(path: &str, file: &str, index: usize, unstage: bool) -> Result<(), String> {
     checked(&[file.to_owned()])?;
-    let mut args = vec!["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+    let mut args = vec!["--no-optional-locks", "diff", "--no-color"];
     if unstage {
         args.push("--cached");
     }
     args.extend(["--", file]);
-    let bytes = git_bytes(path, &args)?;
+    let bytes = git_bytes_as(path, &args, &[], Who::Press)?;
     let diff = String::from_utf8(bytes).map_err(|_| tr("File không phải văn bản UTF-8, hãy stage cả file.", "The file is not UTF-8 text. Stage the whole file."))?;
     let (header, hunks) = split_hunks(&diff);
     let hunk = hunks.get(index).ok_or_else(|| tr("Diff đã đổi, hãy thử lại.", "The diff changed. Try again."))?;
@@ -123,7 +124,7 @@ pub(super) fn stage_hunk(path: &str, file: &str, index: usize, unstage: bool) ->
         apply.push("-R");
     }
     apply.push(&patch);
-    let done = git(path, &apply);
+    let done = press(path, &apply);
     let _ = fs::remove_file(&patch_file);
     done.map(|_| ())
 }

@@ -4,38 +4,29 @@
 //! that work in a new worktree. `primary_sync` fast-forwards a clean primary to its upstream.
 use std::path::{Path, PathBuf};
 
-use tauri::AppHandle;
 
+use crate::git::guard::{self, Who};
 use crate::lang::tr;
 
 pub const FLAG: &str = "--keep-primary-hook";
 
-fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = crate::git::command(dir, args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+/// git's trimmed output. The error is the guard's sentence, or empty when git itself failed.
+fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = guard::at(dir, args, Who::Auto)?.output().map_err(|_| String::new())?;
+    if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()) } else { Err(String::new()) }
 }
 
-/// The top folder of the worktree `dir` is in, canonical.
-fn top(dir: &Path) -> Option<PathBuf> {
-    PathBuf::from(git_out(dir, &["rev-parse", "--show-toplevel"])?).canonicalize().ok()
-}
-
-/// The main worktree of the repo `dir` is in (where its common git dir sits), canonical.
-fn main_worktree(dir: &Path) -> Option<PathBuf> {
-    let common = PathBuf::from(git_out(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
-    top(common.parent()?)
-}
-
-/// Whether `dir` is in the worktree `primary`.
+/// Whether `dir` is in the worktree `primary`. Told without git, so that settings that keep git from starting there do not lift the hook;
+/// when it cannot be told, yes.
 fn in_primary(dir: &Path, primary: &Path) -> bool {
-    top(dir).is_some_and(|t| Some(t) == primary.canonicalize().ok())
+    guard::same_worktree(dir, primary).unwrap_or(true)
 }
 
 /// The arguments that add the hook to a `claude` command started in `cwd`, when `cwd` is the primary worktree:
 /// `primary` as the sidebar marks it, or the repo's main worktree when it marks none (or the marked one is gone).
 pub fn claude_args(cwd: Option<&str>, primary: Option<&str>, root: &Path) -> Vec<String> {
     let Some(cwd) = cwd.map(Path::new) else { return vec![] };
-    let Some(primary) = primary.and_then(|p| PathBuf::from(p).canonicalize().ok()).or_else(|| main_worktree(cwd)) else { return vec![] };
+    let Some(primary) = primary.and_then(|p| PathBuf::from(p).canonicalize().ok()).or_else(|| guard::main_worktree(cwd)) else { return vec![] };
     if !in_primary(cwd, &primary) {
         return vec![];
     }
@@ -138,7 +129,8 @@ fn one_commit(args: &[&str], dir: &Path) -> bool {
         return false;
     }
     match args.iter().filter(|a| !a.starts_with('-')).collect::<Vec<_>>().as_slice() {
-        [one] => git_out(dir, &["rev-parse", "--verify", "--quiet", &format!("{one}^{{commit}}")]).is_some(),
+        // a name the guard does not let git look up counts as a commit
+        [one] => git_out(dir, &["rev-parse", "--verify", "--quiet", &format!("{one}^{{commit}}")]).map_or_else(|why| !why.is_empty(), |_| true),
         _ => false,
     }
 }
@@ -156,7 +148,12 @@ fn reset_moves(args: &[&str], dir: &Path) -> bool {
     }
     let commit = |r: &str| git_out(dir, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")]);
     match args.iter().filter(|a| !a.starts_with('-')).collect::<Vec<_>>().as_slice() {
-        [one] => commit(one).is_some_and(|c| Some(c) != commit("HEAD")),
+        [one] => match (commit(one), commit("HEAD")) {
+            // the guard does not let git look: the branch may move
+            (Err(why), _) | (_, Err(why)) if !why.is_empty() => true,
+            (Ok(to), head) => Some(to) != head.ok(),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -165,6 +162,7 @@ fn reset_moves(args: &[&str], dir: &Path) -> bool {
 /// the reason from stderr; 0 lets it run.
 pub fn hook(root: Option<&str>, primary: Option<&str>) -> i32 {
     use std::io::Read;
+    guard::start_app();
     let mut payload = String::new();
     if std::io::stdin().read_to_string(&mut payload).is_err() {
         return 0;
@@ -172,9 +170,9 @@ pub fn hook(root: Option<&str>, primary: Option<&str>) -> i32 {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&payload) else { return 0 };
     let (Some(line), Some(cwd)) = (v["tool_input"]["command"].as_str(), v["cwd"].as_str()) else { return 0 };
     let cwd = Path::new(cwd);
-    let Some(primary) = primary.map(PathBuf::from).or_else(|| main_worktree(cwd)) else { return 0 };
+    let Some(primary) = primary.map(PathBuf::from).or_else(|| guard::main_worktree(cwd)) else { return 0 };
     let Some(what) = moves_primary(line, cwd, &primary) else { return 0 };
-    let name = main_worktree(&primary).and_then(|m| m.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    let name = guard::main_worktree(&primary).and_then(|m| m.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     let root = root.map(PathBuf::from).unwrap_or_default().join(&name);
     eprintln!(
         "ikeTerm: `{what}` would move the branch of {}, the primary worktree, which ikeTerm keeps as it is and up to date. \
@@ -197,10 +195,10 @@ pub struct Synced {
 
 /// Fetches the primary worktree's upstream and fast-forwards to it, only when nothing can be lost: no edits to tracked
 /// files, no commits of its own, no rebase or merge running (`merge --ff-only` refuses the rest).
-/// A timer's call: see `timed_pin`.
+/// A timer's call.
 #[tauri::command(async)]
-pub fn primary_sync(app: AppHandle, path: String) -> Result<Synced, String> {
-    sync(Path::new(&path), &crate::git::timed_pin(&crate::state::data_dir(&app)?)?)
+pub fn primary_sync(path: String) -> Result<Synced, String> {
+    sync(Path::new(&path))
 }
 
 /// The remote of an upstream `<remote>/<branch>`; `None` when the remote is not a plain name.
@@ -208,21 +206,22 @@ fn remote_of(upstream: &str) -> Option<&str> {
     upstream.split('/').next().filter(|r| !r.starts_with('-'))
 }
 
-pub(crate) fn sync(dir: &Path, pin: &[String]) -> Result<Synced, String> {
-    let git = |args: &[&str]| git_out(dir, &crate::git::pinned(pin, args));
-    let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"]).ok_or("detached")?;
-    let upstream = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok_or("no upstream")?;
-    if !git(&["status", "--porcelain", "-uno"]).ok_or("status")?.is_empty() {
+pub(crate) fn sync(dir: &Path) -> Result<Synced, String> {
+    // what the guard refused is the answer; `failed` names the step when git itself did not do it
+    let git = |args: &[&str], failed: &str| git_out(dir, args).map_err(|why| if why.is_empty() { failed.to_owned() } else { why });
+    let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"], "detached")?;
+    let upstream = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], "no upstream")?;
+    if !git(&["status", "--porcelain", "-uno"], "status")?.is_empty() {
         return Ok(Synced { branch, pulled: 0 });
     }
     let remote = remote_of(&upstream).ok_or_else(|| tr("Tên remote không hợp lệ", "The remote's name is not valid"))?;
-    git(&["fetch", "-q", "--", remote]).ok_or("fetch failed")?;
-    let counts = git(&["rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok_or("rev-list")?;
+    git(&["fetch", "-q", "--", remote], "fetch failed")?;
+    let counts = git(&["rev-list", "--left-right", "--count", "HEAD...@{u}"], "rev-list")?;
     let (ahead, behind) = counts.split_once('\t').map(|(a, b)| (a.parse::<u32>().unwrap_or(1), b.parse::<u32>().unwrap_or(0))).unwrap_or((1, 0));
     if ahead > 0 || behind == 0 {
         return Ok(Synced { branch, pulled: 0 });
     }
-    git(&["merge", "--ff-only", "-q", "@{u}"]).ok_or("merge --ff-only failed")?;
+    git(&["merge", "--ff-only", "-q", "@{u}"], "merge --ff-only failed")?;
     Ok(Synced { branch, pulled: behind })
 }
 
@@ -322,6 +321,31 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_the_guard_refuses_keeps_the_hook_on_its_primary_and_leaves_its_worktrees_free() {
+        let (dir, main) = repo("refused");
+        sh(&main, &["branch", "dev"]);
+        sh(&main, &["worktree", "add", "-q", "../wt", "-b", "feat"]);
+        let wt = dir.join("wt");
+        // an include the check cannot follow, so no git is started in the repo or in its worktrees
+        sh(&main, &["config", "include.path", "~someone-else/x"]);
+        for at in [&main, &wt] {
+            assert!(guard::at(at, &["rev-parse", "HEAD"], Who::Press).is_err(), "{at:?}");
+        }
+        for line in ["git switch dev", "git checkout dev", "git checkout -b x", "git reset --hard dev", "git rebase dev", "gh pr checkout 1"] {
+            assert!(moves_primary(line, &main, &main).is_some(), "{line} refused in the primary");
+            assert_eq!(moves_primary(line, &wt, &main), None, "{line} passes in another worktree");
+        }
+        assert_eq!(moves_primary("git -C ../wt switch dev", &main, &main), None);
+        assert_eq!(moves_primary("git status", &main, &main), None);
+        let root = Path::new("/r");
+        assert!(!claude_args(main.to_str(), None, root).is_empty() && claude_args(wt.to_str(), None, root).is_empty());
+        // where the folders cannot be compared, the hook stays
+        fs::write(wt.join(".git"), "x").unwrap();
+        assert!(moves_primary("git switch dev", &wt, &main).is_some());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn sync_fast_forwards_a_clean_primary_only() {
         let (dir, upstream) = repo("sync");
         let primary = dir.join("primary");
@@ -331,8 +355,7 @@ mod tests {
             sh(&upstream, &["add", n]);
             sh(&upstream, &["commit", "-qm", n]);
         };
-        let pin = crate::git::timed_pin(&dir.join("data")).unwrap();
-        let primary_sync = |p: &Path| sync(p, &pin);
+        let primary_sync = |p: &Path| sync(p);
         commit("b.txt");
         commit("c.txt");
         assert_eq!(primary_sync(&primary).unwrap(), Synced { branch: "main".into(), pulled: 2 });

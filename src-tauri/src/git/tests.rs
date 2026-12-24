@@ -13,7 +13,7 @@ fn worktree_status_reads_every_repo_when_they_run_in_parallel() {
         .map(|i| {
             let d = root.join(format!("r{i}"));
             fs::create_dir_all(&d).unwrap();
-            git(d.to_str().unwrap(), &["init", "-q"]).unwrap();
+            assert!(std::process::Command::new("git").current_dir(&d).args(["init", "-q"]).status().unwrap().success());
             if i % 2 == 1 {
                 fs::write(d.join("a.txt"), "x").unwrap();
             }
@@ -23,7 +23,7 @@ fn worktree_status_reads_every_repo_when_they_run_in_parallel() {
     let st = worktree_status(paths.clone());
     assert_eq!(st.len(), 11); // 8 + 3: both chunks
     for (i, p) in paths.iter().enumerate() {
-        assert_eq!(st[p].changed, (i % 2) as u32, "{p}");
+        assert_eq!(st[p].changed, Some((i % 2) as u32), "{p}");
     }
     fs::remove_dir_all(&root).unwrap();
 }
@@ -97,9 +97,9 @@ fn inside_worktree_rejects_escapes() {
 fn parse_status_counts_entries_and_reads_ahead_behind() {
     let sample = "# branch.oid abc\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -1\n\
                   1 .M N... 100644 100644 100644 a b a.txt\n? new.txt\nu UU N... 1 2 3 4 c b.txt";
-    assert_eq!(parse_status(sample), WorktreeStatus { changed: 3, ahead: Some(2), behind: Some(1) });
+    assert_eq!(parse_status(sample), WorktreeStatus { changed: Some(3), ahead: Some(2), behind: Some(1), ..Default::default() });
     let no_upstream = parse_status("# branch.oid abc\n# branch.head main");
-    assert_eq!(no_upstream, WorktreeStatus::default());
+    assert_eq!(no_upstream, WorktreeStatus { changed: Some(0), ..Default::default() });
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn a_stash_is_found_by_its_hash_so_a_shifted_list_never_drops_the_wrong_one() {
     fs::create_dir_all(&d).unwrap();
     let p = d.to_str().unwrap().to_owned();
     for a in [&["init", "-q"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
-        git(&p, a).unwrap();
+        assert!(std::process::Command::new("git").current_dir(&d).args(a).status().unwrap().success());
     }
     fs::write(d.join("a.txt"), "0").unwrap();
     git(&p, &["add", "."]).unwrap();

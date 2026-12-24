@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::lang::tr;
 
+use super::guard::Who;
 use super::*;
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -79,6 +80,8 @@ pub fn git_log(path: String, all: bool, query: Option<String>, skip: u32, limit:
     let limit = limit.min(1000);
     // Not `--all`: that also walks refs/stash, and a stash is no history.
     let tips: &[&str] = if all { &["--branches", "--tags", "--remotes", "HEAD"] } else { &["HEAD"] };
+    // a folder git is not run in has no empty history: said before the list is asked for
+    answers(&path, &["rev-parse", "--verify", "--quiet", "HEAD"], Who::Auto)?;
     let run = |extra: &[&str], n: u32, from: u32| -> Vec<Commit> {
         let (n, from) = (n.to_string(), from.to_string());
         let mut args = vec!["--no-optional-locks", "log", "--date-order", FORMAT, "-n", &n, "--skip", &from];
@@ -127,7 +130,7 @@ pub fn git_commit_detail(path: String, hash: String) -> Result<CommitDetail, Str
     let mut f = head.splitn(6, '\x1f');
     let mut next = || f.next().unwrap_or("").to_owned();
     let (full, parents, author, email, at, message) = (next(), next(), next(), next(), next(), next());
-    let stat = git(&path, &["show", "--format=", "--numstat", "--diff-merges=first-parent", "--no-ext-diff", &full])?;
+    let stat = git(&path, &["show", "--format=", "--numstat", "--diff-merges=first-parent", &full])?;
     let files = stat
         .lines()
         .filter_map(|l| {
@@ -155,7 +158,7 @@ pub fn git_commit_diff(path: String, hash: String, file: String) -> Result<Strin
     if file.starts_with('-') {
         return Err("bad file".into());
     }
-    let out = git_bytes(&path, &["show", "--format=", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", &hash, "--", &file])?;
+    let out = git_bytes(&path, &["show", "--format=", "--diff-merges=first-parent", &hash, "--", &file])?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -170,8 +173,8 @@ pub fn git_revert(path: String, hash: String) -> Result<(), String> {
         args.extend(["-m", "1"]);
     }
     args.push(&hash);
-    git(&path, &args).map(|_| ()).map_err(|e| {
-        let _ = git(&path, &["revert", "--abort"]);
+    press(&path, &args).map(|_| ()).map_err(|e| {
+        let _ = press(&path, &["revert", "--abort"]);
         tr(format!("Revert gặp conflict nên đã huỷ, worktree giữ nguyên.\n{e}"), format!("The revert hit conflicts and was aborted; the worktree is unchanged.\n{e}"))
     })
 }
@@ -260,7 +263,7 @@ pub fn git_compare(path: String, other: String) -> Result<Compare, String> {
     let counts = git(&path, &["rev-list", "--left-right", "--count", &format!("HEAD...{other}")])?;
     let mut n = counts.split_whitespace().map(|x| x.parse::<u32>().unwrap_or(0));
     let (ahead, behind) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
-    let stat = git(&path, &["diff", "--numstat", "--no-ext-diff", &format!("{other}...HEAD")])?;
+    let stat = git(&path, &["diff", "--numstat", &format!("{other}...HEAD")])?;
     let files = stat
         .lines()
         .filter_map(|l| {
@@ -280,6 +283,6 @@ pub fn git_compare_diff(path: String, other: String, file: String) -> Result<Str
     if file.starts_with('-') {
         return Err("bad file".into());
     }
-    let out = git_bytes(&path, &["diff", "--no-ext-diff", "--no-textconv", &format!("{other}...HEAD"), "--", &file])?;
+    let out = git_bytes(&path, &["diff", &format!("{other}...HEAD"), "--", &file])?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }

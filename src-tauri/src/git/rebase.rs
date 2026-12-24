@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::lang::tr;
 
+use super::guard::Who;
 use super::history::Commit;
 use super::*;
 
@@ -52,7 +53,7 @@ fn quoted(p: &std::path::Path) -> String {
 pub fn git_rebase(path: String, onto: String, plan: Option<Vec<RebaseStep>>) -> Result<(), String> {
     known_ref(&path, &onto)?;
     let Some(plan) = plan else {
-        return git_env(&path, &["rebase", &onto], &[("GIT_EDITOR", "true")]).map(|_| ());
+        return press_env(&path, &["rebase", &onto], &[("GIT_EDITOR", "true")]).map(|_| ());
     };
     let range: Vec<String> = git_rebase_commits(path.clone(), onto.clone())?.into_iter().map(|c| c.hash).collect();
     let mut seen = std::collections::HashSet::new();
@@ -86,22 +87,22 @@ pub fn git_rebase(path: String, onto: String, plan: Option<Vec<RebaseStep>>) -> 
     std::fs::write(&file, todo).map_err(|e| e.to_string())?;
     // git runs the sequence editor with the todo's path: copying the plan over it is the whole edit.
     let editor = format!("cp {}", quoted(&file));
-    git_env(&path, &["rebase", "-i", &onto], &[("GIT_SEQUENCE_EDITOR", &editor), ("GIT_EDITOR", "true")]).map(|_| ())
+    press_env(&path, &["rebase", "-i", &onto], &[("GIT_SEQUENCE_EDITOR", &editor), ("GIT_EDITOR", "true")]).map(|_| ())
 }
 
 #[tauri::command(async)]
 pub fn git_rebase_continue(path: String) -> Result<(), String> {
-    git_env(&path, &["rebase", "--continue"], &[("GIT_EDITOR", "true")]).map(|_| ())
+    press_env(&path, &["rebase", "--continue"], &[("GIT_EDITOR", "true")]).map(|_| ())
 }
 
 #[tauri::command(async)]
 pub fn git_rebase_skip(path: String) -> Result<(), String> {
-    git_env(&path, &["rebase", "--skip"], &[("GIT_EDITOR", "true")]).map(|_| ())
+    press_env(&path, &["rebase", "--skip"], &[("GIT_EDITOR", "true")]).map(|_| ())
 }
 
 #[tauri::command(async)]
 pub fn git_rebase_abort(path: String) -> Result<(), String> {
-    git(&path, &["rebase", "--abort"]).map(|_| ())
+    press(&path, &["rebase", "--abort"]).map(|_| ())
 }
 
 /// A remote branch as `<remote>/<name>`, one git lists.
@@ -125,20 +126,20 @@ pub fn git_checkout_remote(path: String, remote: String) -> Result<(), String> {
     if branches(&path)?.local.contains(&name) {
         return Err(tr(format!("Đã có branch {name} ở máy này."), format!("A local branch {name} is there already.")));
     }
-    git(&path, &["switch", "-q", "-c", &name, "--track", &remote]).map(|_| ())
+    press(&path, &["switch", "-q", "-c", &name, "--track", &remote]).map(|_| ())
 }
 
 /// Deletes a branch on its remote: `git push <remote> --delete <name>`.
 #[tauri::command(async)]
 pub fn git_delete_remote_branch(path: String, remote: String) -> Result<(), String> {
     let (r, name) = remote_branch(&path, &remote)?;
-    git(&path, &["push", "-q", &r, "--delete", &name]).map(|_| ())
+    press(&path, &["push", "-q", &r, "--delete", &name]).map(|_| ())
 }
 
 /// Pushes over the upstream after a rewrite, only while it still is what this machine last saw (`--force-with-lease`).
 #[tauri::command(async)]
 pub fn git_push_force(path: String) -> Result<(), String> {
-    git(&path, &["push", "-q", "--force-with-lease"]).map(|_| ())
+    press(&path, &["push", "-q", "--force-with-lease"]).map(|_| ())
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -171,15 +172,15 @@ pub fn git_tags(path: String) -> Result<Vec<Tag>, String> {
 /// Tags commit `hash` as `name`: a lightweight tag, or an annotated one with `message`.
 #[tauri::command(async)]
 pub fn git_tag_create(path: String, name: String, hash: String, message: Option<String>) -> Result<(), String> {
-    if name.starts_with('-') || git(&path, &["check-ref-format", &format!("refs/tags/{name}")]).is_err() {
+    if name.starts_with('-') || !answers(&path, &["check-ref-format", &format!("refs/tags/{name}")], Who::Auto)? {
         return Err(tr(format!("Tên tag không hợp lệ: {name}"), format!("Invalid tag name: {name}")));
     }
     if !(4..=40).contains(&hash.len()) || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(tr(format!("Không phải hash commit: {hash}"), format!("Not a commit hash: {hash}")));
     }
     match message.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()) {
-        Some(m) => git(&path, &["tag", "-a", &name, &hash, "-m", &m]),
-        None => git(&path, &["tag", &name, &hash]),
+        Some(m) => press(&path, &["tag", "-a", &name, &hash, "-m", &m]),
+        None => press(&path, &["tag", &name, &hash]),
     }
     .map(|_| ())
 }
@@ -194,7 +195,7 @@ fn known_tag(path: &str, name: &str) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn git_tag_push(path: String, name: String) -> Result<(), String> {
     known_tag(&path, &name)?;
-    git(&path, &["push", "-q", "origin", &format!("refs/tags/{name}")]).map(|_| ())
+    press(&path, &["push", "-q", "origin", &format!("refs/tags/{name}")]).map(|_| ())
 }
 
 /// Deletes a tag here, and on origin too with `remote`.
@@ -202,7 +203,7 @@ pub fn git_tag_push(path: String, name: String) -> Result<(), String> {
 pub fn git_tag_delete(path: String, name: String, remote: bool) -> Result<(), String> {
     known_tag(&path, &name)?;
     if remote {
-        git(&path, &["push", "-q", "origin", "--delete", &format!("refs/tags/{name}")])?;
+        press(&path, &["push", "-q", "origin", "--delete", &format!("refs/tags/{name}")])?;
     }
-    git(&path, &["tag", "-d", &name]).map(|_| ())
+    press(&path, &["tag", "-d", &name]).map(|_| ())
 }

@@ -6,6 +6,7 @@
 use std::fs;
 use std::process::Command;
 
+use super::guard::Who;
 use super::*;
 
 fn run(dir: &std::path::Path, args: &[&str]) {
@@ -34,7 +35,7 @@ fn real_git_sandbox_round_trip() {
     git_stage(p.clone(), vec!["NOTES.md".into()]).unwrap();
     git_commit(p.clone(), "qa: add notes".into()).unwrap();
     git_push(p.clone()).unwrap();
-    fetch(&p, &[]).unwrap();
+    fetch(&p, Who::Press).unwrap();
     let br = git_branches(p.clone()).unwrap();
     assert_eq!((br.current.as_deref(), br.upstream.as_deref(), br.ahead), (Some(a.as_str()), Some(format!("origin/{a}").as_str()), Some(0)));
     step("branch, commit, push, fetch");
@@ -75,7 +76,7 @@ fn real_git_sandbox_round_trip() {
     git_delete_remote_branch(p.clone(), format!("origin/{b}")).unwrap();
     git_switch(p.clone(), "main".into()).unwrap();
     git_delete_remote_branch(p.clone(), format!("origin/{a}")).unwrap();
-    fetch(&p, &[]).unwrap();
+    fetch(&p, Who::Press).unwrap();
     assert!(git_remote_branches(p.clone()).unwrap().iter().all(|r| !r.contains(&stamp.to_string())));
     step("remote branches deleted");
     fs::remove_dir_all(&dir).unwrap();

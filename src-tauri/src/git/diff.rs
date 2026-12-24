@@ -6,6 +6,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::guard::{self, Who};
+
 use crate::pty::login_path;
 use crate::lang::tr;
 
@@ -14,21 +16,28 @@ use super::*;
 #[derive(Serialize, Debug, PartialEq, Default)]
 pub struct WorktreeStatus {
     /// Modified, staged, untracked and conflicted entries.
-    pub changed: u32,
+    /// None when the folder's changes are not read (`refused`).
+    pub changed: Option<u32>,
     /// Commits ahead of and behind upstream. None when the branch has no upstream.
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
+    /// Why ikeTerm does not read this folder by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// Why timed fetches skip this repo.
+    #[serde(rename = "noFetch", skip_serializing_if = "Option::is_none")]
+    pub no_fetch: Option<String>,
 }
 
 /// Parses `git status --porcelain=v2 --branch`. Header lines start with '#'; every other line is one entry.
 pub(super) fn parse_status(text: &str) -> WorktreeStatus {
-    let mut status = WorktreeStatus::default();
+    let mut status = WorktreeStatus { changed: Some(0), ..Default::default() };
     for line in text.lines() {
         if let Some(ab) = line.strip_prefix("# branch.ab ") {
             let mut n = ab.split(' ').map(|part| part[1..].parse::<u32>().ok());
             (status.ahead, status.behind) = (n.next().flatten(), n.next().flatten());
         } else if !line.starts_with('#') && !line.is_empty() {
-            status.changed += 1;
+            status.changed = status.changed.map(|n| n + 1);
         }
     }
     status
@@ -107,16 +116,16 @@ pub(super) fn read_source(path: &str, file: &str) -> Result<String, String> {
 
 /// `git diff --no-index <flag> /dev/null file`: an untracked file against nothing.
 pub(super) fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<String, String> {
-    diff_untracked_bytes(path, flag, file).map(|out| String::from_utf8_lossy(&out).into_owned())
+    diff_untracked_bytes(path, flag, file, Who::Auto).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
-pub(super) fn diff_untracked_bytes(path: &str, flag: &str, file: &str) -> Result<Vec<u8>, String> {
+pub(super) fn diff_untracked_bytes(path: &str, flag: &str, file: &str, who: Who) -> Result<Vec<u8>, String> {
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
-    let mut cmd = super::command(std::path::Path::new(path), &["diff", "--no-ext-diff", "--no-textconv", "--no-index", flag, "--", "/dev/null", file]);
+    let mut cmd = guard::at(Path::new(path), &["diff", "--no-index", flag, "--", "/dev/null", file], who)?;
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
     }
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
     if out.status.code().is_none_or(|c| c > 1) {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
@@ -145,7 +154,7 @@ pub(super) fn parse_numstat(text: &str, stat: &mut DiffStat) {
 pub(super) fn diff_stat(repo: &str, path: &str) -> Result<DiffStat, String> {
     let base = git(path, &["merge-base", "HEAD", &git(repo, &["rev-parse", "HEAD"])?])?;
     let mut stat = DiffStat::default();
-    parse_numstat(&git(path, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--numstat", &base])?, &mut stat);
+    parse_numstat(&git(path, &["--no-optional-locks", "diff", "--numstat", &base])?, &mut stat);
     for change in parse_changes(&git(path, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?) {
         if change.status == '?' && inside_worktree(&change.path) {
             parse_numstat(&diff_untracked(path, "--numstat", &change.path)?, &mut stat);
@@ -165,7 +174,7 @@ pub(super) fn file_diff_side(path: &str, file: &str, untracked: bool, ignore_ws:
     let text = if untracked {
         diff_untracked(path, "--no-color", file)?
     } else {
-        let mut args = vec!["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+        let mut args = vec!["--no-optional-locks", "diff", "--no-color"];
         if ignore_ws {
             args.push("-w");
         }
@@ -183,6 +192,26 @@ pub(super) fn file_diff_side(path: &str, file: &str, untracked: bool, ignore_ws:
     })
 }
 
+/// The status of one folder. A folder that is refused is told with its sentence, and with what can still be read: how far it is from its
+/// upstream. `None` when there is no repo to read.
+fn status_of(path: &str) -> Option<WorktreeStatus> {
+    // untracked files as the owner's config says: one who hides them may do it for a worktree too large to walk at every poll
+    let args = ["--no-optional-locks", "status", "--porcelain=v2", "--branch"];
+    let dir = Path::new(path);
+    let (command, no_fetch) = guard::poll(dir, &args);
+    let mut status = match command {
+        Ok(cmd) => parse_status(String::from_utf8_lossy(&run(cmd, dir, &args, Who::Auto).ok()?).trim_end()),
+        Err(no) if no.refused => {
+            let counts = git(path, &["--no-optional-locks", "rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok();
+            let mut counts = counts.iter().flat_map(|c| c.split_whitespace()).map(|n| n.parse().ok());
+            WorktreeStatus { ahead: counts.next().flatten(), behind: counts.next().flatten(), refused: Some(no.text), ..Default::default() }
+        }
+        Err(_) => return None,
+    };
+    status.no_fetch = no_fetch;
+    Some(status)
+}
+
 /// Status of each path, one after another so many agents do not start many git processes at once.
 /// A path that fails (moved or deleted) is left out of the result.
 #[cfg_attr(feature = "gui", tauri::command(async))]
@@ -194,7 +223,7 @@ pub fn worktree_status(paths: Vec<String>) -> HashMap<String, WorktreeStatus> {
             std::thread::scope(|s| {
                 let jobs: Vec<_> = chunk
                     .iter()
-                    .map(|path| s.spawn(move || git(path, &["--no-optional-locks", "status", "--porcelain=v2", "--branch"]).ok().map(|t| (path.clone(), parse_status(&t)))))
+                    .map(|path| s.spawn(move || status_of(path).map(|status| (path.clone(), status))))
                     .collect();
                 jobs.into_iter().filter_map(|j| j.join().ok().flatten()).collect::<Vec<_>>()
             })

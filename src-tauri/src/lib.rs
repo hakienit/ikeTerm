@@ -210,6 +210,7 @@ fn context() -> tauri::Context<tauri::Wry> {
 #[cfg(feature = "gui")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    git::guard::start_app();
     // Release builds abort on panic and are stripped: keep the panic message and its source line.
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let log = std::path::Path::new(&home).join(if cfg!(debug_assertions) { ".iketerm-dev" } else { ".iketerm" }).join("panic.log");

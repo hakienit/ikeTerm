@@ -11,6 +11,7 @@ use tauri::AppHandle;
 
 use crate::lang::tr;
 
+use super::guard::{self, Who};
 use super::*;
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
@@ -31,14 +32,26 @@ pub struct WorktreeState {
     pub dirty: bool,
     /// Commits that no remote branch has.
     pub unpushed: bool,
-    /// A submodule is checked out. What is edited or committed inside it is in neither field above, and is not stashed on removal.
+    /// A submodule is checked out, or a folder holds a repo of its own. What is edited or committed inside is in neither field
+    /// above, and is not stashed on removal.
     pub submodules: bool,
 }
 
 /// Top-level directory of the git repo that contains `path`.
 #[tauri::command(async)]
 pub fn repo_root(path: String) -> Result<String, String> {
-    git(&path, &["rev-parse", "--show-toplevel"]).map_err(|_| tr(format!("Không phải git repo: {path}"), format!("Not a git repo: {path}")))
+    let args = ["rev-parse", "--show-toplevel"];
+    // a folder that is refused has a repo: its own sentence says what to do
+    if let Err(no) = guard::at(Path::new(&path), &args, Who::Auto)
+        && no.refused
+    {
+        return Err(no.text);
+    }
+    git(&path, &args).or_else(|_| {
+        // a git that does not work is said as that
+        answers(&path, &args, Who::Auto)?;
+        Err(tr(format!("Không phải git repo: {path}"), format!("Not a git repo: {path}")))
+    })
 }
 
 pub(super) fn parse_worktrees(text: &str) -> Vec<Worktree> {
@@ -78,7 +91,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 /// Creates `<root>/<repo name>/<name>` on a new branch. An existing branch name is an error.
 #[cfg(test)]
 pub(super) fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) -> Result<Worktree, String> {
-    add_worktree_from(repo, root, name, branch, None, &[])
+    add_worktree_from(repo, root, name, branch, None, Who::Press)
 }
 
 /// A new worktree with a new branch, started from `base` (a branch, tag or commit) or from HEAD when None.
@@ -87,9 +100,8 @@ pub(super) fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) ->
 /// Returns the ref to start from: `origin/<base>`, or `base` itself when origin has no such branch or `base` is not a
 /// local branch (a commit, a tag). Offline, the last fetched `origin/<base>` is used.
 /// `base` may name the local branch or `origin/<branch>`.
-pub(super) fn latest_base(repo: &str, base: &str, pin: &[String]) -> String {
-    // every git command here is under `pin` (a timer's) or none (a pressed one)
-    let run = |dir: &str, args: &[&str]| git(dir, &pinned(pin, args));
+pub(super) fn latest_base(repo: &str, base: &str, who: Who) -> String {
+    let run = |dir: &str, args: &[&str]| git_as(dir, args, who);
     let has = |r: &str| run(repo, &["show-ref", "--verify", "--quiet", r]).is_ok();
     let name = base.strip_prefix("origin/").unwrap_or(base);
     // a plain name only
@@ -115,31 +127,27 @@ pub(super) fn latest_base(repo: &str, base: &str, pin: &[String]) -> String {
     remote
 }
 
-/// Keeps each repo's primary branch at origin's tip: fetch, then fast-forward only. One repo after another. A timer's call: see `timed_pin`.
+/// Keeps each repo's primary branch at origin's tip: fetch, then fast-forward only. One repo after another. A timer's call.
 #[tauri::command(async)]
-pub fn branch_sync(app: AppHandle, items: Vec<(String, String)>) -> Result<(), String> {
-    sync_branches(&items, &timed_pin(&crate::state::data_dir(&app)?)?);
+pub fn branch_sync(items: Vec<(String, String)>) -> Result<(), String> {
+    for (repo, branch) in &items {
+        latest_base(repo, branch, Who::Auto);
+    }
     Ok(())
 }
 
-pub(super) fn sync_branches(items: &[(String, String)], pin: &[String]) {
-    for (repo, branch) in items {
-        latest_base(repo, branch, pin);
-    }
-}
-
-pub(super) fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Option<&str>, pin: &[String]) -> Result<Worktree, String> {
-    let run = |args: &[&str]| git(repo, &pinned(pin, args));
+pub(super) fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Option<&str>, who: Who) -> Result<Worktree, String> {
+    let run = |args: &[&str]| git_as(repo, args, who);
     if let Some(b) = base {
         // A ref that looks like an option, or names no commit, is refused before git sees it.
-        if b.starts_with('-') || run(&["rev-parse", "--verify", "--quiet", &format!("{b}^{{commit}}")]).is_err() {
+        if b.starts_with('-') || !answers(repo, &["rev-parse", "--verify", "--quiet", &format!("{b}^{{commit}}")], who)? {
             return Err(tr(format!("Không thấy nhánh hoặc commit gốc: {b}"), format!("No such base branch or commit: {b}")));
         }
     }
     if !valid_name(name) {
         return Err(tr("Tên task chỉ gồm chữ, số, '-', '_', '.' và không bắt đầu bằng '-' hoặc '.'.", "A task name has only letters, digits, '-', '_' and '.', and does not start with '-' or '.'."));
     }
-    if branch.starts_with('-') || run(&["check-ref-format", "--branch", branch]).is_err() {
+    if branch.starts_with('-') || !answers(repo, &["check-ref-format", "--branch", branch], who)? {
         return Err(tr(format!("Tên branch không hợp lệ: {branch}"), format!("Invalid branch name: {branch}")));
     }
     let repo_name = Path::new(repo)
@@ -154,7 +162,7 @@ pub(super) fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &st
     let path = path.to_string_lossy().into_owned();
     let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
     // --no-track: starting from origin/<base> must not make <base> the new branch's upstream.
-    let start = base.map(|b| latest_base(repo, b, pin));
+    let start = base.map(|b| latest_base(repo, b, who));
     let mut args = vec!["worktree", "add", "--no-track", "-b", branch, &path];
     if let Some(s) = &start {
         args.push(s);
@@ -190,18 +198,46 @@ pub(super) fn copy_worktree_include(repo: &Path, wt: &Path) {
     }
 }
 
-/// Whether a submodule of the index is checked out (its folder has a `.git`). Reads the index only.
-fn holds_submodule(path: &str) -> Result<bool, String> {
+/// The submodules of the index that are checked out (each folder has a `.git`). Reads the index only.
+fn checked_out(path: &str) -> Result<Vec<String>, String> {
     let list = git(path, &["ls-files", "-s", "-z"])?;
     let subs = super::hardened::listed_submodules(&list).map_err(|what| tr(format!("Không đọc được index của worktree: {what}"), format!("Cannot read the worktree's index: {what}")))?;
-    Ok(subs.iter().any(|sub| Path::new(path).join(sub).join(".git").symlink_metadata().is_ok()))
+    Ok(subs.into_iter().filter(|sub| Path::new(path).join(sub).join(".git").symlink_metadata().is_ok()).map(|sub| sub.to_string()).collect())
+}
+
+/// Whether a folder of the worktree holds a repo of its own: a stash takes nothing of it, and a forced removal deletes it.
+fn holds_own_repo(path: &str) -> Result<bool, String> {
+    let own = |folder: &str| Path::new(path).join(folder).join(".git").symlink_metadata().is_ok();
+    // one git does not track is named as a folder, and what is in it is not listed
+    let others = git(path, &["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z"])?;
+    if others.split('\0').any(|e| e.ends_with('/') && own(e)) {
+        return Ok(true);
+    }
+    // one in a folder git tracks is named nowhere: every folder above a tracked file is looked at, each once
+    let tracked = git(path, &["ls-files", "-s", "-z"])?;
+    let mut seen = std::collections::HashSet::new();
+    for file in tracked.split('\0').filter_map(|entry| entry.split_once('\t')) {
+        let mut at = file.1;
+        while let Some((folder, _)) = at.rsplit_once('/') {
+            if !seen.insert(folder) {
+                break;
+            }
+            if own(folder) {
+                return Ok(true);
+            }
+            at = folder;
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn check_worktree(path: &str) -> Result<WorktreeState, String> {
     Ok(WorktreeState {
-        dirty: !git(path, &["status", "--porcelain"])?.is_empty(),
+        // asked by the delete button alone
+        // said in full: a config that hides untracked files would have the folder read as clean
+        dirty: !press(path, &["--no-optional-locks", "status", "--porcelain", "-unormal"])?.is_empty(),
         unpushed: !git(path, &["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"])?.is_empty(),
-        submodules: holds_submodule(path)?,
+        submodules: !checked_out(path)?.is_empty() || holds_own_repo(path)?,
     })
 }
 
@@ -234,7 +270,7 @@ pub(super) fn drop_stale_lock(repo: &str, path: &str) -> Result<(), String> {
             format!("Một phiên Claude đang chạy trong worktree này (pid {pid}). Thoát phiên đó rồi xóa lại."),
             format!("A Claude session is running in this worktree (pid {pid}). Exit it, then delete again."),
         )),
-        Some(_) => git(repo, &["worktree", "unlock", "--", path]).map(|_| ()),
+        Some(_) => press(repo, &["worktree", "unlock", "--", path]).map(|_| ()),
         None => Ok(()),
     }
 }
@@ -249,23 +285,31 @@ pub(super) fn remove_worktree(repo: &str, path: &str, force: bool) -> Result<(),
         Some(w) if w.is_main => return Err(tr("Không xóa được worktree chính của repo.", "The main worktree of the repo cannot be deleted.")),
         Some(w) => w.branch.clone().unwrap_or_else(|| path.to_owned()),
     };
-    // ikeTerm does not look inside a submodule, so it cannot say that removing loses nothing there
-    if !force && Path::new(path).exists() && holds_submodule(path)? {
-        return Err(tr("Worktree này có submodule đã tải về; ikeTerm không xem bên trong nên không xoá.", "This worktree holds a checked-out submodule; ikeTerm does not look inside it, so it does not remove it."));
+    // ikeTerm does not look inside a submodule or a repo of its own, so it cannot say that removing loses nothing there
+    if !force && Path::new(path).exists() && (!checked_out(path)?.is_empty() || holds_own_repo(path)?) {
+        return Err(tr("Worktree này có submodule đã tải về hoặc một thư mục có repo git riêng; ikeTerm không xem bên trong nên không xoá.", "This worktree holds a checked-out submodule or a folder with a repo of its own; ikeTerm does not look inside it, so it does not remove it."));
     }
     drop_stale_lock(repo, path)?;
-    let mut args = vec!["worktree", "remove"];
+    // git looks at the worktree itself before it removes it, and by this config an untracked file would not be seen
+    let mut args = vec!["-c", "status.showUntrackedFiles=normal", "worktree", "remove"];
     if force {
         args.push("--force");
         // A directory that is already gone has nothing to save. Ignored files are not saved.
         if Path::new(path).exists() {
             let message = format!("iketerm: before removing {name}");
             // The identity lets the stash commit on a machine with no git user configured.
-            git(path, &["-c", "user.name=ikeTerm", "-c", "user.email=iketerm@localhost", "stash", "push", "--include-untracked", "-m", &message])?;
+            // a checked-out submodule is left out: the stash holds nothing from inside it, and git does not look there
+            let left: Vec<String> = checked_out(path)?.iter().map(|sub| format!(":(top,exclude,literal){sub}")).collect();
+            let mut stash = vec!["-c", "user.name=ikeTerm", "-c", "user.email=iketerm@localhost", "stash", "push", "--include-untracked", "-m", &message];
+            if !left.is_empty() {
+                stash.extend(["--", ":(top)"]);
+                stash.extend(left.iter().map(String::as_str));
+            }
+            press(path, &stash)?;
         }
     }
     args.extend(["--", path]);
-    git(repo, &args).map(|_| ())
+    press(repo, &args).map(|_| ())
 }
 
 #[tauri::command(async)]
@@ -274,17 +318,16 @@ pub fn worktree_list(repo: String) -> Result<Vec<Worktree>, String> {
 }
 
 #[tauri::command(async)]
-pub fn worktree_add(app: AppHandle, repo: String, name: String, branch: Option<String>, base: Option<String>, auto: Option<bool>) -> Result<Worktree, String> {
+pub fn worktree_add(app: AppHandle, repo: String, name: String, branch: Option<String>, base: Option<String>, auto: bool) -> Result<Worktree, String> {
     let root = crate::config::worktree_root(&app)?;
-    let pin = auto_pin(auto, &crate::state::data_dir(&app)?)?;
-    add_worktree_from(&repo, &root, &name, branch.as_deref().unwrap_or(&name), base.as_deref().filter(|b| !b.is_empty()), &pin)
+    add_worktree_from(&repo, &root, &name, branch.as_deref().unwrap_or(&name), base.as_deref().filter(|b| !b.is_empty()), Who::of(auto))
 }
 
 /// Renames the branch checked out in worktree `path` from `from` to `to`, only while it is still `from` and has no
 /// upstream (never pushed), so nothing outside this Mac knows the old name. A taken `to` gets `-2`, `-3`… Returns the name used.
-pub(super) fn rename_branch(path: &str, from: &str, to: &str, pin: &[String]) -> Result<String, String> {
-    let run = |args: &[&str]| git(path, &pinned(pin, args));
-    if to.starts_with('-') || run(&["check-ref-format", "--branch", to]).is_err() {
+pub(super) fn rename_branch(path: &str, from: &str, to: &str, who: Who) -> Result<String, String> {
+    let run = |args: &[&str]| git_as(path, args, who);
+    if to.starts_with('-') || !answers(path, &["check-ref-format", "--branch", to], who)? {
         return Err(tr(format!("Tên branch không hợp lệ: {to}"), format!("Invalid branch name: {to}")));
     }
     let current = run(&["rev-parse", "--abbrev-ref", "HEAD"])?;
@@ -307,8 +350,8 @@ pub(super) fn rename_branch(path: &str, from: &str, to: &str, pin: &[String]) ->
 }
 
 #[tauri::command(async)]
-pub fn branch_rename(app: AppHandle, path: String, from: String, to: String, auto: Option<bool>) -> Result<String, String> {
-    rename_branch(&path, &from, &to, &auto_pin(auto, &crate::state::data_dir(&app)?)?)
+pub fn branch_rename(path: String, from: String, to: String, auto: bool) -> Result<String, String> {
+    rename_branch(&path, &from, &to, Who::of(auto))
 }
 
 #[tauri::command(async)]

@@ -52,12 +52,9 @@ fn read_state(path: &Path) -> AppState {
         .unwrap_or_default()
 }
 
+// at once, and never half: the git guard reads this file too, also from the host and a hook
 fn write_state(path: &Path, state: &AppState) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let text = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    fs::write(path, text).map_err(|e| e.to_string())
+    write_atomic(path, &serde_json::to_string_pretty(state).map_err(|e| e.to_string())?)
 }
 
 /// Most repos ikeTerm holds: each one is polled (git, worktrees).
@@ -551,6 +548,12 @@ mod tests {
             assert_eq!(fs::read(&link).unwrap(), b"new");
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_list_is_written_under_the_name_the_git_guard_reads() {
+        let state = AppState { recent_repos: vec!["a".into()] };
+        assert_eq!(serde_json::to_value(&state).unwrap()["recentRepos"][0], "a");
     }
 
     #[test]

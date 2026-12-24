@@ -604,11 +604,18 @@ pub(crate) fn hooks_dir(data: &Path) -> Result<PathBuf, String> {
     let dir = data.join(NO_HOOKS);
     let _ = std::fs::create_dir_all(&dir);
     let real = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
-    let empty = std::fs::read_dir(&dir).is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| LEFTOVERS.iter().any(|n| e.file_name() == *n))));
-    if !(real && empty) {
-        return Err(tr(format!("{} phải là một thư mục rỗng", dir.display()), format!("{} must be an empty folder", dir.display())));
+    // what is in the way: the first entry that is not the system's own, or the folder itself
+    let extra = match std::fs::read_dir(&dir) {
+        Ok(mut entries) if real => entries.find_map(|e| match e {
+            Ok(e) => (!LEFTOVERS.iter().any(|n| e.file_name() == *n)).then(|| e.path()),
+            Err(_) => Some(dir.clone()),
+        }),
+        _ => Some(dir.clone()),
+    };
+    match extra {
+        Some(extra) => Err(tr(format!("{} phải là một thư mục rỗng. Hãy xóa {}.", dir.display(), extra.display()), format!("{} must be an empty folder. Delete {}.", dir.display(), extra.display()))),
+        None => Ok(dir),
     }
-    Ok(dir)
 }
 
 /// Checks the folder's own config, then gives its git. `Err`: the check could not be made (no repo, no git on this host).
