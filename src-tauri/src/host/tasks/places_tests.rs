@@ -1081,6 +1081,8 @@ fn a_request_whose_run_cannot_be_written_still_waits_and_starts_once_later() {
 #[test]
 fn a_host_that_restarts_starts_what_waits_once_and_never_sends_a_taken_request_again() {
     let (r, _holder) = full("req-dies");
+    // the first host stands for one that is gone: its passes are held to the end of the test, or one would act beside the second host's
+    let _gone = r.t.places.hold_passes();
     let (taken, first) = r.asks("sent by nobody");
     let (second, _) = r.asks("second");
     let (third, third_request) = r.asks("third");
@@ -1181,6 +1183,8 @@ fn a_stop_that_cannot_remove_a_request_still_stops_and_the_rearm_waits_until_it_
 #[test]
 fn a_host_that_starts_while_stopped_removes_the_requests_and_starts_none() {
     let (r, _holder) = full("req-start-stopped");
+    // the first host stands for one that is gone: its passes are held to the end of the test, or one would act beside the second host's
+    let _gone = r.t.places.hold_passes();
     let (task, request) = r.asks("w");
     r.t.store.set_stopped_for_tests(true);
     let (next, held, log) = open(&r.d, "events2");
