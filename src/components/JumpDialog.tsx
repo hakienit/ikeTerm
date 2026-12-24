@@ -20,7 +20,7 @@ type Props = {
   onSearch: (query: string) => Promise<JumpHit[]>;
 };
 
-/** Global jump, as Cmd+J in Orca: one search over every tab and worktree. */
+/** Global jump: one search over every tab and worktree. */
 export function JumpDialog({ open, onOpenChange, tabs, worktrees, sessions, onTab, onSearch }: Props) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<JumpHit[]>([]);

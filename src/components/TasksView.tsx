@@ -167,7 +167,7 @@ function LooseSessions({
 }
 
 /**
- * The tasks of the user, as in Orca's Tasks page: open tickets of Jira, GitHub and GitLab, each with a way to give it to an
+ * The tasks of the user: open tickets of Jira, GitHub and GitLab, each with a way to give it to an
  * agent. It reads with the tools of Settings › Integrations and the signed-in gh and glab, and never writes to them.
  */
 export function TasksView({

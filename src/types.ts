@@ -26,7 +26,7 @@ export type Tab = {
   name?: string | null;
   /** CLAUDE_CONFIG_DIR of the Claude account the tab runs with. Unset is the system account (~/.claude). */
   configDir?: string | null;
-  /** The account that owns the tab's conversation (its config dir, null for the system one). `--resume` only within it, as Orca does. */
+  /** The account that owns the tab's conversation (its config dir, null for the system one). `--resume` only within it. */
   account?: string | null;
   /** The user turned off desktop notifications for this tab. */
   muted?: boolean;

@@ -88,7 +88,7 @@ function loadCollapsed(): Set<string> {
   }
 }
 
-/** Repo → worktree → tab tree, as in Orca and Deck. Every tab of every repo is one click away. */
+/** Repo → worktree → tab tree. Every tab of every repo is one click away. */
 export function Sidebar({
   repos,
   repo,

@@ -12,7 +12,7 @@ type Props = {
   onLaunch: (preset: Preset, repo: string | null) => void;
 };
 
-/** Quick Launch, as in SpaceVibe Deck: pick a repo, then a tab type, in one list. */
+/** Quick Launch: pick a repo, then a tab type, in one list. */
 export function QuickLaunch({ open, onOpenChange, presets, repos, onLaunch }: Props) {
   const targets: { repo: string | null; label: string }[] = [
     ...repos.map((path) => ({ repo: path, label: basename(path) })),

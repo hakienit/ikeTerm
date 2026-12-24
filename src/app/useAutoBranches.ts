@@ -7,8 +7,8 @@ import { autoRenameOn, branchFromTopic } from "@/lib/workspaceName";
 import type { Tab } from "@/types";
 
 /**
- * Branches ikeTerm named itself, by worktree path. Once a Claude tab there has a session title, the branch takes it
- * (as Orca does). Returns the setter that records a new one.
+ * Branches ikeTerm named itself, by worktree path. Once a Claude tab there has a session title, the branch takes it.
+ * Returns the setter that records a new one.
  */
 export function useAutoBranches(rawTabs: Tab[], refreshWorktrees: (repo: string) => Promise<void>) {
   const [autoBranches, setAutoBranches] = useState<Record<string, { repo: string; branch: string }>>(() => {

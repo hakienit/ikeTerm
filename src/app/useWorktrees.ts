@@ -41,7 +41,7 @@ export function useWorktrees(recent: string[]) {
 }
 
 /**
- * Each repo's primary worktree follows its upstream (as in Orca): fetched and fast-forwarded every few minutes when it
+ * Each repo's primary worktree follows its upstream: fetched and fast-forwarded every few minutes when it
  * has no edits or commits of its own, with a toast when it moved. Rust leaves anything else as it is.
  */
 function usePrimaryFollow(worktrees: Record<string, Worktree[]>, refreshWorktrees: (repo: string) => Promise<void>) {

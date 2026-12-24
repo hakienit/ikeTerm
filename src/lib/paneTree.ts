@@ -46,7 +46,7 @@ export function mapTree<A, B>(n: PaneNode<A> | null, f: (id: A) => B | null): Pa
     const id = f(n.pane);
     return id === null ? null : { pane: id };
   }
-  // A pane that leaves gives its share to the one before it (the first gives it to the next), as tmux does.
+  // A pane that leaves gives its share to the one before it (the first gives it to the next).
   const kids: PaneNode<B>[] = [];
   const sizes: number[] = [];
   let carry = 0;
@@ -92,7 +92,7 @@ export function move(n: PaneNode, id: string, to: string, zone: Zone): PaneNode 
   return rest ? insert(rest, to, id, zone) : n;
 }
 
-/** The starting layout for panes that have none: 2 side by side, 3 as Deck (one tall on the left), more in near-square rows of at most 4. */
+/** The starting layout for panes that have none: 2 side by side, 3 as one tall on the left and two stacked, more in near-square rows of at most 4. */
 export function initial(ids: string[]): PaneNode | null {
   if (ids.length === 3)
     return { dir: "row", kids: [{ pane: ids[0] }, { dir: "col", kids: [{ pane: ids[1] }, { pane: ids[2] }], sizes: [0.5, 0.5] }], sizes: [0.5, 0.5] };

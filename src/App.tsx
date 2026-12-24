@@ -1000,7 +1000,7 @@ export default function App() {
   // Branches ikeTerm named itself take the session's title once a Claude tab there has one.
   const setAutoBranches = useAutoBranches(rawTabs, refreshWorktrees);
 
-  /** "New workspace" closes at once; the worktree is made in the background, with a notice while it runs (as in Orca). */
+  /** "New workspace" closes at once; the worktree is made in the background, with a notice while it runs. */
   function createWorkspace(w: NewWorkspace) {
     setNotice(tr("Đang tạo workspace {name}…", { name: w.name }));
     setView("terminal");
@@ -1907,7 +1907,7 @@ export default function App() {
           statusWrites={!!assigns.statusWrites}
           onStatusWrites={(on) => void updateAssigns((s) => ({ ...s, statusWrites: on })).catch((e) => setError(String(e)))}
           onSignIn={(configDir) => {
-            // A new account signs in in its own tab, like Orca's Add account.
+            // A new account signs in in its own tab.
             setSettingsOpen(false);
             setView("terminal");
             addTab({ name: tr("Đăng nhập Claude"), command: ["claude", "auth", "login", "--claudeai"] }, null, null, configDir);
