@@ -942,6 +942,10 @@ impl RuntimeAdapter for ClaudeAdapter {
         self.runs.hook_owner(credential)
     }
 
+    fn secrets(&self) -> Vec<String> {
+        self.runs.secrets()
+    }
+
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         // the user's choice (IKE-227): no run, headless or interactive, that would not be fenced
         // read once for this start (IKE-274): the refusal, the git variables and the fence come from the same reading

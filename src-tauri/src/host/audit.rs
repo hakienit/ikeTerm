@@ -214,7 +214,7 @@ impl ChainKey {
         Some(ChainKey::new(b))
     }
 
-    /// The text the key store keeps: for `chain_key_set` only.
+    /// The text the key store keeps: for `chain_key_set`, and for the filter of a run's record (`Keeper::peek`).
     fn to_hex(&self) -> String {
         hex(&self.bytes)
     }
@@ -491,6 +491,19 @@ impl KeySource {
             KeySource::Keychain => crate::keychain::chain_key_get(dir, name),
             #[cfg(all(test, target_os = "macos"))]
             KeySource::Fake(f) => f.get(dir, name),
+            #[cfg(test)]
+            KeySource::Mem(m) => m.get(name),
+            #[cfg(test)]
+            KeySource::NoStore => Err(KErr { cause: Cause::Absent, msg: String::new() }),
+        }
+    }
+
+    /// `get` for a run's record: the real key store is asked on terms that mark nothing and raise no dialog.
+    fn peek(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+        match self {
+            KeySource::Keychain => crate::keychain::chain_key_peek(dir, name),
+            #[cfg(all(test, target_os = "macos"))]
+            KeySource::Fake(f) => f.peek(dir, name),
             #[cfg(test)]
             KeySource::Mem(m) => m.get(name),
             #[cfg(test)]
@@ -815,6 +828,24 @@ impl Keeper {
         store.audit_write(&NewRow::of_audit(kind, Some(s.route()), outcome), s).map_err(SignerErr::Store)?;
         heads.extend(s.take_heads());
         Ok(())
+    }
+
+    /// The key as hex, for the filter of a run's record (V3-6, 4F.9 D4): from memory, else one read, only with a keyed row and only where the
+    /// chain has a key store (macOS). It obeys the "cannot be read" mark and never sets one, so no record can stop decisions or monitors,
+    /// and it keeps nothing. With the file switch on, a key that cannot be asked for does not end the record. The key's lock is not held during the read.
+    pub fn peek(&self, store: &Store) -> Result<Option<String>, KErr> {
+        if let Some(k) = &lock(&self.key).key {
+            return Ok(Some(k.to_hex()));
+        }
+        let source = self.source();
+        if source.route() == NONE || !store.audit_has_keyed().map_err(|msg| KErr { cause: Cause::Other, msg })? {
+            return Ok(None);
+        }
+        if let Some((cause, _)) = lock(&self.key).mark.filter(|(_, e)| *e == self.epoch()) {
+            // with the switch on, a key that cannot be asked for is none (`Store::chain_peek`)
+            return if crate::keychain::in_file(&self.dir) { Ok(None) } else { Err(KErr { cause, msg: String::new() }) };
+        }
+        source.peek(&self.dir, &self.name)
     }
 
     /// For verify and prune (9.4): the key in memory, else (with a keyed row in the table, the switch ignored) one read of the key store.
@@ -1485,9 +1516,60 @@ mod tests {
 
     use super::scan::{production_all as sources, table_problems};
 
+    /// V3-6, 4F.9 D4: the read of a run's record. After a mark decisions are refused and monitors stop, which a record must never cause.
+    #[test]
+    fn a_records_read_of_the_key_marks_nothing_obeys_a_mark_and_asks_only_with_a_keyed_row() {
+        let dir = std::env::temp_dir().join(format!("ikaudit-peek-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir).unwrap();
+        let mem = MemKeys::new();
+        let keeper = || {
+            let k = Keeper::new(&dir, "h");
+            k.set_source(KeySource::Mem(mem.clone()));
+            k
+        };
+        assert_eq!(keeper().peek(&store), Ok(None));
+        assert!(mem.calls().is_empty(), "no keyed row, no read");
+        let first = keeper();
+        first.signer(&store, Class::Refused).ok().unwrap();
+        assert!(store.audit_has_keyed().unwrap());
+        let value = mem.value(&chain_key_name(&dir)).unwrap();
+        let calls = mem.calls().len();
+        assert_eq!(first.peek(&store), Ok(Some(value.clone())), "from memory");
+        assert_eq!(mem.calls().len(), calls);
+
+        let fresh = keeper();
+        mem.answer(KeyMode::Locked);
+        assert!(fresh.peek(&store).is_err());
+        mem.answer(KeyMode::Usable);
+        assert_eq!(fresh.peek(&store), Ok(Some(value)), "no mark was set, and nothing is kept");
+        assert_eq!(mem.calls().len(), calls + 2);
+
+        let marked = keeper();
+        mem.answer(KeyMode::Locked);
+        assert!(marked.signer(&store, Class::Refused).is_err());
+        mem.answer(KeyMode::Usable);
+        let calls = mem.calls().len();
+        assert_eq!(marked.peek(&store).map_err(|e| e.cause), Err(Cause::Unavailable));
+        assert_eq!(mem.calls().len(), calls, "a mark that is there is obeyed");
+
+        #[cfg(not(windows))]
+        {
+            std::fs::write(dir.join(crate::keychain::FILE_MODE), b"file\n").unwrap();
+            assert_eq!(marked.peek(&store), Ok(None), "with the switch on, a mark ends no record");
+            std::fs::remove_file(dir.join(crate::keychain::FILE_MODE)).unwrap();
+        }
+
+        let none = keeper();
+        none.set_source(KeySource::NoStore);
+        assert_eq!(none.peek(&store), Ok(None), "no key store for the chain: nothing to filter");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_the_audit_module_calls_chain_key() {
-        for name in ["chain_key_get(", "chain_key_set("] {
+        for name in ["chain_key_get(", "chain_key_set(", "chain_key_peek("] {
             let at: Vec<String> = sources().into_iter().filter(|(p, s)| s.contains(name) && !p.starts_with("keychain")).map(|(p, _)| p).collect();
             assert_eq!(at, ["host/audit.rs"], "{name}");
         }

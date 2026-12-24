@@ -31,7 +31,7 @@ const PROFILES: &str = "claude-profiles";
 // ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
-    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
+    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::keychain::STAMP, crate::keychain::STAMP_TMP, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
 ];
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
 pub const DOMAINS: &[&str] = &["codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
@@ -1715,6 +1715,24 @@ mod tests {
         SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: Some(read.iter().map(|x| x.to_string()).collect()) }
     }
 
+    /// V3-6, the downgrade of D8: a host that does not know `transcripts` still denies it, as it denies whatever the data folder holds.
+    #[test]
+    fn an_entry_of_the_data_folder_that_is_in_no_list_is_denied_with_its_contents() {
+        let d = tmp("unlisted");
+        let (data, home) = (d.join("data"), d.join("home"));
+        let unlisted = ["kept-by-a-later-version", "later.jsonl"];
+        mk(&[&data.join(unlisted[0]), &home.join("work")]);
+        std::fs::write(data.join(unlisted[1]), "x").unwrap();
+        assert!(unlisted.iter().all(|f| !HOST_FILES.contains(f)));
+        let v = fenced(&data, &run_in(&home.join("work"), &home)).unwrap();
+        let (deny, rule) = (list(&v["permissions"]["deny"]), rule_path(&data));
+        for f in unlisted {
+            for wanted in [format!("Read({rule}/{f})"), format!("Read({rule}/{f}/**)"), format!("Edit({rule}/{f})"), format!("Edit({rule}/{f}/**)")] {
+                assert!(deny.contains(&wanted), "{wanted}: {deny:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_host_files_are_fenced_and_no_account_folder_is_read() {
         let d = tmp("files");
@@ -1734,7 +1752,7 @@ mod tests {
         // also on Windows (IKE-227), in the path form Claude Code matches there
         let rule = rule_path(&data);
         assert!(rule.starts_with("//") && !rule.contains('\\'), "{rule}");
-        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "secrets.lock", "secrets.mode", "desktops.json", "desktop-keys", "host.json.tmp", "host.uid", "host.uid.tmp", "host.lang", "host.lang.tmp"] {
+        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "secrets.lock", "secrets.mode", "secrets.stamp", "secrets.stamp.tmp", "desktops.json", "desktop-keys", "host.json.tmp", "host.uid", "host.uid.tmp", "host.lang", "host.lang.tmp"] {
             assert!(deny.contains(&format!("Read({rule}/{f})")) && deny.contains(&format!("Edit({rule}/{f}/**)")), "{f}: {deny:?}");
         }
         assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the tools still read the accounts' folders");

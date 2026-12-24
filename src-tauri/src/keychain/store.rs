@@ -188,7 +188,7 @@ impl Store {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn keychain_route(&self, dir: &Path) -> bool {
+    pub(super) fn keychain_route(&self, dir: &Path) -> bool {
         self.mac && !mode_file(dir)
     }
 
@@ -214,6 +214,12 @@ impl Store {
     /// One call, the only way to reach the tool. Not made while the process is `unavailable` (unless `force`), and an answer that is not
     /// found, not found or no keychain marks it so.
     fn item(&self, i: &mut Inner, op: Op, service: &str, account: &str, hex: Option<&str>, force: bool) -> Result<Got, KErr> {
+        self.ask(i, op, service, account, hex, force, true)
+    }
+
+    /// `item` that, with `mark` false, leaves the process as it found it whatever the answer is.
+    #[allow(clippy::too_many_arguments)]
+    fn ask(&self, i: &mut Inner, op: Op, service: &str, account: &str, hex: Option<&str>, force: bool, mark: bool) -> Result<Got, KErr> {
         let Some(kc) = self.login() else { return Ok(Got::Absent) };
         let call = security::line(op, service, account, hex, &kc).map_err(KErr::other)?;
         if i.unavailable && !force {
@@ -224,8 +230,10 @@ impl Store {
             Ok((44, _)) => Got::NotFound,
             Ok((37, _)) => Got::Absent,
             _ => {
-                i.unavailable = true;
-                i.kind = None;
+                if mark {
+                    i.unavailable = true;
+                    i.kind = None;
+                }
                 Got::Locked
             }
         })
@@ -538,6 +546,71 @@ impl Store {
         use std::os::unix::fs::OpenOptionsExt;
         let _ = std::fs::create_dir_all(dir);
         std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).and_then(|mut f| f.write_all(b"file\n")).map_err(|e| KErr::other(e.to_string()))
+    }
+
+    /// Whether a call for a run's record can be made without the system's dialog. A file route needs no call. Asked with no lock held, so a
+    /// question that did not come back would hold the reading thread and nothing else.
+    pub fn quiet(&self, dir: &Path) -> bool {
+        !self.keychain_route(dir) || self.login_quiet()
+    }
+
+    fn login_quiet(&self) -> bool {
+        match &self.runner {
+            Runner::Real => self.login().is_some_and(|path| security::quiet_real(&path)),
+            #[cfg(test)]
+            Runner::Fake(f) => f.quiet(),
+        }
+    }
+
+    /// `keychain::read` on macOS and Linux. The key store is asked for one item at a time, `quiet` before each and the lock held for that
+    /// one call. A name with no item here may still have the one of the release before IKE-276, which only a `get` moves: it is read too,
+    /// and nothing is moved.
+    pub fn read(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+        if !self.keychain_route(dir) || !security::name_ok(name) {
+            return Ok(super::record_map(dir).map_err(KErr::other)?.remove(name));
+        }
+        let find = |service: &str, account: &str| {
+            if !self.quiet(dir) {
+                return Err(KErr::locked());
+            }
+            match self.ask(&mut self.lock(), Op::Find, service, account, None, false, false)? {
+                Got::Done(out) => Ok(Some(out.trim_end_matches('\n').to_string())),
+                Got::NotFound => Ok(None),
+                Got::Absent => Err(KErr::absent()),
+                Got::Locked => Err(KErr::locked()),
+            }
+        };
+        match find(STORE_SERVICE, &account_of(&scope(dir), name))? {
+            Some(hex) => security::unhex(&hex).map(Some).ok_or_else(|| KErr::other(damaged_text())),
+            // the builder refuses such an account, so `legacy` can never have read one either
+            None if name.starts_with('-') => Ok(None),
+            None => Ok(find(super::SERVICE, name)?.filter(|v| !v.is_empty())),
+        }
+    }
+
+    /// `chain_get` on the terms of `read`. The key is in the login keychain also with the switch on, so it is asked for there; but then a
+    /// keychain that cannot be asked (none, not quiet, or marked) is no key at all, `Ok(None)`: the switch would else end every record.
+    #[cfg(target_os = "macos")]
+    pub fn chain_peek(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+        // read by itself: the lock is free again before the question
+        let marked = self.lock().unavailable;
+        let closed = if self.login().is_none() {
+            Some(KErr::absent())
+        } else if marked || !self.login_quiet() {
+            Some(KErr::locked())
+        } else {
+            None
+        };
+        if let Some(e) = closed {
+            return if mode_file(dir) { Ok(None) } else { Err(e) };
+        }
+        let account = account_of(&scope(dir), name);
+        let mut i = self.lock();
+        match self.ask(&mut i, Op::Find, STORE_SERVICE, &account, None, false, false)? {
+            Got::Done(out) => security::unhex(out.trim_end_matches('\n')).map(Some).ok_or_else(|| KErr::other(damaged_text())),
+            Got::NotFound => Ok(None),
+            Got::Absent | Got::Locked => Err(KErr::locked()),
+        }
     }
 
     /// Drops what this process remembers of one token, so the next `get` reads the store: used where a stale answer would be wrong (the bot

@@ -994,3 +994,170 @@ fn a_chain_key_call_on_a_locked_exit_37_or_silent_store_is_unavailable_and_on_no
     assert_eq!(n.store.chain_set(&n.dir, name, "ab").unwrap_err().cause, Cause::Absent);
     assert_eq!(n.fake.count(), 0);
 }
+
+// V3-6 (IKE-386), 4F.9 D4: the reads of a run's record.
+
+#[test]
+fn a_record_read_asks_past_the_cache_moves_nothing_and_looks_at_no_other_item() {
+    let r = rig("peek-plain");
+    let put = |v: &str| r.fake.put(STORE_SERVICE, &r.acct("linear:api"), &security::hex(v.as_bytes()));
+    put("old");
+    assert_eq!(r.store.get(&r.dir, "linear:api"), Ok(Some("old".to_string())));
+    put("new");
+    assert_eq!(r.store.get(&r.dir, "linear:api"), Ok(Some("old".to_string())), "the 30 seconds");
+    assert_eq!(r.store.read(&r.dir, "linear:api"), Ok(Some("new".to_string())));
+    // a file that waits to be moved stays where it is, and no legacy item is looked for
+    r.file(&[("jira:a.b", "in the file")]);
+    let before = r.fake.count();
+    assert_eq!(r.store.read(&r.dir, "jira:a.b"), Ok(None), "the file's values are taken apart, all of them at once");
+    assert!(r.dir.join(FILE).exists());
+    let made: Vec<(String, String)> = r.fake.calls()[before..].iter().map(|c| (c.op.clone(), c.service.clone())).collect();
+    assert_eq!(made, [STORE_SERVICE, SERVICE].map(|s| ("find-generic-password".to_string(), s.to_string())), "the item of the release before too");
+}
+
+#[test]
+fn a_record_read_finds_the_item_of_the_release_before_and_moves_nothing() {
+    let r = rig("peek-legacy");
+    r.fake.put(SERVICE, "linear:api", "old-release");
+    let items = r.fake.items();
+    assert_eq!(r.store.read(&r.dir, "linear:api"), Ok(Some("old-release".to_string())));
+    assert_eq!(r.fake.items(), items, "nothing moved, nothing deleted");
+    // names as `config.json` may hold them: the old service takes them on argv, and one it refuses has no item, which is not unread
+    for name in ["jira: a.example/x y \" ", "jira:việt.example", "-x"] {
+        assert_eq!(r.store.read(&r.dir, name), Ok(None), "{name:?}");
+    }
+    assert!(r.fake.calls().iter().all(|c| c.op == "find-generic-password"));
+    // locked between the two calls: the second is not made, and the reading is not an empty one
+    r.fake.lock_after(1);
+    let before = r.fake.count();
+    assert_eq!(r.store.read(&r.dir, "linear:api").map_err(|e| e.cause), Err(Cause::Unavailable));
+    assert_eq!(r.fake.count(), before + 1);
+}
+
+#[test]
+fn an_item_of_the_release_before_that_cannot_be_read_is_unread_and_marks_nothing() {
+    let r = rig("peek-legacy-locked");
+    r.fake.refuse(Some(SERVICE));
+    assert_eq!(r.store.read(&r.dir, "linear:api").map_err(|e| e.cause), Err(Cause::Unavailable));
+    r.fake.refuse(None);
+    let calls = r.fake.count();
+    assert_eq!(r.store.get(&r.dir, "jira:a.b"), Ok(None));
+    assert!(r.fake.count() > calls, "a monitor's get still asks");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_record_read_of_a_file_route_reads_a_plain_file_only() {
+    let r = rig("peek-file");
+    let linux = Store::with(Runner::Fake(r.fake.clone()), false, false, BOUND);
+    r.file(&[("jira:a.b", "t")]);
+    assert_eq!(linux.read(&r.dir, "jira:a.b"), Ok(Some("t".to_string())));
+    std::fs::rename(r.dir.join(FILE), r.dir.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(r.dir.join("elsewhere"), r.dir.join(FILE)).unwrap();
+    assert!(linux.read(&r.dir, "jira:a.b").is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn with_the_switch_on_an_audit_key_that_cannot_be_asked_is_none_and_one_that_can_is_read() {
+    let r = rig("peek-switch");
+    r.store.chain_set(&r.dir, "audit:x", "6b").unwrap();
+    std::fs::write(r.dir.join(FILE_MODE), "file\n").unwrap();
+    assert_eq!(r.store.chain_peek(&r.dir, "audit:x"), Ok(Some("6b".to_string())), "quiet: asked");
+    let calls = r.fake.count();
+    r.fake.lock_after(0);
+    assert_eq!(r.store.chain_peek(&r.dir, "audit:x"), Ok(None), "not quiet");
+    assert_eq!(r.fake.count(), calls);
+    r.fake.lock_after(usize::MAX - calls);
+    r.fake.mode(Mode::Locked);
+    assert!(r.store.chain_get(&r.dir, "audit:x").is_err(), "sets the mark");
+    let calls = r.fake.count();
+    assert_eq!(r.store.chain_peek(&r.dir, "audit:x"), Ok(None), "marked");
+    assert_eq!(r.fake.count(), calls);
+    std::fs::remove_file(r.dir.join(FILE_MODE)).unwrap();
+    assert!(r.store.chain_peek(&r.dir, "audit:x").is_err(), "with the switch off, as before");
+    std::fs::write(r.dir.join(FILE_MODE), "file\n").unwrap();
+    std::fs::remove_file(&r.fake.login).unwrap();
+    assert_eq!(r.store.chain_peek(&r.dir, "audit:x"), Ok(None), "no login keychain");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_audit_key_touches_the_marker() {
+    let r = rig("chain-stamp");
+    // the process-wide stand-in: whether it takes the key is not what is looked at
+    let _ = chain_key_set(&r.dir, "audit:x", "6b");
+    assert!(r.dir.join(STAMP).is_file());
+}
+
+#[test]
+fn a_record_read_marks_nothing_so_a_decision_and_a_monitor_still_ask() {
+    for mode in [Mode::Hang, Mode::Locked] {
+        let r = rig("peek-nomark");
+        r.fake.mode(mode);
+        assert_eq!(r.store.read(&r.dir, "linear:api").map_err(|e| e.cause), Err(Cause::Unavailable), "{mode:?}");
+        #[cfg(target_os = "macos")]
+        assert!(r.store.chain_peek(&r.dir, "audit:x").is_err());
+        r.fake.mode(Mode::Normal);
+        r.fake.put(STORE_SERVICE, &r.acct("jira:a.b"), &security::hex(b"t"));
+        let calls = r.fake.count();
+        assert_eq!(r.store.get(&r.dir, "jira:a.b"), Ok(Some("t".to_string())), "{mode:?}");
+        assert_eq!(r.fake.count(), calls + 1, "the monitor's get asked");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(r.store.chain_get(&r.dir, "audit:x"), Ok(None), "and so did a decision");
+            assert_eq!(r.fake.count(), calls + 2);
+        }
+    }
+}
+
+#[test]
+fn a_record_read_obeys_a_mark_that_is_there() {
+    let r = rig("peek-obeys");
+    r.fake.mode(Mode::Locked);
+    assert!(r.store.get(&r.dir, "linear:api").is_err());
+    r.fake.mode(Mode::Normal);
+    let calls = r.fake.count();
+    assert_eq!(r.store.read(&r.dir, "linear:api").map_err(|e| e.cause), Err(Cause::Unavailable));
+    #[cfg(target_os = "macos")]
+    assert!(r.store.chain_peek(&r.dir, "audit:x").is_err());
+    assert_eq!(r.fake.count(), calls, "no call");
+}
+
+#[test]
+fn a_store_that_locks_after_the_third_call_of_a_reading_gets_no_fourth() {
+    let r = rig("peek-third");
+    r.fake.lock_after(3);
+    let read = |name: &str| r.store.read(&r.dir, name);
+    let names: Vec<String> = (0..6).map(|i| format!("jira:{i}")).collect();
+    let got = crate::host::known::gather_with(&r.dir, &[], &names, Some(&read), &|| Ok(None));
+    assert!(got.is_err());
+    assert_eq!(r.fake.count(), 3);
+    #[cfg(target_os = "macos")]
+    assert!(r.store.chain_peek(&r.dir, "audit:x").is_err());
+    assert_eq!(r.fake.count(), 3, "the audit key is not asked for either");
+}
+
+// K1. No test opens or asks the login keychain, and none makes or locks one: the answers are a pure map, and the real call is made on a
+// path where there is no keychain.
+
+#[test]
+fn only_an_opened_keychain_that_says_it_is_unlocked_may_be_asked() {
+    // open, status call, bits: unlocked 1, readable 2, writable 4
+    assert!(security::quiet_answer(0, 0, 1) && security::quiet_answer(0, 0, 7));
+    for (open, status, bits) in [(0, 0, 0), (0, 0, 6), (0, -25294, 7), (-25294, 0, 7), (0, -25308, 1), (1, 0, 1)] {
+        assert!(!security::quiet_answer(open, status, bits), "{open} {status} {bits}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_keychain_that_is_not_there_is_no_clear_answer_and_is_not_made() {
+    let dir = std::env::temp_dir().join(format!("ikpeek-quiet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let gone = dir.join("not-there.keychain-db");
+    assert!(!security::quiet_real(gone.to_str().unwrap()));
+    assert!(!gone.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

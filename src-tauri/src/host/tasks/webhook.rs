@@ -40,7 +40,7 @@ const WAKE_FLOOR: Duration = Duration::from_millis(0);
 
 /// The keychain name of a monitor's webhook secret.
 pub(super) fn secret_name(id: &str) -> String {
-    format!("webhook:{id}")
+    crate::host::known::webhook_name(id)
 }
 
 #[derive(Default)]

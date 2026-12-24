@@ -5,6 +5,7 @@
 //!   value is hex on the stdin of `security -i`, never on a command line). The barrier against a fenced run is `Library/Keychains` in the run's
 //!   `denyRead` (IKE-205). `secrets.json` of the release before is moved in with a read-back (`keychain/store.rs`). Where there is no key
 //!   store, or it is locked with nobody to unlock it, the owner may switch the host to keep its tokens in the mode-600 file (`secrets.mode`).
+//!   Apart from that tool, the one thing asked of the login keychain is whether it is unlocked, before the reads of a run's record (V3-6).
 //! - Linux: `secrets.json` in the data folder, mode 600, which the sandbox of every run fences off (no key store yet, D-H4-3).
 //! - Windows: the Credential Manager, as there is no sandbox there.
 #[cfg(not(windows))]
@@ -33,6 +34,24 @@ pub const FILE_TMP: &str = "secrets.json.tmp";
 pub const FILE_LOCK: &str = "secrets.lock";
 /// The per-host switch "keep tokens in a file" (D-H4-1): present with `file` in it when on.
 pub const FILE_MODE: &str = "secrets.mode";
+/// Made anew after every save or removal of a token, so that a reading of the known values (`host/known.rs`) is seen to be old, also across
+/// the app and the host; and the name it is made under before it is renamed into place.
+pub const STAMP: &str = "secrets.stamp";
+pub const STAMP_TMP: &str = "secrets.stamp.tmp";
+
+/// Never opens what is there, so a FIFO or a link in its place cannot hang it or lead it elsewhere. Two saves within one tick of the clock
+/// still differ: each marker is one byte longer than the one before it (0 after 255), and on Unix the new file is made while the old one
+/// still holds its number. A folder that is not there is not made, and a marker that cannot be made leaves the save as it is.
+pub(crate) fn stamp(dir: &Path) {
+    use std::io::Write;
+    let len = std::fs::symlink_metadata(dir.join(STAMP)).map_or(0, |m| m.len()).wrapping_add(1) % 256;
+    let tmp = dir.join(STAMP_TMP);
+    let _ = std::fs::remove_file(&tmp);
+    let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) else { return };
+    let _ = file.write_all(&vec![0; len as usize]);
+    drop(file);
+    let _ = std::fs::rename(&tmp, dir.join(STAMP));
+}
 
 /// Why a store call failed, for the host to answer with the right code. The text is in the app language.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,11 +147,26 @@ pub(crate) fn chain_key_get(dir: &Path, name: &str) -> Result<Option<String>, KE
     }
 }
 
+/// `chain_key_get` for the filter of a run's record: on the terms of `read`, so it sets no mark. Only `host/audit.rs` calls it.
+pub(crate) fn chain_key_peek(dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+    #[cfg(target_os = "macos")]
+    {
+        STORE.chain_peek(dir, name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (dir, name);
+        Err(chain_absent())
+    }
+}
+
 /// The write of `chain_key_get`'s route, read back before it answers.
 pub(crate) fn chain_key_set(dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
     #[cfg(target_os = "macos")]
     {
-        STORE.chain_set(dir, name, value)
+        let done = STORE.chain_set(dir, name, value);
+        stamp(dir);
+        done
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -156,6 +190,18 @@ fn all(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     }
 }
 
+/// `all` for a run's record: only a plain file is read (no link, no pipe, which would hang the reading thread), and only its first
+/// 512 KiB (`transcript::contents`), so a longer file does not parse and is unread.
+#[cfg(not(windows))]
+fn record_map(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    match crate::host::transcript::contents(&dir.join(FILE)) {
+        Ok(Some(b)) => serde_json::from_slice(&b).map_err(|e| format!("{FILE} cannot be read: {e}")),
+        Ok(None) => Err(format!("{FILE} is not a plain file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("{FILE}: {e}")),
+    }
+}
+
 /// `secrets.json` is there (one `stat`, no call to the key store).
 #[cfg(not(windows))]
 fn file_present(dir: &Path) -> bool {
@@ -165,7 +211,20 @@ fn file_present(dir: &Path) -> bool {
 /// The owner turned this host's switch on.
 #[cfg(not(windows))]
 fn mode_file(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join(FILE_MODE)).is_ok_and(|s| s.trim() == "file")
+    let path = dir.join(FILE_MODE);
+    // a pipe in its place would hang whoever asks
+    std::fs::metadata(&path).is_ok_and(|m| m.is_file()) && std::fs::read_to_string(&path).is_ok_and(|s| s.trim() == "file")
+}
+
+/// The owner turned this host's switch on, on every system (Windows has no switch).
+pub(crate) fn in_file(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        false
+    }
+    #[cfg(not(windows))]
+    mode_file(dir)
 }
 
 /// How many tokens `secrets.json` holds that can still move into the key store (0 when it is not there or cannot be read). An empty value,
@@ -238,12 +297,11 @@ pub fn set_typed(dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
         return Err(KErr { cause: Cause::Other, msg: reserved_text() });
     }
     #[cfg(windows)]
-    {
-        let _ = dir;
-        wincred::write(name, value).then_some(()).ok_or_else(|| KErr { cause: Cause::Other, msg: tr("Không lưu được token.", "Could not save the token.") })
-    }
+    let done = wincred::write(name, value).then_some(()).ok_or_else(|| KErr { cause: Cause::Other, msg: tr("Không lưu được token.", "Could not save the token.") });
     #[cfg(not(windows))]
-    STORE.set(dir, name, value)
+    let done = STORE.set(dir, name, value);
+    stamp(dir);
+    done
 }
 
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
@@ -251,13 +309,14 @@ pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
         return Err(reserved_text());
     }
     #[cfg(windows)]
-    {
-        let _ = dir;
+    let done = {
         wincred::delete(name);
         Ok(())
-    }
+    };
     #[cfg(not(windows))]
-    STORE.delete(dir, name).map_err(|e| e.msg)
+    let done = STORE.delete(dir, name).map_err(|e| e.msg);
+    stamp(dir);
+    done
 }
 
 /// Where this host keeps its tokens. Moves what `secrets.json` holds first (macOS) and asks the key store once.
@@ -304,12 +363,63 @@ pub fn take_note() -> Option<String> {
 /// The per-host switch. Err: the cause, for `InvalidArgs`.
 pub fn set_in_file(dir: &Path, on: bool) -> Result<(), String> {
     #[cfg(windows)]
+    let done = if on { Err(tr("Windows dùng Credential Manager, không có công tắc.", "Windows uses the Credential Manager; there is no switch.")) } else { Ok(()) };
+    #[cfg(not(windows))]
+    let done = STORE.set_in_file(dir, on).map_err(|e| e.msg);
+    stamp(dir);
+    done
+}
+
+/// The read of a run's record (V3-6, 4F.9 D4), for `host::known` only: the key store as it is, with no 30 seconds of memory, no move and no
+/// legacy item. It obeys a "cannot be read" mark that is there and never sets one, and it makes no call that could raise the system's dialog
+/// (`Store::quiet`). `Ok(None)`: not saved, or a name of ikeTerm's own, which no route by name reads.
+pub(crate) fn read(dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+    if reserved(name) {
+        return Ok(None);
+    }
+    #[cfg(windows)]
     {
         let _ = dir;
-        if on { Err(tr("Windows dùng Credential Manager, không có công tắc.", "Windows uses the Credential Manager; there is no switch.")) } else { Ok(()) }
+        wincred::answer(name)
     }
     #[cfg(not(windows))]
-    STORE.set_in_file(dir, on).map_err(|e| e.msg)
+    STORE.read(dir, name)
+}
+
+/// There is a key store to ask by name: macOS without the switch, and Windows.
+pub(crate) fn has_store(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        true
+    }
+    #[cfg(not(windows))]
+    STORE.keychain_route(dir)
+}
+
+/// Every value `secrets.json` holds, whatever its name. Err: it is there and cannot be read. Windows keeps no such file.
+pub(crate) fn file_values(dir: &Path) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        Ok(vec![])
+    }
+    #[cfg(not(windows))]
+    record_map(dir).map(|m| m.into_values().collect())
+}
+
+/// What `CredReadW` answered, as the read of a run's record takes it: only "not found" is "not saved". Apart from `wincred` so that it is
+/// tested on the three systems.
+#[cfg(any(windows, test))]
+pub(crate) fn credential_answer(read: Result<Vec<u8>, i32>) -> Result<Option<String>, KErr> {
+    /// `ERROR_NOT_FOUND`
+    const NOT_FOUND: i32 = 1168;
+    let other = |m: String| KErr { cause: Cause::Other, msg: m };
+    match read {
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| other(tr("Token trong kho khóa không đọc được.", "The token in the key store cannot be read."))),
+        Err(NOT_FOUND) => Ok(None),
+        Err(code) => Err(other(tr(format!("Credential Manager trả mã {code}."), format!("The Credential Manager answered {code}.")))),
+    }
 }
 
 /// Ask the key store again after it was unavailable (D-H4-5).
@@ -375,6 +485,10 @@ impl FakeKeys {
 
     pub fn set(&self, dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
         self.store.chain_set(dir, name, value)
+    }
+
+    pub fn peek(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+        self.store.chain_peek(dir, name)
     }
 
     /// What the host's start and a read of its state do to `secrets.json` (the move into the key store), and a token by its name.
@@ -487,17 +601,23 @@ pub mod wincred {
     }
 
     pub fn read(name: &str) -> Option<String> {
+        answer(name).ok().flatten()
+    }
+
+    /// `read` that tells a token that is not there from a store that did not answer.
+    pub fn answer(name: &str) -> Result<Option<String>, super::KErr> {
         let t = target(name);
         let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
-        // SAFETY: `t` is NUL-terminated and outlives the call; the blob is copied out before CredFree releases it.
+        // SAFETY: `t` is NUL-terminated and outlives the call; the blob is copied out before CredFree releases it, and a blob of no
+        // bytes, whose pointer may be null, is not read.
         unsafe {
             if CredReadW(t.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) == 0 {
-                return None;
+                return super::credential_answer(Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0)));
             }
             let c = &*cred;
-            let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
+            let bytes = if c.CredentialBlobSize == 0 { Vec::new() } else { std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec() };
             CredFree(cred as *const _);
-            String::from_utf8(bytes).ok()
+            super::credential_answer(Ok(bytes))
         }
     }
 

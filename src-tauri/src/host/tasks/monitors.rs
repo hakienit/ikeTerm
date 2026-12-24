@@ -607,6 +607,10 @@ impl Tasks {
             secret_removed(crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id)))?;
         }
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
+        // the token names a run's record is filtered by come from the stored requests (V3-6)
+        if old.map(|o| &o.requests) != Some(&saved.requests) {
+            crate::keychain::stamp(self.store.dir());
+        }
         // what is shown and logged is the row as it is stored: a rule voided for the fence meanwhile has lost the approval the save read (M1)
         let saved = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(x, _)| x).find(|x| x.id == saved.id)).unwrap_or(saved);
         let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": self.rule_on(&saved) }));
@@ -774,6 +778,23 @@ mod tests {
         };
         t.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         (t, log, d)
+    }
+
+    /// V3-6: the token names a run's record is filtered by come from the stored requests, so a change of them is a save the filter sees.
+    #[test]
+    fn a_save_that_changes_the_fetches_touches_the_marker_and_another_does_not() {
+        let (t, _log, d) = rig("stamp");
+        // each marker is one byte longer than the one before
+        let saves = || std::fs::metadata(d.join(crate::keychain::STAMP)).map_or(0, |m| m.len());
+        let request = |secret: &str| MonitorRequest { argv: echo("[]"), secret: Some(secret.into()), ..Default::default() };
+        let m = HostMonitor { name: "Feed".into(), repo: d.to_string_lossy().into(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![request("linear:api")], workflow: "wf-fix".into(), prompt: "{{events}}".into(), ..Default::default() };
+        let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+        assert_eq!(saves(), 1, "a new one");
+        let saved = t.monitor_save(&HostMonitor { name: "Feed 2".into(), ..saved }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(saves(), 1);
+        t.monitor_save(&HostMonitor { requests: vec![request("jira:a.example")], ..saved }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(saves(), 2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

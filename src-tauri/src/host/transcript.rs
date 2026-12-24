@@ -307,7 +307,7 @@ impl Page {
 }
 
 /// The start of a plain file; `None`: the name is a link, a pipe or a folder, and is not opened.
-fn contents(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(crate) fn contents(path: &Path) -> Result<Option<Vec<u8>>> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Ok(None);
     }

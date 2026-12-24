@@ -38,6 +38,10 @@ pub struct Fake {
     pub login: PathBuf,
     mode: Mutex<Mode>,
     calls: Mutex<Vec<Rec>>,
+    /// From this many calls on it is locked, and says so when asked (`quiet`).
+    lock_at: std::sync::atomic::AtomicUsize,
+    /// Every call for this service answers locked.
+    refused: Mutex<Option<&'static str>>,
 }
 
 static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -56,11 +60,25 @@ impl Fake {
         let _ = std::fs::create_dir_all(&dir);
         let login = dir.join("login.keychain-db");
         let _ = std::fs::write(&login, b"");
-        Arc::new(Fake { dir, login, mode: Mutex::new(Mode::Normal), calls: Mutex::new(vec![]) })
+        Arc::new(Fake { dir, login, mode: Mutex::new(Mode::Normal), calls: Mutex::new(vec![]), lock_at: usize::MAX.into(), refused: Mutex::default() })
     }
 
     pub fn mode(&self, m: Mode) {
         *self.mode.lock().unwrap() = m;
+    }
+
+    /// Locks after `n` more calls: what `quiet` answers from then on is no.
+    pub fn lock_after(&self, n: usize) {
+        self.lock_at.store(self.count() + n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The answer to "can it be asked without a dialog", which is not a call. Apart from `mode`, so a call can still answer locked.
+    pub fn quiet(&self) -> bool {
+        self.count() < self.lock_at.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn refuse(&self, service: Option<&'static str>) {
+        *self.refused.lock().unwrap() = service;
     }
 
     pub fn calls(&self) -> Vec<Rec> {
@@ -124,7 +142,8 @@ impl Fake {
         if rec.bad {
             return Ok((2, String::new()));
         }
-        let mode = *self.mode.lock().unwrap();
+        let refused = *self.refused.lock().unwrap() == Some(svc.as_str());
+        let mode = if refused { Mode::Locked } else { *self.mode.lock().unwrap() };
         match mode {
             Mode::Locked => return Ok((36, String::new())),
             Mode::Absent => return Ok((37, String::new())),

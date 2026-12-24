@@ -1,5 +1,6 @@
-//! The macOS `security` tool, the only thing that touches the login keychain (IKE-276). Every call is built by [`line`], which refuses what could
-//! name another item, and run by [`run_real`] with a hard bound. The value of a token is hex on the stdin of `security -i`, never on argv.
+//! The macOS `security` tool, the only thing that reads or writes an item of the login keychain (IKE-276); `quiet_real` asks no item,
+//! only whether it is unlocked. Every call of the tool is built by [`line`], which refuses what could name another item, and run by
+//! [`run_real`] with a hard bound. The value of a token is hex on the stdin of `security -i`, never on argv.
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -38,6 +39,54 @@ impl std::fmt::Debug for Call {
 /// The call did not end within the bound, and the child was killed.
 #[derive(Debug, PartialEq)]
 pub struct Timeout;
+
+/// The answer of the two calls of `quiet_real` (K1): yes only for a keychain that was opened and whose state was told with the unlock bit.
+/// Everything else is no clear answer.
+#[cfg(any(target_os = "macos", test))]
+pub fn quiet_answer(open: i32, status: i32, bits: u32) -> bool {
+    /// `kSecUnlockStateStatus`
+    const UNLOCKED: u32 = 1;
+    open == 0 && status == 0 && bits & UNLOCKED != 0
+}
+
+/// Whether the keychain at `path` can be asked for an item without the system's dialog (4F.9 D4 (a)): it can when it is unlocked. The state
+/// of that one keychain is asked, never the default one or the search list; no item is read and nothing is changed, the process's interaction
+/// setting included. The two Security functions are deprecated, and they are all of the framework that this code calls.
+#[cfg(target_os = "macos")]
+pub fn quiet_real(path: &str) -> bool {
+    use std::ffi::{c_char, c_void};
+    // SAFETY: the signatures of <Security/SecKeychain.h> and <CoreFoundation/CFBase.h>: OSStatus is i32, SecKeychainStatus is u32, and a
+    // reference is a pointer that only the framework looks into.
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecKeychainOpen(path: *const c_char, keychain: *mut *const c_void) -> i32;
+        fn SecKeychainGetStatus(keychain: *const c_void, status: *mut u32) -> i32;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+    let Ok(path) = std::ffi::CString::new(path) else { return false };
+    let mut keychain: *const c_void = std::ptr::null();
+    // SAFETY: `path` is NUL-terminated and outlives the call, and `keychain` is a place for one reference.
+    let open = unsafe { SecKeychainOpen(path.as_ptr(), &mut keychain) };
+    // with no reference SecKeychainGetStatus would tell of the default keychain, so it is never given none
+    if keychain.is_null() {
+        return false;
+    }
+    let mut bits = 0u32;
+    // SAFETY: `keychain` is the reference just made and not null, and `bits` is a place for the answer.
+    let status = unsafe { SecKeychainGetStatus(keychain, &mut bits) };
+    // SAFETY: the reference is ours to release, and it is not used after.
+    unsafe { CFRelease(keychain) };
+    quiet_answer(open, status, bits)
+}
+
+/// Elsewhere there is no login keychain to ask.
+#[cfg(not(target_os = "macos"))]
+pub fn quiet_real(_path: &str) -> bool {
+    false
+}
 
 fn word(s: &str) -> bool {
     !s.is_empty() && s.len() <= 220 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))

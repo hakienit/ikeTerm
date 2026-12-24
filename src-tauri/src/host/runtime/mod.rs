@@ -346,6 +346,10 @@ pub trait RuntimeAdapter: Send + Sync {
     fn hook_owner(&self, _credential: &str) -> Option<String> {
         None
     }
+    /// The secrets this adapter holds in memory now (hook credentials), for the filter of a run's record.
+    fn secrets(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The sink an adapter is given: it keeps the rule of one last `Finished` (see the module).
@@ -421,6 +425,11 @@ impl Registry {
     /// The execution a hook credential belongs to, over every adapter (IKE-277).
     pub fn hook_owner(&self, credential: &str) -> Option<String> {
         self.adapters.values().find_map(|a| a.hook_owner(credential))
+    }
+
+    /// Every secret the adapters hold in memory now.
+    pub fn secrets(&self) -> Vec<String> {
+        self.adapters.values().flat_map(|a| a.secrets()).collect()
     }
 
     pub fn caps(&self, kind: &str) -> Option<AdapterCaps> {

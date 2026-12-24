@@ -145,6 +145,11 @@ impl Runs {
         }
         found
     }
+
+    /// The hook credentials of the runs that go on.
+    pub fn secrets(&self) -> Vec<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).values().filter_map(|run| run.credential.clone()).collect()
+    }
 }
 
 struct Handle {
@@ -884,6 +889,12 @@ mod tests {
         assert!(ca.len() >= 32 && cb.len() >= 32 && ca.chars().all(|c| c.is_ascii_hexdigit()), "{ca}");
         assert_ne!(ca, cb);
         assert_eq!((a.hook_owner(&ca), a.hook_owner(&cb)), (Some("ex-a".into()), Some("ex-b".into())));
+        // V3-6: the filter of a run's record is given both
+        let mut held = a.secrets();
+        held.sort();
+        let mut both = vec![ca.clone(), cb.clone()];
+        both.sort();
+        assert_eq!(held, both);
         // no other value of a session's environment, argument or settings holds a credential that is not its own
         for (session, own, other) in [("tab-a", &ca, &cb), ("tab-b", &cb, &ca)] {
             let spawned = t.spawned.lock().unwrap().iter().find(|s| s.session == session).cloned().unwrap();
