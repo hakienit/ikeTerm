@@ -76,6 +76,17 @@ pub fn repo_key(path: &str) -> Option<String> {
     if path_ok(path) { main_worktree(Path::new(path)) } else { None }
 }
 
+/// The nearest folder at or above `path` with an entry named `.git`, whatever it is, canonical as the host stores a repo. Nothing in the entry is
+/// read and a link is not followed (`symlink_metadata`), so it also stands for a repo whose pointer `repo_key` refuses (`--separate-git-dir`, a
+/// `.git` that is a link). A label only (notes): no right may come from it. `None` for a path that is not `path_ok`: nothing is looked at then.
+pub fn dot_git_top(path: &str) -> Option<String> {
+    if !path_ok(path) {
+        return None;
+    }
+    let c = canonical_local(Path::new(path))?;
+    canonical_text(c.ancestors().find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())?)
+}
+
 /// Whether a path names a parent folder anywhere: refused before any read, so a `..` never walks out of a folder that was checked.
 fn has_parent_dir(path: &str) -> bool {
     Path::new(path).components().any(|c| c == std::path::Component::ParentDir)
@@ -130,7 +141,7 @@ fn path_key(canonical: &Path) -> String {
 }
 
 /// `\\?\UNC\srv\share` is `\\srv\share`, `\\?\C:\x` is `C:\x`: one spelling for the same folder.
-fn strip_verbatim(s: &str) -> String {
+pub(crate) fn strip_verbatim(s: &str) -> String {
     if let Some(r) = s.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{r}")
     } else if let Some(r) = s.strip_prefix(r"\\?\") {

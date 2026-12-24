@@ -209,10 +209,11 @@ fn check_text(what: &str, s: &str, max: usize) -> Result<(), Reply> {
     Ok(())
 }
 
+/// The folder of a proposal: absolute and on this machine, by its text alone, so nothing is read and a mapped drive passes (IKE-374).
 fn check_cwd(cwd: &str) -> Result<(), Reply> {
     check_text("cwd", cwd, super::super::store::PATH_MAX)?;
-    if !std::path::Path::new(cwd).is_absolute() {
-        return Err(fail(400, "cwd must be an absolute path"));
+    if !crate::host::repoid::path_ok(cwd) {
+        return Err(fail(400, "cwd must be an absolute path on this machine, not a network path"));
     }
     Ok(())
 }
@@ -493,6 +494,10 @@ impl Tasks {
         if r.kind == "run" && a.run.is_none() {
             return Err(err(ErrorCode::InvalidArgs, "a run is approved with how it runs (permissions, limits, model)"));
         }
+        // an API request that waited since before its folder was checked as it came in (IKE-374): it keeps waiting, to be rejected
+        if Self::origin_of(&r).starts_with("api:") && matches!(r.kind.as_str(), "task" | "run") && !crate::host::repoid::path_ok(r.body["cwd"].as_str().unwrap_or_default()) {
+            return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("thư mục của yêu cầu này không nằm trên máy (đường dẫn mạng): hãy từ chối yêu cầu", "the folder of this request is not on this machine (a network path): reject the request")));
+        }
         // a request that will start a run waits when the record's key cannot be used (docs/v1-2-audit-spec.md 9.3): this is asked before the
         // request is consumed, never for the kinds that write no audited row
         // a sub-task of an agent writes the row of the definition it runs under (V2-2), so its key is asked now too
@@ -613,6 +618,32 @@ mod tests {
 
     fn logged(log: &EventLog, kind: &str) -> usize {
         log.tail(0, 1000).iter().filter(|e| e["type"] == kind).count()
+    }
+
+    /// IKE-374: a network folder is refused as a proposal comes in and, for one that waited from before, as it is approved.
+    #[test]
+    fn a_network_folder_is_no_folder_of_a_proposal() {
+        let (t, _, d) = rig("net-cwd");
+        t.api_enable();
+        let secret = token(&t, &["task", "run"]);
+        let p = port(&t);
+        for cwd in ["//srv/share/r", r"\\srv\share\r", r"\\?\UNC\srv\share\r"] {
+            assert!(check_cwd(cwd).is_err(), "{cwd}");
+            assert_eq!(call(p, "POST", "/v1/tasks", Some(&secret), Some(json!({ "title": "a", "prompt": "b", "cwd": cwd }))).0, 400, "{cwd}");
+            assert_eq!(call(p, "POST", "/v1/runs", Some(&secret), Some(json!({ "workflow": "wf", "task": "t", "cwd": cwd }))).0, 400, "{cwd}");
+        }
+        assert_eq!(check_cwd(r"Z:\repo").is_ok(), cfg!(windows), "a mapped drive is a folder of this machine");
+        let owner = t.store.api_tokens().unwrap().remove(0);
+        for (kind, run) in [("task", None), ("run", Some(WfRunStart::default()))] {
+            let body = json!({ "title": "a", "prompt": "b", "workflow": "wf", "task": "t", "ticket": "", "cwd": "//srv/share/r" });
+            let r = t.store.api_request_add(&owner, kind, &body, PENDING_MAX).unwrap().unwrap();
+            let e = t.api_request_approve(&ApiRequestApprove { id: r.id.clone(), run }, CLIENT_DESKTOP).unwrap_err();
+            assert!(e.code == ErrorCode::InvalidArgs && (e.message.contains("mạng") || e.message.contains("network")), "{kind}: {e:?}");
+            assert_eq!(t.store.api_request(&r.id).unwrap().unwrap().state, "pending", "{kind}: not consumed");
+        }
+        assert!(t.list(&TaskList::default()).unwrap().is_empty(), "nothing made");
+        t.api_stop();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Notes kept for a repo (P9 C4b; Linear IKE-242): the user adds, edits and deletes them on the Desktop; an agent proposes them at the end
 //! of a run and the user approves each one; every headless run in the repo reads them after its prompt. The log holds ids, never a note.
 use super::*;
+use crate::host::repoid::{self, path_ok};
 use crate::host::store::{Owner, AGENT_PREFIX};
 use crate::host::subtasks;
 use std::path::{Component, Path};
@@ -10,10 +11,16 @@ pub(super) const NOTES_BYTES: usize = 8 * 1024;
 /// Note proposals of one Task that may wait at once.
 const PENDING_MAX: usize = 10;
 
-/// The repo a folder is in, as notes are kept by: its main worktree (a linked worktree's runs read the repo's notes), or the folder itself
-/// outside a repo.
+/// The repo a folder is in, as notes are kept by: its main worktree (a linked worktree's runs read the repo's notes), read from the `.git`
+/// entries without running git, whose pointers could name another machine (IKE-374). A repo whose pointer is not followed
+/// (`--separate-git-dir`, a `.git` that is a link) is the nearest folder with a `.git`; outside a repo it is the folder itself.
 pub(super) fn repo_of(cwd: &str) -> String {
-    crate::git::main_worktree(cwd).unwrap_or_else(|| cwd.to_string())
+    // first: a look for `.git` on a network path reaches the server too, so its text is kept as it is
+    if !path_ok(cwd) {
+        return cwd.to_string();
+    }
+    // `\\?\C:\x` and `C:\x` are one folder, so one key (`path_ok` lets no other `\\?\` form through, and off Windows none at all)
+    repoid::repo_key(cwd).or_else(|| repoid::dot_git_top(cwd)).unwrap_or_else(|| repoid::strip_verbatim(cwd))
 }
 
 /// The text of a note: what the user or the agent wrote, without control or format characters, 1 to 1000 characters.
@@ -26,11 +33,13 @@ fn note_text(text: &str) -> Result<String, ErrorBody> {
     Ok(t)
 }
 
-/// A repo key: an absolute folder without `..`, not the root of a disk.
+/// A repo key: an absolute folder on this machine without `..`, not the root of a disk. Only the text is looked at, so nothing is read and a
+/// mapped drive passes (IKE-374).
 fn repo_key(repo: &str) -> Result<(), ErrorBody> {
     let p = Path::new(repo);
-    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) || p.parent().is_none() || repo.len() > crate::host::store::PATH_MAX {
-        return Err(err(ErrorCode::InvalidArgs, "a repo is an absolute folder, not the root of a disk"));
+    if !path_ok(repo) || p.components().any(|c| matches!(c, Component::ParentDir)) || p.parent().is_none() {
+        let why = crate::lang::tr("repo là một thư mục tuyệt đối trên máy này (không phải đường dẫn mạng), không phải gốc ổ đĩa", "a repo is an absolute folder on this machine (not a network path), and not the root of a disk");
+        return Err(err(ErrorCode::InvalidArgs, why));
     }
     Ok(())
 }
@@ -58,11 +67,13 @@ impl Tasks {
     /// repo's. Only one repo's texts come at once: a list is one frame.
     pub fn note_list(&self, a: &NoteList, client: &str) -> Result<NotesOk, ErrorBody> {
         self.desktop_only(client)?;
+        let repos = self.store.note_repos().map_err(from_store)?;
         let notes = match &a.repo {
-            Some(r) => self.store.notes(Some(&repo_of(r))).map_err(from_store)?,
+            // a key that keeps notes is read as it is: one kept before `repo_of` came to name another folder for it (IKE-374) stays in reach
+            Some(r) => self.store.notes(Some(&if repos.contains(r) { r.clone() } else { repo_of(r) })).map_err(from_store)?,
             None => vec![],
         };
-        Ok(NotesOk { notes, repos: self.store.note_repos().map_err(from_store)? })
+        Ok(NotesOk { notes, repos })
     }
 
     pub fn note_add(&self, a: &NoteAdd, client: &str) -> Result<RepoNote, ErrorBody> {
@@ -95,6 +106,8 @@ impl Tasks {
     pub(super) fn file_notes(&self, e: &Execution, task: &Task, cwd: &str, items: &[Value]) {
         let (kept, mut dropped) = subtasks::read_notes(items);
         let repo = repo_of(cwd);
+        // no approval accepts a note of such a folder (a network one): none waits for it, each is counted as dropped
+        let refused = repo_key(&repo).is_err();
         let have: Vec<String> = self.store.notes(Some(&repo)).unwrap_or_default().into_iter().map(|n| n.text).collect();
         let waiting: Vec<(String, String)> = self
             .store
@@ -109,7 +122,7 @@ impl Tasks {
         let owner = Owner { id: &owner_id, name: &name };
         let mut made = 0;
         for text in kept {
-            if have.contains(&text) || waiting.iter().any(|(r, t)| *r == repo && *t == text) {
+            if refused || have.contains(&text) || waiting.iter().any(|(r, t)| *r == repo && *t == text) {
                 dropped += 1;
                 continue;
             }
@@ -261,6 +274,106 @@ mod tests {
         assert_eq!(key, std::fs::canonicalize(&main).unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
         assert_eq!(repo_of(&d.join("linked").to_string_lossy()), key);
         assert_eq!(repo_of(&main.join("src").to_string_lossy()), key);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-374: a network path is refused by its text and nothing is looked at under it; a mapped drive is still a repo.
+    #[test]
+    fn a_network_path_is_no_repo_of_a_note_and_git_is_not_run_on_it() {
+        let (t, _, d) = rig("net");
+        for net in ["//srv/share/r", r"\\srv\share\r", r"\\?\UNC\srv\share\r"] {
+            assert!(repo_key(net).is_err(), "{net}");
+            assert_eq!(t.note_add(&NoteAdd { repo: net.into(), text: "x".into() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs, "{net}");
+            assert_eq!(repo_of(net), net);
+        }
+        assert_eq!(repo_key(r"Z:\repo").is_ok(), cfg!(windows));
+        // on Unix `//tmp/x` is a local folder, so a repo typed so shows whether git ran: with the guard the text stays as typed
+        if cfg!(unix) {
+            std::fs::create_dir_all(d.join("app/src")).unwrap();
+            let out = std::process::Command::new("git").arg("-C").arg(d.join("app")).args(["init", "-q"]).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let typed = format!("/{}", d.join("app/src").display());
+            assert_eq!((repo_of(&typed), repoid::dot_git_top(&typed)), (typed.clone(), None));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-374: what a network folder has already stays in reach, and an agent's run there leaves no proposal that no approval could accept.
+    #[test]
+    fn a_note_of_a_network_folder_is_listed_edited_and_deleted_and_no_new_one_is_proposed() {
+        let (t, _, d) = rig("net-kept");
+        let net = "//srv/share/r";
+        let kept = t.store.note_add(net, "from before", CLIENT_DESKTOP).unwrap();
+        let listed = t.note_list(&NoteList { repo: Some(net.into()) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!((listed.notes[0].id.as_str(), listed.repos), (kept.id.as_str(), vec![net.to_string()]));
+        assert_eq!(t.note_update(&NoteUpdate { id: kept.id.clone(), text: "edited".into() }, CLIENT_DESKTOP).unwrap().text, "edited");
+        t.note_delete(&kept.id, CLIENT_DESKTOP).unwrap();
+        let task = run(&t, &d.join("app"), "ok");
+        let e = t.get(&task.id).unwrap().executions.remove(0);
+        t.file_notes(&e, &task, net, &[json!("from a share")]);
+        assert!(t.store.api_requests(Some("pending")).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-374: the key comes from the `.git` entries alone. Behind a pointer that is not followed (another machine) the folder that holds it is
+    /// the key, and a `--separate-git-dir` repo keeps the key it had, its top folder.
+    #[test]
+    fn a_pointer_that_is_not_followed_leaves_the_folder_that_holds_it_as_the_key() {
+        let d = std::env::temp_dir().join(format!("iketerm-notes-ptr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let main = d.join("main");
+        for f in ["main", "net/sub", "sep/sub"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        // a folder as the host stores it
+        let key = |p: &std::path::Path| text(&std::fs::canonicalize(p).unwrap()).trim_start_matches(r"\\?\").to_string();
+        git(&main, &["init", "-q"]);
+        git(&main, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&main, &["worktree", "add", "-q", &text(&d.join("linked")), "-b", "side"]);
+        // a linked worktree whose pointer spells the real git folder as a network path: on Unix git opens it and would answer `main`
+        // (removed first: Windows does not write over a hidden file)
+        std::fs::remove_file(d.join("linked/.git")).unwrap();
+        std::fs::write(d.join("linked/.git"), format!("gitdir: //{}\n", text(&main.join(".git/worktrees/linked")).trim_start_matches('/'))).unwrap();
+        assert_eq!(repo_of(&text(&d.join("linked"))), key(&d.join("linked")));
+        // a `.git` file that names another machine
+        for named in ["//srv/share/x", r"\\srv\share\x"] {
+            std::fs::write(d.join("net/.git"), format!("gitdir: {named}\n")).unwrap();
+            assert_eq!(repo_of(&text(&d.join("net/sub"))), key(&d.join("net")), "{named}");
+        }
+        // git writes no back pointer for `--separate-git-dir`: the top folder, however a folder inside is spelled
+        git(&d.join("sep"), &["init", "-q", "--separate-git-dir", &text(&d.join("sep-store.git"))]);
+        assert_eq!(repo_of(&format!("{}/sub/../sub", text(&d.join("sep")))), key(&d.join("sep")));
+        // a `.git` that is a link is found as an entry and not followed: this one leads nowhere, so a look through it would walk past
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(d.join("dangling/sub")).unwrap();
+            std::os::unix::fs::symlink("/no/such/store", d.join("dangling/.git")).unwrap();
+            assert_eq!(repo_of(&text(&d.join("dangling/sub"))), key(&d.join("dangling")));
+        }
+        // the verbatim spelling of a drive is the same folder, so the same key
+        assert_eq!(repoid::strip_verbatim(r"\\?\C:\x"), r"C:\x");
+        assert_eq!(repo_of(r"\\?\C:\no-such-folder"), if cfg!(windows) { r"C:\no-such-folder" } else { r"\\?\C:\no-such-folder" });
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-374: a key that keeps notes is listed by itself, also where a stray empty `.git` above it makes `repo_of` name the parent.
+    #[test]
+    fn a_key_that_keeps_notes_is_listed_as_it_is_and_any_other_folder_by_its_repo() {
+        let (t, _, d) = rig("stray");
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        let app = d.join("app").to_string_lossy().into_owned();
+        let parent = repo_of(&app);
+        assert_ne!(parent, app);
+        t.store.note_add(&app, "its own", CLIENT_DESKTOP).unwrap();
+        t.store.note_add(&parent, "the parent's", CLIENT_DESKTOP).unwrap();
+        let listed = |repo: String| t.note_list(&NoteList { repo: Some(repo) }, CLIENT_DESKTOP).unwrap().notes.into_iter().map(|n| n.text).collect::<Vec<_>>();
+        assert_eq!(listed(app), ["its own"]);
+        assert_eq!(listed(d.join("application").to_string_lossy().into_owned()), ["the parent's"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
