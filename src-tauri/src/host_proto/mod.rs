@@ -15,6 +15,7 @@ pub mod places;
 pub mod proof;
 pub mod task;
 pub mod team;
+pub mod transcripts;
 pub mod workflow;
 pub mod workflow_use;
 
@@ -28,6 +29,7 @@ pub use phone::*;
 pub use places::*;
 pub use task::*;
 pub use team::*;
+pub use transcripts::*;
 pub use workflow::*;
 pub use workflow_use::*;
 

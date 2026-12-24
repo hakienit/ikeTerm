@@ -35,6 +35,7 @@ pub mod tasks;
 pub mod transport;
 mod session;
 pub mod time;
+pub mod transcript;
 
 use crate::host_proto::*;
 use serde_json::Value;
