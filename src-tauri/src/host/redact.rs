@@ -266,10 +266,10 @@ impl Filter {
                     if said == Named::No || a_place(b, start, named) {
                         continue;
                     }
-                    if let Some(value) = value_after(b, start, named) {
-                        // a value that is itself a flag (`"--auth-x", "--password", "x"`) names the next one, as in a tool's input
-                        let v = b.get(value.clone()).unwrap_or_default();
-                        if !(matches!(v, [b'"' | b'\'', b'-', .., b'"' | b'\'']) && !v.iter().any(|&c| space(c) || c == b'=')) {
+                    if let Some((value, of_flag)) = value_after(b, start, named) {
+                        // a flag's value that is itself a flag (`"--auth-x", "--password", "x"`) names the next one, as in a tool's input
+                        // Only a bare name is one: a value that runs on past a quote is read once, and no name in it is read again.
+                        if !(of_flag && is_flag(b.get(value.clone()).unwrap_or_default())) {
                             named = named.max(value.end);
                         }
                         if !(said == Named::Plural && b.get(value.clone()).is_some_and(digits)) {
@@ -295,6 +295,15 @@ fn user_info(b: &[u8], from: usize, to: usize, out: &mut Vec<Range<usize>>) {
     {
         out.push(from..from.saturating_add(at));
     }
+}
+
+/// Whether a value is a flag and nothing else, its own quotes and backticks aside.
+fn is_flag(value: &[u8]) -> bool {
+    let inside = |c: &u8| !matches!(c, b'"' | b'\'' | b'`');
+    let from = value.iter().position(inside).unwrap_or(value.len());
+    let to = value.iter().rposition(inside).map_or(from, |last| last.saturating_add(1));
+    let name = value.get(from..to).unwrap_or_default();
+    name.first() == Some(&b'-') && name.iter().all(|&c| name_char(c))
 }
 
 /// The patterns of the saved secrets, each once.
@@ -476,18 +485,64 @@ fn gap(b: &[u8], mut at: usize) -> usize {
         at = run(b, at, blank);
         let rest = b.get(at..).unwrap_or_default();
         if rest.starts_with(b"\\\n") {
-            at = at.saturating_add(2);
+            at = body(b, at.saturating_add(2));
         } else if rest.starts_with(b"\\\r\n") {
-            at = at.saturating_add(3);
+            at = body(b, at.saturating_add(3));
         } else {
             return at;
         }
     }
 }
 
+/// Where the indent of the line at `line` begins: past the number a view of a file puts before it (`12` and a tab, or `→`), and past the
+/// mark of a diff.
+fn body(b: &[u8], line: usize) -> usize {
+    let digits = run(b, line, blank);
+    let after = run(b, digits, |c| c.is_ascii_digit());
+    let mut at = line;
+    if after > digits {
+        if b.get(after) == Some(&b'\t') {
+            at = after.saturating_add(1);
+        } else if b.get(after..).is_some_and(|rest| rest.starts_with("→".as_bytes())) {
+            at = after.saturating_add("→".len());
+        }
+    }
+    at.saturating_add(usize::from(matches!(b.get(at), Some(b'+' | b'-'))))
+}
+
+/// Past blanks and line breaks, and past what a numbered view or a diff puts at the start of each of those lines.
+fn lines(b: &[u8], mut at: usize) -> usize {
+    loop {
+        at = run(b, at, |c| matches!(c, b' ' | b'\t' | b'\r'));
+        if b.get(at) != Some(&b'\n') {
+            return at;
+        }
+        at = body(b, at.saturating_add(1));
+    }
+}
+
+/// Past the closing mark of a string in three quotes at `from` (Python, TOML); one that never closes takes all that follows.
+fn triple_end(b: &[u8], from: usize) -> Option<usize> {
+    let rest = b.get(from..)?;
+    let mark = rest.get(..3).filter(|m| *m == b"\"\"\"" || *m == b"'''")?;
+    let inner = rest.get(3..)?;
+    let end = inner.windows(3).position(|w| w == mark).map_or(rest.len(), |p| p.saturating_add(6));
+    visit(end);
+    Some(from.saturating_add(end))
+}
+
+/// Whether the flag at `start` is an item of a list written with `[` and `,`.
+fn listed(b: &[u8], start: usize) -> bool {
+    let before = b.get(..start).unwrap_or_default();
+    let blanks = before.iter().rev().take_while(|&&c| space(c)).count();
+    visit(blanks);
+    matches!(before.iter().rev().nth(blanks), Some(b'[' | b','))
+}
+
 /// The value of the name at `start..end`, its extent by how it is written: a shell word after `=`, a JSON value after a quoted name, to the
 /// end of the line after `name:` (a block that YAML opens there whole), the next word after a flag.
-fn value_after(b: &[u8], start: usize, end: usize) -> Option<Range<usize>> {
+/// `true` with it when a flag gave it, not `=` or `:`.
+fn value_after(b: &[u8], start: usize, end: usize) -> Option<(Range<usize>, bool)> {
     // `**name**:` and `` `name`: `` of Markdown
     let closed = run(b, end, |c| matches!(c, b'*' | b'`'));
     let quoted = matches!(b.get(closed), Some(b'"' | b'\''));
@@ -495,9 +550,11 @@ fn value_after(b: &[u8], start: usize, end: usize) -> Option<Range<usize>> {
     let sep = gap(b, at);
     let next = sep.saturating_add(1);
     let json = |from: usize| {
-        let from = run(b, from, space);
-        from..json_end(b, from)
+        let from = lines(b, from);
+        from..triple_end(b, from).unwrap_or_else(|| json_end(b, from))
     };
+    let flag = b.get(start) == Some(&b'-');
+    let mut of_flag = false;
     let value = match b.get(sep) {
         // ` ==` compares
         Some(b'=') if !(sep > at && b.get(next) == Some(&b'=')) => {
@@ -506,14 +563,14 @@ fn value_after(b: &[u8], start: usize, end: usize) -> Option<Range<usize>> {
                 json(from)
             } else {
                 let from = gap(b, from);
-                from..word_end(b, from)
+                from..triple_end(b, from).unwrap_or_else(|| word_end(b, from))
             }
         }
         // `::` is a path
         Some(b':') if b.get(next) != Some(&b':') => {
             let from = gap(b, next);
-            if let Some(block) = block_end(b, start, from) {
-                from..block
+            if let Some(end) = block_end(b, start, from).or_else(|| triple_end(b, from)) {
+                from..end
             } else if quoted {
                 json(next)
             } else {
@@ -526,18 +583,29 @@ fn value_after(b: &[u8], start: usize, end: usize) -> Option<Range<usize>> {
             }
         }
         // a flag that is a string of its own, as in a list: `"--token", "x"`
-        _ if quoted && b.get(start) == Some(&b'-') && start.checked_sub(1).and_then(|at| b.get(at)) == b.get(closed) => {
-            let mut from = run(b, at, space);
+        _ if quoted && flag && start.checked_sub(1).and_then(|at| b.get(at)) == b.get(closed) => {
+            of_flag = true;
+            let mut from = lines(b, at);
             if b.get(from) == Some(&b',') {
-                from = run(b, from.saturating_add(1), space);
+                from = lines(b, from.saturating_add(1));
             }
             from..json_end(b, from)
         }
-        // `` `--token` flag `` speaks of the flag: a closing mark of Markdown after it gives it no value
-        Some(&c) if c != b'=' && c != b':' && c != b'-' && closed == end && sep > end && b.get(start) == Some(&b'-') => sep..word_end(b, sep),
+        // `[--token, x]`: the same list with its strings bare
+        Some(b',') if !quoted && flag && closed == end && listed(b, start) => {
+            of_flag = true;
+            let from = lines(b, next);
+            from..json_end(b, from)
+        }
+        // `` `--token` flag `` speaks of the flag: after a closing mark of Markdown only a marked word is its value. A word that starts with
+        // one `-` may be a token; with two it is the next flag.
+        Some(&c) if flag && !matches!(c, b'=' | b':') && !(c == b'-' && b.get(next) == Some(&b'-')) && sep > end && (closed == end || c == b'`') => {
+            of_flag = true;
+            sep..word_end(b, sep)
+        }
         _ => return None,
     };
-    (!value.is_empty()).then_some(value)
+    (!value.is_empty()).then_some((value, of_flag))
 }
 
 /// Where the block ends that `|` or `>` at `from` opens: the lines after it that are indented deeper than the line of the name at `start`.
@@ -552,15 +620,16 @@ fn block_end(b: &[u8], start: usize, from: usize) -> Option<usize> {
     let before = b.get(..start).unwrap_or_default();
     let line = before.iter().rposition(|&c| c == b'\n').map_or(0, |n| n.saturating_add(1));
     visit(before.len().saturating_sub(line));
+    let line = body(b, line);
     let base = run(b, line, blank).saturating_sub(line);
     let mut at = run(b, head, |c| c != b'\n');
     let mut end = at;
     while at < b.len() {
-        let line = at.saturating_add(1);
+        let line = body(b, at.saturating_add(1));
         let text = run(b, line, blank);
         at = run(b, text, |c| c != b'\n');
-        // an empty line ends no block
-        if matches!(b.get(text), None | Some(b'\r' | b'\n')) {
+        // an empty line ends no block. A `\r` that ends no line is a character of the line.
+        if matches!(b.get(text..).unwrap_or_default(), [] | [b'\n', ..] | [b'\r'] | [b'\r', b'\n', ..]) {
             continue;
         }
         if text.saturating_sub(line) <= base {
@@ -1281,6 +1350,29 @@ mod tests {
             ("Use the `--token` flag", "Use the `--token` flag"),
             ("[\"--auth-x\", \"--password\", \"hunter22\"]", "[\"--auth-x\", ***, ***]"),
             ("run --auth-x \"--password\" hunter22", "run --auth-x *** ***"),
+            // strings in three quotes
+            ("password = \"\"\"\nhunter22\n\"\"\"\nkeep", "password = ***\nkeep"),
+            ("password: \'\'\'\nhunter22\n\'\'\'", "password: ***"),
+            ("{\"password\": \"\"\"hunter22\"\"\"}", "{\"password\": ***}"),
+            ("token=\"\"\"\nnever closed", "token=***"),
+            // a list with bare strings, and not the prose that looks like one
+            ("args: [--token, hunter22]", "args: [--token, ***]"),
+            ("[run, --token,\n hunter22]", "[run, --token,\n ***]"),
+            ("use --token, then go", "use --token, then go"),
+            // a token may start with one `-`; a flag after a flag still has its own value
+            ("run --token -hunter22xyz --n", "run --token *** --n"),
+            ("run --auth-x --password hunter22", "run --auth-x --password ***"),
+            ("run --auth-x -password hunter22", "run --auth-x *** ***"),
+            // both marked
+            ("`--token` `hunter22`", "`--token` ***"),
+            // pinned: a quote inside a word whose partner is on a later line is a character like any other
+            ("password=ab\"cd\nxyz\"", "password=***\nxyz\""),
+            // a block of YAML as a numbered view of a file and a diff show it
+            ("  12\tpassword: |\n  13\t  hunter22\n  14\t\n  15\t  more\n  16\tz", "  12\tpassword: ***\n  16\tz"),
+            ("12→password: |\n13→  hunter22\n14→z", "12→password: ***\n14→z"),
+            ("+password: |\n+  hunter22\n+z", "+password: ***\n+z"),
+            ("-password: |\n-  hunter22\n-z", "-password: ***\n-z"),
+            ("  12\trun --password \\\n  13\t  hunter22", "  12\trun --password \\\n  13\t  ***"),
         ] {
             assert_eq!(f.clean(text), want, "{text:?}");
         }
@@ -1489,7 +1581,7 @@ mod tests {
         let value = random(120, 8 * 1024);
         let f = filter(std::slice::from_ref(&value));
         let run = Rng(121).of("abcdefABCDEF0123456789", SIZE);
-        let units = ["=", "eyJ", "\\", "password", "-----BEGIN ", "-----END ", "token: ", "password=", "--token ", "token='", "\"auth\": {", "\"key\": \"", "ghp_", "AKIA", "eyJ.", "://", "://:@", "bearer", "bearer ", "key ", "a.key.", "\u{1b}]", "\u{1b}[", "\u{1b}P", "\u{1b}(", "://a:b", "://a:x,", "key: |\n ", "key \\\n", "token='\n", "token=\"\\\"\n", "x' key='", "auth.rs:4 ", "key=a\"", "key**`", "\"--key\",", "\"--key\", \"-", "'--key' '-key' ", "\"--key\", \"-key\", "];
+        let units = ["=", "eyJ", "\\", "password", "-----BEGIN ", "-----END ", "token: ", "password=", "--token ", "token='", "\"auth\": {", "\"key\": \"", "ghp_", "AKIA", "eyJ.", "://", "://:@", "bearer", "bearer ", "key ", "a.key.", "\u{1b}]", "\u{1b}[", "\u{1b}P", "\u{1b}(", "://a:b", "://a:x,", "key: |\n ", "key \\\n", "token='\n", "token=\"\\\"\n", "x' key='", "auth.rs:4 ", "key=a\"", "key**`", "\"--key\",", "\"--key\", \"-", "'--key' '-key' ", "\"--key\", \"-key\", ", "key:\"-\"", "--key -key ", "[--key, -key, ", "'-key", "-key\"", "key\"'-", "--key\"--key\"", "key: |\n\r", "password=\"\"\"", "password: \"\"\"\n", "'''", " \n--key, "];
         let texts = units.iter().map(|u| u.repeat(SIZE / u.len())).chain([run, value[..value.len() - 1].repeat(SIZE / value.len())]);
         for text in texts {
             // for each view: a search for values and one for shapes, two walks for runs, four lengths of base64 and hex decoded and each
@@ -1499,6 +1591,174 @@ mod tests {
             f.clean(&text);
         }
     }
+
+    /// The wrapper of the name: bare, in marks, as a JSON key, as a flag, or a flag in a list with its value.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Wrap {
+        Bare,
+        Double,
+        Single,
+        Tick,
+        Stars,
+        JsonKey,
+        Flag,
+        Strings,
+        Words,
+    }
+
+    /// Where the cell stands: a text, a string or a list item of a tool's input, the items of a list whose flag is the item before (also
+    /// after another flag), a numbered view of a file, a diff.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Place {
+        Text,
+        Field,
+        Item,
+        NextItem,
+        AfterFlag,
+        Numbered,
+        Diff,
+    }
+
+    #[derive(Debug)]
+    struct Cell {
+        name: &'static str,
+        wrap: Wrap,
+        sep: &'static str,
+        value: &'static str,
+        place: Place,
+    }
+
+    const NAMES: [&str; 5] = ["password", "API_KEY", "apiKey", "db.auth_token", "passwords"];
+    const WRAPS: [Wrap; 9] = [Wrap::Bare, Wrap::Double, Wrap::Single, Wrap::Tick, Wrap::Stars, Wrap::JsonKey, Wrap::Flag, Wrap::Strings, Wrap::Words];
+    const SEPS: [&str; 9] = ["=", " = ", ":", ": ", "=>", " ", ", ", "\n", ": |\n  "];
+    /// Each with the letters of two random words where `a` and `b` stand.
+    const VALUES: [&str; 6] = ["plain", "operators", "quotes inside", "one quote", "leading dash", "digits"];
+    const PLACES: [Place; 7] = [Place::Text, Place::Field, Place::Item, Place::NextItem, Place::AfterFlag, Place::Numbered, Place::Diff];
+
+    /// The cells that are no way to write anything: the rule that leaves them out.
+    fn makes_sense(wrap: Wrap, sep: &str, place: Place) -> bool {
+        // the item before is a flag, and the list itself separates it from its value
+        if matches!(place, Place::NextItem | Place::AfterFlag) {
+            return wrap == Wrap::Flag && sep == " ";
+        }
+        match wrap {
+            // JSON has no other separator, a flag takes `=` or a blank, the items of a list are parted by a comma with or without a break
+            Wrap::JsonKey => matches!(sep, ":" | ": "),
+            Wrap::Flag => matches!(sep, "=" | " "),
+            Wrap::Strings | Wrap::Words => matches!(sep, ", " | "\n"),
+            _ => true,
+        }
+    }
+
+    /// The value and the random words in it: it is lost when none of them is left.
+    fn value_of(kind: &str) -> (String, Vec<String>) {
+        let (a, b) = (random(201, 7), random(202, 7));
+        match kind {
+            "plain" => (format!("{a}{b}"), vec![a, b]),
+            "operators" => (format!("{a}&({b});x"), vec![a, b]),
+            "quotes inside" => (format!("{a}\"{b}\"x"), vec![a, b]),
+            "one quote" => (format!("{a}'{b}"), vec![a, b]),
+            "leading dash" => (format!("-{a}{b}"), vec![a, b]),
+            _ => ("90817263".into(), vec!["90817263".into()]),
+        }
+    }
+
+    /// What the filter leaves of the cell.
+    fn left_of(f: &Filter, c: &Cell) -> String {
+        let (value, _) = value_of(c.value);
+        let string = |s: &str| serde_json::to_string(s).unwrap();
+        let (name, sep) = (c.name, c.sep);
+        let text = match c.wrap {
+            Wrap::Bare => format!("{name}{sep}{value}"),
+            Wrap::Double => format!("\"{name}\"{sep}{value}"),
+            Wrap::Single => format!("'{name}'{sep}{value}"),
+            Wrap::Tick => format!("`{name}`{sep}{value}"),
+            Wrap::Stars => format!("**{name}**{sep}{value}"),
+            Wrap::JsonKey => format!("{{\"{name}\"{sep}{}, \"n\": 1}}", string(&value)),
+            Wrap::Flag => format!("--{name}{sep}{value}"),
+            Wrap::Strings => format!("[\"--{name}\",{}{}]", &sep[sep.len() - 1..], string(&value)),
+            Wrap::Words => format!("args: [--{name},{}{value}]", &sep[sep.len() - 1..]),
+        };
+        let input = |v: Value| f.input(&v, usize::MAX).text;
+        let flag = format!("--{name}");
+        match c.place {
+            Place::Text => f.clean(&text),
+            Place::Field => input(json!({ "note": text })),
+            Place::Item => input(json!({ "args": ["x", text] })),
+            Place::NextItem => input(json!({ "args": [flag, value] })),
+            Place::AfterFlag => input(json!({ "args": ["--auth-x", flag, value] })),
+            Place::Numbered => f.clean(&text.split('\n').enumerate().map(|(n, line)| format!("  {}\t{line}", 12 + n)).collect::<Vec<_>>().join("\n")),
+            Place::Diff => f.clean(&text.split('\n').map(|line| format!("+{line}")).collect::<Vec<_>>().join("\n")),
+        }
+    }
+
+    fn cells() -> Vec<Cell> {
+        let mut out = Vec::new();
+        for name in NAMES {
+            for wrap in WRAPS {
+                for sep in SEPS {
+                    for place in PLACES.into_iter().filter(|&place| makes_sense(wrap, sep, place)) {
+                        out.extend(VALUES.map(|value| Cell { name, wrap, sep, value, place }));
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// A group of cells, by what they are.
+    type Group = (&'static str, fn(&Cell) -> bool);
+
+    /// What the filter does not read, pinned: every cell of a group keeps its value, and every other cell loses it.
+    const LIMITS: [Group; 2] = [
+        // prose, `.netrc`, a pair of arguments, a YAML value on the next line: no `=` or `:` says the word after the name is its value
+        ("no `=` or `:` after a name that is no flag", |c| !matches!(c.wrap, Wrap::JsonKey | Wrap::Flag | Wrap::Strings | Wrap::Words) && matches!(c.sep, " " | ", " | "\n")),
+        // `tokens: 1200`; a block is read whole, digits or not
+        ("digits under a plural name are a count", |c| c.value == "digits" && c.name == "passwords" && c.sep != ": |\n  "),
+    ];
+
+    /// Each review round found one more way of writing that was read, so the cells are made by a product, not thought of one by one.
+    #[test]
+    fn every_way_of_writing_a_name_and_its_value_loses_it_or_is_a_known_limit() {
+        let f = filter(&[]);
+        let all = cells();
+        assert!(all.len() > 8000);
+        let (mut wrong, mut met) = (Vec::new(), [0usize; LIMITS.len()]);
+        for c in &all {
+            let (_, words) = value_of(c.value);
+            let left = left_of(&f, c);
+            let kept = words.iter().any(|w| left.contains(w.as_str()));
+            let mut known = false;
+            for (n, (_, holds)) in met.iter_mut().zip(LIMITS) {
+                if holds(c) {
+                    (*n, known) = (*n + 1, true);
+                }
+            }
+            if kept != known {
+                wrong.push(format!("{} {c:?}: {left:?}", if kept { "read" } else { "lost, but pinned as a limit:" }));
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {} cells\n{}", wrong.len(), all.len(), wrong[..wrong.len().min(20)].join("\n"));
+        assert!(met.iter().all(|&n| n > 0), "a limit with no cell: {met:?}");
+        println!("GRID {} cells, limits {met:?}", all.len());
+    }
+
+    /// Units made at random from what the rules read, repeated: each quadratic scan was found with a unit nobody had thought of.
+    #[test]
+    fn no_unit_made_of_the_pieces_of_the_rules_is_read_past_the_bound() {
+        const PIECES: &[&str] = &["key", "password", "-key", "--token", "name", "value", "\"", "'", "`", "**", "=", ":", ",", " ", "\t", "\n", "\r", "|", ">", "-", "- ", "+", "#", "\\", "{", "}", "[", "]", "\"\"\"", "12\t", "13-", "7:", "\0", "x", "9", "://", "@", "/", ".", "bearer ", "eyJ", "ghp_", "-----BEGIN ", "\u{1b}[", "\u{200b}"];
+        const SIZE: usize = 2 << 10;
+        let f = filter(&[]);
+        let mut r = Rng(31);
+        for _ in 0..UNITS {
+            let unit: String = (0..1 + r.under(6)).map(|_| PIECES[r.under(PIECES.len())]).collect();
+            let text = unit.repeat(SIZE / unit.len());
+            let bound = 30 * views(&text).len() * text.len();
+            let before = VISITED.get();
+            f.clean(&text);
+            assert!(VISITED.get() - before <= bound, "{unit:?}: {} bytes read for {}", VISITED.get() - before, text.len());
+        }
+    }
+    const UNITS: usize = 2000;
 
     /// D2: what the lints do not see. A panic here would end every run and terminal of the host.
     #[test]
