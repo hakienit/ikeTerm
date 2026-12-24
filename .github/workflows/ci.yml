@@ -156,4 +156,4 @@ jobs:
             na=0; npm audit --omit=dev 2>&1 || na=$?
             echo "exit code: $na"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY" # the log too: the summary page cannot be read with gh

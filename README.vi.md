@@ -109,7 +109,7 @@ npm install
 npm run tauri dev
 ```
 
-`npm run tauri build` cần khóa ký updater trong biến `TAURI_SIGNING_PRIVATE_KEY`, vì cấu hình bundle tạo file cập nhật.
+`npm run tauri build` cần khóa ký updater trong biến `TAURI_SIGNING_PRIVATE_KEY` và mật khẩu của khóa trong `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, vì cấu hình bundle tạo file cập nhật. Mật khẩu không bao giờ để trống và không bao giờ in ra: `scripts/release.sh` đọc từ Keychain đăng nhập của macOS, còn bản Windows đọc từ environment `release` được bảo vệ trên GitHub.
 
 ## Cấu hình
 
@@ -172,4 +172,4 @@ Tạo lại ảnh trong `docs/assets/`: `CAPTURE=1 npx playwright test capture`.
 
 ### Phát hành
 
-Nâng `version` (0.0.N cho tới khi phát hành chính thức) trong `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` và `package.json`, commit, rồi chạy `scripts/release.sh` trên Mac. Script build và ký app, đăng dmg, gói cập nhật và `latest.json` cho tính năng tự cập nhật lên repo public hakienit/ikeTerm-releases. Cần khoá ký ở `~/.tauri/iketerm.key`, và chứng chỉ tự ký "ikeTerm Local Signing" trong Keychain đăng nhập (tạo một lần bằng `scripts/mac-signing-cert.sh`; SHA-1 công khai nằm ở `scripts/mac-signing.sha1`). Chứng chỉ này giúp macOS giữ các quyền người dùng đã cấp qua các bản cập nhật; đây không phải chứng chỉ của Apple nên Gatekeeper vẫn cảnh báo. Script dừng trước khi đăng nếu app trong gói cập nhật không được ký bằng chứng chỉ này.
+Nâng `version` (0.0.N cho tới khi phát hành chính thức) trong `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` và `package.json`, commit, rồi chạy `scripts/release.sh` trên Mac. Script build và ký app, đăng dmg, gói cập nhật và `latest.json` cho tính năng tự cập nhật lên repo public hakienit/ikeTerm-releases. Cần khoá ký ở `~/.tauri/iketerm.key`, mật khẩu của khóa trong Keychain đăng nhập (mục `ikeTerm-updater-key`), chủ dự án duyệt lần dựng Windows trên GitHub, và chứng chỉ tự ký "ikeTerm Local Signing" trong Keychain đăng nhập (tạo một lần bằng `scripts/mac-signing-cert.sh`; SHA-1 công khai nằm ở `scripts/mac-signing.sha1`). Chứng chỉ này giúp macOS giữ các quyền người dùng đã cấp qua các bản cập nhật; đây không phải chứng chỉ của Apple nên Gatekeeper vẫn cảnh báo. Script dừng trước khi đăng nếu app trong gói cập nhật không được ký bằng chứng chỉ này.

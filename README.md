@@ -131,7 +131,7 @@ npm install
 npm run tauri dev
 ```
 
-`npm run tauri build` needs the updater signing key in `TAURI_SIGNING_PRIVATE_KEY`, because the bundle config creates update artifacts.
+`npm run tauri build` needs the updater signing key in `TAURI_SIGNING_PRIVATE_KEY` and its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, because the bundle config creates update artifacts. The password is never empty and never printed: `scripts/release.sh` reads it from the macOS login keychain, and the Windows build from the protected GitHub environment `release`.
 
 ## Configuration
 
@@ -196,4 +196,4 @@ Regenerate the screenshots in `docs/assets/` with `CAPTURE=1 npx playwright test
 
 ### Release
 
-Bump `version` (0.0.N until the official release) in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, commit, then run `scripts/release.sh` on a Mac. It builds and signs the app and publishes the dmg, the update bundle and `latest.json` for the in-app updater to the public repo hakienit/ikeTerm-releases. It needs the signing key at `~/.tauri/iketerm.key`, and the self-signed certificate "ikeTerm Local Signing" in the login keychain (made once by `scripts/mac-signing-cert.sh`; its public SHA-1 is in `scripts/mac-signing.sha1`). The certificate keeps the macOS permissions a user granted across updates; it is not an Apple certificate, so Gatekeeper still warns. The script stops before publishing when the app in the update bundle is not signed with it.
+Bump `version` (0.0.N until the official release) in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, commit, then run `scripts/release.sh` on a Mac. It builds and signs the app and publishes the dmg, the update bundle and `latest.json` for the in-app updater to the public repo hakienit/ikeTerm-releases. It needs the signing key at `~/.tauri/iketerm.key`, its password in the login keychain (item `ikeTerm-updater-key`), the owner's approval of the Windows build on GitHub, and the self-signed certificate "ikeTerm Local Signing" in the login keychain (made once by `scripts/mac-signing-cert.sh`; its public SHA-1 is in `scripts/mac-signing.sha1`). The certificate keeps the macOS permissions a user granted across updates; it is not an Apple certificate, so Gatekeeper still warns. The script stops before publishing when the app in the update bundle is not signed with it.
