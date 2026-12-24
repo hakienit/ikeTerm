@@ -15,6 +15,37 @@ const REMOVED_LISTED: u32 = 200;
 /// Why `execution_create_as` did not take a request.
 pub(in crate::host) const TAKE_STOPPED: &str = "a waiting start is not made while the host is stopped";
 pub(in crate::host) const TAKE_GONE: &str = "the waiting start is gone";
+/// Why `execution_create_as` did not make the run of a step (`sibling_unread`).
+pub(in crate::host) const STEP_UNREAD: &str = "a step beside this one has ended or was cancelled and no pass has read it";
+
+/// The step rows still `running` of the run (or Plan) `?1`, each with the Task made for it (for a run: of the stage's current round).
+fn running_rows(plan: bool) -> &'static str {
+    if plan {
+        "plan_steps p JOIN tasks t ON t.plan_id = p.plan_id AND t.step_key = p.key WHERE p.plan_id = ?1 AND p.state = 'running'"
+    } else {
+        "wf_run_steps p JOIN wf_run_stages s ON s.run_id = p.run_id AND s.stage = p.stage
+         JOIN tasks t ON t.run_id = p.run_id AND t.run_stage = p.stage AND t.run_step = p.step AND t.run_round = s.round WHERE p.run_id = ?1 AND p.state = 'running'"
+    }
+}
+
+/// In the caller's transaction, before the run of `task` is written: whether another step of its run or Plan is `running` while its Task is
+/// cancelled or its lần chạy has ended. No pass has read that yet, so whether `task` may start is not known. A step with no lần chạy yet
+/// holds nothing back, and neither does a Task that is no step.
+pub(super) fn sibling_unread(c: &Connection, task: &str) -> Result<bool, String> {
+    let of = c.query_row("SELECT run_id, plan_id FROM tasks WHERE id = ?1", [task], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))).map_err(db_err)?;
+    let (id, plan) = match of {
+        (Some(run), _) => (run, false),
+        (_, Some(plan)) => (plan, true),
+        _ => return Ok(false),
+    };
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM {} AND t.id != ?2 AND (t.desired = 'cancelled'
+         OR EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id)
+         AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running'))))",
+        running_rows(plan)
+    );
+    c.query_row(&sql, [id.as_str(), task], |r| r.get(0)).map_err(db_err)
+}
 
 /// A request as it waits: ids, when it asked, and its settings as JSON.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,15 +114,10 @@ impl Store {
     /// Whether a run or a Plan has a step row still `running` whose Task (for a run: of the stage's current round) has no lần chạy going: the
     /// lần chạy has ended and no pass has read its end yet, so whether a sibling may start is not known.
     pub(in crate::host) fn step_unread(&self, id: &str, plan: bool) -> Result<bool, String> {
-        let rows = if plan {
-            "plan_steps p JOIN tasks t ON t.plan_id = p.plan_id AND t.step_key = p.key WHERE p.plan_id = ?1"
-        } else {
-            "wf_run_steps p JOIN wf_run_stages s ON s.run_id = p.run_id AND s.stage = p.stage
-             JOIN tasks t ON t.run_id = p.run_id AND t.run_stage = p.stage AND t.run_step = p.step AND t.run_round = s.round WHERE p.run_id = ?1"
-        };
         let sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM {rows} AND p.state = 'running'
-             AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running')))"
+            "SELECT EXISTS(SELECT 1 FROM {}
+             AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running')))",
+            running_rows(plan)
         );
         self.conn.lock().unwrap().query_row(&sql, [id], |r| r.get(0)).map_err(db_err)
     }

@@ -57,8 +57,8 @@ pub(super) fn off(word: &'static str) -> StartError {
     StartError { body, def: None, hold: Some(Hold::Off(word)) }
 }
 
-/// It may stand later: the request waits and is passed over.
-fn later() -> StartError {
+/// It may stand later: a request waits and is passed over, and so does the step a pass asked for.
+pub(super) fn later() -> StartError {
     let body = err(ErrorCode::Internal, "the waiting start cannot be checked now".to_string());
     StartError { body, def: None, hold: Some(Hold::Later) }
 }

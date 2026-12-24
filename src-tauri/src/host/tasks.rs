@@ -876,6 +876,8 @@ impl Tasks {
             Ok(e) => e,
             Err(m) if m == crate::host::store::places::TAKE_STOPPED => return Err(places::off("stopped")),
             Err(m) if m == crate::host::store::places::TAKE_GONE => return Err(places::off("gone")),
+            // a hold: the pass of the run or Plan waits, and the one the end asks for says what becomes of the step
+            Err(m) if m == crate::host::store::places::STEP_UNREAD => return Err(places::later()),
             Err(m) if m == crate::host::store::DEF_CHANGED => {
                 let r = Refusal::changed(agent.map(|p| p.role.as_str()));
                 self.refusal_event(&r, "", Self::run_decider(&task).unwrap_or(""));

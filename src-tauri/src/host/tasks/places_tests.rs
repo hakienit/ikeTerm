@@ -1475,3 +1475,148 @@ fn a_waiting_start_on_the_root_of_a_run_is_dropped_at_its_turn() {
     assert_eq!((r.removed(), r.line(), r.said("place.removed").len(), r.started()), (vec![(request, "refused".to_string())], vec![], 1, 1));
     assert!(r.t.store.executions_of(&task).unwrap().is_empty());
 }
+
+/// IKE-380: no step starts once a sibling has failed, also when the failure lands after the pass read the steps and before the write of the
+/// new lần chạy. `before_take` is that point.
+#[test]
+fn no_step_starts_when_a_sibling_fails_between_the_read_of_the_steps_and_the_write_of_the_run() {
+    let mut got = vec![];
+    for (name, plan, limit) in [("late-run", false, None), ("late-plan", true, None), ("late-run-limit", false, Some(10)), ("late-plan-limit", true, Some(10))] {
+        let r = rig(name);
+        r.limit(limit);
+        // at most 2 steps go at once (the default of a run and of a Plan), so `c` waits for one of `a` and `b` to end
+        let id = if plan {
+            r.plan(&["a", "b", "c"]).0
+        } else {
+            r.flow("wf", Arrangement::Parallel, &[("a", "work of a"), ("b", "work of b"), ("c", "work of c")], None);
+            r.run("wf", "desktop").0
+        };
+        let ((a, a_asked), (b, _)) = (r.nth(0), r.nth(1));
+        assert!(a_asked.contains(if plan { "plan step a" } else { "work of a" }), "{a_asked}");
+        r.quiet();
+        assert_eq!(r.started(), 2, "{name}");
+        // the pass that `b` asks for reads `a` as running and goes for `c`; `a` fails before the lần chạy of `c` is written
+        let sink = r.held.runs.lock().unwrap().iter().find(|x| x.execution == a).unwrap().sink.clone();
+        *r.t.places.before_take.lock().unwrap() = Some(Box::new(move || sink.event(RunEvent::Finished { outcome: Outcome::Failed("x".into()), result: None, exit_code: None })));
+        r.end(&b);
+        let state = |step: &str| if plan { r.plan_step(&id, step).state } else { r.step(&id, step).state };
+        wait_for("the failure of a to be read", || state("a") == StepState::Failed);
+        r.quiet();
+        got.push((name, r.started(), state("c")));
+    }
+    assert_eq!(got, ["late-run", "late-plan", "late-run-limit", "late-plan-limit"].map(|name| (name, 2, StepState::Skipped)), "(case, runs started, state of c)");
+}
+
+/// IKE-380: a step held at the write of its run is never held for good: it starts when the step beside it went through after all, and it is
+/// skipped when that one turns out cancelled.
+#[test]
+fn a_step_held_for_a_sibling_starts_or_is_skipped_once_the_sibling_is_read() {
+    for plan in [false, true] {
+        for cancelled in [false, true] {
+            let r = rig(&format!("held-{plan}-{cancelled}"));
+            let id = if plan {
+                r.plan(&["a", "b", "c"]).0
+            } else {
+                r.flow("wf", Arrangement::Parallel, &[("a", "work of a"), ("b", "work of b"), ("c", "work of c")], None);
+                r.run("wf", "desktop").0
+            };
+            let ((a, _), (b, _)) = (r.nth(0), r.nth(1));
+            r.quiet();
+            let state = |step: &str| if plan { r.plan_step(&id, step).state } else { r.step(&id, step).state };
+            let task = r.t.store.execution_get(&a).unwrap().unwrap().task_id;
+            let (sink, t, of) = (r.held.runs.lock().unwrap().iter().find(|x| x.execution == a).unwrap().sink.clone(), Arc::downgrade(&r.t), task.clone());
+            *r.t.places.before_take.lock().unwrap() = Some(Box::new(move || {
+                if cancelled {
+                    // the cancel is written and the run of `a` still goes
+                    assert!(t.upgrade().unwrap().store.task_cancel_unless_succeeded(&of).unwrap());
+                } else {
+                    sink.event(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(answer(&[], None)), exit_code: None });
+                }
+            }));
+            r.end(&b);
+            wait_for("b to be read", || state("b") == StepState::Succeeded);
+            r.quiet();
+            if cancelled {
+                assert_eq!((r.started(), state("c")), (2, StepState::Pending), "plan {plan}: c waits for a to be read");
+                r.end(&a);
+                wait_for("a to be read", || state("a") == StepState::Cancelled);
+                r.quiet();
+                assert_eq!((r.started(), state("c")), (2, StepState::Skipped), "plan {plan}");
+            } else {
+                wait_for("c to start", || state("c") == StepState::Running);
+                r.quiet();
+                assert_eq!((r.started(), state("a")), (3, StepState::Succeeded), "plan {plan}");
+            }
+        }
+    }
+}
+
+/// What holds a step back and what does not, at the write of its run.
+#[test]
+fn only_a_sibling_that_ended_or_was_cancelled_while_its_row_runs_holds_a_step_back() {
+    let r = rig("unread-write");
+    let root = r.task("root");
+    let steps: Vec<Step> = ["a", "c"].iter().map(|k| Step::new(k, k, k, vec![], false)).collect();
+    // never approved, so no pass of its own moves a row
+    let plan = r.t.store.plan_create(&root.id, None, &steps).unwrap().id;
+    let of = |key: &str| {
+        let new = NewTask { title: key.into(), prompt: key.into(), cwd: r.d.to_string_lossy().into(), repo: None, legacy: None, grant: None };
+        r.t.store.task_create_for(&new, Some(&PlanLink { plan: plan.clone(), step: key.into() }), None, &Decider::by("desktop".to_string())).unwrap().id
+    };
+    let (a, c) = (of("a"), of("c"));
+    let write = |task: &str| r.t.store.execution_create_as(task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None);
+    let held = |task: &str| write(task).err().is_some_and(|e| e == crate::host::store::places::STEP_UNREAD);
+    r.t.store.step_set(&plan, "a", StepState::Running, None).unwrap();
+    assert!(!held(&c), "a's row runs before its run is written");
+    let run = write(&a).unwrap().id;
+    assert!(!held(&c), "a's run goes");
+    r.ends_unheard(&run, RunOutcome::Failed);
+    for outcome in [RunOutcome::Failed, RunOutcome::Succeeded] {
+        let before = r.t.store.executions_of(&c).unwrap().len();
+        assert!(held(&c), "{outcome:?} and not read");
+        assert_eq!(r.t.store.executions_of(&c).unwrap().len(), before, "nothing is written");
+        // a step is not held by its own end; the run made here ends the next way
+        let run = write(&a).unwrap().id;
+        r.ends_unheard(&run, RunOutcome::Succeeded);
+    }
+    r.t.store.step_set(&plan, "a", StepState::Failed, None).unwrap();
+    assert!(!held(&c), "read: what the pass says now decides");
+    r.t.store.step_set(&plan, "a", StepState::Running, None).unwrap();
+    let run = write(&a).unwrap().id;
+    assert!(r.t.store.task_cancel_unless_succeeded(&a).unwrap());
+    assert!(held(&c), "cancelled, its run {run} still going");
+}
+
+/// After a restart and a resume, the Tasks of the steps to run again still read `failed`: whether they had failed before the host went
+/// down or were still running then, none of them holds another back.
+#[test]
+fn the_steps_of_a_run_resumed_after_a_restart_hold_each_other_back_from_nothing() {
+    for running in [false, true] {
+        let r = rig(&format!("resumed-{running}"));
+        r.flow("wf", Arrangement::Parallel, &[("a", "work of a"), ("b", "work of b"), ("c", "work of c")], None);
+        let (run, _) = r.run("wf", "desktop");
+        let ((a, _), (b, _)) = (r.nth(0), r.nth(1));
+        r.quiet();
+        let _gone = running.then(|| r.t.places.hold_passes());
+        if !running {
+            r.end_with(&a, Outcome::Failed("x".into()), "");
+            r.end_with(&b, Outcome::Failed("x".into()), "");
+            wait_for("the run to fail", || r.state(&run) == WfState::Failed);
+            r.quiet();
+        }
+
+        let (next, held, _) = open(&r.d, "events2");
+        next.reconcile();
+        next.wfrun_resume(&run, "desktop").unwrap();
+        wait_for("both to run again", || held.runs.lock().unwrap().len() == 2);
+        let end = |n: usize| {
+            let sink = held.runs.lock().unwrap()[n].sink.clone();
+            sink.event(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(answer(&[], None)), exit_code: None });
+        };
+        end(0);
+        wait_for("c to start", || held.runs.lock().unwrap().len() == 3);
+        end(1);
+        end(2);
+        wait_for("the run to be done", || next.wfrun_get(&run).unwrap().state == WfState::Done);
+    }
+}

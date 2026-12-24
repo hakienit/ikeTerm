@@ -1267,6 +1267,9 @@ impl Store {
     ///
     /// `take` is the waiting request this run is made for (V3-4, D5): the same transaction reads the stop and deletes the row, which must still
     /// wait, so a request makes one run or none, and none after the stop (`TAKE_STOPPED`, `TAKE_GONE`).
+    ///
+    /// The run of a step is not made while a step beside it has ended unread (`STEP_UNREAD`, IKE-380): the pass that asks for it read the
+    /// steps earlier.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::host) fn execution_create_as(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>, agent: Option<(&str, u32)>, check: Option<(&AgentPin, &Signer)>, take: Option<&str>) -> Result<Execution, String> {
         if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -1277,6 +1280,9 @@ impl Store {
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)", [task_id], |r| r.get(0)).map_err(db_err)?;
         if !exists {
             return Err(format!("no task {task_id}"));
+        }
+        if places::sibling_unread(&tx, task_id)? {
+            return Err(places::STEP_UNREAD.into());
         }
         if let Some((pin, s)) = check {
             agent_defs::pins_in(&tx, std::slice::from_ref(pin), by.unwrap_or(""), Some(task_id), s)?;

@@ -1528,7 +1528,7 @@ One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.
 - There is no `place_drop`: `cancel_task` kicks the run or Plan, whose pass drops the entry. R2 removes a request's row and entry itself, before the early return of `cancel_task` for a succeeded Task (AC121).
 - `host_place_limit` with no `limit` is refused with Tauri's plain string; only an explicit `null` clears the limit.
 - For V3-5: `HostStatus.places: boolean | null`; `host_place_list({ hostId? })` answers `{ limit?, going, waiting: { task, request?, run?, plan?, askedAt }[], removed: [] }`; `host_place_limit({ hostId?, limit: number | null })`.
-- Step 38 is fixed from here on; a change of a table goes into step 39. With no limit set the old window of a sibling started after a failure stays: IKE-380.
+- Step 38 is fixed from here on; a change of a table goes into step 39. The write of a step's run looks at the steps beside it once more (IKE-380), with or without a limit.
 
 **R2. Commit 2: requests.** Owner `rust-engineer`, after S1 has passed commit 1. Tier: critical. Security flag: **yes**. Covers AC109, AC111 to AC113, AC115 to AC119, AC121 to AC125, AC133, AC134, and the rest of AC120, AC127 to AC130 and AC132.
 
