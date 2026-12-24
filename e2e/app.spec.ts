@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { callsTo, emit, finishDownload, installTauri, setFake, type Fake } from "./mock";
 import { newJob } from "../src/lib/jobs";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
@@ -2212,6 +2212,52 @@ test("IKE-345 chat: an SVG link with only xlink:href opens in ikeTerm's browser,
   await convo.getByRole("link", { name: "copy link" }).click();
   await expect.poll(async () => asked[0] ?? (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("https://ike345.invalid/copy");
   expect(asked).toEqual([]);
+});
+
+// IKE-391: the sanitizer of the two places that draw Markdown written by someone else, against raw HTML that would run
+const HOSTILE = [
+  "first words",
+  "",
+  '<img src="x" onerror="window.__hostile=1">',
+  '<details open ontoggle="window.__hostile=2"><summary>more</summary></details>',
+  "<script>window.__hostile=3</script>",
+  '<iframe src="javascript:window.parent.__hostile=4"></iframe>',
+  "",
+  "[markdown link](javascript:window.__hostile=5)",
+  "",
+  '<a href="javascript:window.__hostile=6">html link</a>',
+  '<svg width="200" height="30" onload="window.__hostile=7"><a xlink:href="javascript:window.__hostile=8"><text x="0" y="20">svg link</text></a><script>window.__hostile=9</script></svg>',
+  '<form action="javascript:window.__hostile=10"><button formaction="javascript:window.__hostile=11">send</button></form>',
+  "",
+  "last words",
+].join("\n");
+
+/** The text is drawn, and nothing in it can run: no handler, no `javascript:` address, no script or frame. */
+async function expectNothingRuns(page: Page, drawn: Locator) {
+  await expect(drawn.getByText("last words")).toBeVisible({ timeout: 8000 });
+  const live = await drawn.evaluate((el) =>
+    [...el.querySelectorAll("*")].flatMap((n) => [
+      ...(["script", "iframe", "object", "embed"].includes(n.localName) ? [`<${n.localName}>`] : []),
+      ...[...n.attributes].filter((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)).map((a) => `<${n.localName} ${a.name}="${a.value}">`),
+    ]),
+  );
+  expect(live).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__hostile)).toBeUndefined();
+}
+
+test("IKE-391 ikePreview: hostile HTML in a Markdown file is drawn with nothing that runs", async ({ page }) => {
+  const { pane } = await previewLinks(page, HOSTILE);
+  await expectNothingRuns(page, pane.locator(".ike-md"));
+});
+
+test("IKE-391 chat: hostile HTML in a message is drawn with nothing that runs", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await setFake(page, { digest: { s1: { model: "claude-opus-5-5", messages: [{ role: "agent", text: HOSTILE }], runs: [] } } });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  await expectNothingRuns(page, page.getByRole("log", { name: "Hội thoại" }).locator(".ike-chat"));
 });
 
 test("ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", async ({ page }) => {
