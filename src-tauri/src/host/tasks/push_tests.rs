@@ -660,3 +660,75 @@ fn a_push_gate_of_a_run_that_ended_is_not_approved() {
     assert_eq!(t.gate_decide_by(&bound(&g), "phone:Pixel").unwrap_err().code, ErrorCode::Exists);
     assert_eq!(t.gate_decide(&GateDecide { id: g.id.clone(), approve: false, ..Default::default() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::Exists);
 }
+
+/// A run whose first stage ends in a plain gate (approved here), then a stage that pushes, then one with a gate of its own. `before` is done
+/// while the first gate waits. Answers when the push gate of the second stage is there.
+#[cfg(unix)]
+fn at_the_later_push(t: &Tasks, repo: &Repo, before: impl FnOnce(&Path)) -> (WorkflowRun, Gate) {
+    let mut first = stage("s1", "built", false);
+    first.gate = "Review".into();
+    let mut last = stage("s3", "after", false);
+    last.gate = "Later".into();
+    fs_write(repo.path(), "c.txt", "new\n");
+    let r = begin(t, repo, vec![first, stage("s2", "shipped", true), last]);
+    let review = the_gate(t, &r);
+    before(repo.path());
+    t.gate_decide(&GateDecide { id: review.id, approve: true, ..Default::default() }, CLIENT_DESKTOP).unwrap();
+    wait_for("the push gate", || t.store.gate_stage_get(&r.id, "s2").unwrap().is_some());
+    let push = t.store.gate_stage_get(&r.id, "s2").unwrap().unwrap();
+    (r, push)
+}
+
+/// What IKE-373 reads of a running run (spec 4H.1): `gate.list` with its root `task`, `state: approved`, `limit: 1`.
+#[cfg(unix)]
+fn newest_approved(t: &Tasks, r: &WorkflowRun) -> Vec<(String, Option<String>)> {
+    t.gate_list(&GateList { task: Some(r.task_id.clone()), state: Some(GateState::Approved), limit: Some(1) }).unwrap().into_iter().map(|g| (g.id, g.label)).collect()
+}
+
+/// IKE-373: while a push of a later stage has failed, and again after a retry that failed, the newest approved gate of the run's root Task
+/// is that push. The run stands at that stage, so no gate of a later one is made while it waits.
+#[cfg(unix)]
+#[test]
+fn a_failed_push_of_a_later_stage_is_the_newest_approved_gate_of_the_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("gate-newest-failed");
+    repo.stub_gh();
+    let (t, _) = rig(&repo);
+    run(repo.path(), &["checkout", "-q", "-b", "fix/x"]);
+    let hook = repo.bare.join("hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (r, push) = at_the_later_push(&t, &repo, |_| {});
+    t.gate_decide(&bound(&push), CLIENT_DESKTOP).unwrap();
+    pushed_or_failed(&t, &push.id);
+    let want = vec![(push.id.clone(), Some("Push".to_string()))];
+    for again in [false, true] {
+        if again {
+            t.gate_push_retry(&push.id, CLIENT_DESKTOP).unwrap();
+            pushed_or_failed(&t, &push.id);
+        }
+        assert!(push_of(&t, &push.id).error.is_some() && gate(&t, &push.id).state == GateState::Approved, "{again}");
+        assert_eq!(newest_approved(&t, &r), want, "{again}");
+        // Home asks this only of the runs `wfrun.list` gives as running
+        let running = t.wfrun_list(&WfRunList { workflow: None, state: Some(WfState::Running), limit: Some(200) }).unwrap();
+        assert!(running.iter().any(|x| x.id == r.id && x.state == WfState::Running), "{again}: {running:?}");
+        assert_eq!((t.store.gate_stage_get(&r.id, "s3").unwrap(), t.wfrun_get(&r.id).unwrap().state), (None, WfState::Running), "{again}");
+    }
+}
+
+/// IKE-373: a push that is blocked is never approved (`push.rs`). It is a pending gate of the run's root Task, which the screens read apart,
+/// and the newest approved gate is still the earlier stage's.
+#[cfg(unix)]
+#[test]
+fn a_blocked_push_of_a_later_stage_is_a_pending_gate_of_the_root() {
+    let repo = Repo::new("gate-newest-blocked");
+    repo.stub_gh();
+    let (t, _) = rig(&repo);
+    let (r, push) = at_the_later_push(&t, &repo, |p| {
+        run(p, &["config", "pull.rebase", "true"]);
+    });
+    let pending: Vec<(String, bool)> = t.gate_list(&GateList { task: Some(r.task_id.clone()), state: Some(GateState::Pending), limit: None }).unwrap().into_iter().map(|g| (g.id, g.push.is_some_and(|p| p.blocked.is_some()))).collect();
+    assert_eq!(pending, vec![(push.id, true)]);
+    let review = t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap();
+    assert_eq!(newest_approved(&t, &r), vec![(review.id, Some("Review".to_string()))]);
+}
