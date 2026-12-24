@@ -18,7 +18,7 @@ import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { LinkDialog } from "@/components/viec/ViecDialogs";
 import { useViecCaps, useViecConsumer } from "@/lib/useViec";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { executionsOf, GATE_LABEL } from "@/lib/hostTasks";
+import { executionsOf, GATE_LABEL, taskAction } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
 import type { Plan, PlanState, StepState, TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
@@ -140,6 +140,7 @@ export function HostTasksView({
   const remote = w.hosts.filter((h) => h.id !== LOCAL_HOST);
   const current = w.hosts.find((h) => h.id === w.hostId);
   const wait = w.detail ? w.waiting(w.detail.task) : undefined;
+  const action = w.detail && taskAction(w.detail.task, w.detail.executions);
 
   return (
     <div className="@container grid gap-3" data-testid="host-tasks">
@@ -268,12 +269,12 @@ export function HostTasksView({
                       <Button size="xs" variant="outline" disabled={cancelling.has(`${w.hostId}|${wait.request}`)} onClick={() => cancelWait(wait.request!)}>
                         {tr("Hủy lệnh chờ")}
                       </Button>
-                    ) : w.detail.task.observed === "running" ? (
+                    ) : action === "stop" ? (
                       <Button size="xs" variant="outline" onClick={() => void w.cancel(w.detail!.task.id)}>
                         {tr("Hủy")}
                       </Button>
                     ) : (
-                      w.detail.task.desired === "active" && (
+                      action === "start" && (
                         <Button size="xs" onClick={() => setRerunning(w.detail!.task.id)}>
                           {w.detail.executions.length ? tr("Chạy lại") : tr("Chạy")}
                         </Button>
@@ -324,7 +325,8 @@ export function HostTasksView({
                 <div className="grid gap-2" data-testid="task-plans">
                   <span className="flex items-center gap-2 text-sm font-semibold">
                     {tr("Plan")}
-                    {w.detail.task.observed !== "running" && (
+                    {/* a Plan is proposed by a run of the Task: the host refuses one on the root of a workflow run (IKE-378) */}
+                    {w.detail.task.observed !== "running" && !w.detail.task.runRoot && (
                       <Button
                         size="xs"
                         variant="outline"

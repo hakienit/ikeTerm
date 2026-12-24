@@ -1,5 +1,16 @@
 // Run: node --experimental-strip-types src/lib/hostTasks.check.ts
-import { applyGateEvent, applyHostTaskEvent, executionsOf, mergeRead, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "./hostTasks.ts";
+import {
+  taskAction,
+  applyGateEvent,
+  applyHostTaskEvent,
+  executionsOf,
+  mergeRead,
+  newTaskArgs,
+  planApproveArgs,
+  rerunArgs,
+  rootsOf,
+  shownTasks,
+} from "./hostTasks.ts";
 import type { Gate } from "./tasks.ts";
 import { DEFAULT_RUN_SETTINGS } from "./workflows.ts";
 import type { Execution, Task } from "./tasks.ts";
@@ -99,6 +110,19 @@ eq(
   ["headless", undefined],
   "run mode",
 );
+// IKE-378: the root Task of a workflow run is never started; only a run of its own that still goes can be stopped
+{
+  const t = (observed: string, more: object = {}) => ({ observed, desired: "active", ...more }) as Parameters<typeof taskAction>[0];
+  const root = { runRoot: true };
+  eq([taskAction(t("new"), []), taskAction(t("failed"), []), taskAction(t("running"), [])], ["start", "start", "stop"], "a plain Task");
+  eq(taskAction(t("new", { desired: "cancelled" }), []), null, "a cancelled Task");
+  eq(taskAction(t("new", root), []), null, "a root is not started");
+  eq(taskAction(t("running", root), [exec(1, { observed: "exited" })]), null, "nothing of its own to stop");
+  eq(taskAction(t("failed", root), [exec(1, { observed: "exited" })]), null, "a root is not run again");
+  eq(taskAction(t("running", root), [exec(1, { observed: "running" })]), "stop", "its own run going");
+  eq(taskAction(t("new", root), [exec(1, { observed: "starting" })]), "stop", "its own run starting");
+}
+
 // a new Task: the words and the folder, trimmed, and nothing of this machine; a run headless, read-only by default, with a limit
 const n = newTaskArgs("  Fix it ", " do it\n", " /srv/app ", DEFAULT_RUN_SETTINGS);
 eq(n.create, { title: "Fix it", prompt: "do it", cwd: "/srv/app" }, "task_create args");

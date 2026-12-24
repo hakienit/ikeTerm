@@ -11277,3 +11277,56 @@ test("Agents, Task: the alert of a refused cancel goes when another Task is pick
   await view.getByTestId("task-tk-2").click();
   await expect(why).toHaveCount(0);
 });
+
+test("Agents, Task: the root Task of a run has no Chạy, Chạy lại or Đề xuất Plan, and Hủy only while a run of its own goes (IKE-378)", async ({ page }) => {
+  const task = (id: string, observed: string, more: Record<string, unknown> = {}) => ({
+    id,
+    title: `Task ${id}`,
+    prompt: "p",
+    cwd: "/w/app",
+    repo: null,
+    desired: "active",
+    observed,
+    createdAt: "2026-12-06T09:00:00Z",
+    updatedAt: "2026-12-06T09:00:00Z",
+    legacy: null,
+    ...more,
+  });
+  const run = (taskId: string, observed: string) => ({ id: `ex-${taskId}`, taskId, attempt: 1, state: observed, observed, mode: "headless" });
+  await boot(page, {
+    hostTasks: [
+      task("done", "succeeded", { runRoot: true }),
+      task("fresh", "new", { runRoot: true }),
+      task("busy", "succeeded", { runRoot: true }),
+      // no `runRoot` key, as an older host answers and as every other Task reads
+      task("plain", "succeeded"),
+    ],
+    executions: { "local/done": [run("done", "exited")], "local/busy": [run("busy", "running")], "local/plain": [run("plain", "exited")] },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  const detail = view.getByTestId("task-detail");
+  const button = (name: string) => detail.getByRole("button", { name, exact: true });
+  const open = async (id: string) => {
+    await view.getByTestId(`task-${id}`).click();
+    await expect(detail.getByRole("heading", { name: `Task ${id}` })).toBeVisible();
+  };
+
+  // the control: the same Task without the key has both
+  await open("plain");
+  await expect(button("Chạy lại")).toBeVisible();
+  await expect(button("Đề xuất Plan")).toBeVisible();
+
+  for (const id of ["done", "fresh"]) {
+    await open(id);
+    await expect(button("Xem thay đổi")).toBeVisible();
+    for (const name of ["Chạy", "Chạy lại", "Đề xuất Plan", "Hủy"]) await expect(button(name), `${id}: ${name}`).toHaveCount(0);
+  }
+
+  await open("busy");
+  await expect(detail.getByTestId("task-exec-1")).toBeVisible();
+  for (const name of ["Chạy", "Chạy lại", "Đề xuất Plan"]) await expect(button(name), `busy: ${name}`).toHaveCount(0);
+  await button("Hủy").click();
+  await expect.poll(async () => (await callsTo(page, "task_cancel")).map((c) => c.args.id)).toEqual(["busy"]);
+});

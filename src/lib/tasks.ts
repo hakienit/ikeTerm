@@ -24,6 +24,8 @@ export type Task = {
   plan?: PlanLink;
   /** The step of a workflow run this Task was made for (Phase 4). */
   run?: RunLink;
+  /** The root Task of a workflow run (IKE-378): no run of its own to start, the host refuses one. Absent on the others and on an older host. */
+  runRoot?: boolean;
   /** Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`. None before. */
   decidedBy?: string;
   /** The queue it waited in: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<device>` or `agent:<task>`. */

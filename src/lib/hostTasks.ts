@@ -41,6 +41,16 @@ export function mergeRead(read: Task[], shown: Task[] | null): Task[] {
 /** The root Task of a run is not shown with the Tasks: a `wfrun.*` push or the host's run list names it. */
 export const rootsOf = (runs: { taskId: string }[]): Set<string> => new Set(runs.map((r) => r.taskId));
 
+/**
+ * The button a Task has beside its title to start or stop it (a wait for a place has its own). The root Task of a workflow run is never started: its
+ * run is used in "Quy trình" (IKE-378), and only a run of its own that still goes can be stopped, which stops that run and nothing else.
+ */
+export function taskAction(task: Pick<Task, "observed" | "desired" | "runRoot">, executions: Pick<Execution, "observed">[]): "start" | "stop" | null {
+  if (task.runRoot) return executions.some((e) => e.observed === "starting" || e.observed === "running") ? "stop" : null;
+  if (task.observed === "running") return "stop";
+  return task.desired === "active" ? "start" : null;
+}
+
 /** What the executions of a Task say in one word, the newest first. */
 /** `decidedBy`: who decided the run starts (IKE-223), none for a run from before. */
 export type ExecutionLine = {
