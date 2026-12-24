@@ -121,7 +121,7 @@ fn hunks_stage_one_at_a_time_and_branches_switch_merge_and_pull() {
     run(&other, &["add", "."]);
     run(&other, &["commit", "-q", "-m", "from other"]);
     run(&other, &["push", "-q"]);
-    git_fetch(p.into()).unwrap();
+    fetch(p, &[]).unwrap();
     git_pull(p.into(), None).unwrap();
     assert!(repo.join("b.txt").exists(), "pulled");
     fs::remove_dir_all(&base).unwrap();
@@ -146,10 +146,10 @@ fn a_worktree_starts_from_the_chosen_base_and_a_bad_base_is_refused() {
     run(&repo, &["commit", "-q", "-m", "dev"]);
     run(&repo, &["checkout", "-q", "main"]);
     let r = repo.to_str().unwrap();
-    let wt = add_worktree_from(r, &base.join("wts"), "fix", "fix/a", Some("develop")).unwrap();
+    let wt = add_worktree_from(r, &base.join("wts"), "fix", "fix/a", Some("develop"), &[]).unwrap();
     assert!(Path::new(&wt.path).join("d.txt").exists(), "started from develop, not from HEAD (main)");
-    assert!(add_worktree_from(r, &base.join("wts"), "x", "x", Some("--upload-pack=evil")).is_err());
-    assert!(add_worktree_from(r, &base.join("wts"), "y", "y", Some("no-such-branch")).is_err());
+    assert!(add_worktree_from(r, &base.join("wts"), "x", "x", Some("--upload-pack=evil"), &[]).is_err());
+    assert!(add_worktree_from(r, &base.join("wts"), "y", "y", Some("no-such-branch"), &[]).is_err());
     // With origin ahead, the worktree starts from origin, and the local branches catch up by fast-forward:
     // main is checked out here, develop is not.
     let remote = base.join("remote.git");
@@ -165,12 +165,12 @@ fn a_worktree_starts_from_the_chosen_base_and_a_bad_base_is_refused() {
         run(&other, &["commit", "-q", "-m", b]);
         run(&other, &["push", "-q", "origin", b]);
     }
-    let wt = add_worktree_from(r, &base.join("wts"), "fresh", "fresh", Some("main")).unwrap();
+    let wt = add_worktree_from(r, &base.join("wts"), "fresh", "fresh", Some("main"), &[]).unwrap();
     assert!(Path::new(&wt.path).join("main-new.txt").exists(), "started from origin/main");
     assert!(repo.join("main-new.txt").exists(), "the checked-out main was fast-forwarded");
     assert!(git(&wt.path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err(), "no upstream on the new branch");
     assert_eq!(remote_branches(r).unwrap(), ["origin/develop", "origin/main"]);
-    let wt = add_worktree_from(r, &base.join("wts"), "fresh2", "fresh2", Some("origin/develop")).unwrap();
+    let wt = add_worktree_from(r, &base.join("wts"), "fresh2", "fresh2", Some("origin/develop"), &[]).unwrap();
     assert!(Path::new(&wt.path).join("develop-new.txt").exists(), "started from origin/develop");
     assert_eq!(git(r, &["rev-parse", "develop"]).unwrap(), git(r, &["rev-parse", "origin/develop"]).unwrap(), "develop ref fast-forwarded");
     fs::remove_dir_all(&base).unwrap();
@@ -189,9 +189,9 @@ fn an_unpushed_branch_is_renamed_once_and_a_taken_name_gets_a_number() {
     run(&repo, &["commit", "-q", "-m", "init"]);
     run(&repo, &["branch", "fix-login"]);
     let r = repo.to_str().unwrap();
-    assert_eq!(rename_branch(r, "kelomi", "fix-login").unwrap(), "fix-login-2", "fix-login is taken");
-    assert!(rename_branch(r, "kelomi", "other").is_err(), "no longer on kelomi");
-    assert!(rename_branch(r, "fix-login-2", "--evil").is_err());
+    assert_eq!(rename_branch(r, "kelomi", "fix-login", &[]).unwrap(), "fix-login-2", "fix-login is taken");
+    assert!(rename_branch(r, "kelomi", "other", &[]).is_err(), "no longer on kelomi");
+    assert!(rename_branch(r, "fix-login-2", "--evil", &[]).is_err());
     fs::remove_dir_all(&base).unwrap();
 }
 
@@ -452,7 +452,7 @@ fn sync_counts_ahead_and_behind_pulls_by_rebase_or_merge_and_manages_local_branc
     fs::write(a.join("h.txt"), "mine\n").unwrap();
     run(&a, &["add", "."]);
     run(&a, &["commit", "-q", "-m", "mine"]);
-    git_fetch(p.into()).unwrap();
+    fetch(p, &[]).unwrap();
     let br = branches(p).unwrap();
     assert_eq!((br.upstream.as_deref(), br.ahead, br.behind), (Some("origin/main"), Some(1), Some(1)));
 
@@ -469,7 +469,7 @@ fn sync_counts_ahead_and_behind_pulls_by_rebase_or_merge_and_manages_local_branc
     run(&b, &["add", "."]);
     run(&b, &["commit", "-q", "-m", "more"]);
     run(&b, &["push", "-q"]);
-    git_fetch(p.into()).unwrap();
+    fetch(p, &[]).unwrap();
     git_pull(p.into(), Some("merge".into())).unwrap();
     assert_eq!(git(p, &["rev-list", "--count", "--merges", "-1", "HEAD"]).unwrap().trim(), "1");
 
@@ -807,7 +807,7 @@ fn rebase_plain_and_interactive_remote_branches_force_with_lease_and_tags() {
     run(&repo, &["push", "-q", "-u", "origin", "main", "feat"]);
     run(&repo, &["switch", "-q", "main"]);
     run(&repo, &["branch", "-q", "-D", "feat"]);
-    git_fetch(p.into()).unwrap();
+    fetch(p, &[]).unwrap();
     git_checkout_remote(p.into(), "origin/feat".into()).unwrap();
     assert_eq!(branches(p).unwrap().current.as_deref(), Some("feat"));
     assert!(git_checkout_remote(p.into(), "origin/feat".into()).is_err(), "a local feat is there now");
@@ -817,7 +817,7 @@ fn rebase_plain_and_interactive_remote_branches_force_with_lease_and_tags() {
     assert_eq!(git(p, &["log", "-1", "--format=%s", "origin/feat"]).unwrap(), "rewritten");
     run(&repo, &["switch", "-q", "main"]);
     git_delete_remote_branch(p.into(), "origin/feat".into()).unwrap();
-    git_fetch(p.into()).unwrap();
+    fetch(p, &[]).unwrap();
     assert!(!git(p, &["branch", "-r"]).unwrap().contains("origin/feat"));
     assert!(git_delete_remote_branch(p.into(), "main".into()).is_err(), "only a remote branch");
 
@@ -835,5 +835,106 @@ fn rebase_plain_and_interactive_remote_branches_force_with_lease_and_tags() {
     assert!(!git(p, &["ls-remote", "--tags", "origin"]).unwrap().contains("refs/tags/v1"));
     git_tag_delete(p.into(), "v2".into(), false).unwrap();
     assert!(git_tags(p.into()).unwrap().is_empty());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// What the app's git was handed in folders whose path holds `name`, each command as one line.
+fn handed(name: &str) -> Vec<String> {
+    let all = HANDED.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().filter(|(dir, _)| dir.to_string_lossy().contains(name)).map(|(_, args)| args.join(" ")).collect()
+}
+
+/// IKE-401: every git call of a timed command carries the empty hooks folder, a pressed one's none; a remote and a branch follow `--`.
+#[test]
+fn timed_commands_hand_git_the_empty_hooks_folder_and_pressed_ones_do_not() {
+    let name = format!("iketerm-handed-{}", std::process::id());
+    let base = std::env::temp_dir().join(&name);
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(base.join("up")).unwrap();
+    let up = base.join("up");
+    run(&up, &["init", "-q", "-b", "main"]);
+    run(&up, &["commit", "-q", "--allow-empty", "-m", "a"]);
+    let clone = |to: &str| {
+        run(&base, &["clone", "-q", "up", to]);
+        base.join(to).to_string_lossy().into_owned()
+    };
+    let pin = timed_pin(&base.join("data")).unwrap();
+    let hooks = format!("-c core.hooksPath={}", base.join("data").join("no-hooks").display());
+    let (synced, branches, fetched, pressed) = (clone("synced"), clone("branches"), clone("fetched"), clone("pressed"));
+    run(&up, &["commit", "-q", "--allow-empty", "-m", "b"]);
+    crate::primary::sync(Path::new(&synced), &pin).unwrap();
+    sync_branches(&[(branches.clone(), "main".into())], &pin);
+    fetch(&fetched, &pin).unwrap();
+    fetch(&pressed, &[]).unwrap();
+    for auto in [None, Some(false)] {
+        fetch_as(&pressed, auto, &base.join("data")).unwrap();
+    }
+    let timer = clone("timer");
+    fetch_as(&timer, Some(true), &base.join("data")).unwrap();
+    assert!(handed(&format!("{name}{}timer", std::path::MAIN_SEPARATOR)).iter().all(|c| c.contains(&hooks)));
+    for (repo, wanted) in [("synced", "fetch --no-recurse-submodules -q -- origin"), ("branches", "fetch --no-recurse-submodules -q -- origin main"), ("fetched", "fetch --no-recurse-submodules -q --prune")] {
+        let calls = handed(&format!("{name}{}{repo}", std::path::MAIN_SEPARATOR));
+        assert!(calls.iter().all(|c| c.starts_with("-c core.fsmonitor=false ") && c.contains(&hooks)), "{repo}: {calls:?}");
+        assert!(calls.iter().any(|c| c.ends_with(wanted)), "{repo}: {calls:?}");
+        assert!(calls.iter().filter(|c| c.contains(" status")).all(|c| c.contains("status --ignore-submodules=dirty")), "{repo}: {calls:?}");
+    }
+    let calls = handed(&format!("{name}{}pressed", std::path::MAIN_SEPARATOR));
+    assert_eq!(calls, ["-c core.fsmonitor=false -c diff.submodule=short -c log.showSignature=false fetch -q --prune"; 3]);
+    // a worktree and a rename the page calls automatic are pinned the same way
+    let (auto, before) = (auto_pin(Some(true), &base.join("data")).unwrap(), handed(&name).len());
+    assert!(auto_pin(Some(false), &base.join("data")).unwrap().is_empty() && auto_pin(None, &base.join("data")).unwrap().is_empty());
+    let made = add_worktree_from(&timer, &base.join("wts"), "auto", "auto", Some("main"), &auto).unwrap();
+    rename_branch(&made.path, "auto", "named", &auto).unwrap();
+    let calls = &handed(&name)[before..];
+    assert!(calls.iter().all(|c| c.contains(&hooks)), "{calls:?}");
+    for wanted in ["fetch --no-recurse-submodules -q -- origin main", "worktree add --no-track -b auto", "branch -m -- auto named"] {
+        assert!(calls.iter().any(|c| c.contains(wanted)), "{wanted}: {calls:?}");
+    }
+    // a base that is not a plain name is fetched by no command
+    let before = handed(&name).len();
+    assert_eq!(latest_base(&synced, "origin/-x", &[]), "origin/-x");
+    assert!(handed(&name)[before..].iter().all(|c| !c.contains(" fetch ")));
+    rename_branch(&pressed, "main", "renamed", &[]).unwrap_err();
+    run(Path::new(&pressed), &["switch", "-q", "-c", "mine"]);
+    rename_branch(&pressed, "mine", "theirs", &[]).unwrap();
+    assert!(handed(&name).iter().any(|c| c.ends_with("branch -m -- mine theirs")));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// IKE-401: the app does not look inside a submodule: it says a worktree holds a checked-out one, and removes it only with `force`.
+#[test]
+fn a_worktree_with_a_checked_out_submodule_is_removed_only_with_force() {
+    let base = std::env::temp_dir().join(format!("iketerm-wtsub-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    // git names worktrees by their real path; Windows canonicalizes to a `\\?\` path, which git does not take
+    let base = fs::canonicalize(&base).unwrap();
+    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let (lib, repo) = (base.join("lib"), base.join("repo"));
+    for dir in [&lib, &repo] {
+        fs::create_dir_all(dir).unwrap();
+        run(dir, &["init", "-q", "-b", "main"]);
+        fs::write(dir.join("a.txt"), "a\n").unwrap();
+        run(dir, &["add", "a.txt"]);
+        run(dir, &["commit", "-q", "-m", "a"]);
+    }
+    run(&repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "dep"]);
+    run(&repo, &["commit", "-q", "-m", "dep"]);
+    let repo_str = repo.to_str().unwrap();
+    let wt = add_worktree(repo_str, &base.join("trees"), "one", "one").unwrap();
+    // not checked out there yet: removed as any other
+    let other = add_worktree(repo_str, &base.join("trees"), "two", "two").unwrap();
+    remove_worktree(repo_str, &other.path, false).unwrap();
+    assert!(!check_worktree(&wt.path).unwrap().submodules);
+    run(Path::new(&wt.path), &["-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init"]);
+    fs::write(Path::new(&wt.path).join("dep/a.txt"), "edited\n").unwrap();
+    // an edit inside the submodule is no change of the worktree, so the flag is what the page goes by
+    let state = check_worktree(&wt.path).unwrap();
+    assert!(state.submodules && !state.dirty, "{state:?}");
+    let err = remove_worktree(repo_str, &wt.path, false).unwrap_err();
+    assert!(err.contains("submodule") && !err.contains("--force"), "{err}");
+    assert_eq!(fs::read_to_string(Path::new(&wt.path).join("dep/a.txt")).unwrap(), "edited\n");
+    remove_worktree(repo_str, &wt.path, true).unwrap();
+    assert!(!Path::new(&wt.path).exists());
     fs::remove_dir_all(&base).unwrap();
 }

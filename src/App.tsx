@@ -28,7 +28,7 @@ import { SnippetDialog } from "@/components/SnippetDialog";
 import { SearchBar } from "@/components/SearchBar";
 import { QuickLaunch } from "@/components/QuickLaunch";
 import { Sidebar } from "@/components/sidebar/Sidebar";
-import { basename, branchOf, tabDir } from "@/lib/worktrees";
+import { basename, branchOf, tabDir, removal } from "@/lib/worktrees";
 import { TopBar, type View } from "@/components/TopBar";
 import { SettingsPage } from "@/components/settings/SettingsPage";
 import type { Section } from "@/components/settings/sections";
@@ -174,7 +174,7 @@ export default function App() {
   useEffect(() => {
     if (view !== "agents") setAgentsTarget(null);
   }, [view]);
-  const { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
+  const { worktrees, listErrors, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
   const [settingsSection, setSettingsSection] = useState<Section>("appearance");
@@ -599,10 +599,22 @@ export default function App() {
     target: string,
     name: string,
     branch: string,
-    prompt?: string,
-    { base = null, preset, setup: runSetup = true, submit = false }: { base?: string | null; preset?: Preset; setup?: boolean; submit?: boolean } = {},
+    prompt: string | undefined,
+    {
+      auto,
+      base = null,
+      preset,
+      setup: runSetup = true,
+      submit = false,
+    }: {
+      /** true when nobody pressed: an automatic column or monitor */ auto: boolean;
+      base?: string | null;
+      preset?: Preset;
+      setup?: boolean;
+      submit?: boolean;
+    },
   ): Promise<string> {
-    const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch, base });
+    const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch, base, auto });
     await refreshWorktrees(target);
     // An empty post-create command means the install command guessed from the repo, if any.
     const setup = runSetup ? postCreate.trim() || (await invoke<RepoScripts>("repo_scripts", { path: wt.path }).catch(() => null))?.install : null;
@@ -967,7 +979,7 @@ export default function App() {
     // A ticket names its own worktree and branch; ikeTerm must not rename it after the session's title later.
     const name = r.assign?.branch ? uniqueName(r.assign.branch, used) : autoName(used);
     setNotice(tr("Đang tạo workspace {name}…", { name }));
-    createTask(r.repo, name, name, r.how === "empty" ? "" : r.prompt, { submit: r.how === "send" }).then(
+    createTask(r.repo, name, name, r.how === "empty" ? "" : r.prompt, { submit: r.how === "send", auto: !!r.assign?.auto }).then(
       async (path) => {
         setNotice(null);
         if (!r.assign?.branch) setAutoBranches((b) => ({ ...b, [path]: { repo: r.repo, branch: name } }));
@@ -1004,7 +1016,7 @@ export default function App() {
   function createWorkspace(w: NewWorkspace) {
     setNotice(tr("Đang tạo workspace {name}…", { name: w.name }));
     setView("terminal");
-    createTask(w.repo, w.name, w.branch, w.prompt, { base: w.base, preset: w.preset, setup: w.setup }).then(
+    createTask(w.repo, w.name, w.branch, w.prompt, { base: w.base, preset: w.preset, setup: w.setup, auto: false }).then(
       (path) => {
         setNotice(null);
         if (w.auto) setAutoBranches((b) => ({ ...b, [path]: { repo: w.repo, branch: w.branch } }));
@@ -1022,24 +1034,17 @@ export default function App() {
       const state = wt.prunable ? { dirty: true, unpushed: false } : await invoke<WorktreeState>("worktree_check", { path: wt.path });
       // A detached worktree has no branch to keep.
       const kept = wt.branch ? "\n" + tr("Branch {branch} được giữ lại.", { branch: wt.branch }) : "";
-      const risks = [state.dirty && tr("có thay đổi chưa commit"), state.unpushed && tr("có commit chưa push")].filter(Boolean);
+      const { warning, force } = removal(state, tr);
       const ok = await confirmDialog(
         wt.prunable
           ? tr("Thư mục worktree {path} đã mất. Bỏ bản ghi của nó trong git?", { path: wt.path }) + kept
-          : tr("Xóa thư mục worktree {path}?\n{warning}", {
-              path: wt.path,
-              warning: risks.length
-                ? tr("Cảnh báo: {risks}.", { risks: risks.join(tr(" và ")) }) +
-                  (state.dirty ? " " + tr("Thay đổi chưa commit được cất vào git stash.") : "") +
-                  "\n"
-                : "",
-            }) + kept.trimStart(),
+          : tr("Xóa thư mục worktree {path}?\n{warning}", { path: wt.path, warning }) + kept.trimStart(),
         { title: tr("Xóa worktree"), kind: "warning", okLabel: tr("Xóa"), cancelLabel: tr("Hủy") },
       );
       if (!ok) return;
       // Kill the tabs' processes first: Windows will not delete a directory that is some process's cwd.
       await Promise.all(tabs.filter((t) => t.cwd === wt.path).map((t) => invoke("pty_kill", { id: t.id })));
-      await invoke("worktree_remove", { repo: target, path: wt.path, force: state.dirty });
+      await invoke("worktree_remove", { repo: target, path: wt.path, force });
       const gone = tabs.filter((t) => t.cwd === wt.path).map((t) => t.id);
       setTabs((prev) => prev.filter((t) => t.cwd !== wt.path));
       if (activeId && gone.includes(activeId)) setActiveId(null);
@@ -1346,6 +1351,7 @@ export default function App() {
             onCancelQueued={dropQueued}
             onStopTab={stopAgent}
             worktreeStatus={worktreeStatus}
+            listErrors={listErrors}
             worktreeDisk={worktreeDisk}
             onListSessions={(cwd) =>
               invoke<PastSession[]>("past_sessions_in", { cwd, open: Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : [])) })
@@ -1593,6 +1599,7 @@ export default function App() {
                   onStopBackground={(b) => void stopBackground(b)}
                   onOpenBackground={openBackground}
                   worktreeStatus={worktreeStatus}
+                  listErrors={listErrors}
                   onRunWorkflow={(r) => setRunTarget({ repo: r ?? repo })}
                   gateRules={gateRules}
                   jobs={jobs}
@@ -1620,6 +1627,7 @@ export default function App() {
           {changesOpen && (
             <ChangesPanel
               path={changesPath}
+              noFetch={worktreeStatus[changesPath ?? ""]?.noFetch}
               repo={active ? active.repo : repo}
               worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []}
               target={reviewTarget ? { label: reviewTarget.title } : null}

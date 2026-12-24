@@ -78,7 +78,8 @@ export type Branches = {
 
 export type Change = { path: string; status: string; staged: boolean; unstaged: boolean };
 
-export type WorktreeState = { dirty: boolean; unpushed: boolean };
+/** `submodules`: a submodule is checked out there, which ikeTerm does not look into. Absent on an older host: false. */
+export type WorktreeState = { dirty: boolean; unpushed: boolean; submodules?: boolean };
 
 export type DiffStat = { files: number; added: number; removed: number };
 
@@ -183,7 +184,16 @@ export type PastSession = { sessionId: string; title: string; modified: number }
 /** The agent waits on the user: a permission prompt, a question, a dialog. */
 export const needsYou = (a: AgentInfo | undefined) => a?.status === "waiting";
 
-export type WorktreeStatus = { changed: number; ahead: number | null; behind: number | null };
+export type WorktreeStatus = {
+  /** null: not read, see `refused`. Never 0 for "not known". */
+  changed: number | null;
+  ahead: number | null;
+  behind: number | null;
+  /** Why git does not read this folder: a full sentence in the app's language. Absent when it does. */
+  refused?: string;
+  /** Why ikeTerm does not fetch here by itself: a full sentence. Absent when it does. */
+  noFetch?: string;
+};
 
 export type UsageRow = {
   sessionId: string;

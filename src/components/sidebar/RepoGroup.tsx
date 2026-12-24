@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Star, Ellipsis, History, GitBranchPlus, HardDrive, Trash2, type LucideIcon } from "lucide-react";
+import { ChevronDown, CloudOff, Star, Ellipsis, History, GitBranchPlus, HardDrive, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
 import { elapsed, useNow } from "@/components/AgentStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import {
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { needsYou, type AgentInfo, type PastSession, type Tab, type Worktree, type WorktreeStatus } from "@/types";
-import { tabDir, primaryOf, worktreeColor, sizeText } from "@/lib/worktrees";
+import { countsText, tabDir, primaryOf, worktreeColor, sizeText } from "@/lib/worktrees";
 import { TabRow, byPriority } from "@/components/sidebar/TabRow";
 import { type SidebarView } from "@/components/sidebar/Sidebar";
 
@@ -36,6 +36,8 @@ export type GroupProps = {
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
+  /** Why git would not list this repo's worktrees. */
+  listError?: string;
   activeId: string | null;
   onSelectRepo: (path: string | null) => void;
   onSelectTab: (tab: Tab) => void;
@@ -71,6 +73,7 @@ export function RepoGroup({
   onCancelQueued,
   onStopTab,
   worktreeStatus,
+  listError,
   worktreeDisk,
   onListSessions,
   onResumeSession,
@@ -102,6 +105,8 @@ export function RepoGroup({
     );
   const now = useNow();
   const [showEmpty, setShowEmpty] = useState(false);
+  /** The worktree whose "no automatic fetch" sentence is shown under its row. */
+  const [noFetchOpen, setNoFetchOpen] = useState<string | null>(null);
   // Primary first; worktrees with tabs next (the one that needs you first, or by branch name); those without tabs last, folded.
   const rank = (w: Worktree) => {
     const ts = tabsOf(w);
@@ -214,12 +219,13 @@ export function RepoGroup({
           </div>
         )}
       </div>
+      {listError && <GitSentence text={listError} testid="repo-refused" />}
       {collapsed
         ? null
         : path === null || worktrees.length === 0
           ? byPriority(tabs, agents).map((t) => row(t, "ml-4"))
           : listed.map((w) => (
-              <div key={w.path} className="flex flex-col gap-1">
+              <div key={w.path} className="@container flex flex-col gap-1">
                 <WorktreeMenu
                   name={w.branch ?? w.path}
                   primary={w === primary}
@@ -236,19 +242,33 @@ export function RepoGroup({
                       type="button"
                       variant="ghost"
                       size="default"
-                      className="h-auto min-w-12 flex-1 justify-start truncate p-2.5 text-left font-normal text-foreground/90"
+                      className="h-auto min-w-0 flex-auto justify-start p-2.5 text-left font-normal text-foreground/90 @max-[14rem]:-ml-1 @max-[14rem]:px-1"
                       title={`${w.branch ?? "(detached)"}\n${w.path}\n${tr("Mở hoặc chuyển tới worktree. Chuột phải để xem thêm.")}`}
                       onClick={() => onOpenWorktree(path, w)}
                     >
-                      {w.branch ?? "(detached)"}
+                      <span className="truncate">{w.branch ?? "(detached)"}</span>
                     </Button>
                     {w === primary && (
                       <span
                         title={tr("Worktree chính của repo")}
-                        className="flex shrink-0 items-center gap-0.5 rounded-chip bg-primary/15 px-1.5 py-0.5 text-(length:--text-2xs) text-primary"
+                        className={cn(
+                          "flex shrink-0 items-center gap-0.5 rounded-chip bg-primary/15 px-1.5 py-0.5 text-(length:--text-2xs) text-primary @max-[14rem]:-ml-1 @max-[14rem]:px-1",
+                          rank(w) === 0 && "@max-[15rem]:hidden",
+                        )}
                       >
                         <Star className="size-2.5" />
-                        <span className="@max-[14rem]:hidden">primary</span>
+                        {/* the word goes before the name is under its 54 px: it needs more room beside the no-fetch icon or "cần bạn" */}
+                        <span
+                          className={
+                            rank(w) === 0
+                              ? "@max-[20rem]:hidden"
+                              : worktreeStatus[w.path]?.noFetch && !worktreeStatus[w.path].refused
+                                ? "@max-[17rem]:hidden"
+                                : "@max-[14rem]:hidden"
+                          }
+                        >
+                          primary
+                        </span>
                       </span>
                     )}
                     {rank(w) === 0 && (
@@ -257,13 +277,43 @@ export function RepoGroup({
                       </Badge>
                     )}
                     {view.gitMeta && <StatusText status={worktreeStatus[w.path]} />}
-                    {view.gitMeta && worktreeDisk[w.path] !== undefined && (
+                    {worktreeStatus[w.path]?.refused ? (
+                      // on the row itself, so its numbers do not read as the whole state; one mark for both, the row has no room for two
                       <span
-                        className="flex shrink-0 items-center gap-1 tabular-nums @max-[17rem]:hidden"
-                        title={tr("Dung lượng thư mục worktree trên đĩa, không phải RAM. Gồm cả cache build như target/ và node_modules.")}
+                        role="img"
+                        aria-label={skipWords(worktreeStatus[w.path])}
+                        title={skipWords(worktreeStatus[w.path])}
+                        className="-ml-1 shrink-0 text-state-waiting"
                       >
-                        <HardDrive aria-hidden className="size-3" />
-                        {sizeText(worktreeDisk[w.path])}
+                        <TriangleAlert className="size-3.5" />
+                      </span>
+                    ) : (
+                      worktreeStatus[w.path]?.noFetch && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="-ml-1 shrink-0 text-state-waiting hover:text-state-waiting aria-expanded:text-state-waiting @max-[14rem]:w-4"
+                          aria-label={worktreeStatus[w.path].noFetch}
+                          title={worktreeStatus[w.path].noFetch}
+                          aria-expanded={noFetchOpen === w.path}
+                          onClick={() => setNoFetchOpen((p) => (p === w.path ? null : w.path))}
+                        >
+                          <CloudOff />
+                        </Button>
+                      )
+                    )}
+                    {view.gitMeta && worktreeDisk[w.path] !== undefined && (
+                      // gives way before anything else, as a whole: with no room it wraps behind the empty item, out of the one-line box
+                      <span className="-ml-2 flex h-4 min-w-0 shrink-[9999] flex-wrap justify-end overflow-hidden @max-[17rem]:hidden">
+                        <span aria-hidden className="h-4 w-0" />
+                        <span
+                          className="flex items-center gap-1 pl-2 whitespace-nowrap tabular-nums"
+                          title={tr("Dung lượng thư mục worktree trên đĩa, không phải RAM. Gồm cả cache build như target/ và node_modules.")}
+                        >
+                          <HardDrive aria-hidden className="size-3" />
+                          {sizeText(worktreeDisk[w.path])}
+                        </span>
                       </span>
                     )}
                     {w.prunable && (
@@ -273,6 +323,12 @@ export function RepoGroup({
                     )}
                   </div>
                 </WorktreeMenu>
+                {worktreeStatus[w.path]?.refused && (
+                  <GitSentence text={worktreeStatus[w.path].refused!} more={worktreeStatus[w.path].noFetch} testid="worktree-refused" />
+                )}
+                {noFetchOpen === w.path && worktreeStatus[w.path]?.noFetch && !worktreeStatus[w.path].refused && (
+                  <p className={cn(UNDER_ROW, "text-xs text-muted-foreground [overflow-wrap:anywhere]")}>{worktreeStatus[w.path].noFetch}</p>
+                )}
                 {tabsOf(w).map((t) => row(t, "ml-8"))}
               </div>
             ))}
@@ -376,14 +432,41 @@ function WorktreeMenu({
   );
 }
 
-/** `±3 ↑1 ↓2`: changed files, commits ahead of and behind upstream. Shows nothing when all are zero. */
-function StatusText({ status }: { status: WorktreeStatus | undefined }) {
-  if (!status) return null;
-  const parts = [status.changed > 0 && `±${status.changed}`, status.ahead && `↑${status.ahead}`, status.behind && `↓${status.behind}`].filter(Boolean);
-  if (parts.length === 0) return null;
+/** Everything a row's one warning mark has to say. */
+const skipWords = (s: WorktreeStatus) => [s.refused, s.noFetch].filter(Boolean).join("\n");
+
+/** A line that belongs to the row above it: close under it, its text starting where the branch name does. */
+const UNDER_ROW = "-mt-1 mb-1 ml-4 py-1 pr-3 pl-9.5 @max-[15rem]:pl-7";
+
+/** A sentence of git's side, as it came: two lines until pressed; a screen reader and `title` always have all of it. */
+function GitSentence({ text, more, testid }: { text: string; more?: string; testid: string }) {
+  const [all, setAll] = useState(false);
   return (
-    <span className="shrink-0 tabular-nums text-state-waiting/80" title={tr("File đã đổi, commit ahead/behind upstream")}>
-      {parts.join(" ")}
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      data-testid={testid}
+      className={cn(UNDER_ROW, "h-auto justify-start text-left text-xs font-normal whitespace-normal text-muted-foreground")}
+      title={text}
+      aria-expanded={all}
+      onClick={() => setAll((v) => !v)}
+    >
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className={cn(!all && "line-clamp-2")}>{text}</span>
+        {all && more && <span className="mt-1 block">{more}</span>}
+      </span>
+    </Button>
+  );
+}
+
+/** `±3 ↑1 ↓2`: changed files, commits ahead of and behind upstream. Shows nothing when there is no number above zero. */
+function StatusText({ status }: { status: WorktreeStatus | undefined }) {
+  const counts = status ? countsText(status) : "";
+  if (!counts) return null;
+  return (
+    <span className="shrink-0 whitespace-nowrap tabular-nums text-state-waiting/80 @max-[14rem]:-ml-1" title={tr("File đã đổi, commit ahead/behind upstream")}>
+      {counts}
     </span>
   );
 }

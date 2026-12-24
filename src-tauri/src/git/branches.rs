@@ -95,10 +95,20 @@ pub fn git_merge_abort(path: String) -> Result<(), String> {
     git(&path, &["merge", "--abort"]).map(|_| ())
 }
 
-/// Updates the remote branches. Changes nothing in the worktree.
+/// Updates the remote branches. Changes nothing in the worktree. `auto` is a timer's call, not a button's: see `timed_pin`.
 #[tauri::command(async)]
-pub fn git_fetch(path: String) -> Result<(), String> {
-    git(&path, &["fetch", "-q", "--prune"]).map(|_| ())
+pub fn git_fetch(app: tauri::AppHandle, path: String, auto: Option<bool>) -> Result<(), String> {
+    fetch_as(&path, auto, &crate::state::data_dir(&app)?)
+}
+
+/// `git_fetch` with the app's data folder: only a call that says it is a timer's is pinned.
+pub(super) fn fetch_as(path: &str, auto: Option<bool>, data: &std::path::Path) -> Result<(), String> {
+    let pin = auto_pin(auto, data)?;
+    fetch(path, &pin)
+}
+
+pub(super) fn fetch(path: &str, pin: &[String]) -> Result<(), String> {
+    git(path, &pinned(pin, &["fetch", "-q", "--prune"])).map(|_| ())
 }
 
 /// Pulls the upstream. By default only a fast-forward, so a pull never starts a merge or a rebase on its own; once

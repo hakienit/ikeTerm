@@ -707,6 +707,7 @@ test("a host up without column rules still runs the tracker timer: one ticket mo
   await closeBoth(page);
   await tick(page);
   await expect.poll(async () => (await callsTo(page, "worktree_add")).length, { timeout: 20000 }).toBe(1); // the column's cap of 1 lets one through
+  expect((await callsTo(page, "worktree_add"))[0].args.auto).toBe(true);
 });
 
 test("a host with column rules runs no tracker timer: no ticket read for it, no run, no typing, no worktree", async ({ page }) => {

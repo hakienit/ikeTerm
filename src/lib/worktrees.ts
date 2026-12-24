@@ -1,4 +1,5 @@
-import type { Tab, Worktree } from "@/types";
+import type { Tab, Worktree, WorktreeState, WorktreeStatus } from "@/types";
+import type { Tr } from "./automaticStop.ts";
 
 /** The last part of a path, split at `/` or `\\`. */
 export function basename(path: string): string {
@@ -44,4 +45,59 @@ export function worktreeColor(path: string, primary = false): string {
 export function sizeText(bytes: number): string {
   const mb = bytes / 1024 / 1024;
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+
+// What the page makes of `worktree_status`, and of a repo whose worktrees git would not list (IKE-399). `changed: null` is "not known": it is
+// never shown or counted as 0. Rust's sentences are kept as they come.
+
+/** The status of the folder a tab is in. A repo git would not list has no status for its folders, so its tabs are "not known" too. */
+export function statusOf(
+  status: Record<string, WorktreeStatus>,
+  listErrors: Record<string, string>,
+  dir: string,
+  repo: string | null,
+): WorktreeStatus | undefined {
+  if (status[dir]) return status[dir];
+  const refused = repo === null ? undefined : listErrors[repo];
+  return refused === undefined ? undefined : { changed: null, ahead: null, behind: null, refused };
+}
+
+/** An idle tab with this status waits for review rather than being done: changes (or not known whether any), or commits not pushed. */
+export const toReview = (s: WorktreeStatus | undefined): boolean => !!s && (s.changed === null || s.changed > 0 || (s.ahead ?? 0) > 0);
+
+/** `±3 ↑1 ↓2`; "" when there is no number to show. */
+export const countsText = (s: WorktreeStatus): string =>
+  [s.changed ? `±${s.changed}` : "", s.ahead ? `↑${s.ahead}` : "", s.behind ? `↓${s.behind}` : ""].filter(Boolean).join(" ");
+
+/** What a card waiting for review says of its folder. */
+export const gitNote = (s: WorktreeStatus, tr: Tr): string =>
+  [
+    s.changed === null ? tr("chưa đọc được thay đổi") : s.changed > 0 ? tr("{count} file chưa commit", { count: s.changed }) : "",
+    s.ahead ? tr("{count} commit chưa push", { count: s.ahead }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/** What the question before removing a worktree warns of, a line each, and whether the removal is forced (git refuses one with changes or submodules). */
+export function removal(s: WorktreeState, tr: Tr): { warning: string; force: boolean } {
+  const risks = [s.dirty && tr("có thay đổi chưa commit"), s.unpushed && tr("có commit chưa push")].filter(Boolean);
+  // the stash is of the worktree itself: never to be read as keeping what is inside a submodule
+  const stash = !s.dirty
+    ? ""
+    : s.submodules
+      ? tr("Thay đổi chưa commit ngoài submodule được cất vào git stash.")
+      : tr("Thay đổi chưa commit được cất vào git stash.");
+  const lines = [
+    risks.length ? `${tr("Cảnh báo: {risks}.", { risks: risks.join(tr(" và ")) })} ${stash}`.trim() : "",
+    s.submodules
+      ? tr("Worktree này có submodule. ikeTerm không kiểm tra bên trong: thay đổi và commit chưa push trong submodule sẽ mất, không được cất vào git stash.")
+      : "",
+  ];
+  return {
+    warning: lines
+      .filter(Boolean)
+      .map((l) => `${l}\n`)
+      .join(""),
+    force: s.dirty || !!s.submodules,
+  };
 }

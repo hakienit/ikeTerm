@@ -41,6 +41,8 @@ type Props = {
   onCancelQueued: (id: string) => void;
   onStopTab: (id: string) => void;
   worktreeStatus: Record<string, WorktreeStatus>;
+  /** Why git would not list a repo's worktrees, by repo. */
+  listErrors: Record<string, string>;
   /** Bytes on disk of each worktree folder. */
   worktreeDisk: Record<string, number>;
   /** Claude sessions that ran in a folder and are not open now. */
@@ -101,6 +103,7 @@ export function Sidebar({
   onCancelQueued,
   onStopTab,
   worktreeStatus,
+  listErrors,
   worktreeDisk,
   onListSessions,
   onResumeSession,
@@ -330,6 +333,7 @@ export function Sidebar({
               onCancelQueued={onCancelQueued}
               onStopTab={onStopTab}
               worktreeStatus={worktreeStatus}
+              listError={g.path ? listErrors[g.path] : undefined}
               worktreeDisk={worktreeDisk}
               onListSessions={onListSessions}
               onResumeSession={onResumeSession}

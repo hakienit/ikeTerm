@@ -159,7 +159,11 @@ export type Fake = {
   worktrees?: { path: string; branch: string | null; isMain: boolean }[];
   /** pty pid -> session info, the shape of `agent_status`. */
   agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null; lastActivity?: number }>;
-  worktreeStatus?: Record<string, { changed: number; ahead: number | null; behind: number | null }>;
+  worktreeStatus?: Record<string, { changed: number | null; ahead: number | null; behind: number | null; refused?: string; noFetch?: string }>;
+  /** What a git command rejects with, by `"<command> <path or repo>"` (IKE-399); delete the entry and the next call answers. */
+  gitRejects?: Record<string, string>;
+  /** `worktree_check` says the worktree holds a submodule. */
+  submodules?: boolean;
   usage?: Record<string, unknown>[];
   askAnswer?: string;
   dirty?: boolean;
@@ -193,7 +197,7 @@ export type Fake = {
   /** What `git_remote_branches` answers; empty by default, so the dialog offers local branches. */
   remoteBranches?: string[];
   /** What `git_branches` answers. */
-  branches?: { current: string | null; local: string[]; merging: boolean };
+  branches?: { current: string | null; local: string[]; merging: boolean; rebasing?: boolean; upstream?: string; ahead?: number; behind?: number };
   /** Makes `git_merge` stop on a conflict, as git does. */
   mergeConflict?: boolean;
   /** Makes `git_push` fail with this message. */
@@ -1870,6 +1874,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_department_delete: orgDelete("departments", true),
       host_workflow_use_delete: useDelete,
     };
+    const gitReject = (cmd: string, path: string) => {
+      const message = state.gitRejects?.[`${cmd} ${path}`];
+      if (message) throw message;
+    };
+    // as Rust: the commands that are both pressed and started by the app require the page to say which (IKE-399 AC26)
+    const saysWho = (cmd: string, a: any) => {
+      if (typeof a.auto !== "boolean") throw new Error(`${cmd}: missing \`auto\``);
+    };
     const handlers: Record<string, (args: any) => unknown> = {
       ...viecHandlers,
       ...ruleHandlers,
@@ -1929,21 +1941,23 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return (state.recent = [a.path, ...list.filter((r: string) => r !== a.path)]);
       },
       remove_recent_repo: (a) => (state.recent = (state.recent ?? []).filter((r: string) => r !== a.path)),
-      repo_root: (a) => a.path,
-      worktree_list: () => state.worktrees,
+      repo_root: (a) => (gitReject("repo_root", a.path), a.path),
+      worktree_list: (a) => (gitReject("worktree_list", a.repo), state.worktrees),
       // the primary worktree caught up with its upstream: two commits, as Rust's fast-forward reports
       primary_sync: (a) => ((state.synced = [...(state.synced ?? []), a.path]), { branch: "main", pulled: 2 }),
       worktree_add: (a) => {
+        saysWho("worktree_add", a);
         if (state.worktreeError) throw state.worktreeError;
         const wt = { path: `/w/app/${a.name}`, branch: a.branch, isMain: false };
         state.worktrees = [...state.worktrees, wt];
         return wt;
       },
       branch_rename: (a) => {
+        saysWho("branch_rename", a);
         state.worktrees = state.worktrees.map((w: any) => (w.branch === a.from ? { ...w, branch: a.to } : w));
         return a.to;
       },
-      worktree_check: () => ({ dirty: state.dirty, unpushed: false }),
+      worktree_check: (a) => (gitReject("worktree_check", a.path), { dirty: state.dirty, unpushed: false, ...(state.submodules && { submodules: true }) }),
       worktree_remove: (a) => {
         state.worktrees = state.worktrees.filter((x: any) => x.path !== a.path);
       },
@@ -1962,7 +1976,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       // A change without flags is an unstaged edit, as most tests want.
-      worktree_changes: async () => {
+      worktree_changes: async (a) => {
+        gitReject("worktree_changes", a.path);
         // `changesDelayMs` makes git look slow, so a test can act while a poll is still running.
         if (state.changesDelayMs) await new Promise((r) => setTimeout(r, state.changesDelayMs));
         return state.changes.map((c: any) => ({ staged: false, unstaged: true, ...c }));
@@ -2095,7 +2110,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.branches.merging = false;
         return null;
       },
-      git_fetch: () => {
+      git_fetch: (a) => {
+        saysWho("git_fetch", a);
+        // a repo with `noFetch` rejects a fetch nobody pressed, with that sentence; a pressed one goes (IKE-399)
+        const noFetch = state.worktreeStatus?.[a.path]?.noFetch;
+        if (a.auto && noFetch) throw noFetch;
         if (state.fetchError) throw state.fetchError;
         return null;
       },
@@ -2218,7 +2237,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           caps: ["tasks"],
         },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
-      file_diff: (a) => state.diffs[a.file] ?? "",
+      file_diff: (a) => (gitReject("file_diff", a.path), state.diffs[a.file] ?? ""),
       worktree_files: () => state.files ?? [...new Set([...state.changes.map((c: any) => c.path), ...Object.keys(state.sources ?? {})])],
       file_read: (a) => {
         if (state.sources?.[a.file] === undefined) throw "The file is no longer on disk.";

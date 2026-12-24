@@ -171,3 +171,62 @@ fn a_stash_is_found_by_its_hash_so_a_shifted_list_never_drops_the_wrong_one() {
     assert!(git_stash_apply(p.clone(), 0, false, Some(first)).is_err());
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// IKE-401: what the app hands to git. `status` and `diff` carry the argument right after the word, whatever stands before it; another
+/// command's words are left alone.
+#[test]
+fn status_and_diff_compare_a_submodule_by_its_commit() {
+    let flag = "--ignore-submodules=dirty";
+    for (args, at) in [
+        (vec!["status", "--porcelain"], Some(1)),
+        (vec!["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"], Some(2)),
+        (vec!["-c", "core.hooksPath=x", "--no-optional-locks", "diff", "HEAD"], Some(4)),
+        (vec!["diff", "--no-index", "--", "/dev/null", "f"], Some(1)),
+        (vec!["switch", "-q", "diff"], None),
+        (vec!["add", "-A", "--", "status"], None),
+        (vec!["-c", "status", "log"], None),
+        (vec!["stash", "show"], None),
+    ] {
+        let all = ignore_dirty(&args);
+        assert_eq!(all.iter().position(|a| *a == flag), at, "{all:?}");
+        assert_eq!(all.iter().filter(|a| **a != flag).collect::<Vec<_>>(), args.iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_command_of_the_app_starts_with_the_fixed_settings() {
+    let cmd = command(std::path::Path::new("/r"), &["status"]);
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args, ["-C", "/r", "-c", "core.fsmonitor=false", "-c", "diff.submodule=short", "-c", "log.showSignature=false", "status", "--ignore-submodules=dirty"]);
+}
+
+/// IKE-401: a timed command gets the empty hooks folder, starts no maintenance and its `fetch` goes into no submodule; a pressed one is
+/// handed over unchanged.
+#[test]
+fn only_a_timers_command_is_pinned() {
+    let data = std::env::temp_dir().join(format!("iketerm-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let pin = timed_pin(&data).unwrap();
+    let hooks = format!("core.hooksPath={}", data.join("no-hooks").display());
+    assert_eq!(pinned(&pin, &["fetch", "-q"]), ["-c", &hooks, "-c", "submodule.recurse=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--no-recurse-submodules", "-q"]);
+    assert_eq!(pinned(&pin, &["merge", "--ff-only"]), ["-c", &hooks, "-c", "submodule.recurse=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "merge", "--ff-only"]);
+    assert_eq!(pinned(&[], &["fetch", "-q", "--prune"]), ["fetch", "-q", "--prune"]);
+    assert_eq!(pinned(&pin, &["branch", "-m", "--", "a", "fetch"])[pin.len()..], ["branch", "-m", "--", "a", "fetch"]);
+    // what a system leaves in any folder is no hook
+    for left in [".DS_Store", "desktop.ini", "Thumbs.db"] {
+        std::fs::write(data.join("no-hooks").join(left), "").unwrap();
+    }
+    assert!(timed_pin(&data).is_ok());
+    // a hooks folder that holds anything else is not one: nothing is run with it
+    std::fs::write(data.join("no-hooks/x"), "").unwrap();
+    assert!(timed_pin(&data).is_err());
+    std::fs::remove_dir_all(&data).unwrap();
+}
+
+#[test]
+fn a_remote_branch_name_that_is_not_plain_is_refused() {
+    assert_eq!(super::rebase::split_remote("origin/feat/x"), Some(("origin", "feat/x")));
+    for bad in ["origin/-x", "-x/main", "origin/HEAD", "origin/", "origin"] {
+        assert_eq!(super::rebase::split_remote(bad), None, "{bad}");
+    }
+}

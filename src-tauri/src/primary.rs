@@ -3,16 +3,15 @@
 //! command moving the primary's branch (switch, checkout of a branch, rebase, reset to a commit) and tells Claude to do
 //! that work in a new worktree. `primary_sync` fast-forwards a clean primary to its upstream.
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use tauri::AppHandle;
+
+use crate::lang::tr;
 
 pub const FLAG: &str = "--keep-primary-hook";
 
 fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
-    crate::platform::hide_window(&mut cmd);
-    // a fetch that needs a password fails at once instead of waiting for a prompt nobody sees
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    let out = cmd.arg("-C").arg(dir).args(args).output().ok()?;
+    let out = crate::git::command(dir, args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
@@ -198,22 +197,32 @@ pub struct Synced {
 
 /// Fetches the primary worktree's upstream and fast-forwards to it, only when nothing can be lost: no edits to tracked
 /// files, no commits of its own, no rebase or merge running (`merge --ff-only` refuses the rest).
+/// A timer's call: see `timed_pin`.
 #[tauri::command(async)]
-pub fn primary_sync(path: String) -> Result<Synced, String> {
-    let dir = Path::new(&path);
-    let branch = git_out(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok_or("detached")?;
-    let upstream = git_out(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok_or("no upstream")?;
-    if !git_out(dir, &["status", "--porcelain", "-uno"]).ok_or("status")?.is_empty() {
+pub fn primary_sync(app: AppHandle, path: String) -> Result<Synced, String> {
+    sync(Path::new(&path), &crate::git::timed_pin(&crate::state::data_dir(&app)?)?)
+}
+
+/// The remote of an upstream `<remote>/<branch>`; `None` when the remote is not a plain name.
+fn remote_of(upstream: &str) -> Option<&str> {
+    upstream.split('/').next().filter(|r| !r.starts_with('-'))
+}
+
+pub(crate) fn sync(dir: &Path, pin: &[String]) -> Result<Synced, String> {
+    let git = |args: &[&str]| git_out(dir, &crate::git::pinned(pin, args));
+    let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"]).ok_or("detached")?;
+    let upstream = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok_or("no upstream")?;
+    if !git(&["status", "--porcelain", "-uno"]).ok_or("status")?.is_empty() {
         return Ok(Synced { branch, pulled: 0 });
     }
-    let remote = upstream.split('/').next().unwrap_or("origin");
-    git_out(dir, &["fetch", "-q", remote]).ok_or("fetch failed")?;
-    let counts = git_out(dir, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok_or("rev-list")?;
+    let remote = remote_of(&upstream).ok_or_else(|| tr("Tên remote không hợp lệ", "The remote's name is not valid"))?;
+    git(&["fetch", "-q", "--", remote]).ok_or("fetch failed")?;
+    let counts = git(&["rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok_or("rev-list")?;
     let (ahead, behind) = counts.split_once('\t').map(|(a, b)| (a.parse::<u32>().unwrap_or(1), b.parse::<u32>().unwrap_or(0))).unwrap_or((1, 0));
     if ahead > 0 || behind == 0 {
         return Ok(Synced { branch, pulled: 0 });
     }
-    git_out(dir, &["merge", "--ff-only", "-q", "@{u}"]).ok_or("merge --ff-only failed")?;
+    git(&["merge", "--ff-only", "-q", "@{u}"]).ok_or("merge --ff-only failed")?;
     Ok(Synced { branch, pulled: behind })
 }
 
@@ -221,6 +230,7 @@ pub fn primary_sync(path: String) -> Result<Synced, String> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::process::Command;
 
     fn sh(dir: &Path, args: &[&str]) {
         let out = Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
@@ -237,6 +247,12 @@ mod tests {
         sh(&main, &["add", "a.txt"]);
         sh(&main, &["commit", "-qm", "a"]);
         (dir, main)
+    }
+
+    #[test]
+    fn a_remote_that_is_not_a_plain_name_is_refused() {
+        assert_eq!(remote_of("origin/feat/x"), Some("origin"));
+        assert_eq!(remote_of("-x/main"), None);
     }
 
     #[test]
@@ -315,20 +331,21 @@ mod tests {
             sh(&upstream, &["add", n]);
             sh(&upstream, &["commit", "-qm", n]);
         };
-        let p = || primary.to_string_lossy().into_owned();
+        let pin = crate::git::timed_pin(&dir.join("data")).unwrap();
+        let primary_sync = |p: &Path| sync(p, &pin);
         commit("b.txt");
         commit("c.txt");
-        assert_eq!(primary_sync(p()).unwrap(), Synced { branch: "main".into(), pulled: 2 });
+        assert_eq!(primary_sync(&primary).unwrap(), Synced { branch: "main".into(), pulled: 2 });
         assert!(primary.join("c.txt").exists());
-        assert_eq!(primary_sync(p()).unwrap().pulled, 0, "up to date");
+        assert_eq!(primary_sync(&primary).unwrap().pulled, 0, "up to date");
         // an edit to a tracked file: left alone
         commit("d.txt");
         fs::write(primary.join("a.txt"), "edited").unwrap();
-        assert_eq!(primary_sync(p()).unwrap().pulled, 0);
+        assert_eq!(primary_sync(&primary).unwrap().pulled, 0);
         assert!(!primary.join("d.txt").exists());
         // a commit of its own: left alone (it would need a merge)
         sh(&primary, &["commit", "-qam", "own"]);
-        assert_eq!(primary_sync(p()).unwrap().pulled, 0);
+        assert_eq!(primary_sync(&primary).unwrap().pulled, 0);
         assert!(!primary.join("d.txt").exists());
         fs::remove_dir_all(&dir).unwrap();
     }

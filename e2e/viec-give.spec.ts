@@ -506,7 +506,13 @@ test("the folder of a given Việc is its repo or a worktree of it", async ({ pa
   await openFromMenu(page, "VIEC-21");
   await give(page);
   await expect.poll(async () => (await callsTo(page, "execution_run")).length).toBe(1);
-  expect((await callsTo(page, "worktree_add"))[0].args).toEqual({ repo: REPO, name: "viec-21-261213-140502", branch: "viec-21-261213-140502", base: null });
+  expect((await callsTo(page, "worktree_add"))[0].args).toEqual({
+    repo: REPO,
+    name: "viec-21-261213-140502",
+    branch: "viec-21-261213-140502",
+    base: null,
+    auto: false,
+  });
   expect((await callsTo(page, "worktree_list"))[0].args).toMatchObject({ repo: REPO });
   expect((await callsTo(page, "git_branches"))[0].args).toMatchObject({ path: REPO });
   expect((await callsTo(page, "task_create"))[0].args.cwd).toBe("/w/app/viec-21-261213-140502");

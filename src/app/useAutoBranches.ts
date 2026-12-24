@@ -33,7 +33,7 @@ export function useAutoBranches(rawTabs: Tab[], refreshWorktrees: (repo: string)
           return rest;
         });
       // Renamed, pushed or switched since: either way it is done, never tried again.
-      invoke<string>("branch_rename", { path, from: branch, to }).then(
+      invoke<string>("branch_rename", { path, from: branch, to, auto: true }).then(
         () => void refreshWorktrees(target).then(forget),
         (e) => {
           toast.warning(tr("Không đổi được tên branch {branch}: {error}", { branch, error: String(e) }));

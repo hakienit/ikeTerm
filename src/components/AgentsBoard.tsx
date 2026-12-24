@@ -7,7 +7,7 @@ import { ArrowLeft, ChevronRight, ListX, MessageSquare, Play, Plus, Square, Squa
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
 import { AgentBoard, boardTabOffered } from "@/components/agents/AgentBoard";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
-import { basename, branchOf, tabDir } from "@/lib/worktrees";
+import { basename, branchOf, tabDir, gitNote, statusOf, toReview } from "@/lib/worktrees";
 import { tail } from "@/lib/terminals";
 import { promptChoices, type PromptChoices } from "@/lib/promptChoices";
 import { Button } from "@/components/ui/button";
@@ -86,6 +86,8 @@ type Props = {
   onOpenBackground?: (session: BackgroundSession) => void;
   /** Changed files and ahead count by worktree path: an idle tab with either waits for review. */
   worktreeStatus?: Record<string, WorktreeStatus>;
+  /** Why git would not list a repo's worktrees, by repo. */
+  listErrors?: Record<string, string>;
   /** Drops a tab's queued prompt, so it is never sent. */
   onCancelQueued?: (id: string) => void;
   /** Opens the Changes panel of a tab's worktree. */
@@ -603,35 +605,28 @@ export function AgentsBoard(props: Props) {
     );
   }
 
-  /** The column of a tab: waiting on you, working, idle with changes to review (uncommitted or unpushed), or done. */
+  const gitOf = (t: Tab) => statusOf(props.worktreeStatus ?? {}, props.listErrors ?? {}, tabDir(t) ?? "", t.repo);
+  /** The column of a tab: waiting on you, working, idle with changes to review (uncommitted, unpushed or not read), or done. */
   const columnOf = (t: Tab): Column => {
     const a = agents[t.id];
     if (t.exited) return "done";
     if (tabWait(t, a, gateOf(t), jobOf(t))) return "you";
     if (rank(a) === 1) return "run";
-    const git = props.worktreeStatus?.[tabDir(t) ?? ""];
-    return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";
+    return toReview(gitOf(t)) ? "review" : "done";
   };
   /** A tab whose agent itself waits for an answer (not a gate or a job): its card opens the question pane. */
   const asksYou = (t: Tab) => needsYou(agents[t.id]) && !gateOf(t) && !jobOf(t);
   /** The changes chip of a tab waiting for review: opens the Changes panel of its worktree. */
   const listGit = (t: Tab) => {
-    const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
+    const git = columnOf(t) === "review" ? gitOf(t) : undefined;
     return git ? (
       <Badge asChild variant="shell" className="cursor-pointer text-xs hover:bg-state-shell/25">
         <button type="button" onClick={() => props.onChanges?.(t)} title={tr("Mở panel Thay đổi")}>
-          {gitNote(git)}
+          {gitNote(git, tr)}
         </button>
       </Badge>
     ) : null;
   };
-  const gitNote = (git: WorktreeStatus) =>
-    [
-      git.changed > 0 ? tr("{count} file chưa commit", { count: git.changed }) : "",
-      (git.ahead ?? 0) > 0 ? tr("{count} commit chưa push", { count: git.ahead ?? 0 }) : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
   const tabCard = (t: Tab) => {
     const agent = agents[t.id];
     const run = liveRun(actOf(t)?.workflows);
@@ -648,7 +643,7 @@ export function AgentsBoard(props: Props) {
             : hasTail
               ? ""
               : (digests[t.id]?.runs.at(-1)?.prompt ?? "");
-    const git = columnOf(t) === "review" ? props.worktreeStatus?.[tabDir(t) ?? ""] : undefined;
+    const git = columnOf(t) === "review" ? gitOf(t) : undefined;
     const jv = jobOf(t);
     const gate = jv ? null : gateOf(t);
     const ins = links.filter((l) => l.to.tabId === t.id),
@@ -753,7 +748,7 @@ export function AgentsBoard(props: Props) {
                 className="h-auto max-w-full cursor-pointer justify-start rounded-md text-left whitespace-normal hover:bg-state-shell/25"
               >
                 <button type="button" onClick={() => props.onChanges?.(t)} title={tr("Mở panel Thay đổi")}>
-                  {gitNote(git)}
+                  {gitNote(git, tr)}
                 </button>
               </Badge>
             )}

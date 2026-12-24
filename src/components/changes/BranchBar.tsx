@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Trash2,
   TriangleAlert,
+  CloudOff,
 } from "lucide-react";
 import { CompareDialog } from "@/components/changes/CompareDialog";
 import { RebaseDialog } from "@/components/changes/RebaseDialog";
@@ -58,7 +59,7 @@ function keptPull(repo: string | null): PullHow | null {
 /** The counts go stale as others push: a quiet fetch when the panel opens and every 5 minutes while it stays open. */
 const FETCH_EVERY = 5 * 60_000;
 
-export function BranchBar({ c }: { c: ChangesState }) {
+export function BranchBar({ c, noFetch }: { c: ChangesState; noFetch?: string }) {
   const { abortMerge, act, branches, path, repo, running } = c;
   const [splitAsk, setSplitAsk] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -72,19 +73,21 @@ export function BranchBar({ c }: { c: ChangesState }) {
   const [fetchError, setFetchError] = useState<string | null>(null);
   /** Why the remote branches could not be listed. */
   const [remotesError, setRemotesError] = useState<string | null>(null);
+  const skipped = !!noFetch;
   useEffect(() => {
     if (!path) return;
     setFetchError(null);
     const fetch = () =>
-      invoke("git_fetch", { path }).then(
+      invoke("git_fetch", { path, auto: true }).then(
         () => (setFetchError(null), c.setReload((n) => n + 1)),
         (e) => setFetchError(String(e)),
       );
     void fetch();
     const id = setInterval(fetch, FETCH_EVERY);
     return () => clearInterval(id);
+    // again when the repo starts or stops being skipped: what the last fetch said is then old
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, skipped]);
 
   if (!path) return null;
   const ask = (text: string, okLabel: string) =>
@@ -137,7 +140,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
   async function sync() {
     if (!branches) return;
     const { ahead, behind } = branches;
-    if (!ahead && !behind) return act("fetch", "git_fetch", {}, () => toast.success(tr("Đã đồng bộ.")));
+    if (!ahead && !behind) return act("fetch", "git_fetch", { auto: false }, () => toast.success(tr("Đã đồng bộ.")));
     if (ahead && behind && !keptPull(repo)) return setSplitAsk(true);
     // A failed pull leaves the push alone: it would be refused anyway.
     if (behind && !(await pull(ahead ? keptPull(repo) : null))) return;
@@ -313,15 +316,22 @@ export function BranchBar({ c }: { c: ChangesState }) {
             </DropdownMenu>
           )}
           <div className="ml-auto flex shrink-0 items-center">
-            {fetchError && (
-              <span
-                role="img"
-                aria-label={tr("Fetch lỗi: {error}", { error: fetchError })}
-                title={tr("Fetch nền lỗi, số cần kéo về / đẩy lên có thể đã cũ: {error}", { error: fetchError })}
-                className="mr-1.5 text-state-error"
-              >
-                <TriangleAlert className="size-3.5" />
+            {noFetch ? (
+              // a skip on purpose, not a failure: the sentence alone
+              <span role="img" aria-label={noFetch} title={noFetch} className="mr-1.5 text-state-waiting">
+                <CloudOff className="size-3.5" />
               </span>
+            ) : (
+              fetchError && (
+                <span
+                  role="img"
+                  aria-label={tr("Fetch lỗi: {error}", { error: fetchError })}
+                  title={tr("Fetch nền lỗi, số cần kéo về / đẩy lên có thể đã cũ: {error}", { error: fetchError })}
+                  className="mr-1.5 text-state-error"
+                >
+                  <TriangleAlert className="size-3.5" />
+                </span>
+              )
             )}
             {branches.upstream ? (
               <Button
@@ -365,7 +375,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void act("fetch", "git_fetch", {}, () => toast.success(tr("Đã fetch.")))}>
+                <DropdownMenuItem onSelect={() => void act("fetch", "git_fetch", { auto: false }, () => toast.success(tr("Đã fetch.")))}>
                   <RefreshCw />
                   Fetch
                 </DropdownMenuItem>
@@ -487,7 +497,7 @@ export function BranchBar({ c }: { c: ChangesState }) {
           onClose={() => setRenaming(false)}
           onRename={(to) => {
             setRenaming(false);
-            void act("rename", "branch_rename", { from: branches.current, to }, (name) =>
+            void act("rename", "branch_rename", { from: branches.current, to, auto: false }, (name) =>
               toast.success(tr("Đã đổi tên thành {branch}.", { branch: String(name) })),
             );
           }}

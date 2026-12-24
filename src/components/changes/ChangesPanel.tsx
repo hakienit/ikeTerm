@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { toast } from "@/lib/toast";
-import { Maximize2, Minimize2, X } from "lucide-react";
+import { Maximize2, Minimize2, TriangleAlert, X } from "lucide-react";
 import { basename } from "@/lib/worktrees";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
@@ -28,8 +29,10 @@ import { CommitView, HistoryList } from "@/components/changes/History";
 export function ChangesPanel(props: Props) {
   const c = useChangesPanel(props);
   const { changes, file, full, handle, mode, onClose, path, setFull, setMode, shownCommit, width } = c;
+  // Said in every mode, so a tree with no marks never reads as unchanged; only Changes has its list and diff replaced by it.
+  const refused = mode === "changes" && c.readError !== null;
   // The right side holds the open file, or in History the picked commit.
-  const right = mode === "history" ? shownCommit !== null : file !== null;
+  const right = !refused && (mode === "history" ? shownCommit !== null : file !== null);
   const list = useListWidth();
   return (
     <aside
@@ -69,13 +72,14 @@ export function ChangesPanel(props: Props) {
         </Button>
       </div>
       {!path && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("Chọn một tab trong repo.")}</p>}
-      <BranchBar c={c} />
+      <BranchBar c={c} noFetch={props.noFetch} />
       {path && (
         <div className="flex min-h-0 flex-1 flex-col @[640px]:flex-row">
           <div
             style={{ "--list-w": `${list.width}px` } as React.CSSProperties}
             className={cn(
-              "relative flex min-h-0 flex-col @[640px]:w-(--list-w) @[640px]:max-h-none @[640px]:max-w-[calc(100%-240px)] @[640px]:shrink-0 @[640px]:border-r",
+              "relative flex min-h-0 flex-col",
+              !refused && "@[640px]:w-(--list-w) @[640px]:max-h-none @[640px]:max-w-[calc(100%-240px)] @[640px]:shrink-0 @[640px]:border-r",
               right ? "max-h-72 shrink-0" : "flex-1",
             )}
           >
@@ -97,7 +101,18 @@ export function ChangesPanel(props: Props) {
                 </Button>
               ))}
             </div>
-            {mode === "sources" ? <SourcesTree c={c} /> : mode === "changes" ? <ChangesList c={c} /> : <HistoryList c={c} />}
+            {c.readError && (
+              <Alert
+                variant="warning"
+                tabIndex={0}
+                className="m-2 max-h-32 w-auto shrink-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                data-testid="changes-refused"
+              >
+                <TriangleAlert />
+                <AlertDescription className="[overflow-wrap:anywhere]">{c.readError}</AlertDescription>
+              </Alert>
+            )}
+            {mode === "sources" ? <SourcesTree c={c} /> : mode === "history" ? <HistoryList c={c} /> : !refused && <ChangesList c={c} />}
           </div>
           {mode === "history" ? (
             shownCommit !== null ? (
@@ -106,7 +121,10 @@ export function ChangesPanel(props: Props) {
               <Pick text={tr("Chọn một commit để xem file và diff của nó.")} />
             )
           ) : (
-            <OpenFile c={c} />
+            // hidden, not unmounted: the picks of a merge outlive a read that failed once
+            <div className={refused ? "hidden" : "contents"}>
+              <OpenFile c={c} />
+            </div>
           )}
         </div>
       )}
@@ -196,6 +214,10 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
   /** The Create branch dialog is open, from this base ("" for the current branch); null while closed. */
   const [createFrom, setCreateFrom] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  /** Why git would not list the changes, as Rust said it, and of which worktree; a read that works clears it. */
+  const [failed, setFailed] = useState<{ path: string; text: string } | null>(null);
+  const readError = failed && failed.path === path ? failed.text : null;
   const [ignoreWs, setIgnoreWs] = useState(false);
   const [message, setMessage] = useState("");
   const [running, setRunning] = useState<string | null>(null);
@@ -313,27 +335,39 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
   usePoll(
     async () => {
       if (!path) return null;
-      const list = await invoke<Change[]>("worktree_changes", { path });
+      // asked on their own: a folder whose changes are not read may still name its branches
+      const [read, heads] = await Promise.allSettled([invoke<Change[]>("worktree_changes", { path }), invoke<Branches>("git_branches", { path })]);
+      const list = read.status === "fulfilled" ? read.value : [];
+      const error = read.status === "rejected" ? String(read.reason) : null;
       const open = viewOf(file) === "diff" ? list.find((c) => c.path === file && (side === "staged" ? c.staged : c.unstaged)) : undefined;
+      // a diff git refuses is said in its own place: the list and the branch numbers go on
+      let diffError: string | null = null;
       const text = open
-        ? await invoke<string>("file_diff", { path, file: open.path, untracked: open.status === "?", ignoreWs, staged: side === "staged" })
+        ? await invoke<string>("file_diff", { path, file: open.path, untracked: open.status === "?", ignoreWs, staged: side === "staged" }).catch((e) => {
+            diffError = String(e);
+            return null;
+          })
         : null;
       let src: Source | null = null;
       if (file && viewOf(file) === "source") {
         const changed = list.find((c) => c.path === file);
         // Marks compare the working tree with HEAD, staged or not.
         const head =
-          changed && changed.status !== "?" ? await invoke<string>("file_diff", { path, file, untracked: false, ignoreWs: false, staged: null }) : "";
+          changed && changed.status !== "?"
+            ? await invoke<string>("file_diff", { path, file, untracked: false, ignoreWs: false, staged: null }).catch(() => "")
+            : "";
         src = await invoke<string>("file_read", { path, file }).then(
           (t): Source => ({ file, text: t, error: null, marks: changeMarks(parseDiff(head)), allNew: changed?.status === "?" }),
           (e): Source => ({ file, text: null, error: String(e), marks: new Map(), allNew: false }),
         );
       }
-      return { list, text, src, branches: await invoke<Branches>("git_branches", { path }) };
+      return { path, list: error === null ? list : null, error, text, diffError, src, branches: heads.status === "fulfilled" ? heads.value : null };
     },
-    ({ list, text, src, branches }) => {
+    ({ path, list, error, text, diffError, src, branches }) => {
+      setFailed(error === null ? null : { path, text: error });
       setChanges(list);
       setDiff(text);
+      setDiffError(diffError);
       setSource(src);
       setBranches(branches);
     },
@@ -345,6 +379,8 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
     if (other) setSide(other.staged ? "staged" : "unstaged");
     else setViews((v) => ({ ...v, [file]: "source" }));
   }
+  // With the list refused nothing loads a diff: Sources and History show the file itself.
+  if (file && readError && mode !== "changes" && viewOf(file) === "diff") setViews((v) => ({ ...v, [file]: "source" }));
   // A merge view whose file is no longer conflicted (settled here or elsewhere) shows the file itself.
   if (file && viewOf(file) === "merge" && changes && !changes.some((c) => c.path === file && c.status === "U")) setViews((v) => ({ ...v, [file]: "source" }));
   // The tree is listed when Sources opens and after a reload, not on every poll: a big repo has many files.
@@ -387,6 +423,7 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
     createFrom,
     current,
     diff,
+    diffError,
     dirty,
     discardFile,
     draft,
@@ -409,6 +446,7 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
     openFile,
     opened,
     path,
+    readError,
     reload,
     repo,
     rows,

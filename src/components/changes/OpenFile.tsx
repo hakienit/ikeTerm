@@ -29,10 +29,12 @@ export function OpenFile({ c }: { c: ChangesState }) {
     comments,
     current,
     diff,
+    diffError,
     draft,
     editing,
     file,
     hunks,
+    readError,
     ignoreWs,
     keyOf,
     lines,
@@ -234,8 +236,17 @@ export function OpenFile({ c }: { c: ChangesState }) {
                 ))}
               </pre>
             ))}
-          {shown === "merge" && <MergeView key={file} c={c} />}
-          {shown === "diff" && diff === null && <p className="p-3 text-xs text-muted-foreground">{tr("Đang tải…")}</p>}
+          {shown === "merge" && (
+            // hidden while the list is not read, kept for its picks
+            <div className={readError ? "hidden" : "contents"}>
+              <MergeView key={file} c={c} />
+            </div>
+          )}
+          {shown === "diff" && diff === null && (
+            <p role={diffError ? "alert" : undefined} className="p-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              {diffError ?? tr("Đang tải…")}
+            </p>
+          )}
           {shown === "diff" && diff !== null && (
             <pre aria-label={`Diff ${file}`} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-(length:--text-caption) leading-normal">
               {diffBody(diff).length === 0 ? (

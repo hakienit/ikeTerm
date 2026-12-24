@@ -1931,7 +1931,7 @@ test("New workspace creates the worktree and opens Claude inside it", async ({ p
   await page.getByPlaceholder(/dán link Jira/).fill("fix-login");
   await page.getByRole("button", { name: /Tạo workspace/ }).click();
   await expect.poll(async () => (await callsTo(page, "worktree_add")).length).toBe(1);
-  expect((await callsTo(page, "worktree_add"))[0].args).toMatchObject({ repo: "/r/app", name: "fix-login", branch: "fix-login" });
+  expect((await callsTo(page, "worktree_add"))[0].args).toMatchObject({ repo: "/r/app", name: "fix-login", branch: "fix-login", auto: false });
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/fix-login");
   expect((await callsTo(page, "pty_spawn")).at(-1)!.args.command).toEqual(["claude"]);
   await expect(page.getByText("fix-login", { exact: true }).first()).toBeVisible();
@@ -2679,6 +2679,12 @@ test("the Sync button shows what is ahead and behind, pulls then pushes, asks re
   await openChanges(page);
   // opening the panel fetches, so the counts are fresh
   await expect.poll(async () => (await callsTo(page, "git_fetch")).length).toBeGreaterThan(0);
+  // nobody pressed: the call says so (IKE-399 AC26)
+  expect((await callsTo(page, "git_fetch")).map((c) => c.args.auto)).not.toContain(false);
+  expect((await callsTo(page, "git_fetch"))[0].args.auto).toBe(true);
+  await page.getByRole("button", { name: "Thao tác đồng bộ khác" }).click();
+  await page.getByRole("menuitem", { name: "Fetch", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "git_fetch")).at(-1)!.args.auto).toBe(false);
   const sync = page.getByRole("button", { name: /^Sync/ });
   await expect(sync).toContainText("2");
   await expect(sync).toContainText("1");
@@ -2698,7 +2704,7 @@ test("the Sync button shows what is ahead and behind, pulls then pushes, asks re
   // Fetch, Pull and Push one by one from the menu next to it
   await page.getByRole("button", { name: "Thao tác đồng bộ khác" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Fetch", "Pull", "Push", "Push --force-with-lease…"]);
-  await page.getByRole("menuitem", { name: "Fetch" }).click();
+  await page.getByRole("menuitem", { name: "Fetch", exact: true }).click();
   // a branch never pushed is published
   await setFake(page, { branches: { current: "t1", local: ["main", "t1"], merging: false, upstream: null, ahead: null, behind: null } });
   const publish = page.getByRole("button", { name: "Publish branch" });
@@ -7731,9 +7737,14 @@ test("Start from offers origin's branches, with the primary's origin branch firs
   // The branch name is optional and shown without opening Advanced.
   await dialog.getByRole("textbox", { name: /Tên nhánh/ }).fill("feat/t5");
   await page.keyboard.press(`${mod}+Enter`);
-  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => [c.args.base, c.args.branch])).toEqual([["origin/develop", "feat/t5"]]);
+  await expect
+    .poll(async () => (await callsTo(page, "worktree_add")).map((c) => [c.args.base, c.args.branch, c.args.auto]))
+    .toEqual([["origin/develop", "feat/t5", false]]);
   // The list is read again after a fresh fetch.
   expect((await callsTo(page, "git_fetch")).length).toBeGreaterThan(0);
+  // the dialog's own fetch: no button asked for it
+  expect((await callsTo(page, "git_fetch")).map((c) => c.args.auto)).not.toContain(false);
+  expect((await callsTo(page, "git_fetch")).at(-1)!.args.auto).toBe(true);
 });
 
 test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch is the base, and the dialog closes at once", async ({ page }) => {
@@ -7755,7 +7766,7 @@ test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch i
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args))
-    .toEqual([{ repo: "/r/app", name: "HBA-412", branch: "fix/HBA-412", base: "develop" }]);
+    .toEqual([{ repo: "/r/app", name: "HBA-412", branch: "fix/HBA-412", base: "develop", auto: false }]);
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/HBA-412");
 });
 
@@ -7788,7 +7799,7 @@ test("an unnamed workspace's branch takes the session title once the agent sets 
   await page.evaluate(([id]) => (window as any).__fake.emit(`pty-data:${id}`, "\x1b]0;✳ Fix login redirect loop\x07"), [id]);
   await expect
     .poll(async () => (await callsTo(page, "branch_rename")).map((c) => c.args))
-    .toEqual([{ path: `/w/app/${name}`, from: name, to: "fix-login-redirect-loop" }]);
+    .toEqual([{ path: `/w/app/${name}`, from: name, to: "fix-login-redirect-loop", auto: true }]);
 });
 
 test("Settings › Integrations signs glab in to a GitLab host with a token, without a terminal tab", async ({ page }) => {
@@ -8982,7 +8993,9 @@ test("the Tasks pane lists tickets read with gh, shows the text, and giving one 
   await dialog.getByRole("checkbox", { name: /Gửi việc dạng văn bản thường cho lead/ }).check();
   await dialog.getByRole("button", { name: "Gửi cho lead" }).click();
   // a worktree named after the ticket, and the assignment kept
-  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.name)).toEqual(["issue-12-crash-khi-tai-file-lon"]);
+  await expect
+    .poll(async () => (await callsTo(page, "worktree_add")).map((c) => [c.args.name, c.args.auto]))
+    .toEqual([["issue-12-crash-khi-tai-file-lon", false]]);
   await expect.poll(async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json).assignments.map((a: any) => a.key)).toEqual(["/r/app|#12"]);
   // the same ticket is also a Task of the host, linked to the card by its key
   await expect
@@ -9096,6 +9109,7 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   const saved = async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json);
   await expect.poll(async () => (await saved()).assignments.filter((a: any) => a.auto).length).toBe(1);
   expect((await callsTo(page, "worktree_add"))[0].args.name).toMatch(/^issue-1[23]-/);
+  expect((await callsTo(page, "worktree_add"))[0].args.auto).toBe(true);
   expect((await callsTo(page, "worktree_add")).length).toBe(1);
   // the issue the cap held back waits in the inbox for the user
   await expect(page.getByRole("button", { name: "Monitor, 1 việc cần xem" })).toBeVisible({ timeout: 8000 });
@@ -9454,6 +9468,7 @@ async function runAutoColumn(page: Page, extra: Fake = {}, afterBoot?: (page: Pa
   // then the tracker moves both tickets into the column's status: the cap of 1 lets one through
   await setFake(page, { exec: { ...ghTasks, "issue list": [issue(12, "CLOSED"), issue(13, "CLOSED")] } });
   await expect.poll(async () => (await callsTo(page, "worktree_add")).length, { timeout: 45000 }).toBe(1);
+  expect((await callsTo(page, "worktree_add"))[0].args.auto).toBe(true);
   const saved = async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json);
   await expect.poll(async () => Object.values((await saved()).placed ?? {})).toEqual(["qa"]);
   expect((await saved()).assignments.filter((a: any) => a.auto).length).toBe(1);

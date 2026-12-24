@@ -435,6 +435,11 @@ impl Drop for Making {
     }
 }
 
+/// What the host's commit adds, NUL ended: every path git named but a folder (`dir/`) and a submodule of the index.
+fn add_list(paths: &[String], subs: &[&str]) -> String {
+    paths.iter().filter(|p| !p.ends_with('/') && !subs.contains(&p.as_str())).map(|p| format!("{p}\0")).collect()
+}
+
 /// Every path `git status -z` names, a rename's old path too, so its deletion is committed with it.
 fn status_paths(status: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -548,10 +553,19 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
             g.recheck()?;
         }
         let paths = status_paths(&git(&["status", "--porcelain=v1", "-uall", "-z"], READ_SECS)?);
-        // a nested repo (`dir/`) would go in as a link to its commit: it stays out
-        let list: String = paths.iter().filter(|p| !p.ends_with('/')).map(|p| format!("{p}\0")).collect();
+        let index = g.index_listing()?.ok_or_else(changed)?;
+        let list = add_list(&paths, &hardened::listed_submodules(&index).map_err(|_| changed())?);
         g.recheck()?;
+        let nothing = || tr("Không có file nào để commit: phần còn lại là repo lồng bên trong; push tay từ Changes", "Nothing to commit: what is left is a nested repo; push it by hand from Changes");
+        // git takes an empty list as every path
+        if list.is_empty() {
+            return Err(nothing().into());
+        }
         g.git_with(top, &["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], &list, 60)?;
+        // the host commits only what is staged
+        if git(&["diff", "--cached", "--name-only"], READ_SECS)?.is_empty() {
+            return Err(nothing().into());
+        }
         git(&["commit", "--no-verify", "-q", "-m", title], 120)?;
         let new = git(&["rev-parse", "HEAD"], READ_SECS)?;
         if git(&["rev-parse", "HEAD^"], READ_SECS)? != head {

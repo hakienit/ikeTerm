@@ -256,7 +256,7 @@ export function ViecGive({
           const [trees, branches] = await Promise.all([invoke<Worktree[]>("worktree_list", { repo }), invoke<Branches>("git_branches", { path: repo })]);
           const name = giveWorktreeName(item.key, new Date(), [...trees.map((w) => basename(w.path)), ...branches.local]);
           if (!name) return refuse(tr("Không đặt được tên worktree cho Việc này."));
-          const made1 = await invoke<Worktree>("worktree_add", { repo, name, branch: name, base: null });
+          const made1 = await invoke<Worktree>("worktree_add", { repo, name, branch: name, base: null, auto: false });
           madeRef.current = { repo, path: made1.path };
           cwd = made1.path;
         } catch (e) {

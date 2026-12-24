@@ -44,7 +44,7 @@ type Props = {
   worktrees: Record<string, Worktree[]>;
   presets: Preset[];
   onClose: () => void;
-  /** Creates the worktree in the background; the dialog closes at once, as in Orca. */
+  /** Creates the worktree in the background; the dialog closes at once. */
   onCreate: (w: NewWorkspace) => void;
   onOpenRepo: () => void;
 };
@@ -79,7 +79,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
   const [workflow, setWorkflow] = useState("");
   const [library, setLibrary] = useState<Library | null>(null);
   const [advanced, setAdvanced] = useState(false);
-  /** Used when the name is left empty, as Orca does; picked once per open so the preview does not change. */
+  /** Used when the name is left empty; picked once per open so the preview does not change. */
   const [fallback, setFallback] = useState("");
   const [setup, setSetup] = useState(true);
   // Each open starts fresh: presets load after the app starts, so the default agent is picked here, not at mount.
@@ -113,7 +113,7 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
       invoke<string[]>("git_remote_branches", { path: repo })
         .then(async (r) => setBranches(r.length > 0 ? r : (await invoke<{ local: string[] }>("git_branches", { path: repo })).local))
         .catch(() => setBranches([]));
-    void load().then(() => invoke("git_fetch", { path: repo }).then(load, () => {}));
+    void load().then(() => invoke("git_fetch", { path: repo, auto: true }).then(load, () => {}));
   }, [repo]);
   const fallbackBase = [`origin/${primary}`, primary].find((b) => b && branches.includes(b)) ?? branches[0] ?? null;
   const startFrom = query === null ? fallbackBase : query.trim() || null;

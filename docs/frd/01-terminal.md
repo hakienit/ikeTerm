@@ -258,7 +258,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **G5. Xóa worktree**
 
 - Khi: Phải-click worktree › "Xóa"
-- Kết quả: Hỏi, xóa folder. Các tab ở worktree đó đóng. Worktree không còn ở sidebar.
+- Kết quả: Hỏi, xóa folder. Các tab ở worktree đó đóng. Có submodule đã tải về thì hộp thoại báo là phần bên trong submodule không được kiểm và sẽ mất. Worktree không còn ở sidebar.
 - Test e2e: `removing a dirty worktree warns, forces, and kills its tabs`
 
 **G6. Mở worktree (tab mới)**

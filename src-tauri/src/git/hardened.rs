@@ -175,8 +175,13 @@ fn removed(name: &str) -> bool {
     if n == "GIT_CONFIG_GLOBAL" || n == "GIT_CONFIG_SYSTEM" {
         return false;
     }
-    ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_EXEC_PATH", "GIT_CURL_VERBOSE", "GH_DEBUG", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDECODE"].contains(&n.as_str())
+    ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_EXEC_PATH", "GIT_CURL_VERBOSE", "GH_DEBUG", "GIT_ASKPASS", "SSH_ASKPASS", "CLAUDECODE"].contains(&n.as_str())
         || ["GIT_ALTERNATE_", "GIT_CONFIG_", "GIT_TRACE", "CLAUDE_CODE_"].iter().any(|p| n.starts_with(p))
+}
+
+/// What the app's own git drops: `removed`, but the owner's askpass stays (a command the owner pressed may ask through it).
+pub(crate) fn steers_the_app(name: &str) -> bool {
+    removed(name) && !matches!(name.to_ascii_uppercase().as_str(), "GIT_ASKPASS" | "SSH_ASKPASS")
 }
 
 /// The host's environment, less `removed`, plus what keeps every tool from waiting for an answer nobody gives.
@@ -537,7 +542,7 @@ fn under_top(path: &str) -> bool {
 }
 
 /// The submodule paths of a `git ls-files -s -z` listing; `Err` with what to name when an entry cannot be taken as a path of the worktree.
-fn listed_submodules(list: &str) -> Result<Vec<&str>, &str> {
+pub(crate) fn listed_submodules(list: &str) -> Result<Vec<&str>, &str> {
     let mut subs = Vec::new();
     for entry in list.split('\0').filter(|e| !e.is_empty()) {
         let Some((head, path)) = entry.split_once('\t').filter(|(_, path)| under_top(path)) else { return Err(".git/index") };
@@ -590,12 +595,16 @@ fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
     None
 }
 
-/// The empty hooks folder in the host's data folder: made when missing, and refused when it is not an empty real folder.
-fn hooks_dir(data: &Path) -> Result<PathBuf, String> {
+/// What a system leaves in any folder. git runs only files with a hook's name.
+const LEFTOVERS: [&str; 3] = [".DS_Store", "desktop.ini", "Thumbs.db"];
+
+/// The empty hooks folder in the host's data folder: made when missing, and refused when it is not a real folder or holds more than
+/// `LEFTOVERS`.
+pub(crate) fn hooks_dir(data: &Path) -> Result<PathBuf, String> {
     let dir = data.join(NO_HOOKS);
     let _ = std::fs::create_dir_all(&dir);
     let real = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
-    let empty = std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none());
+    let empty = std::fs::read_dir(&dir).is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| LEFTOVERS.iter().any(|n| e.file_name() == *n))));
     if !(real && empty) {
         return Err(tr(format!("{} phải là một thư mục rỗng", dir.display()), format!("{} must be an empty folder", dir.display())));
     }
@@ -668,13 +677,7 @@ impl Git {
     /// The index's entries, before the host or git joins one to the worktree, then the repositories of its first-level submodules, which
     /// `status` and `diff` open. ponytail: one `git config` for each, on every check.
     fn submodules_refusal(&self) -> Result<Option<String>, String> {
-        let mut cmd = self.command("git")?;
-        cmd.current_dir(&self.hooks).args(["-C", &self.top_str(), "-c", "core.fsmonitor=false", "--no-optional-locks", "ls-files", "-s", "-z"]);
-        let list = run_capped_to(cmd, None, Duration::from_secs(READ_SECS), INDEX_CAP)?;
-        if list.stdout.len() >= INDEX_CAP {
-            return Ok(Some(refused_file(".git/index")));
-        }
-        let list = ok_of("git ls-files", list)?;
+        let Some(list) = self.index_listing()? else { return Ok(Some(refused_file(".git/index"))) };
         let subs = match listed_submodules(&list) {
             Ok(subs) => subs,
             Err(what) => return Ok(Some(refused_file(what))),
@@ -685,6 +688,17 @@ impl Git {
             }
         }
         Ok(None)
+    }
+
+    /// The index as `git ls-files -s -z` lists it; `None` when it is longer than `INDEX_CAP`.
+    pub(crate) fn index_listing(&self) -> Result<Option<String>, String> {
+        let mut cmd = self.command("git")?;
+        cmd.current_dir(&self.hooks).args(["-C", &self.top_str(), "-c", "core.fsmonitor=false", "--no-optional-locks", "ls-files", "-s", "-z"]);
+        let list = run_capped_to(cmd, None, Duration::from_secs(READ_SECS), INDEX_CAP)?;
+        if list.stdout.len() >= INDEX_CAP {
+            return Ok(None);
+        }
+        ok_of("git ls-files", list).map(Some)
     }
 
     /// The repository that `<sub>/.git` stands for: where the entry leads, its `commondir`, its config's pointers and its object folders.
@@ -783,7 +797,9 @@ impl Git {
                 all.extend(["-c", e.as_str()]);
             }
         }
-        all.extend(args);
+        all.extend(crate::git::ignore_dirty(args));
+        #[cfg(test)]
+        crate::git::HANDED.lock().unwrap_or_else(|e| e.into_inner()).push((dir.into(), all.iter().map(|a| a.to_string()).collect()));
         self.run_in(&self.hooks, "git", &all, stdin, secs)
     }
 
@@ -835,6 +851,17 @@ fn slow_cap(top: &Path) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    /// IKE-401: the app's git drops what steers git and keeps the owner's ssh and askpass.
+    #[test]
+    fn the_apps_git_keeps_the_owners_ssh_and_askpass_and_drops_what_steers() {
+        for name in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT", "git_dir", "CLAUDECODE"] {
+            assert!(super::steers_the_app(name), "{name}");
+        }
+        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "PATH", "SSH_AUTH_SOCK"] {
+            assert!(!super::steers_the_app(name), "{name}");
+        }
+    }
+
     /// IKE-398: the names of a listing, judged by text alone.
     #[test]
     fn an_index_entry_that_is_not_a_path_of_the_worktree_is_named() {

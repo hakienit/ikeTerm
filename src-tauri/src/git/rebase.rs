@@ -107,11 +107,15 @@ pub fn git_rebase_abort(path: String) -> Result<(), String> {
 /// A remote branch as `<remote>/<name>`, one git lists.
 fn remote_branch(path: &str, full: &str) -> Result<(String, String), String> {
     let refs = git(path, &["for-each-ref", "--format=%(refname:short)", "refs/remotes/"])?;
-    let (remote, name) = full.split_once('/').unwrap_or(("", ""));
-    if full.starts_with('-') || name.is_empty() || name == "HEAD" || !refs.lines().any(|r| r == full) {
+    let Some((remote, name)) = split_remote(full).filter(|_| refs.lines().any(|r| r == full)) else {
         return Err(tr(format!("Không có branch remote {full}"), format!("No remote branch {full}")));
-    }
+    };
     Ok((remote.to_owned(), name.to_owned()))
+}
+
+/// `<remote>/<name>`, each a plain name.
+pub(super) fn split_remote(full: &str) -> Option<(&str, &str)> {
+    full.split_once('/').filter(|(remote, name)| !remote.starts_with('-') && !name.is_empty() && !name.starts_with('-') && *name != "HEAD")
 }
 
 /// Makes a local branch that tracks `origin/x` and switches to it. Refused when a local `x` is there already.

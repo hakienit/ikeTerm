@@ -261,6 +261,54 @@ fn the_hosts_git_runs_with_its_own_maintenance_and_submodule_settings() {
     }
 }
 
+/// IKE-401: the host's commit adds no folder and no submodule.
+#[test]
+fn the_add_list_leaves_out_folders_and_submodules() {
+    let paths: Vec<String> = ["a.txt", "mod", "new/", "mod.txt", "d/e"].map(String::from).to_vec();
+    assert_eq!(add_list(&paths, &["mod"]), "a.txt\0mod.txt\0d/e\0");
+    assert_eq!(add_list(&["mod".to_string()], &["mod"]), "");
+}
+
+/// IKE-401: every `status` and `diff` of the review and the push gate compares a submodule by its commit.
+#[test]
+fn every_status_and_diff_of_the_review_carries_the_submodule_argument() {
+    let repo = Repo::new("handed");
+    fs::write(repo.path().join("a.txt"), "two\n").unwrap();
+    fs::write(repo.path().join("new.txt"), "new\n").unwrap();
+    read(&repo.data, &repo.work, None).unwrap();
+    for file in ["a.txt", "new.txt"] {
+        file_diff(&repo.data, &repo.work, "origin/main", file).unwrap();
+    }
+    push_payload(&repo.data, &repo.work, &PushText { title: "t", body: "b", branch: None, fallback: "wr-1" });
+    let name = repo.root.file_name().unwrap().to_string_lossy().into_owned();
+    let handed = crate::git::HANDED.lock().unwrap_or_else(|e| e.into_inner());
+    let mine: Vec<&[String]> = handed.iter().filter(|(dir, _)| dir.to_string_lossy().contains(&name)).map(|(_, args)| args.as_slice()).collect();
+    for word in ["status", "diff"] {
+        let calls: Vec<_> = mine.iter().filter(|a| a.iter().any(|x| x == word)).collect();
+        assert!(!calls.is_empty(), "{word}");
+        assert!(calls.iter().all(|a| a.windows(2).any(|w| w[0] == word && w[1] == "--ignore-submodules=dirty")), "{word}: {calls:?}");
+    }
+}
+
+/// IKE-401: when all that is left to commit is a nested repo, the pull request is not made and git is given no empty list.
+#[cfg(unix)]
+#[test]
+fn a_change_that_is_only_a_nested_repo_is_not_committed() {
+    let repo = Repo::new("nothing-to-add");
+    repo.stub_gh();
+    let inner = repo.path().join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    run(&inner, &["init", "-q"]);
+    fs::write(inner.join("f"), "f\n").unwrap();
+    run(&inner, &["add", "f"]);
+    run(&inner, &["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-q", "-m", "f"]);
+    let r = read(&repo.data, &repo.work, None).unwrap();
+    let fail = create_pr(&repo.data, &repo.work, &ask(&r.stamp, &r.head, Some("fix/nested"))).unwrap_err();
+    assert!(fail.message.contains("lồng") || fail.message.contains("nested"), "{}", fail.message);
+    assert_eq!(out(repo.path(), &["rev-parse", "HEAD"]), r.head);
+    assert_eq!(out(repo.path(), &["ls-files", "-s", "inner"]), "");
+}
+
 #[test]
 fn a_repository_that_uses_git_lfs_is_blocked() {
     let repo = Repo::new("lfs");

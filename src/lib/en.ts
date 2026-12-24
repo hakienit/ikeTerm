@@ -280,6 +280,9 @@ export const en: Record<string, string> = {
   "Branch {branch} được giữ lại.": "Branch {branch} is kept.",
   "Cảnh báo: {risks}.": "Warning: {risks}.",
   "Thay đổi chưa commit được cất vào git stash.": "Uncommitted changes are saved to git stash.",
+  "Thay đổi chưa commit ngoài submodule được cất vào git stash.": "Uncommitted changes outside submodules are saved to git stash.",
+  "Worktree này có submodule. ikeTerm không kiểm tra bên trong: thay đổi và commit chưa push trong submodule sẽ mất, không được cất vào git stash.":
+    "This worktree has submodules. ikeTerm does not look inside them: changes and unpushed commits in a submodule will be lost, and are not saved to git stash.",
   " và ": " and ",
   "Áp thay đổi của {file} vào worktree {name}?\nKhông commit. Worktree này giữ nguyên.":
     "Apply the changes of {file} to worktree {name}?\nNothing is committed. This worktree stays as it is.",
@@ -1119,6 +1122,7 @@ export const en: Record<string, string> = {
   "Không ai chờ bạn": "No one is waiting for you",
   "Không agent nào đang chạy": "No agent is running",
   "Không có thay đổi chờ xem": "No changes to review",
+  "chưa đọc được thay đổi": "changes not read",
   "{count} file chưa commit": "{count} uncommitted file|{count} uncommitted files",
   "{count} commit chưa push": "{count} unpushed commit|{count} unpushed commits",
   "Mở panel Thay đổi": "Open the Changes panel",

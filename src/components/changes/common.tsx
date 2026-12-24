@@ -154,6 +154,8 @@ export type Props = {
   /** Pastes a prompt into the worktree's Claude tab, or opens one there and pastes it once Claude is up. Never presses Enter. */
   onAskClaude: (text: string) => void;
   onClose: () => void;
+  /** Why ikeTerm does not fetch `path` by itself, from its status. */
+  noFetch?: string;
 };
 
 /** The diff from its first hunk. The header lines before it (`diff --git`, `index`, `---`, `+++`) say nothing the file list does not. */

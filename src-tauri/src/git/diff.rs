@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde::Serialize;
 
@@ -113,9 +112,7 @@ pub(super) fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<Strin
 
 pub(super) fn diff_untracked_bytes(path: &str, flag: &str, file: &str) -> Result<Vec<u8>, String> {
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
-    let mut cmd = Command::new("git");
-    crate::platform::hide_window(&mut cmd);
-    cmd.args(["-C", path]).args(SAFE).args(["diff", "--no-ext-diff", "--no-textconv", "--no-index", flag, "--", "/dev/null", file]);
+    let mut cmd = super::command(std::path::Path::new(path), &["diff", "--no-ext-diff", "--no-textconv", "--no-index", flag, "--", "/dev/null", file]);
     if let Some(p) = login_path() {
         cmd.env("PATH", p);
     }

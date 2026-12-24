@@ -13,12 +13,21 @@ import type { Worktree } from "@/types";
  */
 export function useWorktrees(recent: string[]) {
   const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
+  /** Why git would not list a repo's worktrees, by repo, as Rust said it; a list that answers clears it. */
+  const [listErrors, setListErrors] = useState<Record<string, string>>({});
   async function refreshWorktrees(path: string) {
     try {
       const list = await invoke<Worktree[]>("worktree_list", { repo: path });
       setWorktrees((prev) => ({ ...prev, [path]: list }));
-    } catch {
-      // The repo may have been moved or deleted. Keep the last known list.
+      setListErrors((prev) => {
+        if (!(path in prev)) return prev;
+        const { [path]: _, ...rest } = prev;
+        return rest;
+      });
+    } catch (e) {
+      // Keep the last known list, and say why there is no newer one.
+      const text = String(e);
+      setListErrors((prev) => (prev[path] === text ? prev : { ...prev, [path]: text }));
     }
   }
   useEffect(() => {
@@ -27,6 +36,14 @@ export function useWorktrees(recent: string[]) {
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
   }, [recent]);
+  // A repo that was not listed is asked again, so its sentence goes once the owner fixed it, in ikeTerm's own terminal too.
+  const failing = recent.filter((r) => r in listErrors).join("\n");
+  useEffect(() => {
+    if (!failing) return;
+    // the first ask is 15 s from now: the list was asked a moment ago
+    const timer = setInterval(() => failing.split("\n").forEach((r) => void refreshWorktrees(r)), 15_000);
+    return () => clearInterval(timer);
+  }, [failing]);
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
   const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
   usePrimarySync(
@@ -37,7 +54,7 @@ export function useWorktrees(recent: string[]) {
   );
   const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
   usePrimaryFollow(worktrees, refreshWorktrees);
-  return { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk };
+  return { worktrees, listErrors, refreshWorktrees, worktreeStatus, worktreeDisk };
 }
 
 /**
