@@ -619,3 +619,16 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod dependency_tests {
+    /// RUSTSEC-2026-0650: `serde_json` stays at a version that refuses this.
+    #[test]
+    fn a_raw_value_inside_another_is_refused() {
+        const RAW: &str = "$serde_json::private::RawValue";
+        let one = serde_json::json!({ RAW: "1" }).to_string();
+        let two = serde_json::json!({ RAW: one }).to_string();
+        assert!(serde_json::from_str::<serde_json::Value>(&one).is_ok());
+        assert!(serde_json::from_str::<serde_json::Value>(&two).is_err());
+    }
+}
