@@ -65,7 +65,7 @@ const READ: &[&str] = &[
     ".bun/install/cache", "go/bin", "go/pkg/mod", ".local/share/pnpm", ".cache/ms-playwright",
 ];
 const READ_MACOS: &[&str] = &["Library/pnpm", "Library/Caches/ms-playwright"];
-/// Layer B, relative to home: denied to Bash when fenced (those that exist) and to the Read and Edit tools always (IKE-274). Also the system
+/// Layer B, relative to home: denied to Bash when fenced (those that exist; on macOS all) and to the Read and Edit tools always (IKE-274). Also the system
 /// account's credentials and config, whatever the run's account.
 const SECRETS: &[&str] = &[
     ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".npmrc", ".netrc", ".git-credentials", ".config/git/credentials", ".pypirc", ".config/gh",
@@ -806,6 +806,26 @@ fn builtin() -> Vec<&'static str> {
     }
 }
 
+/// Where `p` lies once every link on the way is followed, also a link whose end is not there yet: the nearest part that exists is resolved.
+fn real_name(p: &Path) -> Option<PathBuf> {
+    let mut p = p.to_path_buf();
+    // a chain of such links ends after a few steps, or loops
+    for _ in 0..8 {
+        let (at, found) = p.ancestors().find_map(|a| match std::fs::canonicalize(a) {
+            Ok(real) => Some((a, Ok(real))),
+            Err(_) => std::fs::read_link(a).ok().map(|to| (a, Err(to))),
+        })?;
+        let rest = p.strip_prefix(at).ok()?;
+        // `join` of nothing would end the name with a separator
+        let then = |base: PathBuf| if rest.as_os_str().is_empty() { base } else { base.join(rest) };
+        match found {
+            Ok(real) => return Some(then(real)),
+            Err(to) => p = then(at.parent()?.join(to)),
+        }
+    }
+    None
+}
+
 /// Layer B as paths: the names under home, the account's own credentials, the host's `SECRET_ENV` paths; and the real path of each one that
 /// is a link (a link is judged by its target, M5).
 fn secret_paths(home: Option<&Path>, account: Option<&Path>, host_env: &[(String, String)]) -> Vec<PathBuf> {
@@ -1491,7 +1511,15 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
     deny.push(format!("Edit({})", rule_path(&home.join(".claude.json"))));
     // layer B, for the tools: on every OS, the sandbox on or off (decision 5; Bash is not covered where nothing fences it)
-    for p in &secrets {
+    // here and in `denyRead`, each by its real path too, through every link, also one that is not there yet (IKE-382); the folder check
+    // (`Fence`) takes `secrets` as they are
+    let mut named = secrets.clone();
+    for real in secrets.iter().filter_map(|p| real_name(p)) {
+        if !named.contains(&real) {
+            named.push(real);
+        }
+    }
+    for p in &named {
         both(&mut deny, &rule_path(p));
     }
     // the scope guard (B3a): what would widen a later run's fence
@@ -1551,7 +1579,8 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
             }
         }
     }
-    deny_read.extend(secrets.iter().filter(|p| p.symlink_metadata().is_ok()).map(|p| s(p)));
+    // macOS also takes a name that is not there yet (IKE-382): a write to it succeeds and only the read fails
+    deny_read.extend(named.iter().filter(|p| cfg!(target_os = "macos") || p.symlink_metadata().is_ok()).map(|p| s(p)));
     let mut deny_write = vec![s(&data)];
     let (scope, scope_mount) = scope_write(&folder, cfg!(target_os = "linux"))?;
     deny_write.extend(scope.iter().chain(&git_write).map(|p| s(p)));
@@ -1760,7 +1789,12 @@ mod tests {
         assert_eq!((sb["enabled"].as_bool(), sb["allowUnsandboxedCommands"].as_bool(), sb["autoAllowBashIfSandboxed"].as_bool()), (Some(true), Some(false), Some(false)));
         // Windows: no fence, the key as before
         let (deny_read, allow_read) = if cfg!(windows) { (vec![s(&data)], vec![]) } else { (vec![s(&data), s(&home)], vec![s(&home.join("work"))]) };
-        assert_eq!(list(&sb["filesystem"]["denyRead"]), deny_read, "the data folder and home");
+        let got = list(&sb["filesystem"]["denyRead"]);
+        assert_eq!(got[..deny_read.len()], deny_read, "the data folder and home");
+        // macOS names the secrets too, though none is there (IKE-382): each under home
+        let real = std::fs::canonicalize(&home).unwrap();
+        assert_eq!(got.len() > deny_read.len(), cfg!(target_os = "macos"), "{got:?}");
+        assert!(got[deny_read.len()..].iter().all(|p| Path::new(p).starts_with(&home) || Path::new(p).starts_with(&real)), "{got:?}");
         assert_eq!(list(&sb["filesystem"]["allowRead"]), allow_read, "the run's folder; no account folder");
         assert_eq!(list(&sb["filesystem"]["denyWrite"])[0], s(&data));
         assert_eq!(sb["network"]["strictAllowlist"], true);
@@ -1778,6 +1812,53 @@ mod tests {
         for c in CACHES {
             assert!(!["", ".cargo", "go", ".bun", ".npm", ".local", ".cache", "Library/Caches"].contains(c) && !c.ends_with("bin"), "{c}");
             assert!([READ, READ_MACOS].concat().iter().any(|r| Path::new(c).starts_with(r)), "a cache is read too (M3): {c}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-382: macOS denies a secret by name before it is there, as typed and by the real path through every linked part. The tools get
+    /// the same names.
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_that_is_not_there_yet_is_denied_by_name_on_macos() {
+        let d = tmp("ike382");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join("work"), &d.join("dotfiles")]);
+        let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+        link(d.join("dotfiles"), home.join(".config")).unwrap();
+        // links whose end is not there yet: by a full path, by a relative one, and on the way to the secret
+        link(d.join("dotfiles/pypirc"), home.join(".pypirc")).unwrap();
+        link("../dotfiles/netrc".into(), home.join(".netrc")).unwrap();
+        link(d.join("elsewhere"), d.join("dotfiles/git")).unwrap();
+        let v = fenced(&data, &run_in(&home.join("work"), &home)).unwrap();
+        let (deny, rules) = (list(&v["sandbox"]["filesystem"]["denyRead"]), list(&v["permissions"]["deny"]));
+        let real = std::fs::canonicalize(&d).unwrap();
+        let missing = [home.join(".gnupg"), real.join("home/.gnupg"), home.join(".config/gh"), real.join("dotfiles/gh")];
+        let ends = [real.join("dotfiles/pypirc"), real.join("dotfiles/netrc"), real.join("elsewhere/credentials")];
+        for p in missing.iter().chain(&ends) {
+            assert!(rules.contains(&format!("Read({})", rule_path(p))), "{p:?}: {rules:?}");
+            assert_eq!(deny.contains(&s(p)), cfg!(target_os = "macos"), "{p:?}: {deny:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-382: the folder that a secret which is not there yet would lie in, through a link, starts a run, as the run's folder and as a
+    /// Settings folder; the secret's name stays denied.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_a_missing_secret_would_lie_in_starts_a_run_and_the_secret_stays_denied() {
+        let d = tmp("ike382-folder");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join("work"), &home.join("dotfiles")]);
+        std::os::unix::fs::symlink(home.join("dotfiles"), home.join(".config")).unwrap();
+        let real = std::fs::canonicalize(&home).unwrap();
+        let secret = real.join("dotfiles/gh");
+        for (folder, read) in [("dotfiles", &[][..]), ("work", &["dotfiles"][..])] {
+            let v = build(&data, &run_in(&home.join(folder), &home), &with_read(read), true).unwrap_or_else(|e| panic!("{folder} {read:?}: {e}"));
+            let sb = &v["sandbox"]["filesystem"];
+            assert!(list(&sb["allowRead"]).contains(&s(&real.join("dotfiles"))), "{folder} {read:?}: {sb}");
+            assert!(list(&v["permissions"]["deny"]).contains(&format!("Read({})", rule_path(&secret))), "{folder}");
+            assert_eq!(list(&sb["denyRead"]).contains(&s(&secret)), cfg!(target_os = "macos"), "{folder}: {sb}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1807,7 +1888,7 @@ mod tests {
         for p in [&data, &home, &home.join(".ssh"), &home.join(".aws"), &home.join(".zshrc")] {
             assert!(deny_read.contains(&s(p)), "{p:?} in {deny_read:?}");
         }
-        assert!(!deny_read.contains(&s(&home.join(".gnupg"))), "a secret that is not there is not listed");
+        assert_eq!(deny_read.contains(&s(&home.join(".gnupg"))), cfg!(target_os = "macos"), "a secret that is not there is listed on macOS only");
         let mut want: Vec<String> = ["work", ".cargo/bin", ".cargo/registry", ".npm/_cacache", "shared"].iter().map(|f| s(&home.join(f))).collect();
         let mut got = allow_read.clone();
         want.sort();
@@ -1830,7 +1911,7 @@ mod tests {
     }
 
     /// IKE-276 AC19, AC19b (macOS): tokens sit in the login keychain, and the run's deny of `Library/Keychains` is the only barrier. Through
-    /// `build()`, in a home that HAS the folder (`build` lists only paths that exist): a normal run, an interactive run's argv, and a run whose
+    /// `build()`, in a home that has the folder: a normal run, an interactive run's argv, and a run whose
     /// folder is `~/Library`, which is refused. This shows what ikeTerm hands to Claude Code, not what the sandbox enforces (H2c M16).
     #[cfg(target_os = "macos")]
     #[test]
