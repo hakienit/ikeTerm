@@ -238,6 +238,29 @@ fn a_folder_whose_config_sets_a_key_off_the_allowlist_is_read_as_blocked_and_not
     assert!(matches!(hardened::open(&repo.data, &repo.work).unwrap(), Opened::Refused(w) if w.contains("core.sshcommand")));
 }
 
+/// IKE-398: a clone that borrows the objects of a local repository is read as any other.
+#[test]
+fn a_clone_that_borrows_local_objects_is_read() {
+    let repo = Repo::new("reference");
+    let (lender, copy) = (repo.root.join("lender store"), repo.root.join("copy"));
+    run(&repo.root, &["clone", "-q", repo.bare.to_str().unwrap(), lender.to_str().unwrap()]);
+    run(&repo.root, &["clone", "-q", "--reference", lender.to_str().unwrap(), repo.bare.to_str().unwrap(), copy.to_str().unwrap()]);
+    assert!(fs::read_to_string(copy.join(".git/objects/info/alternates")).unwrap().contains("lender store"));
+    fs::write(copy.join("a.txt"), "two\n").unwrap();
+    let r = read(&repo.data, copy.to_str().unwrap(), None).unwrap();
+    assert!(r.blocked.is_none() && !r.files.is_empty(), "{:?}", r.blocked);
+}
+
+/// IKE-398: the host's git starts no automatic maintenance and shows a submodule's change in the short form.
+#[test]
+fn the_hosts_git_runs_with_its_own_maintenance_and_submodule_settings() {
+    let repo = Repo::new("maintenance");
+    let Opened::Ready(git) = hardened::open(&repo.data, &repo.work).unwrap() else { panic!("refused") };
+    for (key, value) in [("gc.auto", "0"), ("maintenance.auto", "false"), ("diff.submodule", "short")] {
+        assert_eq!(git.git(&git.top_str(), &["config", "--get", key], 30).unwrap(), value, "{key}");
+    }
+}
+
 #[test]
 fn a_repository_that_uses_git_lfs_is_blocked() {
     let repo = Repo::new("lfs");

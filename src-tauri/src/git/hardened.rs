@@ -4,6 +4,7 @@
 //! - The folder's own config (scopes `local` and `worktree`) is read first, from outside the repo and with no includes (git reads a repo's
 //!   config with its includes as it starts, so an include of a pipe would hold any git run inside it), and must set only the keys of
 //!   `ALLOWED`. Then git runs there.
+//! - And (IKE-398) the folder is refused when its git files or index lead outside this machine or the worktree.
 //! - Every git command has hooks off (an empty folder of the host's own), a fixed `-c` set and a time limit; `git`, `gh` and `glab` are run by
 //!   absolute path from a PATH with no relative entry and none inside the folder, in an environment cleaned of what steers git.
 //! - What comes back is redacted (`redact`): a remote's `user:token@` and a token in a query never reach a gate, an event or the log.
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::fetch::{run_capped, ExecOutput};
+use crate::fetch::{run_capped, run_capped_to, ExecOutput};
 use crate::lang::tr;
 
 /// The keys the folder's own config may set, besides `blame.*`, `branch.<name>.*` but `pushremote`, and a remote's `url`, `fetch` and the
@@ -271,6 +272,9 @@ pub fn repo_dirs(folder: &Path) -> Option<(PathBuf, PathBuf)> {
 /// connection when it is merely looked at (it may leak the user's NTLM hash), so this runs before any file call on the text, on every
 /// platform (a pure function: a repo cloned on macOS may be opened on Windows, and the tests run on all three with Windows spellings).
 pub fn is_local_path(s: &str) -> bool {
+    if s.contains(['\0', '\u{fffd}']) {
+        return false;
+    }
     let s = s.trim_start();
     let b = s.as_bytes();
     let sep = |i: usize| matches!(b.get(i), Some(b'\\' | b'/'));
@@ -512,6 +516,80 @@ fn refused(key: &str) -> String {
     )
 }
 
+/// The most of the index's listing that is read; a longer listing refuses the folder.
+const INDEX_CAP: usize = 64 << 20;
+
+/// git follows object folder lists this many steps on from the repository's own.
+const ALTERNATES_DEPTH: usize = 5;
+
+/// Entries of object folder lists, all steps together, past which the folder is refused.
+const ALTERNATES_MAX: usize = 100;
+
+/// Whether `value`, written in a repository's files, names a path on another machine: a plain path, or the path of `<format>://<path>`.
+fn names_network(value: &str) -> bool {
+    !is_local_path(value.split_once("://").map_or(value, |(_, path)| path))
+}
+
+/// Whether an index entry's name is a path under the worktree, by its text. A `\` counts as a separator on every platform.
+fn under_top(path: &str) -> bool {
+    // a drive form is no relative path to Windows, and a plain name elsewhere
+    super::diff::inside_worktree(path) && !path.starts_with('\\') && !path.split('\\').any(|part| part == "..")
+}
+
+/// The submodule paths of a `git ls-files -s -z` listing; `Err` with what to name when an entry cannot be taken as a path of the worktree.
+fn listed_submodules(list: &str) -> Result<Vec<&str>, &str> {
+    let mut subs = Vec::new();
+    for entry in list.split('\0').filter(|e| !e.is_empty()) {
+        let Some((head, path)) = entry.split_once('\t').filter(|(_, path)| under_top(path)) else { return Err(".git/index") };
+        if head.starts_with("160000 ") {
+            // a name that is not text cannot be looked at, so it cannot be passed
+            if path.contains('\u{fffd}') {
+                return Err(path);
+            }
+            subs.push(path);
+        }
+    }
+    Ok(subs)
+}
+
+/// Whether a submodule's config entry is one the folder is refused for: an include, or a path on another machine.
+fn points_away(key: &str, value: &str) -> bool {
+    key == "include.path" || (key.starts_with("includeif.") && key.ends_with(".path")) || (matches!(key, "core.worktree" | "extensions.refstorage") && names_network(value))
+}
+
+/// The refusal for what a file of the repository names, by the file: the path written in it is not repeated.
+fn refused_file(what: &str) -> String {
+    let what = redact(&crate::host::runtime::cut_text(&what.replace(|c: char| c.is_control(), " "), 200));
+    tr(
+        format!("Thư mục git ở đây ({what}) trỏ tới một máy khác, hoặc viết theo cách host không kiểm tra được: host không đọc và không push từ thư mục này. Sửa hoặc xoá mục đó"),
+        format!("The git files here ({what}) name another machine, or are written in a way the host cannot check: the host does not read or push from this folder. Change or remove that entry"),
+    )
+}
+
+/// The lists of further object folders (`objects/info/alternates`), which git opens: the one of `objects` and, as git does, those of each
+/// folder named. An entry is judged by its text before anything under it is opened; `what` names the first list in a refusal.
+fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
+    let (mut queue, mut seen) = (vec![(objects, 0)], 0);
+    while let Some((dir, depth)) = queue.pop() {
+        let text = match small_file(&dir.join("info/alternates"), false) {
+            Ok(Some(t)) => t,
+            Ok(None) => continue,
+            Err(_) => return Some(refused_file(what)),
+        };
+        for entry in text.split('\n').map(line).filter(|e| !e.is_empty() && !e.starts_with('#')) {
+            seen += 1;
+            if entry.starts_with('"') || !is_local_path(entry) || seen > ALTERNATES_MAX {
+                return Some(refused_file(what));
+            }
+            // a relative entry counts from the object folder that lists it
+            if depth < ALTERNATES_DEPTH {
+                queue.push((dir.join(entry), depth + 1));
+            }
+        }
+    }
+    None
+}
+
 /// The empty hooks folder in the host's data folder: made when missing, and refused when it is not an empty real folder.
 fn hooks_dir(data: &Path) -> Result<PathBuf, String> {
     let dir = data.join(NO_HOOKS);
@@ -564,6 +642,17 @@ impl Git {
             if let Some(key) = keys.split('\0').map(str::trim).filter(|k| !k.is_empty()).find(|k| !allowed(k)) {
                 return Ok(Some(refused(key)));
             }
+            // the one allowed key whose value can be a path git opens
+            if keys.split('\0').any(|k| k.trim() == "extensions.refstorage") {
+                let out = self.run_in(&self.hooks, "git", &["config", "--file", &file, "--no-includes", "-z", "--get-all", "extensions.refstorage"], None, READ_SECS)?;
+                if ok_of("git config", out)?.split('\0').any(names_network) {
+                    return Ok(Some(refused_file("extensions.refstorage")));
+                }
+            }
+        }
+        // before any git command that reads an object
+        if let Some(why) = alternates_refusal(self.common.join("objects"), ".git/objects/info/alternates") {
+            return Ok(Some(why));
         }
         // git must find the same folders: anything else and the check above read the wrong config
         // ponytail: `--path-format` needs git 2.31 or later; an older git fails here and the host does not push (a known limit)
@@ -573,7 +662,75 @@ impl Git {
         if !(lines.next().is_some_and(|d| same(d, &self.gitdir)) && lines.next().is_some_and(|d| same(d, &self.common))) {
             return Ok(Some(refused("core.worktree / .git")));
         }
+        self.submodules_refusal()
+    }
+
+    /// The index's entries, before the host or git joins one to the worktree, then the repositories of its first-level submodules, which
+    /// `status` and `diff` open. ponytail: one `git config` for each, on every check.
+    fn submodules_refusal(&self) -> Result<Option<String>, String> {
+        let mut cmd = self.command("git")?;
+        cmd.current_dir(&self.hooks).args(["-C", &self.top_str(), "-c", "core.fsmonitor=false", "--no-optional-locks", "ls-files", "-s", "-z"]);
+        let list = run_capped_to(cmd, None, Duration::from_secs(READ_SECS), INDEX_CAP)?;
+        if list.stdout.len() >= INDEX_CAP {
+            return Ok(Some(refused_file(".git/index")));
+        }
+        let list = ok_of("git ls-files", list)?;
+        let subs = match listed_submodules(&list) {
+            Ok(subs) => subs,
+            Err(what) => return Ok(Some(refused_file(what))),
+        };
+        for path in subs {
+            if let Some(why) = self.submodule_refusal(&self.top.join(path), path)? {
+                return Ok(Some(why));
+            }
+        }
         Ok(None)
+    }
+
+    /// The repository that `<sub>/.git` stands for: where the entry leads, its `commondir`, its config's pointers and its object folders.
+    fn submodule_refusal(&self, sub: &Path, shown: &str) -> Result<Option<String>, String> {
+        let dot = sub.join(".git");
+        // not checked out: git opens nothing there
+        let Ok(meta) = std::fs::symlink_metadata(&dot) else { return Ok(None) };
+        let no = |what: &str| Ok(Some(refused_file(&format!("{shown}/{what}"))));
+        let dir = if meta.is_dir() {
+            dot
+        } else if meta.is_file() {
+            match small_file(&dot, false).ok().flatten().as_deref().and_then(|t| line(t).strip_prefix("gitdir: ")) {
+                Some(to) if is_local_path(to) => sub.join(to),
+                _ => return no(".git"),
+            }
+        } else {
+            // a link: where it points is read as text, not followed
+            match std::fs::read_link(&dot) {
+                Ok(to) if to.to_str().is_some_and(is_local_path) => sub.join(to),
+                _ => return no(".git"),
+            }
+        };
+        let common = match small_file(&dir.join("commondir"), false) {
+            Ok(None) => dir.clone(),
+            Ok(Some(t)) if is_local_path(line(&t)) => dir.join(line(&t)),
+            _ => return no(".git commondir"),
+        };
+        for f in [common.join("config"), dir.join("config.worktree")] {
+            if std::fs::symlink_metadata(&f).is_err() {
+                continue;
+            }
+            if !std::fs::metadata(&f).is_ok_and(|m| m.is_file()) {
+                return no(".git config");
+            }
+            let file = f.to_string_lossy();
+            let out = self.run_in(&self.hooks, "git", &["config", "--file", &file, "--list", "--no-includes", "-z"], None, READ_SECS)?;
+            // each entry is `key\nvalue`; an include is never git's own writing here, and what it holds is not read
+            let pointed = ok_of("git config", out)?.split('\0').any(|e| {
+                let (k, v) = e.split_once('\n').unwrap_or((e, ""));
+                points_away(k, v)
+            });
+            if pointed {
+                return no(".git config");
+            }
+        }
+        Ok(alternates_refusal(common.join("objects"), &format!("{shown}/.git objects/info/alternates")))
     }
 
     /// The allowlist again, just before something leaves the machine: the config may have changed since `open`.
@@ -615,6 +772,8 @@ impl Git {
         all.extend(["-c", "protocol.ssh.allow=always", "-c", "push.recurseSubmodules=no", "-c", "commit.gpgSign=false", "--no-optional-locks", "--no-replace-objects"]);
         // never into a nested repo: its own config (a clean filter) would run. `dirty`, not `all`: a moved nested repo is still listed
         all.extend(["-c", "diff.ignoreSubmodules=dirty", "-c", "submodule.recurse=false"]);
+        // the host needs neither a submodule's log nor automatic maintenance, whatever the user's git config says
+        all.extend(["-c", "diff.submodule=short", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]);
         if !self.own_ssh() {
             all.extend(["-c", "core.sshCommand=ssh -o BatchMode=yes"]);
         }
@@ -676,6 +835,56 @@ fn slow_cap(top: &Path) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    /// IKE-398: the names of a listing, judged by text alone.
+    #[test]
+    fn an_index_entry_that_is_not_a_path_of_the_worktree_is_named() {
+        let entry = |mode: &str, path: &str| format!("{mode} 0123456789012345678901234567890123456789 0\t{path}\0");
+        let ok = entry("100644", "a.txt") + &entry("160000", "lib/mod") + &entry("100644", "a\\b c..d");
+        assert_eq!(super::listed_submodules(&ok), Ok(vec!["lib/mod"]));
+        for bad in ["/x", "\\x", "..", "../x", "a/../x", "a\\..\\x"] {
+            for mode in ["100644", "120000", "160000"] {
+                assert_eq!(super::listed_submodules(&(entry("100644", "a") + &entry(mode, bad))), Err(".git/index"), "{mode} {bad:?}");
+            }
+        }
+        for name in ["C:/x", "c:x", "a:notes.txt"] {
+            assert_eq!(super::listed_submodules(&entry("100644", name)).is_err(), cfg!(windows), "{name}");
+        }
+        assert_eq!(super::listed_submodules("no tab\0"), Err(".git/index"));
+        assert_eq!(super::listed_submodules(&entry("160000", "m\u{fffd}")), Err("m\u{fffd}"));
+    }
+
+    /// IKE-398: an object folder list is judged by the text of its entries. The forms git writes pass, those of Windows too, and a local
+    /// folder it names.
+    #[test]
+    fn an_object_folder_list_is_judged_by_the_text_of_its_entries() {
+        let dir = std::env::temp_dir().join(format!("iketerm-objects-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("info")).unwrap();
+        std::fs::create_dir_all(dir.join("step/info")).unwrap();
+        std::fs::write(dir.join("step/info/alternates"), "\n# none\n../not-there\n").unwrap();
+        let judge = |list: &str| {
+            std::fs::write(dir.join("info/alternates"), list).unwrap();
+            super::alternates_refusal(dir.clone(), "list")
+        };
+        for list in ["C:/x/.git/objects\n", "C:/x/.git/objects\r\n", "../../../lender/.git/objects\n", "# c\r\n\r\n/x/.git/objects\r\n", "step\n"] {
+            assert_eq!(judge(list), None, "{list:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// IKE-398: the config entries of a submodule, and the ref storage value, by key and value.
+    #[test]
+    fn a_config_entry_is_judged_by_its_key_and_value() {
+        for (key, value, away) in [
+            ("include.path", "x", true),
+            ("includeif.gitdir:/x/.path", "x", true),
+            ("core.worktree", "../../../mod", false),
+            ("extensions.refstorage", "files", false),
+            ("core.bare", "false", false),
+        ] {
+            assert_eq!(super::points_away(key, value), away, "{key} {value}");
+        }
+    }
+
     use super::*;
 
     /// A pipe is never read: it is opened without waiting for a writer, and the opened handle is not a plain file.

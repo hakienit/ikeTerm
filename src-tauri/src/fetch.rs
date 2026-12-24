@@ -47,7 +47,7 @@ pub fn safe_secret(value: &str) -> bool {
 
 /// Reads a pipe on a thread of its own into a buffer the caller can take at any time: a grandchild that holds the pipe open (an `ssh` a
 /// killed `git` started, on Windows) must not hold the caller. The receiver hears once when the pipe ends.
-fn read_capped(mut from: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, Receiver<()>) {
+fn read_capped(mut from: impl Read + Send + 'static, max: usize) -> (Arc<Mutex<Vec<u8>>>, Receiver<()>) {
     let (buf, (tx, rx)) = (Arc::new(Mutex::new(Vec::new())), channel());
     let into = buf.clone();
     std::thread::spawn(move || {
@@ -57,7 +57,7 @@ fn read_capped(mut from: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, Re
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let mut b = into.lock().unwrap_or_else(|e| e.into_inner());
-                    let room = MAX_OUTPUT.saturating_sub(b.len());
+                    let room = max.saturating_sub(b.len());
                     b.extend_from_slice(&chunk[..n.min(room)]);
                 }
             }
@@ -97,14 +97,19 @@ pub fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token
 /// own and the whole group is killed: a child it started (a shell's command, a hook's `gpg` or `ssh`) would keep the pipes open, and the
 /// reads would wait for it. The output is waited for at most 2 s after the command ended, so a child left holding a pipe (on Windows only the
 /// command itself is killed) cannot hold the call either. ponytail: a job object on Windows would take the children too.
-pub fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
+pub fn run_capped(cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
+    run_capped_to(cmd, input, timeout, MAX_OUTPUT)
+}
+
+/// `run_capped` keeping `max` bytes of each output in place of `MAX_OUTPUT`.
+pub(crate) fn run_capped_to(mut cmd: Command, input: Option<String>, timeout: Duration, max: usize) -> Result<ExecOutput, String> {
     let program = cmd.get_program().to_string_lossy().into_owned();
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}")))?;
-    let out = read_capped(child.stdout.take().ok_or("no stdout")?);
-    let err = read_capped(child.stderr.take().ok_or("no stderr")?);
+    let out = read_capped(child.stdout.take().ok_or("no stdout")?, max);
+    let err = read_capped(child.stderr.take().ok_or("no stderr")?, max);
     let deadline = Instant::now() + timeout;
     // written on a thread of its own, after the readers and the clock start: a long input to a child that writes as it reads cannot hold
     // the call. The write ends when the child does (its end of the pipe closes).
