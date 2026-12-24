@@ -417,6 +417,71 @@ fn word(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from)
 }
 
+/// The longest id of a call that is read. A longer one counts as none: an id is copied for the blocks of its line.
+const ID_MAX: usize = 256;
+
+fn id(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= ID_MAX).map(String::from)
+}
+
+/// The blocks of an `assistant` or `user` line as `Said`, moved out of `v`. A `user` line says results only: its text is a prompt. A
+/// block of any other type, a thought among them, is passed over with no mark.
+fn conversation(v: &mut Value, agent: bool, out: &mut Vec<RunEvent>) {
+    let sub = id(v, "parent_tool_use_id");
+    let said = |kind| Said { sub: sub.clone(), ..Said::new(kind) };
+    let taken = |v: &mut Value, key| match v.get_mut(key).map(Value::take) {
+        Some(Value::String(s)) => s,
+        _ => String::new(),
+    };
+    // the pictures of one result, and of the line, are one mark with their number
+    let picture = |call: Option<String>, count: usize| RunEvent::Said(Said { call, count, ..said(SaidKind::Picture) });
+    let Some(Value::Array(blocks)) = v.pointer_mut("/message/content").map(Value::take) else { return };
+    let mut shown = 0;
+    for mut block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") if agent => {
+                let text = taken(&mut block, "text");
+                if !text.is_empty() {
+                    out.push(RunEvent::Said(Said { text, ..said(SaidKind::Text) }));
+                }
+            }
+            Some("tool_use") if agent => {
+                let (tool, call) = (word(&block, "name"), id(&block, "id"));
+                let input = block.get_mut("input").map(Value::take);
+                out.push(RunEvent::Said(Said { tool, call, input, ..said(SaidKind::Call) }));
+            }
+            Some("image") if agent => shown += 1,
+            Some("tool_result") if !agent => {
+                let call = id(&block, "tool_use_id");
+                let error = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                // a string, or a list of texts and pictures: the texts are one answer, and the mark of the pictures follows it
+                let (mut texts, mut pictures) = (Vec::new(), 0);
+                match block.get_mut("content").map(Value::take) {
+                    Some(Value::String(s)) => texts.push(s),
+                    Some(Value::Array(parts)) => {
+                        for mut part in parts {
+                            match part.get("type").and_then(Value::as_str) {
+                                Some("text") => texts.push(taken(&mut part, "text")),
+                                Some("image") => pictures += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                out.push(RunEvent::Said(Said { call: call.clone(), error, text: texts.join("\n"), ..said(SaidKind::Result) }));
+                if pictures > 0 {
+                    out.push(picture(call, pictures));
+                }
+            }
+            _ => {}
+        }
+    }
+    if shown > 0 {
+        out.push(picture(None, shown));
+    }
+}
+
 /// The usage-limit message of Claude Code ("You've hit your session limit · resets 3:45pm"): the kind and when it resets.
 fn limit_message(text: &str) -> Option<(String, Option<String>)> {
     let t = text.trim_start();
@@ -442,8 +507,12 @@ fn limit_message(text: &str) -> Option<(String, Option<String>)> {
 impl Parser {
     pub fn line(&mut self, line: &str) -> Parsed {
         let mut out = Parsed::default();
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return out };
+        let Ok(mut v) = serde_json::from_str::<Value>(line.trim()) else { return out };
         match v.get("type").and_then(Value::as_str) {
+            Some(by @ ("assistant" | "user")) => {
+                let agent = by == "assistant";
+                conversation(&mut v, agent, &mut out.events);
+            }
             Some("system") => match v.get("subtype").and_then(Value::as_str) {
                 Some("init") => out.events.push(RunEvent::Started { runtime_session: word(&v, "session_id").filter(|s| crate::host::runtime::plain_id(s)), version: word(&v, "claude_code_version").or_else(|| word(&v, "version")) }),
                 Some(s) if s.contains("permission_denied") => {
@@ -681,6 +750,8 @@ fn start_process(spec: &CommandSpec, host_env: Vec<(std::ffi::OsString, std::ffi
 
 enum Msg {
     Line(String),
+    /// A line over `LINE_MAX` began: it is dropped.
+    Long,
     /// The output has ended (its reader is done).
     Eof,
 }
@@ -725,6 +796,10 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
                             if tx.send(Msg::Line(line)).is_err() {
                                 return;
                             }
+                        }
+                        // told once; a last line with no newline under the limit is a cut-off output, not a long line
+                        if !skipping && !whole && buf.len() >= LINE_MAX && tx.send(Msg::Long).is_err() {
+                            return;
                         }
                         // not whole: the line goes on past the limit, and what is left of it is dropped (`skipping` until its newline)
                         skipping = !whole;
@@ -781,6 +856,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
                     ended_at = Some(Instant::now());
                 }
             }
+            Ok(Msg::Long) => sink.event(RunEvent::Said(Said::new(SaidKind::LongLine))),
             Ok(Msg::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => eof = true,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -855,7 +931,7 @@ impl RuntimeAdapter for ClaudeAdapter {
     }
 
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: true, structured_usage: true, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: true, structured_usage: true, permission_rules: true, transcript: true }
     }
 
     fn hook(&self, execution: &str, event: &HookEvent) -> bool {

@@ -194,7 +194,7 @@ impl RuntimeAdapter for Careless {
         "careless"
     }
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: false }
+        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: false, transcript: false }
     }
     fn start(&self, _req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         sink.event(RunEvent::Finished { outcome: Outcome::Succeeded, result: None, exit_code: None });
@@ -220,4 +220,31 @@ fn an_adapter_that_ends_a_run_twice_is_heard_once_and_the_registry_keeps_the_kin
     let mut req = RunRequest::new("ex", "/", "", RunMode::Headless);
     req.resume = Some("s".into());
     assert!(matches!(registry.start("careless", req, sink), Err(RuntimeError::Invalid(_))));
+}
+
+#[test]
+fn what_is_said_is_passed_on_in_order_and_never_printed() {
+    let script = r#"[
+        {"event":"said","kind":"text","text":"secretword"},
+        {"event":"said","kind":"call","tool":"Toolword","call":"callword","input":{"keyword":["valueword",1,null]}},
+        {"event":"said","kind":"result","call":"callword","sub":"subword","text":"answerword","error":true},
+        {"event":"said","kind":"picture"},
+        {"event":"said","kind":"long"},
+        {"event":"finished","outcome":"succeeded"}
+    ]"#;
+    let (sink, started) = run(script);
+    started.unwrap();
+    let events = sink.wait_finished();
+    let said: Vec<&Said> = events.iter().filter_map(|e| if let RunEvent::Said(said) = e { Some(said) } else { None }).collect();
+    assert_eq!(said.iter().map(|s| s.kind).collect::<Vec<_>>(), [SaidKind::Text, SaidKind::Call, SaidKind::Result, SaidKind::Picture, SaidKind::LongLine]);
+    assert!(said[2].error && said[2].sub.as_deref() == Some("subword") && said[1].input.is_some());
+    assert_eq!((said[3].count, said[0].count), (1, 0));
+    let printed = format!("{events:?}");
+    assert!(printed.contains("Said(Text, 10 bytes)") && !printed.contains("word"), "{printed}");
+    // the input: 1 for each value, the bytes of the key and the string, 8 for a number or null
+    assert_eq!(said[1].size(), "Toolword".len() + "callword".len() + 1 + "keyword".len() + 1 + (1 + "valueword".len()) + 9 + 9);
+    assert!(Registry::standard(RegistryOptions::default()).adapters.values().all(|a| a.caps().transcript));
+    // a kind that is none is no script
+    let (_, refused) = run(r#"[{"event":"said","kind":"thought","text":"x"}]"#);
+    assert!(matches!(refused, Err(RuntimeError::Invalid(m)) if m.contains("said kind")));
 }

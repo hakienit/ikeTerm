@@ -636,6 +636,7 @@ fn a_run_that_succeeds_is_started_counted_and_ended_with_its_text() {
         events,
         [
             RunEvent::Started { runtime_session: Some("s-123".into()), version: Some("2.1.332".into()) },
+            RunEvent::Said(Said { text: "pong".into(), ..Said::new(SaidKind::Text) }),
             RunEvent::Usage { cost_usd: 0.0123, turns: 2 },
         ]
     );
@@ -732,6 +733,58 @@ fn a_run_with_a_json_schema_ends_with_the_answer_as_text_and_the_host_reads_it_a
     let steps = crate::host::plan::parse(&text).unwrap();
     assert_eq!(steps.iter().map(|s| (s.key.as_str(), s.depends_on.len())).collect::<Vec<_>>(), [("step1", 0), ("step2", 1)]);
     assert!(text.len() < crate::host::runtime::RESULT_MAX, "a plan of two steps is well within what a run keeps");
+}
+
+/// The shapes `claude` wrote on 2026-12-24 (haiku 5.5: one block on a line), with made-up words (K2 of V3-6).
+const CONVERSATION: &str = include_str!("fixtures/conversation-made-up.ndjson");
+
+#[test]
+fn the_conversation_is_said_block_by_block_and_a_thought_or_a_prompt_never() {
+    use SaidKind::{Call, Picture, Result, Text};
+    let (events, ended) = feed(&CONVERSATION.lines().collect::<Vec<_>>());
+    assert_eq!(ended, Some((Outcome::Succeeded, Some("Done.".into()))));
+    let said: Vec<Said> = events.into_iter().filter_map(|e| if let RunEvent::Said(said) = e { Some(said) } else { None }).collect();
+    let block = |kind| Said::new(kind);
+    let text = |t: &str| Said { text: t.into(), ..block(Text) };
+    let call = |id: &str, tool: &str, input| Said { call: Some(id.into()), tool: Some(tool.into()), input: Some(input), ..block(Call) };
+    let answer = |id: &str, t: &str| Said { call: Some(id.into()), text: t.into(), ..block(Result) };
+    let under = |said: Said| Said { sub: Some("toolu_3".into()), ..said };
+    let want = [
+        text("I will read it."),
+        call("toolu_1", "Read", serde_json::json!({ "file_path": "/tmp/shot.png" })),
+        answer("toolu_1", ""),
+        Said { call: Some("toolu_1".into()), count: 1, ..block(Picture) },
+        call("toolu_2", "Bash", serde_json::json!({ "command": "false" })),
+        Said { error: true, ..answer("toolu_2", "exit 1") },
+        call("toolu_3", "Agent", serde_json::json!({ "prompt": "look around" })),
+        under(call("toolu_4", "Read", serde_json::json!({ "file_path": "/tmp/a" }))),
+        under(answer("toolu_4", "one line")),
+        answer("toolu_3", "found\ntwo files"),
+        text("Done."),
+        // a call with nothing in it is still a call
+        block(Call),
+    ];
+    // compared field by field: `Debug` of a `Said` shows no word
+    let shown = |s: &Said| format!("{:?} {:?} {:?} {:?} {:?} {:?} {}", s.kind, s.text, s.input, s.tool, s.call, s.sub, s.error);
+    assert_eq!(said.iter().map(shown).collect::<Vec<_>>(), want.iter().map(shown).collect::<Vec<_>>());
+    let all = said.iter().map(shown).collect::<String>();
+    for never in ["thoughtword", "signword", "promptword", "hookword", "pictureword", "tallyword", "refword", "serverword"] {
+        assert!(!all.contains(never), "{never}");
+    }
+}
+
+/// An id is copied for the blocks of its line: a long one on a line of many blocks would ask for more memory than there is.
+#[test]
+fn an_id_over_its_length_counts_as_none_and_the_pictures_of_a_result_are_one_mark() {
+    let said = |line: serde_json::Value| feed(&[&line.to_string()]).0.into_iter().filter_map(|e| if let RunEvent::Said(said) = e { Some(said) } else { None }).collect::<Vec<_>>();
+    let image = serde_json::json!({ "type": "image" });
+    let (fits, long) = ("i".repeat(256), "i".repeat(257));
+    for (id, kept) in [(&fits, Some(fits.as_str())), (&long, None)] {
+        let got = said(serde_json::json!({ "type": "assistant", "parent_tool_use_id": id, "message": { "content": [{ "type": "tool_use", "id": id, "name": "Read" }, image, image] } }));
+        assert_eq!(got.iter().map(|s| (s.kind, s.sub.as_deref(), s.call.as_deref(), s.count)).collect::<Vec<_>>(), [(SaidKind::Call, kept, kept, 0), (SaidKind::Picture, kept, None, 2)]);
+        let got = said(serde_json::json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": vec![&image; 1000] }] } }));
+        assert_eq!(got.iter().map(|s| (s.kind, s.call.as_deref(), s.count)).collect::<Vec<_>>(), [(SaidKind::Result, kept, 0), (SaidKind::Picture, kept, 1000)]);
+    }
 }
 
 #[test]
@@ -1046,12 +1099,16 @@ mod process {
     #[test]
     fn a_line_longer_than_the_limit_is_dropped_and_the_next_lines_are_read() {
         let d = dir("longline");
-        let big = LINE_MAX + 1000;
-        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; head -c {big} /dev/zero | tr '\0' x; echo; printf '%s\n' '{}'"#, r#"{"type":"result","subtype":"success","is_error":false,"result":"after the long line"}"#);
+        // over twice the limit: it takes more than one read past the first, so a mark for each read would show
+        let big = 2 * LINE_MAX + 1000;
+        // the output ends in the middle of a short line: that is no long line
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; head -c {big} /dev/zero | tr '\0' x; echo; printf '%s\n' '{}'; printf half"#, r#"{"type":"result","subtype":"success","is_error":false,"result":"after the long line"}"#);
         let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
         let events = sink.wait(30);
         assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(r), .. }) if r == "after the long line"), "{events:?}");
         assert!(matches!(&events[0], RunEvent::Started { .. }), "the lines before it were read");
+        let said: Vec<&RunEvent> = events.iter().filter(|e| matches!(e, RunEvent::Said(_))).collect();
+        assert_eq!(said, [&RunEvent::Said(Said::new(SaidKind::LongLine))], "the long line is told, once");
     }
 
     #[test]

@@ -1888,7 +1888,7 @@ mod tests {
             "claude"
         }
         fn caps(&self) -> AdapterCaps {
-            AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+            AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
         }
         fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
             self.0.lock().unwrap().push(req);
@@ -2674,7 +2674,7 @@ mod tests {
             "claude"
         }
         fn caps(&self) -> AdapterCaps {
-            AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+            AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
         }
         fn start(&self, _req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
             sink.event(RunEvent::Started { runtime_session: None, version: None });

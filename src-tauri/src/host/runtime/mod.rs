@@ -184,8 +184,70 @@ pub enum RunEvent {
     Usage { cost_usd: f64, turns: u32 },
     /// The runtime reports a usage limit (`session`, `weekly`, `credits`...), and when it resets, if it says.
     Limit { kind: String, resets_at: Option<String> },
+    /// A block of the conversation of a headless run (V3-6, IKE-386), in the order said.
+    Said(Said),
     /// The last event, once. `result` is the final text (cut to `RESULT_MAX`, see `cut_result`).
     Finished { outcome: Outcome, result: Option<String>, exit_code: Option<i32> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaidKind {
+    /// Words of the agent.
+    Text,
+    /// A tool call: `tool`, `call` and `input`.
+    Call,
+    /// What a call answered: `call`, `text` and `error`.
+    Result,
+    /// Pictures, which are not carried: `count` of them.
+    Picture,
+    /// A line of the runtime's output too long to be read: what it said is lost.
+    LongLine,
+}
+
+/// One block of the conversation, as the runtime said it: nothing of it is filtered yet. It holds the agent's words and what its tools
+/// read, so `Debug` prints the kind and the size only.
+#[derive(Clone, PartialEq)]
+pub struct Said {
+    pub kind: SaidKind,
+    pub text: String,
+    /// The arguments of a call, as the value the runtime wrote.
+    pub input: Option<serde_json::Value>,
+    pub tool: Option<String>,
+    /// Joins a result to its call.
+    pub call: Option<String>,
+    /// The call that started the sub-agent that said it.
+    pub sub: Option<String>,
+    pub error: bool,
+    /// The pictures a `Picture` stands for.
+    pub count: usize,
+}
+
+impl Said {
+    pub fn new(kind: SaidKind) -> Said {
+        Said { kind, text: String::new(), input: None, tool: None, call: None, sub: None, error: false, count: 0 }
+    }
+
+    /// The bytes of decoded text it holds.
+    pub fn size(&self) -> usize {
+        // a value of the input is at least one byte, so a long list of empty ones counts too; the parser bounds the depth
+        fn of(v: &serde_json::Value) -> usize {
+            use serde_json::Value;
+            1 + match v {
+                Value::String(s) => s.len(),
+                Value::Array(list) => list.iter().map(of).sum(),
+                Value::Object(map) => map.iter().map(|(k, v)| k.len() + of(v)).sum(),
+                Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+            }
+        }
+        let words = [&self.tool, &self.call, &self.sub].into_iter().flatten().map(String::len).sum::<usize>();
+        self.text.len() + self.input.as_ref().map_or(0, of) + words
+    }
+}
+
+impl fmt::Debug for Said {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Said({:?}, {} bytes)", self.kind, self.size())
+    }
 }
 
 /// Where an adapter says what happens. Called from the adapter's own threads, in order; it must not call back into the `Registry`.
@@ -226,6 +288,8 @@ pub struct AdapterCaps {
     pub structured_usage: bool,
     /// Takes allow and deny lists for tools.
     pub permission_rules: bool,
+    /// Says the conversation of a headless run (`Said`).
+    pub transcript: bool,
 }
 
 /// What a hook of a runtime tells (see `RuntimeEventArgs`).

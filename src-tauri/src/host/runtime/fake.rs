@@ -10,6 +10,7 @@
 //! | `tool_denied` | `tool` | `ToolDenied` |
 //! | `usage` | `cost_usd`, `turns` | `Usage` |
 //! | `limit` | `kind`, `resets_at` | `Limit` |
+//! | `said` | `kind`: `text`, `call`, `result`, `picture`, `long`; `text`, `input`, `tool`, `call`, `sub`, `error`, `count` | `Said` |
 //! | `finished` | `outcome`: `succeeded`, `failed`, `cancelled`, `limit_reached`; `reason`, `result`, `exit_code` | `Finished` |
 //! | `die` | | nothing: the run ends without saying how (what a vanished process looks like) |
 //! | `hang` | | nothing, until the run is cancelled |
@@ -59,6 +60,24 @@ fn parse_step(v: &Value, resume: &Option<String>) -> Result<(u64, Step), Runtime
             turns: v.get("turns").and_then(Value::as_u64).ok_or_else(|| bad("usage has no turns".into()))? as u32,
         }),
         "limit" => Step::Say(RunEvent::Limit { kind: text(v, "kind").ok_or_else(|| bad("limit has no kind".into()))?, resets_at: text(v, "resets_at") }),
+        "said" => Step::Say(RunEvent::Said(Said {
+            text: text(v, "text").unwrap_or_default(),
+            input: v.get("input").cloned(),
+            tool: text(v, "tool"),
+            call: text(v, "call"),
+            sub: text(v, "sub"),
+            error: v.get("error").and_then(Value::as_bool).unwrap_or(false),
+            // a picture mark stands for one picture at least, as from an adapter
+            count: v.get("count").and_then(Value::as_u64).unwrap_or(u64::from(v.get("kind").and_then(Value::as_str) == Some("picture"))) as usize,
+            ..Said::new(match v.get("kind").and_then(Value::as_str) {
+                Some("text") => SaidKind::Text,
+                Some("call") => SaidKind::Call,
+                Some("result") => SaidKind::Result,
+                Some("picture") => SaidKind::Picture,
+                Some("long") => SaidKind::LongLine,
+                other => return Err(bad(format!("said kind {other:?}"))),
+            })
+        })),
         "finished" => Step::Say(RunEvent::Finished {
             outcome: match v.get("outcome").and_then(Value::as_str) {
                 Some("succeeded") => Outcome::Succeeded,
@@ -118,7 +137,7 @@ impl RuntimeAdapter for FakeAdapter {
     }
 
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: true, structured_usage: true, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: true, structured_usage: true, permission_rules: true, transcript: true }
     }
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {

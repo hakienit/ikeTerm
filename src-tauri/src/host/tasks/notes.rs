@@ -158,7 +158,7 @@ mod tests {
             "fake"
         }
         fn caps(&self) -> AdapterCaps {
-            AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+            AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
         }
         fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
             let answer = req.prompt.clone();

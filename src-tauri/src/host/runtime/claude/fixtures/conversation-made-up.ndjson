@@ -1,0 +1,20 @@
+{"type":"system","subtype":"hook_started","hook_name":"SessionStart:startup","output":"hookword"}
+{"type":"system","subtype":"init","session_id":"s-1","claude_code_version":"2.1.0"}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"thoughtword","signature":"signword"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"I will read it."}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/tmp/shot.png"},"caller":{"type":"direct"}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"tool_use_id":"toolu_1","type":"tool_result","content":[{"type":"image","source":{"type":"base64","data":"pictureword","media_type":"image/png"}}]}]},"parent_tool_use_id":null,"tool_use_result":{"file":"tallyword"}}
+{"type":"user","isSynthetic":true,"message":{"content":[{"type":"text","text":"promptword"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"false"}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"exit 1","is_error":true,"tool_use_id":"toolu_2"}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"toolu_3","name":"Agent","input":{"prompt":"look around"}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":[{"type":"text","text":"promptword for the sub-agent"}]},"parent_tool_use_id":"toolu_3"}
+{"type":"assistant","message":{"id":"m4","content":[{"type":"tool_use","id":"toolu_4","name":"Read","input":{"file_path":"/tmp/a"}}]},"parent_tool_use_id":"toolu_3"}
+{"type":"user","message":{"content":[{"tool_use_id":"toolu_4","type":"tool_result","content":"one line"}]},"parent_tool_use_id":"toolu_3"}
+{"type":"user","message":{"content":[{"tool_use_id":"toolu_3","type":"tool_result","content":[{"type":"text","text":"found"},{"type":"tool_reference","name":"refword"},{"type":"text","text":"two files"}]}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"m5","content":[{"type":"redacted_thinking","data":"thoughtword"},{"type":"server_tool_use","name":"serverword"},{"type":"text","text":""},{"type":"text","text":"Done."}]},"parent_tool_use_id":null}
+{"type":"user","message":{"content":"promptword as a string"}}
+{"type":"assistant","message":{"content":"not a list"}}
+{"type":"assistant","message":{"content":[null,7,"loose",{"text":"no type"},{"type":"tool_use"}]}}
+{"type":"assistant"}
+{"type":"result","subtype":"success","is_error":false,"result":"Done.","num_turns":5}

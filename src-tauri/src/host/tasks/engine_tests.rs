@@ -364,7 +364,7 @@ impl RuntimeAdapter for Canned {
         "fake"
     }
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
     }
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         let text = if req.prompt.contains("You are DEV") { answer("DEV-SAID {{task}}", &[("high", "a bug"), ("low", "SECRET-NIT")], json!({})) } else { answer("QA-SAID", &[], json!({})) };
@@ -615,7 +615,7 @@ impl RuntimeAdapter for Looped {
         "fake"
     }
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
     }
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         let round: u32 = req.prompt.find("This is round ").and_then(|i| req.prompt[i + 14..].split_whitespace().next()?.parse().ok()).unwrap_or(1);
@@ -1350,7 +1350,7 @@ impl RuntimeAdapter for Flaky {
         "fake"
     }
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
     }
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         let mut seen = self.0.lock().unwrap();

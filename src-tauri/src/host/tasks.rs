@@ -139,6 +139,10 @@ struct Bridge {
 
 impl RunSink for Bridge {
     fn event(&self, e: RunEvent) {
+        // The conversation changes nothing on the Execution: no database read, no event, no log. Nobody keeps it yet (R5 records it).
+        if matches!(e, RunEvent::Said(_)) {
+            return;
+        }
         // `done` before the end is brought to the Execution: `start_run` looks at it after it stored the handle, and the end removes the handle.
         if matches!(e, RunEvent::Finished { .. }) {
             self.done.store(true, Ordering::Relaxed);
@@ -1027,7 +1031,7 @@ impl Tasks {
                 let _ = self.log.append_linked(Some(e.session.as_str()), "execution.env_dropped", json!({ "execution": id, "count": names.len() }), corr.as_deref(), None);
                 return;
             }
-            RunEvent::Finished { .. } => return,
+            RunEvent::Said(_) | RunEvent::Finished { .. } => return,
         };
         let _ = self.update_execution_with(id, &patch, kind, extra);
     }
@@ -1202,6 +1206,35 @@ mod tests {
         let log = EventLog::open(&d.join("events"), 1).unwrap();
         let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
         (Tasks::new(Store::open(&d).unwrap(), log.clone(), host), log, d)
+    }
+
+    /// D1 of V3-6: a run that says much must not cost more reads of the database than a silent one.
+    #[test]
+    fn what_a_run_says_is_dropped_with_no_read_of_the_database() {
+        use crate::host::runtime::{Said, SaidKind};
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        thread_local! { static SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
+        fn count_one(e: TraceEvent<'_>) {
+            if let TraceEvent::Stmt(..) = e {
+                SEEN.with(|n| n.set(n.get() + 1));
+            }
+        }
+        let (t, _log, d) = rig("said");
+        let task = t.create(&new_task("p")).unwrap();
+        let run = t.store.execution_create_with(&task.id, "", "claude", RunMode::Headless, Some("desktop")).unwrap();
+        let bridge = Bridge { tasks: Arc::downgrade(&t), execution: run.id.clone(), done: AtomicBool::new(false) };
+        let rx = t.watch();
+        t.store.conn_for_tests().trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(count_one));
+        for _ in 0..1000 {
+            bridge.event(RunEvent::Said(Said::new(SaidKind::Text)));
+        }
+        let said = (SEEN.with(|n| n.replace(0)), rx.try_iter().count());
+        bridge.event(RunEvent::State(RunState::Running));
+        let control = SEEN.with(|n| n.get());
+        t.store.conn_for_tests().trace_v2(TraceEventCodes::empty(), None);
+        assert_eq!(said, (0, 0));
+        assert!(control > 0, "the control: what changes the run is read");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1759,7 +1792,7 @@ mod tests {
                 "fake"
             }
             fn caps(&self) -> AdapterCaps {
-                AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+                AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
             }
             fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
                 let ok = req.prompt != "fail";

@@ -931,7 +931,7 @@ mod tests {
             "claude"
         }
         fn caps(&self) -> crate::host::runtime::AdapterCaps {
-            crate::host::runtime::AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+            crate::host::runtime::AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
         }
         fn start(&self, req: crate::host::runtime::RunRequest, sink: Arc<dyn crate::host::runtime::RunSink>) -> Result<Arc<dyn crate::host::runtime::RunHandle>, crate::host::runtime::RuntimeError> {
             self.0.lock().unwrap().push(req);

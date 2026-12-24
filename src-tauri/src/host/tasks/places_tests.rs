@@ -41,7 +41,7 @@ impl RuntimeAdapter for Holds {
         "fake"
     }
     fn caps(&self) -> AdapterCaps {
-        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: false, structured_usage: false, permission_rules: true }
+        AdapterCaps { modes: vec![RunMode::Headless, RunMode::Interactive], resume: false, structured_usage: false, permission_rules: true, transcript: false }
     }
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         if let Some(t) = self.0.tasks.get().and_then(Weak::upgrade) {
