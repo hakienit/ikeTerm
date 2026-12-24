@@ -121,6 +121,8 @@ fn scope_write(folder: &Path, by_entry: bool) -> Result<(Vec<PathBuf>, Option<Pa
     }
     Ok((out, Some(dir)))
 }
+/// `denyWrite`'s paths, and the tools' paths, each with whether it is a folder.
+type GitRules = (Vec<PathBuf>, Vec<(PathBuf, bool)>);
 /// What a run may not write of its folder's git folder (IKE-312), by `git_dirs`' own rules: `(denyWrite paths, Edit-tool paths)`, the second
 /// with whether the path is a folder (a rule for it and one for what is under it). `folder` is canonical. `by_entry` is Linux (as for
 /// `scope_write`): Claude Code merges an `Edit` deny rule into `denyWrite`, and bubblewrap makes a mount point for a path that is missing, an
@@ -129,40 +131,67 @@ fn scope_write(folder: &Path, by_entry: bool) -> Result<(Vec<PathBuf>, Option<Pa
 /// creation). The Linux cost: a hook folder, `config.worktree` or `commondir` that is not there yet can still be made by a run's Bash.
 /// Per case:
 /// - `.git` is a folder: `denyWrite` is `.git/hooks`; the tools also get `config`, `config.worktree`, `commondir` and `info` (a folder).
-/// - `.git` is a file (a linked worktree): `denyWrite` is the common folder's `hooks` (through `git_common`, the one reading of the pointers,
-///   only when it exists: a mount point cannot be made outside the run's folder) and the pointer file itself (no normal git command writes it,
-///   only `git worktree repair` and `move`); the tools get the same. No `<folder>/.git/hooks` rule: a path under a file fails bubblewrap with
-///   ENOTDIR. A pointer the hardened rules refuse adds only the pointer file.
+///   Both get each worktree's folder of `.git/worktrees`.
+/// - `.git` is a file (a linked worktree): `denyWrite` and the tools get, of the common folder (through `git_common`, the one reading of the
+///   pointers), `hooks` (only when it exists), `config`, `config.worktree`, `commondir`, `info` and `modules`; the pointer file itself (no
+///   normal git command writes it, only `git worktree repair` and `move`); of the run's own `worktrees/<n>` `commondir`, `gitdir` and
+///   `config.worktree`; and the other worktrees' folders too. Never `worktrees` whole: a commit writes the run's own. No
+///   `<folder>/.git/hooks` rule: a path under a file fails bubblewrap with ENOTDIR. A pointer the hardened rules refuse adds only the
+///   pointer file.
 /// - `.git` is a link: the hooks of the folder it leads to, when that is inside the run's folder (the only place a run writes), else nothing.
 ///   A fenced run is refused there anyway (`git_common`).
 /// - no `.git`: nothing, on every system: a rule for `.git/hooks` could become a mount at `.git` and break `git init`. The Write tool could
 ///   create `.git/hooks` there; it is a folder that is not a repo yet.
 ///
-/// Not a closed door: `.git/config` is not named in `denyWrite` here (measured with seatbelt: it stops `git config`, `git branch -u`, `git
-/// remote add`, as git renames `config.lock` over it), only in the tools' rules. But Claude Code merges those into `denyWrite`, so in a real
-/// run `config`, `commondir`, `config.worktree` and `info` are probably denied to Bash too: `git config`, `git branch -u`, `git remote add`
-/// and `git push -u` may then fail in fenced runs (sandbox-runtime's `allowGitConfig` is off by default and may already do that today).
-/// Unverified: no real Claude run, a measurement of `allowGitConfig` and of whether a linked worktree's common folder is writable to the
-/// run is V1-9.
-fn git_guard(folder: &Path, recorded: Option<&Path>, by_entry: bool) -> (Vec<PathBuf>, Vec<(PathBuf, bool)>) {
+/// Of a plain repo `.git/config` is not named in `denyWrite` here (measured with seatbelt: it stops `git config`, `git branch -u`, `git
+/// remote add`, as git renames `config.lock` over it), only in the tools' rules, which Claude Code is expected to merge into `denyWrite`.
+///
+/// What a run loses: removing or pruning another worktree fails. In a linked worktree also `git config`, `git branch -m`, `git remote add`,
+/// `git submodule add` and `git sparse-checkout set` fail, and `git branch -u`, `git push -u` and `git switch` to a remote branch save no
+/// upstream; `add`, `commit`, `stash`, `fetch`, `rebase`, `push` and `switch -c` work.
+fn git_guard(folder: &Path, recorded: Option<&Path>, by_entry: bool) -> Result<GitRules, String> {
     let named = |p: PathBuf| p.symlink_metadata().is_ok() || !by_entry;
     let dot = folder.join(".git");
-    let Ok(meta) = dot.symlink_metadata() else { return (vec![], vec![]) };
+    let Ok(meta) = dot.symlink_metadata() else { return Ok((vec![], vec![])) };
     if meta.is_dir() {
         let edit = [("hooks", true), ("config", false), ("config.worktree", false), ("commondir", false), ("info", true)];
-        let edit = edit.into_iter().map(|(n, d)| (dot.join(n), d)).filter(|(p, _)| named(p.clone())).collect();
-        return (Some(dot.join("hooks")).filter(|h| named(h.clone())).into_iter().collect(), edit);
+        let others = worktree_folders(&dot, None)?;
+        let edit = edit.into_iter().map(|(n, d)| (dot.join(n), d)).filter(|(p, _)| named(p.clone())).chain(others.iter().map(|p| (p.clone(), true))).collect();
+        return Ok((Some(dot.join("hooks")).filter(|h| named(h.clone())).into_iter().chain(others).collect(), edit));
     }
     if meta.file_type().is_symlink() {
         let hooks: Vec<PathBuf> = std::fs::canonicalize(&dot).ok().filter(|r| r.is_dir() && r.starts_with(folder)).map(|r| r.join("hooks")).filter(|h| named(h.clone())).into_iter().collect();
-        return (hooks.clone(), hooks.into_iter().map(|h| (h, true)).collect());
+        return Ok((hooks.clone(), hooks.into_iter().map(|h| (h, true)).collect()));
     }
-    let hooks: Vec<PathBuf> = match git_common(folder, recorded) {
-        Ok(Some(c)) => std::fs::canonicalize(c.join("hooks")).ok().filter(|h| h.is_dir()).into_iter().collect(),
-        _ => vec![],
-    };
-    let edit = hooks.iter().map(|h| (h.clone(), true)).chain([(dot.clone(), false)]).collect();
-    (hooks.into_iter().chain([dot]).collect(), edit)
+    let common = git_common(folder, recorded).ok().flatten().and_then(|c| std::fs::canonicalize(c).ok());
+    let hooks: Vec<PathBuf> = common.iter().filter_map(|c| std::fs::canonicalize(c.join("hooks")).ok()).filter(|h| h.is_dir()).collect();
+    let (mut held, mut others) = (vec![], vec![]);
+    if let Some(c) = common {
+        held.extend([("config", false), ("config.worktree", false), ("commondir", false), ("info", true), ("modules", true)].map(|(n, d)| (c.join(n), d)));
+        // the run's own git folder, only when it is one of the shared folder's worktrees
+        let worktrees = c.join("worktrees");
+        let own = crate::git::hardened::git_dirs(folder).ok().and_then(|(_, g, _)| std::fs::canonicalize(g).ok());
+        if let Some(own) = own.filter(|g| g.parent() == Some(worktrees.as_path())) {
+            held.extend(["commondir", "gitdir", "config.worktree"].map(|n| (own.join(n), false)));
+            others = worktree_folders(&c, Some(&own))?;
+        }
+    }
+    held.retain(|(p, _)| named(p.clone()));
+    let edit = hooks.iter().map(|h| (h.clone(), true)).chain([(dot.clone(), false)]).chain(held.iter().cloned()).chain(others.iter().map(|p| (p.clone(), true))).collect();
+    Ok((hooks.into_iter().chain([dot]).chain(held.into_iter().map(|(p, _)| p)).chain(others).collect(), edit))
+}
+/// The folders git keeps for the worktrees under `common`, but `own`. Past `WALK` of them the run is refused: a cut would leave some with
+/// no rule.
+fn worktree_folders(common: &Path, own: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+    let dir = common.join("worktrees");
+    let all: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().take(WALK + 1).map(|e| e.path()).collect();
+    if all.len() > WALK {
+        return Err(over_cap(
+            format!("{} có hơn {WALK} worktree. Chạy git worktree prune rồi thử lại", dir.display()),
+            format!("{} holds more than {WALK} worktrees; run git worktree prune and try again", dir.display()),
+        ));
+    }
+    Ok(all.into_iter().filter(|p| own != Some(p.as_path()) && rule_text(p).is_ok()).collect())
 }
 /// Of the system account's folder, the same.
 const SCOPE_ACCOUNT: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"];
@@ -1526,7 +1555,7 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     let at = rule_path(&folder);
     deny.extend(["Edit({at}/.claude)", "Edit({at}/.claude/**)", "Edit({at}/.mcp.json)"].map(|r| r.replace("{at}", &at)));
     // the git folder (IKE-312): the tools' rules and, below, the fenced run's `denyWrite`
-    let (git_write, git_edit) = git_guard(&folder, run.git_common.as_deref(), cfg!(target_os = "linux"));
+    let (git_write, git_edit) = git_guard(&folder, run.git_common.as_deref(), cfg!(target_os = "linux"))?;
     for (p, dir) in &git_edit {
         let p = rule_path(p);
         deny.push(format!("Edit({p})"));
@@ -2401,10 +2430,10 @@ mod tests {
             (list(&v["sandbox"]["filesystem"]["denyWrite"]), list(&v["permissions"]["deny"]))
         };
         let (hooks, git) = (plain.join(".git/hooks"), plain.join(".git"));
-        let edit_of = |folder: &Path, by_entry: bool| git_guard(folder, None, by_entry).1.into_iter().map(|(p, d)| (p.strip_prefix(folder).unwrap().to_owned(), d)).collect::<Vec<_>>();
+        let edit_of = |folder: &Path, by_entry: bool| git_guard(folder, None, by_entry).unwrap().1.into_iter().map(|(p, d)| (p.strip_prefix(folder).unwrap().to_owned(), d)).collect::<Vec<_>>();
         let row = |n: &str, d: bool| (PathBuf::from(".git").join(n), d);
-        assert_eq!(git_guard(&plain, None, true).0, vec![hooks.clone()]);
-        assert!(git_guard(&bare, None, true).0.is_empty() && git_guard(&bare, None, false).1.is_empty(), "not a repo");
+        assert_eq!(git_guard(&plain, None, true).unwrap().0, vec![hooks.clone()]);
+        assert!(git_guard(&bare, None, true).unwrap().0.is_empty() && git_guard(&bare, None, false).unwrap().1.is_empty(), "not a repo");
         // Linux: a plain repo has no `commondir` and normally no `config.worktree`: no rule for them (a mount point would break git)
         assert_eq!(edit_of(&plain, true), vec![row("hooks", true), row("config", false), row("info", true)]);
         // the other systems name the path either way
@@ -2435,8 +2464,8 @@ mod tests {
         let h = nohooks.join(".git/hooks");
         assert!(!h.exists() && dw.contains(&s(&h)) != cfg!(target_os = "linux"), "{dw:?}");
         assert_eq!(deny.contains(&format!("Edit({})", rule_path(&h))), !cfg!(target_os = "linux"));
-        assert_eq!(git_guard(&nohooks, None, false).0, vec![h]);
-        assert!(git_guard(&nohooks, None, true).0.is_empty());
+        assert_eq!(git_guard(&nohooks, None, false).unwrap().0, vec![h]);
+        assert!(git_guard(&nohooks, None, true).unwrap().0.is_empty());
         // no `.git` yet: nothing, a rule there could become a mount at `.git` and break `git init`
         let (dw, deny) = rules(&bare, true);
         let at = rule_path(&bare.join(".git"));
@@ -2460,7 +2489,9 @@ mod tests {
         std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
         let common_hooks = canon(&repo.join(".git")).join("hooks");
         let pointer = canon(&wt).join(".git");
-        assert_eq!(git_guard(&canon(&wt), None, true).0, vec![common_hooks.clone(), pointer.clone()], "found through the back-reference");
+        let own = canon(&meta);
+        let want = vec![common_hooks.clone(), pointer.clone(), own.join("commondir"), own.join("gitdir")];
+        assert_eq!(git_guard(&canon(&wt), None, true).unwrap().0, want, "found through the back-reference");
         let v = build(&data, &run_in(&wt, &home), &load(&data), true).unwrap();
         let (dw, deny) = (list(&v["sandbox"]["filesystem"]["denyWrite"]), list(&v["permissions"]["deny"]));
         assert!(dw.contains(&s(&common_hooks)) && dw.contains(&s(&pointer)), "{dw:?}");
@@ -2469,21 +2500,82 @@ mod tests {
         assert!(deny.contains(&format!("Edit({r})")) && !deny.contains(&format!("Edit({r}/**)")) && !deny.iter().any(|x| x.contains(&format!("{r}/"))), "{deny:?}");
         assert!(deny.contains(&format!("Edit({})", rule_path(&common_hooks))));
         // the host's record gives the same
-        assert_eq!(git_guard(&canon(&wt), Some(&canon(&repo.join(".git"))), true).0, vec![common_hooks, pointer]);
+        assert_eq!(git_guard(&canon(&wt), Some(&canon(&repo.join(".git"))), true).unwrap().0, want);
         // a `.git` file that does not point back, and a UNC-shaped text: only the pointer, and a fenced run is refused
         let evil_dot = canon(&evil).join(".git");
         std::fs::write(&evil_dot, format!("gitdir: {}\n", meta.display())).unwrap();
-        assert_eq!(git_guard(&canon(&evil), None, true).0, vec![evil_dot.clone()]);
+        assert_eq!(git_guard(&canon(&evil), None, true).unwrap().0, vec![evil_dot.clone()]);
         std::fs::write(&evil_dot, "gitdir: \\\\evil\\share\\x\n").unwrap();
-        assert_eq!(git_guard(&canon(&evil), None, true).0, vec![evil_dot]);
+        assert_eq!(git_guard(&canon(&evil), None, true).unwrap().0, vec![evil_dot]);
         assert!(fenced(&data, &run_in(&evil, &home)).is_err());
         // a `.git` link: its target's hooks when the target is inside the folder, else nothing
         std::os::unix::fs::symlink(lnk.join("real.git"), lnk.join(".git")).unwrap();
-        assert_eq!(git_guard(&canon(&lnk), None, true).0, vec![canon(&lnk).join("real.git/hooks")]);
+        assert_eq!(git_guard(&canon(&lnk), None, true).unwrap().0, vec![canon(&lnk).join("real.git/hooks")]);
         std::fs::remove_file(lnk.join(".git")).unwrap();
         std::os::unix::fs::symlink(home.join("out.git"), lnk.join(".git")).unwrap();
-        assert!(git_guard(&canon(&lnk), None, true).0.is_empty(), "a target outside the run's folder");
+        assert!(git_guard(&canon(&lnk), None, true).unwrap().0.is_empty(), "a target outside the run's folder");
         assert!(fenced(&data, &run_in(&lnk, &home)).is_err(), "a fenced run in it is refused, as before");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-401: in a linked worktree the git settings of the shared folder and of the worktree's own are denied by name, the other
+    /// worktrees' folders too; a plain repo gets each worktree's folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_git_settings_of_a_linked_worktree_are_denied_by_name() {
+        let d = tmp("ike401");
+        let (repo, wt) = (d.join("repo"), d.join("wt"));
+        let (meta, second) = (repo.join(".git/worktrees/wt"), repo.join(".git/worktrees/second"));
+        mk(&[&meta, &second, &wt, &repo.join(".git/info"), &repo.join(".git/modules"), &d.join("else/.git")]);
+        std::fs::write(repo.join(".git/config"), "").unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        std::fs::write(meta.join("commondir"), "../..\n").unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let (wt, common) = (canon(&wt), canon(&repo.join(".git")));
+        let (own, second) = (common.join("worktrees/wt"), common.join("worktrees/second"));
+        let there = [(common.join("config"), false), (common.join("info"), true), (common.join("modules"), true), (own.join("commondir"), false), (own.join("gitdir"), false)];
+        let missing = [common.join("config.worktree"), common.join("commondir"), own.join("config.worktree")];
+        for recorded in [None, Some(common.as_path())] {
+            for by_entry in [false, true] {
+                let (write, edit) = git_guard(&wt, recorded, by_entry).unwrap();
+                for (p, dir) in &there {
+                    assert!(write.contains(p) && edit.contains(&(p.clone(), *dir)), "{p:?}: {write:?} {edit:?}");
+                }
+                for p in &missing {
+                    assert_eq!((write.contains(p), edit.contains(&(p.clone(), false))), (!by_entry, !by_entry), "{p:?}, by entry {by_entry}");
+                }
+                assert!(edit.contains(&(second.clone(), true)) && write.contains(&second), "another worktree's");
+                assert!(!edit.iter().any(|(p, _)| *p == own || *p == common.join("worktrees") || *p == common), "the run's own git folder stays: {edit:?}");
+                assert!(!write.iter().any(|p| *p == own || *p == common.join("worktrees") || *p == common), "{write:?}");
+            }
+        }
+        // a `.git` file that names no worktree of the recorded folder, being another's or none: the shared folder's names only
+        let other = canon(&d.join("else/.git"));
+        for (pointer, recorded) in [(None, &other), (Some("gitdir: /nowhere\n"), &common)] {
+            if let Some(text) = pointer {
+                std::fs::write(wt.join(".git"), text).unwrap();
+            }
+            let (write, edit) = git_guard(&wt, Some(recorded), false).unwrap();
+            assert!(write.contains(&recorded.join("config")));
+            assert!(!edit.iter().any(|(p, _)| p.starts_with(common.join("worktrees")) || p.starts_with(recorded.join("worktrees"))), "{edit:?}");
+        }
+        // of the plain repo itself every worktree's folder is another's
+        let (write, edit) = git_guard(&canon(&repo), None, false).unwrap();
+        for p in [&own, &second] {
+            assert!(write.contains(p) && edit.contains(&(p.clone(), true)), "{p:?}: {write:?}");
+        }
+        // past the cap the run is refused, of the plain repo and of a linked worktree
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+        for i in std::fs::read_dir(common.join("worktrees")).unwrap().count()..WALK {
+            std::fs::create_dir(common.join(format!("worktrees/n{i}"))).unwrap();
+        }
+        assert!(git_guard(&canon(&repo), None, false).is_ok() && git_guard(&wt, None, false).is_ok(), "at the cap");
+        std::fs::create_dir(common.join("worktrees/more")).unwrap();
+        for folder in [canon(&repo), wt.clone()] {
+            let why = git_guard(&folder, None, false).unwrap_err();
+            assert!(why.contains("git worktree prune"), "{why}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 
