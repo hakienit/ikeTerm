@@ -914,7 +914,11 @@ impl Guard {
         let i = word(args)?;
         let add = args[i] == "worktree" && args.get(i + 1) == Some(&"add");
         let writes = add || matches!(args[i], "merge" | "pull" | "checkout" | "switch" | "reset" | "restore" | "rebase");
-        seen.writes.clone().filter(|_| writes).or_else(|| seen.fetch_key().map(str::to_owned).filter(|_| add && (seen.lfs || self.owner_lfs(dir, seen))))
+        let held = seen.fetch_key();
+        // a test's clone has a folder remote, which the app's own code adds worktrees beside
+        #[cfg(test)]
+        let held = if has_local_remotes(&seen.repo.top) { seen.fetch.as_deref() } else { held };
+        seen.writes.clone().filter(|_| writes).or_else(|| held.map(str::to_owned).filter(|_| add && (seen.lfs || self.owner_lfs(dir, seen))))
     }
 
     /// Whether the owner's own config sets the LFS filter for a new worktree of this repo, asked at that moment. In the repo itself, which
@@ -2595,6 +2599,21 @@ mod tests {
         // a group under the name of a remote
         git(&repo, &["config", "remotes.origin", "far"]);
         assert!(strict.at(&repo, &["fetch", "-q", "--", "origin"], Who::Auto).is_err());
+    }
+
+    /// The LFS filter would download from the remote as the new worktree is written, and nobody pressed: a folder remote holds that too.
+    #[test]
+    fn with_lfs_a_folder_remote_holds_a_worktree_nobody_pressed() {
+        let r = rig("folder-lfs");
+        let repo = r.repo("repo");
+        let other = r.repo("other");
+        git(&repo, &["config", "remote.origin.url", &other.to_string_lossy().replace('\\', "/")]);
+        let strict = r.strict();
+        let added = |who| strict.at(&repo, &["worktree", "add", "../made"], who).err().map(|no| no.text);
+        assert_eq!(added(Who::Auto), None);
+        fs::write(r.root.join("home/.gitconfig"), "[filter \"lfs\"]\n\tprocess = git-lfs filter-process\n").unwrap();
+        assert_eq!(added(Who::Auto), Some(writing("remote.origin.url")));
+        assert_eq!(added(Who::Press), None);
     }
 
     #[test]

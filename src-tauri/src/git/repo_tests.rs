@@ -234,8 +234,20 @@ fn worktree_lifecycle_blocks_dirty_and_keeps_branch() {
     // Repo config that would run programs: an fsmonitor hook and an external diff tool. Neither may run.
     let marker = base.join("ran");
     let tool = format!("touch '{}'", marker.display());
-    run(&repo, &["config", "core.fsmonitor", &tool]);
+    // `core.fsmonitor` is also opened as a file (the guard holds its path): a script, named by its full path with `/`
+    let monitor = base.join("monitor.sh");
+    fs::write(&monitor, format!("#!/bin/sh\n{tool}\n")).unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(&monitor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    run(&repo, &["config", "core.fsmonitor", &monitor.to_string_lossy().replace('\\', "/")]);
     run(&repo, &["config", "diff.external", &tool]);
+    // the file is a program git would start
+    #[cfg(unix)]
+    {
+        run(&repo, &["status"]);
+        assert!(marker.exists(), "git did not start the monitor");
+        fs::remove_file(&marker).unwrap();
+    }
     assert!(file_diff_side(&wt.path, "a.txt", false, false, None).unwrap().contains("+a  "));
     worktree_status(vec![wt.path.clone()]);
     assert!(!marker.exists(), "repo config ran a program");

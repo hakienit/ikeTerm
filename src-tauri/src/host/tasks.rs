@@ -2711,7 +2711,8 @@ mod tests {
             // the host starts its own `claude` (IKE-274): here a shell that runs the test's script, given by the request's environment
             let launcher = Launcher { program: "sh".into(), lead: vec!["-c".into(), "eval \"$IKT_TEST_SCRIPT\"".into(), "claude".into()] };
             let mut registry = Registry::new();
-            registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None).with_sessions(host.clone(), Some(d.clone()), Some("/bin/iketerm".into()))));
+            // a state folder, as the host has one: settings too long for a command line go to a file there
+            registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, Some(d.join("runs"))).with_sessions(host.clone(), Some(d.clone()), Some("/bin/iketerm".into()))));
             (Tasks::with_registry(Store::open(&d).unwrap(), log, host, registry), d)
         }
 
