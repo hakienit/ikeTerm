@@ -237,7 +237,14 @@ What the fence gives:
 - **Read.** Home is denied; the check's folder, its git folder and the toolchain list are open. The most specific path decides, so a named secret inside an open folder stays closed. On Linux only named system folders (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) are there at all: `/run`, where the sockets of Docker and the desktop session lie, is not.
 - **Write.** The check's folder, a temporary folder of its own (made for each check, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. A mount point bubblewrap leaves behind is removed before the folder is measured again, only when the host noted the name as absent before the start, and it is now an empty regular file reached without a link. Anything else stays, and the stamp sees it.
 - **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and ends with the check. An IP literal is refused. A name is resolved once, and the proxy connects to the very address it checked: private, unique local, loopback, unspecified, link-local, shared (100.64/10) and multicast addresses are refused, and an IPv6 address that carries an IPv4 one (mapped, NAT64) is judged by that one; 6to4 (`2002::/16`), Teredo (`2001::/32`) and `64:ff9b:1::/48` are refused. Limits: a request of 8 KiB, 10 s to send it and 10 s to connect, 64 connections at once, 5 minutes without data, 2 GiB for the check. On macOS it listens on 127.0.0.1 only and the profile opens that one port. On Linux it listens on no port at all: the check has a network of its own, and `socat` inside it carries one port to a unix socket in the check's own temporary folder. The socket's full path is under 108 bytes, else the check does not start (reason `fence`).
-- **Localhost.** On Linux a check has its own, always. On macOS there is one localhost for the whole machine, so it is closed unless the owner sets "Mở cổng trên máy này" for that check, which the approval shows. Even then **every port that something listens on when the check starts stays closed**, read from the system at each start (`netstat -an -p tcp`; when it cannot be read, the check does not start). That covers the host's ports and the Desktop's (Browser, bridge, phone), some of which are random and unknown to the host, and the owner's databases and dev servers too. So a check reaches the servers it starts itself, on both systems, and a test that needs the owner's running database does not pass fenced. TCP only; the ports are read again right before each command, the preparing one too. Known limit on macOS: a port opened by another program while the check runs. The question says it when the choice is on: "Trong lúc chạy, kiểm tra cũng nối được vào cổng mà chương trình khác vừa mở trên máy này."
+- **Localhost.** On Linux a check has its own, always. On macOS there is one localhost for the whole machine, so it is closed but for the ports the owner typed.
+- **Mở cổng trên máy này:** the owner types the ports, at most 20, each 1024 to 65535; the approval shows them. The profile allows each by its number, for connecting and for binding, and never `localhost:*` with exceptions: on macOS 27.3 a deny after a wildcard allow held for fewer than half of the ports. Right before each command the host binds each typed port on `0.0.0.0` and on `::` (V6ONLY), without `SO_REUSEADDR` or `SO_REUSEPORT`, never listens, and closes it. If any bind fails, the check does not start (reason `port`). Known limit: on macOS a test that takes a random port (port 0) does not pass fenced.
+  - The bind uses `libc`, not Rust's `TcpListener::bind`, which sets `SO_REUSEADDR` and listens.
+  - Such a bind can also fail for some seconds after an earlier check served on the port, while the system still holds its closed connections. So a failed bind is tried again each second, for at most 40 s, before the reason `port`. How long it lasts here is not measured: the trial does. While it tries, the check reads "Chờ chạy" and can be stopped; the time does not count toward its limit. After the ports are free, the state of the list is read again before the start.
+  - Another program can still take a typed port between the bind and the check's own. That is one port the owner named, for a moment, so the question says nothing of it.
+  - The preparing command has no ports.
+  - Known limit: a server that a check starts on `0.0.0.0` or `::` may be reachable from the local network while it runs, as when the owner starts it by hand. Binding there works by the same rule (measured with a bind that never listens). The trial listens and accepts on `127.0.0.1` and `::1` only, under the real profile.
+  - On Linux the ports open nothing and are not bound by the host: the check has a network of its own. Without a fence they have no effect either.
 - **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile).
 
 What it does **not** protect:
@@ -257,8 +264,10 @@ What breaks for real tests, and what is done:
 | ------ | ---- |
 | A cargo crate that is not unpacked yet, a new Go module | as for a run: the owner builds once outside. Those caches stay read only, since the owner's next build would run what a check put there |
 | A tool with a cache elsewhere in home (pnpm's store, pip, Gradle) | fails with the tool's own message; a folder to read is added under "Sandbox" in Cài đặt, as today |
-| A test server on macOS | "Mở cổng trên máy này" |
-| A test that needs a database or server the owner already runs | known limit: it does not pass fenced, on either system |
+| A test server on a fixed port, on macOS | its port is typed in "Mở cổng trên máy này" |
+| A test server on a random port (port 0), on macOS | known limit: it does not pass fenced. On Linux it does |
+| A test server that listens on every address (`0.0.0.0`, `::`, the default of some tools), on macOS | not known: the trial tells whether the rule for `localhost` and the number is enough. If not, it is a known limit: the rule is not widened to other addresses without `security-reviewer`, since the port would be open to the network |
+| A test that needs a database or server the owner already runs | known limit: it does not pass fenced, on either system. On macOS its port is taken, so typing it gives the reason `port` |
 | A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
 | A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
 | `/tmp` written by name on macOS | known limit; `TMPDIR` works |
@@ -280,7 +289,7 @@ First with no network at all:
    | Unix sockets | a test `host.sock` in a temporary folder, and one directly under `/private/tmp` (Linux: `/tmp`). Never one under `~/.iketerm*` |
    | Files | the canary by its path, through a link, through a hard link made from inside, and in its other spelling (case, Unicode form). The hard link probe also runs once under `srt` with a run's lists: `OPEN` there is a finding against runs, with a ticket of its own |
    | Processes | a signal to a child of the test; a test value in the environment of another process; an open descriptor of the parent |
-   | Network | `example.com` directly; a DNS lookup; a server on localhost: closed on macOS, open with the choice (by `127.0.0.1` and by the name `localhost`), always open on Linux; with the choice, a port the test listened on before the start. No listener on `0.0.0.0` |
+   | Network | `example.com` directly; a DNS lookup; a server on localhost, always open on Linux. On macOS: a typed port can be bound and connected to (by `127.0.0.1`, `::1` and the name `localhost`); at least 300 free ports that were not typed are closed, for binding and for connecting, each to a listener of the test on `127.0.0.1`; a typed port that is taken gives `port`; a second check on the same port right after the first. No listener on `0.0.0.0`: whether a bind to every address is allowed is asked by a bind that never listens |
 
    A probe with no line, a fenced run with no start mark (10.4), or a control that was not `OPEN` is **NOT MEASURED** and fails the test.
 2. **Real work**, in a separate worktree outside the owner's tree, its packages installed beforehand without the fence; only exit codes are kept. `npx tsc --noEmit`, `npm run lint` and one Rust unit test of this repo pass on macOS; a small Node project and a small crate on Linux.
@@ -357,11 +366,11 @@ INSERT INTO store_floor VALUES (42, 42);
 - "Cũ" is not a stored state: it is computed when asked.
 - The unique index makes a second press give the row that is there.
 - At each end, rows past the tenth of a check in a folder and rows over 30 days old go; a waiting or running one never does.
-- `reason` is one word: `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `gone`. The sentence is made when it is shown; the guard's own is asked again, not stored.
+- `reason` is one word: `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `port`, `gone`. The sentence is made when it is shown; the guard's own is asked again, not stored. For `port`, with the ports of the list: "Một trong các cổng đã khai ({ports}) đang có chương trình khác dùng. Đóng chương trình đó rồi chạy lại."
 
 ### 10.7 The contract
 
-Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusals are V4-1's (11.3). `CheckDef` gets one more field, `localPorts?: boolean` ("Mở cổng trên máy này"), left out when false, so lists approved before keep their approval; the app sends it only to a host with `checks.run`.
+Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusals are V4-1's (11.3). `CheckDef` gets one more field, `localPorts?: number[]` ("Mở cổng trên máy này"), left out when empty, so lists approved before keep their approval; the app sends it only to a host with `checks.run`. The host refuses more than 20, one outside 1024 to 65535 and one named twice (`invalid_args`), and stores them sorted. The field is shown for every host, with one line under it: "Chỉ cần khi host là macOS và kiểm tra tự mở máy chủ ở cổng cố định. Trên Linux, kiểm tra luôn có mạng riêng." The question names the ports of each check.
 
 | Wire | Tauri | Args | Answer |
 | ---- | ----- | ---- | ------ |
@@ -422,10 +431,10 @@ type CheckResults = { repo: string | null; list: CheckList | null; checks: { nam
 
 What each Rust task takes from 10.2 to 10.4:
 
-- **R2:** `(deny default)` and the names; paths by `-D`; the start mark; session and descriptors, as one function R6 calls too; the closed ports of "Mở cổng trên máy này"; the list of mount names that were absent; the probes and the real work.
+- **R2:** `(deny default)` and the names; paths by `-D`; the start mark; session and descriptors, as one function R6 calls too; the typed ports in the profile and the function that binds them before a start; the list of mount names that were absent; the probes and the real work.
 - **R4:** the proxy, its addresses and limits; trial 3.
-- **R6:** the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark; removing the leftover mount files; the hash and the raw window.
-- **R7:** the filter, then the cut counted in the raw window; the state `fence`; no second start.
+- **R6:** the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark or when a typed port is taken; removing the leftover mount files; the hash and the raw window.
+- **R7:** the filter, then the cut counted in the raw window; the reasons `fence` and `port`; `localPorts` in `check.save`; no second start.
 
 No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 
@@ -466,7 +475,7 @@ No table, command, type or rule of V4-1. If the fence of option (a) does not hol
 | The void by the fence (AC9) | stays. On that system it would ask for one approval more than needed when the fence for runs comes on: harmless |
 | `localPorts` ("Mở cổng trên máy này") | **not in V4-1**: not in the body, the type or the screen |
 
-`localPorts` is added by V4-2 as an optional field that is left out of the body when it is not set. The hash binds the stored body, so a list approved before has the same hash and stays approved; turning it on is a change like any other and needs "Lưu và duyệt". An app offers it only to a host with `checks.run`.
+`localPorts` is added by V4-2 as an optional field that is left out of the body when it is not set. The hash binds the stored body, so a list approved before has the same hash and stays approved; typing a port is a change like any other and needs "Lưu và duyệt". An app offers it only to a host with `checks.run`.
 
 ### 11.2 The store: step 41, floor 41
 
