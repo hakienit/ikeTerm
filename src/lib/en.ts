@@ -3835,6 +3835,7 @@ export const en: Record<string, string> = {
   "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.":
     "This host can fence check commands now. Read the list again, then approve it again.",
   "Repo này chưa có lệnh kiểm tra.": "This repo has no check command yet.",
+  "Thư mục này không nằm trong repo git, nên chưa đặt được kiểm tra.": "This folder is not in a git repo, so it cannot have checks.",
   "Lệnh chuẩn bị (có thể để trống)": "Setup command (may be empty)",
   "Tối đa (phút)": "Limit (minutes)",
   "Bắt buộc": "Required",

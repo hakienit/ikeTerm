@@ -396,3 +396,42 @@ test("AC1: the card reads in English", async ({ page }) => {
   await expect(save(page)).toHaveText("Save and approve");
   await expect(card).not.toContainText("Đã duyệt");
 });
+
+const OUTSIDE = "Thư mục này không nằm trong repo git, nên chưa đặt được kiểm tra.";
+/** No part of the form is there: nothing can be typed, added or saved. */
+async function noForm(page: Page) {
+  await expect(rows(page)).toHaveCount(0);
+  for (const part of [prepare(page), page.getByTestId("checks-add"), save(page), page.getByTestId("checks-discard")]) await expect(part).toHaveCount(0);
+}
+const main = (page: Page, host: string, path?: string | null) =>
+  page.evaluate(([host, path]) => ((window as any).__fake.state.checkLists[host as string].main = path), [host, path] as const);
+
+test("11.3: a folder outside git reads so in place of the form, and another repo can still be picked", async ({ page }) => {
+  const checkLists = { local: { ...holds(), main: null } };
+  const card = await openCard(page, { checkLists, recent: ["/r/app", "/r/web"], repoScripts: { install: "npm ci", test: "npm test" } });
+  await expect(card).toContainText(OUTSIDE);
+  await noForm(page);
+  await main(page, "local", undefined);
+  await card.getByRole("combobox", { name: "Repo", exact: true }).click();
+  await page.getByRole("option", { name: "web" }).click();
+  await expect(page.getByTestId("checks-add")).toBeVisible();
+  await expect(card).not.toContainText(OUTSIDE);
+  expect(await saves(page)).toEqual([]);
+});
+
+test("11.3: a remote host's typed path outside git reads so in place of the form, and another path can still be typed", async ({ page }) => {
+  const card = await openCard(page, { hosts: [H1], checkLists: { local: holds(), h1: { ...holds(), main: null } } });
+  await page.getByRole("combobox", { name: "Máy", exact: true }).click();
+  await page.getByRole("option", { name: "build-01" }).click();
+  const path = card.getByRole("textbox", { name: "Đường dẫn repo trên host", exact: true });
+  await path.fill("/srv/notes");
+  await path.press("Enter");
+  await expect(card).toContainText(OUTSIDE);
+  await noForm(page);
+  await main(page, "h1", undefined);
+  await path.fill("/srv/app");
+  await path.press("Enter");
+  await expect(page.getByTestId("checks-add")).toBeVisible();
+  await expect(card).not.toContainText(OUTSIDE);
+  expect(await saves(page)).toEqual([]);
+});

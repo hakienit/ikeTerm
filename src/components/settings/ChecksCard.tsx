@@ -202,7 +202,9 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
     return () => void (live = false);
   }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps -- the host and the repo are this mount's
 
-  const ready = read.phase === "ready" && !!repo;
+  /** The host names no repo for the folder, and holds no list for it: it would refuse any save, so there is no form. */
+  const outside = read.phase === "ready" && !!repo && read.main === null;
+  const ready = read.phase === "ready" && !!repo && !outside;
   /** The path the question names and the save sends. */
   const target = (read.phase === "ready" && read.main) || stored?.repo || repo;
   /** Differs from what the host holds: suggested rows too. */
@@ -310,7 +312,13 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
           </p>
         )}
 
-        {read.phase === "ready" && repo && (
+        {outside && (
+          <div ref={state} tabIndex={-1} className="rounded-md text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            {tr("Thư mục này không nằm trong repo git, nên chưa đặt được kiểm tra.")}
+          </div>
+        )}
+
+        {read.phase === "ready" && repo && !outside && (
           <>
             {!read.canFence && <FenceWarning />}
             <div
@@ -493,7 +501,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
               // after a save the button is off: the state line takes the focus
               onCloseAutoFocus={(e) => {
                 e.preventDefault();
-                (saveButton.current?.disabled ? state.current : saveButton.current)?.focus();
+                (saveButton.current && !saveButton.current.disabled ? saveButton.current : state.current)?.focus();
               }}
             >
               <DialogHeader>
