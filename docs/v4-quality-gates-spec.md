@@ -551,6 +551,7 @@ Refusals (`invalid_args` unless named), each with one sentence in the app's lang
 | a quote not closed, empty, an empty first argument | Lệnh kiểm tra không đọc được: xem lại dấu nháy. |
 | a `\` before a quote or a space | Dấu \ ngay trước dấu nháy hoặc dấu cách không dùng được ở đây. |
 | a secret in a command | Kiểm tra thứ {n} có khóa hoặc mật khẩu trong lệnh. Hãy bỏ nó ra. ("Lệnh chuẩn bị có…" for the preparing command) |
+| a saved value in a name | Tên của kiểm tra thứ {n} có khóa hoặc mật khẩu. Hãy bỏ nó ra. |
 | the saved keys, or the fence, could not be read | Host chưa kiểm tra được danh sách này nên chưa duyệt. Thử lại sau. |
 | two checks of one name | Hai kiểm tra trùng tên. |
 | over a limit | the limit, with its number |

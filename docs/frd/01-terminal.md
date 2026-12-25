@@ -365,6 +365,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Lưới bật tắt, thứ tự pane và vị trí thanh chia được lưu, rồi khôi phục khi mở lại.
 - Test e2e: `the split layout survives a restart: grid on, pane order, and divider position`
 
+**I7. Chương trình in nhanh hơn terminal đọc**
+
+- Khi: Hơn 16 MB đầu ra chờ hiển thị (ví dụ khi cửa sổ ẩn)
+- Kết quả: Bỏ phần cũ nhất, giữ ít nhất 4 MB mới nhất, nói đã bỏ bao nhiêu MB: một dòng trong tab Shell, một thẻ trên terminal khi chương trình chạy toàn màn hình hoặc trong tab Claude. Chương trình không phải chờ.
+- Test e2e: `AC9, AC10, AC12: past the limit a shell says in a line what was skipped, keeps the modes and colour, answers the query once`
+
 ### FR-J. Ảnh trong terminal
 
 **J1. Chương trình vẽ ảnh**

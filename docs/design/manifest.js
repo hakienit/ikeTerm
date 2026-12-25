@@ -398,6 +398,7 @@ const NO_UI = [
   ["terminal", "H1", "a key (Cmd 1 to 9) that selects a tab; the result is the tab on screen"],
   ["terminal", "H2", "a key (Cmd Shift N) that jumps to the next tab waiting for you; no screen of its own"],
   ["terminal", "H3", "a key (Cmd Shift B) that returns to the last tab prompted; no screen of its own"],
+  ["terminal", "I7", "one dim line of text in the terminal's canvas, or a tile of the same strip as the picture notices; no frame of its own"],
   ["terminal", "I6", "the saved layout comes back when the app opens again; it shows as the split frames"],["settings", "L1", "a background check every 6 hours and when the app opens, no screen"],
   // FRDs 08–12 have no flow page: their flows are their requirements (FR-…), read from docs/frd/<name>.md by scripts/design.mjs.
   ["frd/08-host", "FR-H2", "the socket or pipe, the frames and the hello command are a protocol between processes, no screen"],
@@ -416,7 +417,7 @@ const NO_UI = [
   ["frd/08-host", "FR-H17", "the typed assignee of a Việc (the assigneeTarget key of item.create and item.edit, the item_assignee cap, the two delete refusals, store step 37) lives on the host with no screen of its own: V2-5 has no Desktop caller; the screens come with the Agents steps of the V2 phase (docs/v2-agent-definitions-spec.md)"],
   ["frd/08-host", "FR-H18", "the language of the host (command language.set, the language cap, the file host.lang) has no screen of its own: the language is chosen in Settings, flow A1, and the host follows it"],
   ["frd/08-host", "FR-H19", "what each agent runs (command agent.activity), the flags of host_status and the repo id of a folder: read by the operations view of V3-3 and the repo picker of V3-2b, no screen of its own"],
-  ["frd/08-host", "FR-H22", "the check lists have a screen, the card Kiểm tra in Settings, Worktree: its frames are not captured yet, they come with the small changes that follow V4-1 (IKE-411)"],
+  ["frd/08-host", "FR-H22", "the check lists have a screen, the card Kiểm tra in Settings, Worktree: its frames are not captured yet, they come with IKE-417"],
   ["frd/09-runtime", "FR-RT2", "the adapter contract and its events are inside the host, no screen"],
   ["frd/09-runtime", "FR-RT6", "a workflow run and its stages: agents.run.failed; the Run workflow dialog of a host: agents.host.least-busy"],
   ["frd/09-runtime", "FR-RT9", "execution.start and execution.cancel are host commands; the Run and Cancel buttons are in runtime.plan.proposed and runtime.plan.running"],
