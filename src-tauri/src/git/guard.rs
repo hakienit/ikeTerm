@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use crate::git::hardened::{is_local_path, line, read_regular, redact, ALLOWED, NO_HOOKS};
+use crate::git::hardened::{self, absent, canonical, is_local_path, line, plain_path, read_regular, redact, walk, ALLOWED, NO_HOOKS};
 use crate::fetch::ExecOutput;
 use crate::git::{pinned, timed_pin};
 use crate::lang::tr;
@@ -61,6 +61,8 @@ struct Set {
     value: Option<String>,
     /// Of `config.worktree` or a file it includes.
     worktree: bool,
+    /// An include that was not followed.
+    unread: bool,
     file: PathBuf,
 }
 
@@ -86,6 +88,8 @@ struct Seen {
     writes: Option<String>,
     /// The folder's settings name the LFS filter.
     lfs: bool,
+    /// Some of them were not read.
+    unread: bool,
 }
 
 impl Seen {
@@ -94,10 +98,15 @@ impl Seen {
     }
 }
 
+/// The one transport `GIT_ALLOW_PROTOCOL` then lists, a name nothing answers to (`none` would be the helper `git-remote-none`).
+const NO_TRANSPORT: &str = "iketerm-allows-no-transport";
+
 /// The check, with what it keeps.
 pub(crate) struct Guard {
     /// The host's data folder: git reads settings and takes hooks from its empty folder.
     data: PathBuf,
+    /// The home of a test's own git.
+    #[cfg(test)]
     home: Option<PathBuf>,
     /// Whether a path on another machine is refused: on Windows, where looking at one opens a connection.
     net: bool,
@@ -115,7 +124,7 @@ static GUARD: OnceLock<Guard> = OnceLock::new();
 pub(crate) fn start(data: PathBuf) {
     // a unit test never takes a real data folder
     if !cfg!(test) {
-        let _ = GUARD.set(Guard::new(data, crate::host::runtime::claude::sandbox::host_home(), cfg!(windows)));
+        let _ = GUARD.set(Guard::new(data, cfg!(windows)));
     }
 }
 
@@ -131,7 +140,7 @@ pub(crate) fn start_app() {
 fn guard() -> Result<&'static Guard, No> {
     // a unit test calls git with no process start before it; that each process calls `start` is a test of its own (`guard_scan_tests.rs`)
     #[cfg(test)]
-    GUARD.get_or_init(|| Guard::new(test_data(), None, cfg!(windows)));
+    GUARD.get_or_init(|| Guard::new(test_data(), cfg!(windows)));
     GUARD.get().ok_or_else(|| refused(tr("ikeTerm chưa sẵn sàng để chạy git.", "ikeTerm is not ready to run git.")))
 }
 
@@ -190,6 +199,11 @@ fn shown(s: &str) -> String {
     redact(&crate::host::runtime::cut_text(&s.replace(|c: char| c.is_control(), " "), 200))
 }
 
+/// `hardened::look`, refused where it cannot be told.
+fn look(p: &Path) -> Result<Option<std::fs::Metadata>, No> {
+    hardened::look(p).map_err(|_| unchecked(p))
+}
+
 /// git on this computer did not do what was asked of it: not a fault of the repo. The first line of `reason` is shown.
 pub(crate) fn broken(reason: &str) -> No {
     let reason = shown(reason.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("?"));
@@ -213,6 +227,14 @@ fn unchecked(file: &Path) -> No {
     refused(tr(format!("ikeTerm không chạy git ở đây: không kiểm tra được {file}."), format!("ikeTerm does not run git here: {file} cannot be checked.")))
 }
 
+fn unfollowed(file: &Path) -> No {
+    let file = shown(&file.to_string_lossy());
+    refused(tr(
+        format!("ikeTerm không chạy git ở đây: một include trong {file} phải ghi đường dẫn đầy đủ (như C:/Users/…) hoặc đi từ thư mục của file đó, dùng dấu /."),
+        format!("ikeTerm does not run git here: an include in {file} has to be written in full (like C:/Users/…) or from that file's folder, with / between names."),
+    ))
+}
+
 fn away(file: &Path, share: Option<&str>) -> No {
     let file = shown(&file.to_string_lossy());
     let Some(share) = share else {
@@ -225,7 +247,18 @@ fn away(file: &Path, share: Option<&str>) -> No {
     ))
 }
 
+/// The key an include that is not followed counts as. It stands for nothing else: an include that is followed refuses by its keys.
+const UNREAD: &str = "include.path";
+
+/// `head`, and what helps with an include that is not followed.
+fn unread(head: String) -> String {
+    head + &tr(": một include.path của repo không được đọc. Hãy ghi đường dẫn đó đầy đủ, dùng dấu /. Các nút trong ikeTerm vẫn dùng được.", ": an include.path of this repo is not read. Write that path in full, with /. The buttons in ikeTerm still work.")
+}
+
 fn writing(key: &str) -> String {
+    if key == UNREAD {
+        return unread(tr("ikeTerm không tự ghi file vào repo này", "ikeTerm does not write files in this repo by itself"));
+    }
     let key = shown(key);
     tr(
         format!("ikeTerm không tự ghi file vào repo này: cấu hình của repo đặt {key}. Bấm nút tương ứng trong ikeTerm, hoặc dùng git trong terminal."),
@@ -243,6 +276,9 @@ fn uncapped(above: &Path, separator: char) -> No {
 }
 
 fn program(key: &str) -> String {
+    if key == UNREAD {
+        return unread(tr("ikeTerm không tự đọc thay đổi ở đây", "ikeTerm does not read the changes here by itself"));
+    }
     let key = shown(key);
     tr(
         format!("ikeTerm không tự đọc thay đổi ở đây: cấu hình của repo đặt {key}, có thể chạy chương trình riêng mỗi khi git đọc file. Xem bằng git trong terminal."),
@@ -251,6 +287,9 @@ fn program(key: &str) -> String {
 }
 
 fn fetching(key: &str) -> String {
+    if key == UNREAD {
+        return unread(tr("ikeTerm không tự fetch repo này", "ikeTerm does not fetch this repo by itself"));
+    }
     let key = shown(key);
     tr(
         format!("ikeTerm không tự fetch repo này: cấu hình của repo đặt {key}, có thể chạy chương trình riêng. Các nút Fetch, Pull và Push vẫn dùng được."),
@@ -400,16 +439,21 @@ fn head_names(head: &[u8]) -> bool {
 }
 
 /// `access(p, X_OK)`, as git asks it of `objects` and `refs`.
-fn entered(p: &Path) -> bool {
+fn entered(p: &Path) -> Result<bool, No> {
+    let found = match p.metadata() {
+        Ok(_) => true,
+        Err(e) if absent(&e) => false,
+        Err(_) => return Err(unchecked(p)),
+    };
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
         // SAFETY: a C string that lives over the call, which only reads it
-        std::ffi::CString::new(p.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::X_OK) } == 0)
+        Ok(found && std::ffi::CString::new(p.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::X_OK) } == 0))
     }
     #[cfg(not(unix))]
     {
-        p.exists()
+        Ok(found)
     }
 }
 
@@ -421,27 +465,29 @@ fn share(path: &str) -> Option<String> {
     Some(format!("{}/{}", parts.next()?, parts.next()?).to_lowercase())
 }
 
-/// The folder as git's own search sees it: its real path, without Windows' `\\?\`.
+/// The folder as git's own search sees it: its real path.
 fn real(dir: &Path) -> PathBuf {
-    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let text = real.to_string_lossy();
-    match text.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
-        None => text.strip_prefix(r"\\?\").map(PathBuf::from).unwrap_or_else(|| real.clone()),
-    }
+    canonical(dir).unwrap_or_else(|| dir.to_path_buf())
 }
 
 impl Guard {
-    pub(crate) fn new(data: PathBuf, home: Option<PathBuf>, net: bool) -> Guard {
+    pub(crate) fn new(data: PathBuf, net: bool) -> Guard {
         Guard {
             data,
-            home,
+            #[cfg(test)]
+            home: None,
             net,
             kept: Mutex::default(),
             sections: OnceLock::new(),
             #[cfg(test)]
             listed: Default::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_home(mut self, home: PathBuf) -> Guard {
+        self.home = Some(home);
+        self
     }
 
     pub(crate) fn at(&self, dir: &Path, args: &[&str], who: Who) -> Result<Command, No> {
@@ -487,10 +533,6 @@ impl Guard {
         }
         let pin = if auto { timed_pin(&self.data).map_err(refused)? } else { vec![] };
         if auto {
-            // an older git stops at an option it does not know, so nothing starts
-            if seen.partial && (seen.fetch.is_some() || seen.filter.is_some()) {
-                all.push("--no-lazy-fetch");
-            }
             all.extend(["-c", "fetch.recurseSubmodules=false"]);
             all.extend(pinned(&pin, &rest));
         } else {
@@ -502,11 +544,16 @@ impl Guard {
             Some(above) if !above.to_string_lossy().contains(separator) => cmd.env("GIT_CEILING_DIRECTORIES", above),
             // no ceiling can be said: with anything above that git could take for a repo, it is not started. Naming the repo to it would
             // drop its own check of who owns the folder
-            Some(above) if above.ancestors().any(|a| [".git", "HEAD"].iter().any(|n| a.join(n).symlink_metadata().is_ok())) => return Err(uncapped(above, separator)),
+            Some(above) if above.ancestors().any(|a| [".git", "HEAD"].iter().any(|n| !matches!(hardened::look(&a.join(n)), Ok(None)))) => return Err(uncapped(above, separator)),
             _ => cmd.env_remove("GIT_CEILING_DIRECTORIES"),
         };
         if auto {
             cmd.env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS");
+            // what a partial clone misses is not downloaded for a command that does not fetch, where a fetch would start something: a git
+            // that knows the first variable does not try, and any git is left without a way to reach a remote
+            if !remote && (seen.unread || seen.partial && (seen.fetch.is_some() || seen.filter.is_some())) {
+                cmd.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", NO_TRANSPORT);
+            }
         }
         Ok(cmd)
     }
@@ -568,7 +615,14 @@ impl Guard {
             self.file(&dir, path, 0, *worktree, &mut sets)?;
         }
         let (mut filter, mut fetch, mut writes, mut partial, mut has_remote, mut lfs) = (None, None, None, false, false, false);
+        let mut unread = false;
         for set in &sets {
+            // what an include that was not followed holds is not known: it counts as a setting that starts programs, for files and remote
+            if set.unread {
+                filter.get_or_insert_with(|| UNREAD.to_owned());
+                fetch.get_or_insert_with(|| UNREAD.to_owned());
+                (unread, has_remote) = (true, true);
+            }
             let class = class(&set.key, set.value.as_deref());
             // harmless to a command that writes no file, and a fetch writes none
             if class == Class::Fetch && matches!(set.key.as_str(), "core.protectntfs" | "core.protecthfs" | "checkout.workers" | "checkout.thresholdforparallelism") {
@@ -590,38 +644,49 @@ impl Guard {
             // in a linked worktree git takes this from `config.worktree` alone
             if set.key == "core.worktree" && (set.worktree || repo.gitdir == repo.common) {
                 let value = set.value.as_deref().ok_or_else(|| unchecked(&set.file))?;
-                self.near(&dir, value, &set.file)?;
-                let to = std::fs::canonicalize(repo.gitdir.join(value)).ok();
-                if repo.bare || to.is_none() || to != std::fs::canonicalize(&repo.top).ok() {
+                let to = self.pointer(&dir, &repo.gitdir, value, &set.file)?;
+                if repo.bare || Some(to) != canonical(&repo.top) {
                     return Err(unchecked(&set.file));
                 }
             }
         }
         // the old places of a remote's address: an entry counts, and is not parsed
         for old in ["remotes", "branches"] {
-            if let Some(entry) = std::fs::read_dir(repo.common.join(old)).into_iter().flatten().flatten().next() {
+            let folder = repo.common.join(old);
+            self.link(&dir, &folder)?;
+            let first = match std::fs::read_dir(&folder) {
+                Ok(mut all) => all.next().transpose().map_err(|_| unchecked(&folder))?,
+                Err(e) if absent(&e) => None,
+                Err(_) => return Err(unchecked(&folder)),
+            };
+            if let Some(entry) = first {
                 fetch.get_or_insert_with(|| format!("{old}/{}", entry.file_name().to_string_lossy()));
                 has_remote = true;
             }
         }
-        Ok(Seen { repo, filter, fetch, partial, has_remote, writes, lfs })
+        Ok(Seen { repo, filter, fetch, partial, has_remote, writes, lfs, unread })
     }
 
     /// git's own search, by file reads only: at each level the `.git` entry first, then the level as a git folder, then one level up. A
     /// `.git` that is there and is no git folder ends it.
     fn search(&self, dir: &Path) -> Result<Repo, No> {
         // a folder that is gone is not judged by a repo above it
-        for level in dir.ancestors().filter(|_| dir.is_dir()) {
+        let there = match dir.metadata() {
+            Ok(found) => found.is_dir(),
+            Err(e) if absent(&e) => false,
+            Err(_) => return Err(unchecked(dir)),
+        };
+        for level in dir.ancestors().filter(|_| there) {
             let dot = level.join(".git");
-            if dot.symlink_metadata().is_ok() {
+            if look(&dot)?.is_some() {
                 self.link(dir, &dot)?;
                 let gitdir = if dot.is_dir() {
-                    dot.clone()
+                    // `.git/..` is where a link leads on Unix, so a `..` counts from there; Windows takes it out by the text
+                    if cfg!(unix) { real(&dot) } else { dot.clone() }
                 } else {
                     let text = self.text(dir, &dot)?.ok_or_else(|| unchecked(&dot))?;
                     let to = line(&text).strip_prefix("gitdir: ").ok_or_else(|| unchecked(&dot))?;
-                    self.near(dir, to, &dot)?;
-                    level.join(to)
+                    self.pointer(dir, level, to, &dot)?
                 };
                 let common = self.common(dir, &gitdir)?;
                 if !self.is_git_dir(dir, &gitdir, &common)? {
@@ -629,7 +694,7 @@ impl Guard {
                 }
                 return Ok(Repo { top: level.to_path_buf(), gitdir, common, bare: false });
             }
-            if level.join("HEAD").symlink_metadata().is_ok() {
+            if look(&level.join("HEAD"))?.is_some() {
                 let common = self.common(dir, level)?;
                 if self.is_git_dir(dir, level, &common)? {
                     return Ok(Repo { top: level.to_path_buf(), gitdir: level.to_path_buf(), common, bare: true });
@@ -643,8 +708,7 @@ impl Guard {
     fn common(&self, dir: &Path, gitdir: &Path) -> Result<PathBuf, No> {
         let file = gitdir.join("commondir");
         let Some(text) = self.text(dir, &file)? else { return Ok(gitdir.to_path_buf()) };
-        self.near(dir, line(&text), &file)?;
-        Ok(gitdir.join(line(&text)))
+        self.pointer(dir, gitdir, line(&text), &file)
     }
 
     fn is_git_dir(&self, dir: &Path, gitdir: &Path, common: &Path) -> Result<bool, No> {
@@ -658,7 +722,7 @@ impl Guard {
             // a folder of that name is no `HEAD`: git goes on
             Err(_) => !head.is_dir() && self.bytes(dir, &head)?.is_some_and(|b| head_names(&b)),
         };
-        Ok(named && entered(&objects) && entered(&refs))
+        Ok(named && entered(&objects)? && entered(&refs)?)
     }
 
     /// A path written in a git file is judged by its text before anything is opened: here, or on the share the folder itself is on.
@@ -680,17 +744,42 @@ impl Guard {
         state.and_then(|s| s["recentRepos"].as_array().map(|all| all.iter().filter_map(|r| share(r.as_str()?)).collect())).unwrap_or_default()
     }
 
-    /// Where a link points, judged as a path written in a file, before it is followed.
+    /// A link of a git folder or of its settings: when it is one, the way it leads is judged.
     fn link(&self, dir: &Path, p: &Path) -> Result<(), No> {
-        match std::fs::read_link(p) {
-            Ok(to) => self.near(dir, &to.to_string_lossy(), p),
-            Err(_) => Ok(()),
+        if look(p)?.is_some_and(|found| found.file_type().is_symlink()) {
+            self.way(dir, p)?;
         }
+        Ok(())
+    }
+
+    /// Every link on the way to `path` is judged before anything beyond it is looked at.
+    fn way(&self, dir: &Path, path: &Path) -> Result<(), No> {
+        let judge = |link: &Path, to: &Path| {
+            let to = to.to_string_lossy();
+            // a volume of this computer mounted in a folder
+            if to.starts_with(r"\\?\Volume{") {
+                return Ok(());
+            }
+            self.near(dir, &to, link)
+        };
+        walk(path, &judge, &unchecked)
+    }
+
+    /// The folder that `text`, a pointer written in `file` of the folder `base`, leads to, as git goes on with it: only a text with one
+    /// reading, on a way that is judged.
+    fn pointer(&self, dir: &Path, base: &Path, text: &str, file: &Path) -> Result<PathBuf, No> {
+        self.near(dir, text, file)?;
+        if !plain_path(base, text, true) {
+            return Err(unchecked(file));
+        }
+        let path = base.join(text);
+        self.way(dir, &path)?;
+        canonical(&path).ok_or_else(|| unchecked(file))
     }
 
     /// A plain file read whole: none when it is not there, refused when it is there and cannot be read so.
     fn bytes(&self, dir: &Path, p: &Path) -> Result<Option<Vec<u8>>, No> {
-        if p.symlink_metadata().is_err() {
+        if look(p)?.is_none() {
             return Ok(None);
         }
         self.link(dir, p)?;
@@ -709,24 +798,27 @@ impl Guard {
         }
         let Some(bytes) = self.bytes(dir, path)? else { return Ok(()) };
         for (key, value) in self.list(&bytes, path)?.iter() {
-            out.push(Set { key: key.clone(), value: value.clone(), worktree, file: path.to_path_buf() });
-            if key == "include.path" || key.starts_with("includeif.") && key.ends_with(".path") {
-                let to = self.include(dir, path, value.as_deref().ok_or_else(|| unchecked(path))?)?;
+            let include = key == "include.path" || key.starts_with("includeif.") && key.ends_with(".path");
+            let to = if include { self.include(dir, path, value.as_deref().ok_or_else(|| unchecked(path))?)? } else { None };
+            out.push(Set { key: key.clone(), value: value.clone(), worktree, unread: include && to.is_none(), file: path.to_path_buf() });
+            if let Some(to) = to {
                 self.file(dir, &to, depth + 1, worktree, out)?;
             }
         }
         Ok(())
     }
 
-    fn include(&self, dir: &Path, from: &Path, value: &str) -> Result<PathBuf, No> {
+    /// The file an include names, when its text has one reading. `None` for any other text: it is not followed.
+    fn include(&self, dir: &Path, from: &Path, value: &str) -> Result<Option<PathBuf>, No> {
         self.near(dir, value, from)?;
-        if let Some(rest) = value.strip_prefix("~/") {
-            return self.home.as_ref().map(|h| h.join(rest)).ok_or_else(|| unchecked(from));
+        let base = from.parent().unwrap_or(from);
+        if !plain_path(base, value, false) {
+            // where a path can name another machine, an include that is not followed stops a press too
+            return if self.net { Err(unfollowed(from)) } else { Ok(None) };
         }
-        if value.starts_with('~') || value.starts_with("%(") {
-            return Err(unchecked(from));
-        }
-        Ok(from.parent().unwrap_or(from).join(value))
+        let path = base.join(value);
+        self.way(dir, &path)?;
+        Ok(Some(path))
     }
 
     /// git in the empty folder, for what is asked of git itself and not of a repo. What else lies in that folder plays no part: no hook runs
@@ -824,7 +916,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("home")).unwrap();
         let root = real(&root);
-        let guard = Guard::new(root.join("data"), Some(root.join("home")), false);
+        let guard = Guard::new(root.join("data"), false).at_home(root.join("home"));
         Rig { root, guard }
     }
 
@@ -859,6 +951,14 @@ mod tests {
     fn add(file: &Path, text: &str) {
         let was = fs::read_to_string(file).unwrap_or_default();
         fs::write(file, format!("{was}{text}\n")).unwrap();
+    }
+
+    /// Whether what a partial clone misses stays missing for `cmd`: both variables, or neither.
+    fn held_back(cmd: &Command) -> bool {
+        let set = |name: &str| cmd.get_envs().find(|(k, _)| *k == name).and_then(|(_, v)| v).map(|v| v.to_string_lossy().into_owned());
+        let held = (set("GIT_NO_LAZY_FETCH"), set("GIT_ALLOW_PROTOCOL"));
+        assert!(held == (None, None) || held == (Some("1".to_owned()), Some(NO_TRANSPORT.to_owned())), "{held:?}");
+        held.0.is_some()
     }
 
     fn args(cmd: &Command) -> String {
@@ -1048,7 +1148,7 @@ mod tests {
         assert!(r.says(&repo, "status").is_some_and(|w| w.contains("trace2.x")));
         // no list from git: every unnamed section counts as git's, and git is asked again the next time
         git(&repo, &["config", "--unset", "trace2.x"]);
-        let mut none = Guard::new(r.root.join("data"), None, false);
+        let mut none = Guard::new(r.root.join("data"), false);
         assert_eq!(none.at(&repo, &["status"], Who::Auto).err().map(|no| no.text), None);
         none.sections = OnceLock::new();
         none.data = repo.join("a.txt");
@@ -1064,7 +1164,7 @@ mod tests {
         let r = rig("broken");
         let repo = r.repo("repo");
         // no folder for git to run in: it answers nothing, also with nothing to read
-        let mut g = Guard::new(repo.join("a.txt"), None, false);
+        let mut g = Guard::new(repo.join("a.txt"), false);
         let fault = broken("x").text;
         let fault = fault.strip_suffix('x').unwrap();
         for who in [Who::Auto, Who::Press] {
@@ -1129,7 +1229,6 @@ mod tests {
         for only in [hooks.as_str(), "gc.auto=0", "maintenance.auto=false", "submodule.recurse=false", "fetch.recurseSubmodules=false", "fetch --no-recurse-submodules"] {
             assert!(a.contains(only) && !p.contains(only), "{only}: {a} / {p}");
         }
-        assert!(!a.contains("--no-lazy-fetch"));
         for (word, flags) in [("diff", "diff --ignore-submodules=dirty --no-ext-diff --no-textconv"), ("show", "show --no-ext-diff --no-textconv"), ("log", "log --no-ext-diff --no-textconv"), ("blame", "blame --no-textconv")] {
             for who in [Who::Auto, Who::Press] {
                 let line = args(&r.guard.at(&repo, &["--no-optional-locks", word, "x"], who).unwrap());
@@ -1154,13 +1253,14 @@ mod tests {
         git(&repo, &["config", "extensions.partialclone", "origin"]);
         git(&repo, &["config", "remote.origin.url", "https://h.invalid/r.git"]);
         git(&repo, &["config", "remote.origin.promisor", "true"]);
-        assert!(!args(&r.auto(&repo, &["log"]).unwrap()).contains("--no-lazy-fetch"), "a clean config fetches as before");
+        assert!(!held_back(&r.auto(&repo, &["log"]).unwrap()), "a clean config fetches as before");
         assert_eq!(r.guard.missing(&repo), None);
+        assert!(!held_back(&r.auto(&repo, &["merge", "--ff-only"]).unwrap()), "a timed merge downloads what it needs");
         git(&repo, &["config", "core.sshcommand", "x"]);
         for word in ["log", "show", "status"] {
-            assert!(args(&r.auto(&repo, &[word]).unwrap()).contains("--no-lazy-fetch"), "{word}");
+            assert!(held_back(&r.auto(&repo, &[word]).unwrap()), "{word}");
         }
-        assert!(!args(&r.guard.at(&repo, &["log"], Who::Press).unwrap()).contains("--no-lazy-fetch"));
+        assert!(!held_back(&r.guard.at(&repo, &["show"], Who::Press).unwrap()), "a press downloads");
         assert!(r.guard.missing(&repo).is_some_and(|w| w.contains("core.sshcommand")));
         // the clone's keys in one file and the fetch key in another
         git(&repo, &["config", "--unset", "core.sshcommand"]);
@@ -1170,7 +1270,7 @@ mod tests {
                 git(&repo, &["config", key, file]);
             }
             fs::write(repo.join(".git").join(file), "[core]\n\tsshcommand = x\n").unwrap();
-            assert!(args(&r.auto(&repo, &["log"]).unwrap()).contains("--no-lazy-fetch"), "{file}");
+            assert!(held_back(&r.auto(&repo, &["log"]).unwrap()), "{file}");
         }
     }
 
@@ -1342,7 +1442,7 @@ mod tests {
         git(&repo, &["config", "extensions.partialclone", "origin"]);
         git(&repo, &["config", "hook.x.command", "x"]);
         for word in ["log", "show", "rev-list", "ls-files"] {
-            assert!(args(&r.auto(&repo, &[word]).unwrap()).contains("--no-lazy-fetch"), "{word}");
+            assert!(held_back(&r.auto(&repo, &[word]).unwrap()), "{word}");
         }
         assert!(r.guard.missing(&repo).is_some_and(|w| w.contains("hook.x.command")));
     }
@@ -1417,7 +1517,7 @@ mod tests {
     #[test]
     fn a_share_passes_when_a_repo_the_owner_opened_lies_on_it() {
         let r = rig("shares");
-        let strict = Guard::new(r.root.join("data"), Some(r.root.join("home")), true);
+        let strict = Guard::new(r.root.join("data"), true).at_home(r.root.join("home"));
         let repo = r.repo("repo");
         git(&repo, &["config", "include.path", "//h.invalid/s/x"]);
         let why = strict.at(&repo, &["status"], Who::Press).expect_err("refused").text;
@@ -1426,15 +1526,15 @@ mod tests {
         for (recent, passes) in [(r#"["/a/local/repo","//h.invalid/other/repo"]"#, false), (r#"["\\\\H.invalid\\S\\repo"]"#, true), ("x", false)] {
             fs::create_dir_all(state.parent().unwrap()).unwrap();
             fs::write(&state, format!(r#"{{"recentRepos":{recent}}}"#)).unwrap();
-            // on a system of one root the share's path names nothing: what passes is read as a file that is not there
-            assert_eq!(strict.at(&repo, &["status"], Who::Press).is_ok(), passes, "{recent}");
+            // an include that names a share is followed on no system, so what passes is asked of the judge of shares itself
+            assert_eq!(strict.near(&repo, "//h.invalid/s/x", &repo).is_ok(), passes, "{recent}");
         }
     }
 
     #[test]
     fn a_path_of_this_machine_passes_where_another_machine_is_refused() {
         let r = rig("net");
-        let strict = Guard::new(r.root.join("data"), Some(r.root.join("home")), true);
+        let strict = Guard::new(r.root.join("data"), true).at_home(r.root.join("home"));
         let repo = r.repo("repo");
         git(&repo, &["worktree", "add", "-q", "-b", "w", "../wt"]);
         assert!(strict.at(&r.root.join("wt"), &["status"], Who::Auto).is_ok());
@@ -1442,5 +1542,185 @@ mod tests {
         git(&repo, &["config", "include.path", "//h.invalid/s/x"]);
         let why = strict.at(&repo, &["status"], Who::Press).expect_err("refused").text;
         assert!(why.contains("config"), "{why}");
+    }
+
+    /// A link to a folder; on Windows a junction, which takes no right.
+    fn linked(link: &Path, to: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, link).unwrap();
+        #[cfg(windows)]
+        assert!(Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).output().unwrap().status.success());
+    }
+
+    /// Writes many includes, from a fixed seed, in a repo with links on the way, and asks git which file it read for each one the check
+    /// follows. Returns how many were taken; how many of those start at a root, start with `../`, go through a link, stand in a file
+    /// behind a link, and led git to a file; and those where git read another file than the one the check names.
+    fn disagreements() -> (usize, [usize; 5], Vec<String>) {
+        let r = rig("generated");
+        let repo = r.repo("repo");
+        let (inside, home) = (repo.join(".git"), r.root.join("home"));
+        for (base, label) in [(&inside, "git"), (&repo, "top"), (&home, "home")] {
+            for at in ["", "d", "d/e", "~", "%x"] {
+                fs::create_dir_all(base.join(at)).unwrap();
+                fs::write(base.join(at).join("f"), format!("[x]\n\tid = \"{label}/{at}\"\n")).unwrap();
+            }
+        }
+        linked(&inside.join("lnk"), &inside.join("d").join("e"));
+        linked(&inside.join("up"), &repo);
+        let config = fs::read_to_string(inside.join("config")).unwrap();
+        let abs = format!("{}/", inside.to_string_lossy().replace('\\', "/"));
+        let names = ["d", "e", "f", "lnk", "up", "..", ".", "", "~", "%x", ":y", "repo", "f ", "f."];
+        let starts = ["", "../", "../../", "/", "//", "~/", "./", &abs];
+        // xorshift: the same cases on every run and on every system
+        let mut seed = 0x1ce_4e11_u64;
+        let mut pick = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut taken, mut kinds, mut seen, mut wrong) = (0, [0; 5], HashSet::new(), vec![]);
+        for _ in 0..40_000 {
+            if taken == 300 {
+                break;
+            }
+            let mut value = starts[pick(starts.len())].to_owned();
+            for _ in 0..pick(3) {
+                value.push_str(names[pick(names.len())]);
+                value.push('/');
+            }
+            value.push_str(if pick(3) == 0 { names[pick(names.len())] } else { "f" });
+            // some stand in a file that is itself reached through a link
+            let behind = pick(4) == 0;
+            if !seen.insert((behind, value.clone())) {
+                continue;
+            }
+            let from = if behind { inside.join("lnk").join("inc") } else { inside.join("config") };
+            let Some(path) = r.guard.include(&repo, &from, &value).ok().flatten() else { continue };
+            taken += 1;
+            let include = format!("[include]\n\tpath = \"{value}\"\n");
+            let top = if behind { "[include]\n\tpath = lnk/inc\n" } else { &include };
+            fs::write(inside.join("config"), format!("{config}{top}")).unwrap();
+            if behind {
+                fs::write(&from, &include).unwrap();
+            }
+            let out = Command::new("git").current_dir(&repo).env("HOME", &home).env("USERPROFILE", &home).env("GIT_CONFIG_NOSYSTEM", "1").args(["config", "--local", "--includes", "--get-all", "x.id"]).output().unwrap();
+            let git = out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+            let ours = fs::read_to_string(&path).ok().and_then(|text| text.split('"').nth(1).map(str::to_owned));
+            for (n, is) in [value.starts_with(&abs), value.starts_with("../"), value.contains("lnk/") || value.contains("up/"), behind, git.is_some()].into_iter().enumerate() {
+                kinds[n] += usize::from(is);
+            }
+            if ours != git {
+                wrong.push(format!("{value:?} behind a link {behind}: the check reads {ours:?}, git {git:?}"));
+            }
+        }
+        (taken, kinds, wrong)
+    }
+
+    #[test]
+    fn an_include_that_is_followed_is_the_file_git_reads() {
+        let (taken, kinds, wrong) = disagreements();
+        assert_eq!((taken, wrong), (300, vec![]));
+        assert!(kinds.iter().all(|n| *n >= 10), "each kind is in the cases: {kinds:?}");
+    }
+
+    #[test]
+    fn an_include_of_another_shape_leaves_the_buttons_and_stops_the_timers() {
+        let r = rig("another-shape");
+        fs::write(r.root.join("home/work.gitconfig"), "[user]\n\tname = w\n").unwrap();
+        for (n, value) in ["~/work.gitconfig", "a/./b"].into_iter().enumerate() {
+            let repo = r.repo(&format!("r{n}"));
+            git(&repo, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+            git(&repo, &["config", "include.path", value]);
+            for word in ["status", "diff", "fetch"] {
+                assert!(r.says(&repo, word).is_some_and(|why| why.contains("include.path")), "{value}: {word}");
+                assert!(r.guard.at(&repo, &[word], Who::Press).is_ok(), "{value}: {word} pressed");
+            }
+            assert!(r.guard.poll(&repo, &["status"]).1.is_some_and(|why| why.contains("include.path")), "{value}");
+            assert!(held_back(&r.auto(&repo, &["log"]).unwrap()), "{value}: what is not known may make a partial clone");
+        }
+        // one that is followed is judged by what the file holds
+        let repo = r.repo("followed");
+        fs::write(repo.join("team"), "[user]\n\tname = t\n").unwrap();
+        git(&repo, &["config", "include.path", "../team"]);
+        assert_eq!(r.says(&repo, "status"), None);
+        fs::write(repo.join("team"), "[filter \"x\"]\n\tclean = x\n").unwrap();
+        assert!(r.says(&repo, "status").is_some_and(|why| why.contains("filter.x.clean")));
+    }
+
+    #[test]
+    fn where_a_path_can_name_another_machine_an_include_not_followed_stops_a_press_too() {
+        let r = rig("unread-strict");
+        let repo = r.repo("repo");
+        fs::write(repo.join(".git/y"), "[include]\n\tpath = //h.invalid/s/x\n").unwrap();
+        git(&repo, &["config", "include.path", "./y"]);
+        let strict = Guard::new(r.root.join("data"), true).at_home(r.root.join("home"));
+        for word in ["log", "rev-parse"] {
+            assert!(strict.at(&repo, &[word], Who::Press).is_err_and(|no| no.text.contains("C:/Users/")), "{word}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dot_git_that_is_a_link_counts_two_dots_from_where_it_leads() {
+        let r = rig("dot-link");
+        let repo = r.repo("repo");
+        fs::create_dir_all(r.root.join("store")).unwrap();
+        fs::rename(repo.join(".git"), r.root.join("store/g")).unwrap();
+        linked(&repo.join(".git"), &r.root.join("store/g"));
+        git(&repo, &["config", "core.worktree", "../../repo"]);
+        git(&repo, &["config", "include.path", "../kept"]);
+        assert_eq!(r.says(&repo, "status"), None);
+        // any other link on the way to the file that holds the `..` keeps it refused
+        let store = r.root.join("store");
+        fs::write(store.join("g/more"), "[include]\n\tpath = ../kept\n").unwrap();
+        linked(&store.join("g/l"), &store);
+        git(&repo, &["config", "include.path", "l/g/more"]);
+        assert!(r.says(&repo, "status").is_some_and(|why| why.contains("include.path")));
+    }
+
+    #[test]
+    fn a_pointer_of_another_shape_is_not_followed() {
+        let r = rig("pointer");
+        let repo = r.repo("commondir");
+        fs::write(repo.join(".git/commondir"), "./x\n").unwrap();
+        assert!(r.says(&repo, "log").is_some_and(|why| why.contains("commondir")));
+        let repo = r.repo("gitdir");
+        fs::rename(repo.join(".git"), repo.join("g")).unwrap();
+        fs::write(repo.join(".git"), "gitdir: ./g\n").unwrap();
+        assert!(r.says(&repo, "log").is_some_and(|why| why.contains(".git")));
+        fs::write(repo.join(".git"), "gitdir: g\n").unwrap();
+        assert_eq!(r.says(&repo, "log"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_volume_of_this_computer_is_no_other_machine() {
+        let r = rig("volume");
+        let repo = r.repo("repo");
+        linked(&repo.join(".git/lnk"), Path::new(r"\\?\Volume{0}\d"));
+        git(&repo, &["config", "include.path", "lnk/x"]);
+        let strict = Guard::new(r.root.join("data"), true).at_home(r.root.join("home"));
+        assert!(strict.at(&repo, &["status"], Who::Auto).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_looked_at_is_not_taken_for_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig("unseen");
+        let repo = r.repo("closed");
+        let closed = repo.join("closed");
+        fs::create_dir_all(&closed).unwrap();
+        git(&repo, &["config", "include.path", "../closed/x"]);
+        let allow = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        let why = r.says(&repo, "status");
+        allow(0o755);
+        // root looks into it all the same
+        // SAFETY: a plain question about this process
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(why.is_some_and(|why| why.contains("closed")));
+        }
     }
 }

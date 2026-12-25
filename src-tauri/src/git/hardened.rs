@@ -10,7 +10,7 @@
 //! - What comes back is redacted (`redact`): a remote's `user:token@` and a token in a query never reach a gate, an event or the log.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -257,7 +257,7 @@ pub fn read_regular(p: &Path, max: u64, follow: bool) -> Option<Vec<u8>> {
 /// A small file read whole, or none when it is not there; an error when it is there but is not a plain small file. `follow`: a link is read
 /// through (the pointer files git writes are never links: they are read with `false`).
 fn small_file(p: &Path, follow: bool) -> Result<Option<String>, String> {
-    if std::fs::symlink_metadata(p).is_err() {
+    if matches!(look(p), Ok(None)) {
         return Ok(None);
     }
     read_regular(p, 64 * 1024, follow)
@@ -292,6 +292,130 @@ pub fn is_local_path(s: &str) -> bool {
     !s.starts_with(r"\??\")
 }
 
+/// Whether the system says that there is no such file. Any other answer (no right to look, for one) is not taken for that.
+pub(crate) fn absent(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
+/// What lies at `p` itself (a link is not followed), `None` when nothing is there, `Err` when that cannot be told.
+pub(crate) fn look(p: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(p) {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if absent(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The real path of `p`, without the `\\?\` that Windows puts before a drive or a share.
+pub(crate) fn canonical(p: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(p).ok()?;
+    let text = real.to_string_lossy();
+    Some(match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
+        None => text.strip_prefix(r"\\?\").filter(|r| r.as_bytes().get(1) == Some(&b':')).map(PathBuf::from).unwrap_or_else(|| real.clone()),
+    })
+}
+
+/// Whether `text`, a path written in a repo's file, has a shape the check takes: names between single `/`, from a root or after any
+/// number of `../`. A `pointer` (`gitdir:`, `commondir`, `core.worktree`, an object folder list) may also be
+/// `..` alone or end in one `/`, and on Windows name a share; an include may not start with `~`, `%` or `:`.
+pub(crate) fn shape(text: &str, pointer: bool, windows: bool) -> bool {
+    let name = |s: &str| {
+        !matches!(s, "" | "." | "..") && !s.chars().any(|c| c.is_control() || matches!(c, '\\' | '\u{fffd}') || windows && c == ':') && !(windows && s.ends_with([' ', '.']))
+    };
+    let names = |t: &str| t.split('/').all(name);
+    if !pointer && text.starts_with(['~', '%', ':']) {
+        return false;
+    }
+    let text = text.strip_suffix('/').filter(|_| pointer).unwrap_or(text);
+    if windows {
+        let b = text.as_bytes();
+        if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1..3] == *b":/" {
+            return names(&text[3..]);
+        }
+        if let Some(share) = text.strip_prefix("//").filter(|_| pointer) {
+            return names(share) && share.split('/').count() > 2;
+        }
+    } else if let Some(rest) = text.strip_prefix('/') {
+        return names(rest);
+    }
+    let mut rest = text;
+    while let Some(after) = rest.strip_prefix("../") {
+        rest = after;
+    }
+    names(rest) || pointer && rest == ".."
+}
+
+/// `shape`, for a text written in a file that lies in `base`: a `..` counts only where `base` is its own real path.
+pub(crate) fn plain_path(base: &Path, text: &str, pointer: bool) -> bool {
+    shape(text, pointer, cfg!(windows)) && (text.split('/').next() != Some("..") || canonical(base).as_deref() == Some(base))
+}
+
+/// What `text`, written in a file that lies in `base`, names: only a local path of a shape the check takes, on a way it follows.
+fn pointed_to(base: &Path, text: &str) -> Option<PathBuf> {
+    let path = base.join(text);
+    (is_local_path(text) && plain_path(base, text, true) && followed(&path)).then_some(path)
+}
+
+/// How many links one path may go through.
+const LINKS: usize = 40;
+
+/// Whether `path` lies in `/proc`, `/dev` (shared memory apart), `/.nofollow`, `/.resolve` or `/.vol` of a Unix system, where the check
+/// does not follow a path. `fold`: the system takes a name in any case.
+fn per_process(path: &Path, unix: bool, fold: bool) -> bool {
+    let mut names = path.components().filter_map(|c| match c {
+        Component::Normal(name) => Some(name.to_string_lossy()),
+        _ => None,
+    });
+    let is = |name: &str, wanted: &str| if fold { name.eq_ignore_ascii_case(wanted) } else { name == wanted };
+    let Some(first) = names.next().filter(|_| unix && path.has_root()) else { return false };
+    if is(&first, "dev") {
+        return names.next().is_some_and(|second| !is(&second, "shm"));
+    }
+    ["proc", ".nofollow", ".resolve", ".vol"].iter().any(|wanted| is(&first, wanted))
+}
+
+/// Judges the way to `path` link by link, from its root; the caller then opens `path` itself. `judge` sees each link and its target before
+/// anything beyond it is looked at. `bad` is for a way that cannot be looked at, that `per_process` names, or whose links go round.
+pub(crate) fn walk<E>(path: &Path, judge: &dyn Fn(&Path, &Path) -> Result<(), E>, bad: &dyn Fn(&Path) -> E) -> Result<(), E> {
+    fn on<E>(at: &mut PathBuf, path: &Path, links: &mut usize, judge: &dyn Fn(&Path, &Path) -> Result<(), E>, bad: &dyn Fn(&Path) -> E) -> Result<(), E> {
+        for part in path.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    at.pop();
+                }
+                Component::Normal(name) => {
+                    at.push(name);
+                    if per_process(at, cfg!(unix), cfg!(target_os = "macos")) {
+                        return Err(bad(at));
+                    }
+                    let to = match look(at) {
+                        Ok(Some(found)) if found.file_type().is_symlink() => std::fs::read_link(&*at).map_err(|_| bad(at))?,
+                        Ok(_) => continue,
+                        Err(_) => return Err(bad(at)),
+                    };
+                    *links += 1;
+                    if *links > LINKS {
+                        return Err(bad(at));
+                    }
+                    judge(at, &to)?;
+                    at.pop();
+                    on(at, &to, links, judge, bad)?;
+                }
+                root => at.push(root),
+            }
+        }
+        Ok(())
+    }
+    on(&mut PathBuf::new(), path, &mut 0, judge, bad)
+}
+
+/// Whether the way to `path` passes `walk`.
+fn followed(path: &Path) -> bool {
+    walk(path, &|_, _| Ok(()), &|_| ()).is_ok()
+}
+
 /// A line of a git pointer file as git reads it: only the line end is dropped (a trailing space is part of the name).
 pub(crate) fn line(s: &str) -> &str {
     s.trim_end_matches(['\r', '\n'])
@@ -307,17 +431,17 @@ fn no_link_below(trusted: &[&Path], p: &Path) -> bool {
     let mut at: PathBuf = comps[..n].iter().collect();
     for c in &comps[n..] {
         match c {
-            std::path::Component::ParentDir => {
+            Component::ParentDir => {
                 if at.components().count() <= n + 1 {
                     let Ok(real) = std::fs::canonicalize(&at) else { return false };
                     at = real;
                 }
                 at.pop();
             }
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(x) => {
+            Component::CurDir => {}
+            Component::Normal(x) => {
                 at.push(x);
-                if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+                if !matches!(look(&at), Ok(found) if !found.as_ref().is_some_and(|m| m.file_type().is_symlink())) {
                     return false;
                 }
             }
@@ -421,14 +545,14 @@ fn pointed(top: &Path, dot: &Path, rel: &str) -> Result<(PathBuf, PathBuf), Unve
 /// as plain files and their text is only joined and compared by spelling (`lexical`), never opened; a text that is not a local path does not
 /// count. git writes real paths there; a spelling through a link of the user's own is not matched (a known limit).
 pub fn may_belong_to(folder: &Path, common: &Path) -> bool {
-    let Some(top) = folder.ancestors().find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok()) else { return false };
+    let Some(top) = folder.ancestors().find(|a| !matches!(look(&a.join(".git")), Ok(None))) else { return false };
     let dot = top.join(".git");
-    let Ok(meta) = std::fs::symlink_metadata(&dot) else { return false };
+    let Ok(Some(meta)) = look(&dot) else { return true };
     if meta.file_type().is_symlink() {
         return true;
     }
     if meta.is_dir() {
-        return std::fs::symlink_metadata(dot.join("commondir")).is_ok();
+        return !matches!(look(&dot.join("commondir")), Ok(None));
     }
     let Ok(top) = std::fs::canonicalize(top) else { return true };
     let text = |p: &Path| read_regular(p, 64 * 1024, false).map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -440,7 +564,12 @@ pub fn may_belong_to(folder: &Path, common: &Path) -> bool {
         return true;
     }
     let want = top.join(".git");
-    std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten().take(1000).any(|e| {
+    let entries = match std::fs::read_dir(common.join("worktrees")) {
+        Ok(entries) => entries,
+        Err(e) => return !absent(&e),
+    };
+    entries.take(1000).any(|e| {
+        let Ok(e) = e else { return true };
         text(&e.path().join("gitdir")).is_some_and(|t| is_local_path(line(&t)) && lexical(&e.path(), line(&t)) == want)
     })
 }
@@ -450,10 +579,10 @@ fn lexical(base: &Path, text: &str) -> PathBuf {
     let mut out = PathBuf::new();
     for c in base.join(text).components() {
         match c {
-            std::path::Component::ParentDir => {
+            Component::ParentDir => {
                 out.pop();
             }
-            std::path::Component::CurDir => {}
+            Component::CurDir => {}
             c => out.push(c),
         }
     }
@@ -470,13 +599,13 @@ pub(crate) fn git_dirs(folder: &Path) -> Result<(PathBuf, PathBuf, PathBuf), Str
     let not_repo = |why_vi: &str, why_en: &str| tr(format!("{} không phải repo git: {why_vi}", folder.display()), format!("{} is not a git repo: {why_en}", folder.display()));
     for top in folder.ancestors() {
         let dot = top.join(".git");
-        let Ok(meta) = std::fs::symlink_metadata(&dot) else { continue };
+        let Some(meta) = look(&dot).map_err(|_| not_repo("không xem được .git", ".git cannot be looked at"))? else { continue };
         if meta.file_type().is_symlink() {
             return Err(not_repo(".git là một liên kết", ".git is a link"));
         }
         if meta.is_dir() {
             // a repo's own folder is its common one: a `commondir` in it would take git elsewhere
-            if std::fs::symlink_metadata(dot.join("commondir")).is_ok() {
+            if !matches!(look(&dot.join("commondir")), Ok(None)) {
                 return Err(not_repo("thư mục .git có commondir", ".git holds a commondir"));
             }
             return Ok((top.to_path_buf(), dot.clone(), dot));
@@ -576,6 +705,11 @@ fn refused_file(what: &str) -> String {
 fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
     let (mut queue, mut seen) = (vec![(objects, 0)], 0);
     while let Some((dir, depth)) = queue.pop() {
+        // git counts what a list names from where its folder really lies
+        if !followed(&dir) {
+            return Some(refused_file(what));
+        }
+        let dir = canonical(&dir).unwrap_or(dir);
         let text = match small_file(&dir.join("info/alternates"), false) {
             Ok(Some(t)) => t,
             Ok(None) => continue,
@@ -583,12 +717,10 @@ fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
         };
         for entry in text.split('\n').map(line).filter(|e| !e.is_empty() && !e.starts_with('#')) {
             seen += 1;
-            if entry.starts_with('"') || !is_local_path(entry) || seen > ALTERNATES_MAX {
-                return Some(refused_file(what));
-            }
+            let Some(to) = pointed_to(&dir, entry).filter(|_| !entry.starts_with('"') && seen <= ALTERNATES_MAX) else { return Some(refused_file(what)) };
             // a relative entry counts from the object folder that lists it
             if depth < ALTERNATES_DEPTH {
-                queue.push((dir.join(entry), depth + 1));
+                queue.push((to, depth + 1));
             }
         }
     }
@@ -647,8 +779,8 @@ impl Git {
     fn config_refusal(&self) -> Result<Option<String>, String> {
         let mut files = vec![self.common.join("config"), self.gitdir.join("config.worktree"), self.common.join("config.worktree")];
         files.dedup();
-        for f in files.iter().filter(|f| std::fs::symlink_metadata(f).is_ok()) {
-            if !std::fs::metadata(f).is_ok_and(|m| m.is_file()) {
+        for f in files.iter().filter(|f| !matches!(look(f), Ok(None))) {
+            if !followed(f) || !std::fs::metadata(f).is_ok_and(|m| m.is_file()) {
                 return Ok(Some(refused(&f.display().to_string())));
             }
             // run in the host's own empty folder, not in the repo: git would read the repo's config with its includes as it starts
@@ -673,7 +805,7 @@ impl Git {
         // git must find the same folders: anything else and the check above read the wrong config
         // ponytail: `--path-format` needs git 2.31 or later; an older git fails here and the host does not push (a known limit)
         let seen = self.git(&self.top_str(), &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], READ_SECS)?;
-        let same = |a: &str, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
+        let same = |a: &str, b: &Path| std::fs::canonicalize(b).ok().is_some_and(|b| std::fs::canonicalize(a).ok() == Some(b));
         let mut lines = seen.lines();
         if !(lines.next().is_some_and(|d| same(d, &self.gitdir)) && lines.next().is_some_and(|d| same(d, &self.common))) {
             return Ok(Some(refused("core.worktree / .git")));
@@ -711,30 +843,37 @@ impl Git {
     /// The repository that `<sub>/.git` stands for: where the entry leads, its `commondir`, its config's pointers and its object folders.
     fn submodule_refusal(&self, sub: &Path, shown: &str) -> Result<Option<String>, String> {
         let dot = sub.join(".git");
-        // not checked out: git opens nothing there
-        let Ok(meta) = std::fs::symlink_metadata(&dot) else { return Ok(None) };
         let no = |what: &str| Ok(Some(refused_file(&format!("{shown}/{what}"))));
+        let meta = match look(&dot) {
+            Ok(Some(meta)) => meta,
+            // not checked out: git opens nothing there
+            Ok(None) => return Ok(None),
+            Err(_) => return no(".git"),
+        };
+        // the user's own way to the top is resolved; what the index adds to it has to be real as it stands
+        let Some(base) = canonical(&self.top).map(|top| top.join(shown)) else { return no(".git") };
         let dir = if meta.is_dir() {
-            dot
+            Some(dot)
         } else if meta.is_file() {
-            match small_file(&dot, false).ok().flatten().as_deref().and_then(|t| line(t).strip_prefix("gitdir: ")) {
-                Some(to) if is_local_path(to) => sub.join(to),
-                _ => return no(".git"),
-            }
+            small_file(&dot, false).ok().flatten().and_then(|t| line(&t).strip_prefix("gitdir: ").and_then(|to| pointed_to(&base, to)))
         } else {
             // a link: where it points is read as text, not followed
-            match std::fs::read_link(&dot) {
-                Ok(to) if to.to_str().is_some_and(is_local_path) => sub.join(to),
-                _ => return no(".git"),
-            }
+            std::fs::read_link(&dot).ok().filter(|to| to.to_str().is_some_and(is_local_path)).map(|to| base.join(to)).filter(|d| followed(d))
         };
+        // go on with the real folder, as git does
+        let Some(dir) = dir.and_then(|d| canonical(&d)) else { return no(".git") };
         let common = match small_file(&dir.join("commondir"), false) {
-            Ok(None) => dir.clone(),
-            Ok(Some(t)) if is_local_path(line(&t)) => dir.join(line(&t)),
-            _ => return no(".git commondir"),
+            Ok(None) => Some(dir.clone()),
+            Ok(Some(t)) => pointed_to(&dir, line(&t)),
+            Err(_) => None,
         };
+        let Some(common) = common else { return no(".git commondir") };
         for f in [common.join("config"), dir.join("config.worktree")] {
-            if std::fs::symlink_metadata(&f).is_err() {
+            // the way to it is judged before it is looked for
+            if !followed(&f) {
+                return no(".git config");
+            }
+            if matches!(look(&f), Ok(None)) {
                 continue;
             }
             if !std::fs::metadata(&f).is_ok_and(|m| m.is_file()) {
@@ -899,9 +1038,11 @@ mod tests {
             std::fs::write(dir.join("info/alternates"), list).unwrap();
             super::alternates_refusal(dir.clone(), "list")
         };
-        for list in ["C:/x/.git/objects\n", "C:/x/.git/objects\r\n", "../../../lender/.git/objects\n", "# c\r\n\r\n/x/.git/objects\r\n", "step\n"] {
+        let rooted = if cfg!(windows) { "# c\r\n" } else { "# c\r\n\r\n/x/.git/objects\r\n" };
+        for list in ["C:/x/.git/objects\n", "C:/x/.git/objects\r\n", "../../../lender/.git/objects\n", rooted, "step\n"] {
             assert_eq!(judge(list), None, "{list:?}");
         }
+        assert!(judge("step/./x\n").is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1089,6 +1230,69 @@ mod tests {
         put(&admin.join("gitdir"), &format!("{}\n", wt.join(".git").display()));
         put(&wt.join(".git"), &format!("gitdir: {}\n", admin.display()));
         (main, wt, admin)
+    }
+
+    #[test]
+    fn a_path_written_in_a_repo_is_taken_in_the_shapes_that_have_one_reading() {
+        for windows in [false, true] {
+            for path in ["a", "a/b c/\u{e9}", "../a", "../../a/b", "a..b/..c"] {
+                assert!(shape(path, false, windows) && shape(path, true, windows), "{path}");
+            }
+            for path in ["..", "../..", "a/", "../../a/"] {
+                assert!(shape(path, true, windows) && !shape(path, false, windows), "{path}");
+            }
+            assert!(!shape("a/./b", false, windows) && !shape("a/./b", true, windows));
+        }
+        assert!(shape("/a/b", false, false) && shape("/a/b", true, false));
+        assert!(shape("C:/a/b", false, true) && shape("C:/a/b", true, true));
+        assert!(shape("//host/share/a", true, true) && !shape("//host/share/a", false, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_dots_count_only_from_a_folder_that_is_its_own_real_path() {
+        let root = canonical(&scratch("dots")).unwrap();
+        std::fs::create_dir_all(root.join("d/e")).unwrap();
+        std::os::unix::fs::symlink("d/e", root.join("lnk")).unwrap();
+        assert!(plain_path(&root.join("d/e"), "../x", false) && plain_path(&root.join("lnk"), "x", false));
+        assert!(!plain_path(&root.join("lnk"), "../x", false) && !plain_path(&root.join("lnk"), "..", true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_file_that_is_not_there_is_taken_for_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("unseen");
+        let closed = root.join("closed");
+        put(&closed.join("x"), "");
+        assert!(matches!(look(&root.join("none")), Ok(None)) && matches!(look(&closed.join("x/y")), Ok(None)));
+        assert_eq!(small_file(&root.join("none"), false), Ok(None));
+        let allow = |mode| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        let seen = (look(&closed.join("x")).is_err(), small_file(&closed.join("x"), false).is_err(), !followed(&closed.join("x")));
+        allow(0o755);
+        // root looks into it all the same
+        // SAFETY: a plain question about this process
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(seen, (true, true, true));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_way_is_judged_link_by_link_and_links_that_go_round_end_it() {
+        use std::os::unix::fs::symlink;
+        let root = canonical(&scratch("way")).unwrap();
+        put(&root.join("dir/file"), "");
+        symlink("dir", root.join("plain")).unwrap();
+        symlink("loop", root.join("loop")).unwrap();
+        assert!(followed(&root.join("plain/file")) && followed(&root.join("none/x")) && !followed(&root.join("loop/x")));
+        // each link and its target is shown to the judge, and what it refuses ends the way
+        let judge = |link: &Path, to: &Path| Err((link.to_path_buf(), to.to_path_buf()));
+        assert_eq!(walk(&root.join("plain/file"), &judge, &|_| Default::default()), Err((root.join("plain"), PathBuf::from("dir"))));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

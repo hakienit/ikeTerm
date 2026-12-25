@@ -1005,8 +1005,17 @@ fn a_repo_with_a_setting_of_its_own_is_told_with_its_sentence_and_the_others_are
     git_fetch(good.clone(), false).unwrap();
     assert_ne!(head(), was, "the button fetches");
 
-    // a form of include the check does not follow
+    // an include git itself cannot expand: its reason is said, not that the folder is no repo
+    let config = Path::new(&good).join(".git/config");
+    let was = fs::read_to_string(&config).unwrap();
     run(Path::new(&good), &["config", "include.path", "~someone/x"]);
+    let why = repo_root(good.clone()).unwrap_err();
+    assert!(why.contains("include") && !["Không phải git repo", "Not a git repo"].iter().any(|no| why.starts_with(no)), "{why}");
+    // git does not run in this repo now, so the file is put back by hand
+    fs::write(&config, was).unwrap();
+
+    // a path of a shape the check does not take
+    run(Path::new(&good), &["config", "core.worktree", "./x"]);
     let why = repo_root(good).unwrap_err();
     assert!(why.contains(".git") && why.contains("config"), "the folder's own sentence, not that it is no repo: {why}");
     fs::remove_dir_all(&base).unwrap();
@@ -1020,10 +1029,17 @@ fn a_refused_folder_is_not_reported_as_a_bad_name_a_bad_base_or_an_empty_history
     repo_of_one_file(&repo);
     let p = repo.to_str().unwrap().to_owned();
     let head = git(&p, &["rev-parse", "HEAD"]).unwrap();
-    // a form of include the check does not follow
+    // an include git itself cannot expand: no press reads a failed git as a bad name or a bad base
+    let was = fs::read_to_string(repo.join(".git/config")).unwrap();
     run(&repo, &["config", "include.path", "~someone/x"]);
-    let why = repo_root(p.clone()).unwrap_err();
     let trees = base.join("trees");
+    for why in [rename_branch(&p, "main", "other", Who::Press).unwrap_err(), add_worktree_from(&p, &trees, "one", "one", Some("main"), Who::Press).unwrap_err(), repo_root(p.clone()).unwrap_err()] {
+        assert!(why.contains("include"), "{why}");
+    }
+    fs::write(repo.join(".git/config"), was).unwrap();
+    // a path of a shape the check does not take
+    run(&repo, &["config", "core.worktree", "./x"]);
+    let why = repo_root(p.clone()).unwrap_err();
     assert_eq!(rename_branch(&p, "main", "other", Who::Press).unwrap_err(), why);
     for from in [Some("main"), None] {
         assert_eq!(add_worktree_from(&p, &trees, "one", "one", from, Who::Press).unwrap_err(), why, "{from:?}");

@@ -147,7 +147,8 @@ fn answers(path: &str, args: &[&str], who: Who) -> Result<bool, String> {
         // git's own ways of saying no. With words it may still be one (a warning about the config), or a git that does not work: a Mac
         // whose command line tools are broken answers 1 too, and fails this plain question as well
         Some(1) if out.stderr.is_empty() || git_as(path, &["rev-parse", "--git-dir"], who).is_ok() => Ok(false),
-        Some(128 | 129) => Ok(false),
+        // a no of git's only where git can work: with settings it cannot read, its reason is passed on
+        Some(128 | 129) => git_as(path, &["rev-parse", "--git-dir"], who).map(|_| false),
         code => Err(guard::said(code, &String::from_utf8_lossy(&out.stderr)).into()),
     }
 }

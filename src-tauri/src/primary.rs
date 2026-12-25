@@ -326,8 +326,8 @@ mod tests {
         sh(&main, &["branch", "dev"]);
         sh(&main, &["worktree", "add", "-q", "../wt", "-b", "feat"]);
         let wt = dir.join("wt");
-        // an include the check cannot follow, so no git is started in the repo or in its worktrees
-        sh(&main, &["config", "include.path", "~someone-else/x"]);
+        // an include that is no file the check can read, so no git is started in the repo or in its worktrees
+        sh(&main, &["config", "include.path", "refs"]);
         for at in [&main, &wt] {
             assert!(guard::at(at, &["rev-parse", "HEAD"], Who::Press).is_err(), "{at:?}");
         }

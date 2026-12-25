@@ -649,3 +649,26 @@ fn a_retry_after_the_push_landed_makes_the_pull_request_even_if_the_folder_moved
     assert_eq!((done.url.as_str(), done.pushed.as_deref()), ("https://host/o/r/pull/7", Some(sha.as_str())));
     assert_eq!(repo.on_origin("fix/l").as_deref(), Some(sha.as_str()), "nothing more was pushed");
 }
+
+/// IKE-399: a submodule's git folder is followed only through a pointer of a shape the check takes.
+#[test]
+fn a_submodule_behind_a_pointer_of_another_shape_is_refused() {
+    let repo = Repo::new("sub-pointer");
+    let p = Path::new(&repo.work);
+    let head = out(p, &["rev-parse", "HEAD"]);
+    run(p, &["update-index", "--add", "--cacheinfo", &format!("160000,{head},libs/sub")]);
+    let (sub, module) = (p.join("libs/sub"), p.join(".git/modules/sub"));
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir_all(&module).unwrap();
+    let opened = || match hardened::open(&repo.data, &repo.work).unwrap() {
+        Opened::Ready(_) => None,
+        Opened::Refused(why) => Some(why),
+    };
+    fs::write(sub.join(".git"), "gitdir: ../../.git/modules/sub\n").unwrap();
+    assert_eq!(opened(), None);
+    fs::write(module.join("commondir"), "./x\n").unwrap();
+    assert!(opened().is_some_and(|why| why.contains("libs/sub/.git commondir")));
+    fs::remove_file(module.join("commondir")).unwrap();
+    fs::write(sub.join(".git"), "gitdir: ./../../.git/modules/sub\n").unwrap();
+    assert!(opened().is_some_and(|why| why.contains("libs/sub/.git")));
+}
