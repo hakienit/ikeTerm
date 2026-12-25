@@ -4,6 +4,11 @@
 // V4-2 (F2): the card's "chưa chạy kiểm tra" sentences are fixed text, since `HostStatus` says nothing of `checks.run` yet.
 import type { CheckList, CheckSave, ChecksOk, RepoScripts } from "@/types";
 import type { Tr } from "./automaticStop.ts";
+import { visible } from "./transcript.ts";
+
+/** `visible`, and marking the three it lets through for text a person writes: in a command they only hide. */
+export const visibleCommand = (command: string): string =>
+  visible(command).replace(/\u200c|\u200d|\ufe0f/g, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase()}⟩`);
 
 export const MAX_CHECKS = 10;
 const MAX_NAME = 40;

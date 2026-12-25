@@ -398,9 +398,9 @@ export type Fake = {
   /**
    * V4-1 (docs/v4-quality-gates-spec.md 11.3): the check lists of each host, by "local" or a host id. No entry: a host without the cap.
    * `canFence` (absent: true) is what the host says now, and a save that says otherwise is refused. `main`: the main worktree the asked folder
-   * stands for (absent: the asked one). `refuse`: the next save throws this, once. `lose`: the next save is stored and its answer is lost.
+   * stands for (absent: the asked one; `null`: a folder outside git). `refuse`: the next save throws this, once. `lose`: the next save is stored and its answer is lost.
    */
-  checkLists?: Record<string, { canFence?: boolean; main?: string; lists?: any[]; refuse?: { code: string; message: string }; lose?: boolean }>;
+  checkLists?: Record<string, { canFence?: boolean; main?: string | null; lists?: any[]; refuse?: { code: string; message: string }; lose?: boolean }>;
   placeSeq?: number;
   /**
    * V3-7: the records of each host, by "local" or a host id. No entry: a host without the cap, as in every test before V3-7.
@@ -2155,8 +2155,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_check_list: (a) => {
         const c = checksOf(a);
         const asked = A(a).repo;
-        const repo = asked ? (c.main ?? asked) : null;
-        return clone({ canFence: c.canFence ?? true, repo, lists: (c.lists ?? []).filter((l: any) => !repo || l.repo === repo) });
+        // 11.3: a list stored for exactly that path comes first; else the path stands for its main worktree, or for none outside git
+        const exact = (c.lists ?? []).some((l: any) => l.repo === asked);
+        const repo = !asked ? null : exact || c.main === undefined ? asked : c.main;
+        return clone({ canFence: c.canFence ?? true, repo, lists: (c.lists ?? []).filter((l: any) => !asked || l.repo === repo) });
       },
       host_check_save: (a) => {
         const c = checksOf(a);
@@ -2167,7 +2169,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           throw refusal;
         }
         // 11.3: a removal (no check, no preparing command) is not compared with the fence
-        if (!checks.length && prepare !== null) throw err("invalid_args", "a preparing command needs a check");
+        if (!checks.length && prepare !== null) throw err("invalid_args", "Lệnh chuẩn bị cần ít nhất một kiểm tra.");
+        // 11.3 step 3: a save names the main worktree itself; a removal goes by the stored path alone
+        if (checks.length && c.main !== undefined && c.main !== repo) {
+          const held = (c.lists ?? []).some((l: any) => l.repo === repo);
+          throw err(
+            "invalid_args",
+            held ? "Thư mục này giờ là một repo khác. Bỏ danh sách này rồi lưu lại." : "Thư mục này không còn là repo vừa hỏi. Đọc lại rồi duyệt.",
+          );
+        }
         if (checks.length && canFence !== (c.canFence ?? true)) throw err("invalid_args", "Cách host rào lệnh vừa đổi, hãy xem lại rồi duyệt.");
         const kept = (c.lists ?? []).filter((l: any) => l.repo !== repo);
         const list = checks.length ? { id: "cl-1", repo, checks, prepare, state: "approved", approvedAt: "2026-12-25T10:00:00Z" } : null;

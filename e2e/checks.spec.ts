@@ -229,6 +229,63 @@ test("11.4: a list that changed outside the app says so, and gets no suggestion 
   await expect(card.getByText("Chưa lưu")).toHaveCount(0);
 });
 
+const MOVED = "Thư mục này giờ là một repo khác. Bỏ danh sách này rồi lưu lại.";
+const NEW_PATH = "/r/app-new";
+
+test("11.3: a folder that became another repo refuses the save; with the list gone the question names the new path and the typed rows are kept", async ({
+  page,
+}) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
+  const command = fields(rows(page).nth(0)).command;
+  await command.fill("npx tsc -b");
+  await page.evaluate((main) => ((window as any).__fake.state.checkLists.local.main = main), NEW_PATH);
+  await save(page).click();
+  await expect(ask(page)).toContainText(REPO);
+  await yes(page).click();
+  await expect(card).toContainText(MOVED);
+  await expect(command).toHaveValue("npx tsc -b");
+
+  // the list is removed elsewhere (another window): the card still names the old path once, and the refusal of that brings the new one
+  await page.evaluate(() => ((window as any).__fake.state.checkLists.local.lists = []));
+  await save(page).click();
+  await yes(page).click();
+  await expect(card).toContainText("Thư mục này không còn là repo vừa hỏi.");
+  await save(page).click();
+  await expect(ask(page)).toContainText(NEW_PATH);
+  await expect(command).toHaveValue("npx tsc -b");
+  await yes(page).click();
+  await expect(card).toContainText(NOT_YET);
+  await expect(command).toHaveValue("npx tsc -b");
+  expect((await saves(page)).map((s) => s.args.repo)).toEqual([REPO, REPO, NEW_PATH]);
+});
+
+for (const own of [false, true]) {
+  test(`11.3: after a removal the card shows the new path ${own ? "and that repo's own list" : "with no list"}, and names it in the next question`, async ({
+    page,
+  }) => {
+    const theirs = approved({ id: "cl-2", repo: NEW_PATH, checks: [check("other", "make other")], prepare: null });
+    const card = await openCard(page, { checkLists: { local: holds(own ? [approved(), theirs] : [approved()]) } });
+    await expect(rows(page)).toHaveCount(2);
+    await page.evaluate((main) => ((window as any).__fake.state.checkLists.local.main = main), NEW_PATH);
+    for (const left of [1, 0]) {
+      await rows(page).nth(0).getByRole("button", { name: /^Xóa/ }).click();
+      await expect(rows(page)).toHaveCount(left);
+    }
+    await prepare(page).fill("");
+    await save(page).click();
+    await yes(page).click();
+    await expect(card).toContainText(NEW_PATH);
+    await expect(rows(page)).toHaveCount(own ? 1 : 0);
+    if (own) await expect(fields(rows(page).nth(0)).command).toHaveValue("make other");
+    await addCheck(page, "test", "npm test");
+    await save(page).click();
+    await expect(ask(page)).toContainText(NEW_PATH);
+    await yes(page).click();
+    await expect(card).toContainText(NOT_YET);
+    expect((await saves(page)).map((s) => s.args.repo)).toEqual([REPO, NEW_PATH]);
+  });
+}
+
 test("11.3: a save shows that it works, and one with no answer reads the list again", async ({ page }) => {
   const card = await openCard(page, {
     checkLists: { local: { ...holds([approved()]), lose: true } },

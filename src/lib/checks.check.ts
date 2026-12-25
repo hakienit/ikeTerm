@@ -1,6 +1,20 @@
 // Run: node --experimental-strip-types src/lib/checks.check.ts
 import type { CheckList } from "@/types";
-import { arrived, fillChecks, formOf, formOk, isEmpty, MAX_CHECKS, newRow, prepareProblem, rowProblem, sameForm, suggestion, toSave } from "./checks.ts";
+import {
+  arrived,
+  fillChecks,
+  formOf,
+  formOk,
+  isEmpty,
+  MAX_CHECKS,
+  newRow,
+  prepareProblem,
+  rowProblem,
+  sameForm,
+  suggestion,
+  toSave,
+  visibleCommand,
+} from "./checks.ts";
 import { en } from "./en.ts";
 import { moveStage as moved } from "./framework.ts";
 import { translate } from "./translate.ts";
@@ -85,5 +99,9 @@ eq(arrived(sent, list), true, "the sent list is held");
 eq(arrived(sent, { ...list, state: "void", void: "fence" }), false, "held but not approved");
 eq(arrived({ ...sent, prepare: null }, list), false, "another list is held");
 eq([arrived(sent, null), arrived(toSave("/r/app", formOf(null), true), null)], [false, true], "no list: only a removal arrived");
+
+// what the question shows of a command: nothing in it is invisible
+eq(visibleCommand("npm run test\ufe0f a\u200cb\u200dc\u202e"), "npm run test⟨U+FE0F⟩ a⟨U+200C⟩b⟨U+200D⟩c⟨U+202E⟩", "hidden characters of a command are marked");
+eq(visibleCommand("npm run test -- -t 'Việt'"), "npm run test -- -t 'Việt'", "a plain command is as written");
 
 console.log("checks ok");

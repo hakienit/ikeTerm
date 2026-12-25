@@ -24,6 +24,7 @@ import {
   sameForm,
   suggestion,
   toSave,
+  visibleCommand,
   type CheckForm,
   type CheckRow,
 } from "@/lib/checks";
@@ -142,7 +143,7 @@ function RemoteRepo({ value, lists, onPick }: { value: string; lists: CheckList[
             onChange={(path) => (setText(path), pick(path))}
             label={tr("Repo đã có danh sách")}
             placeholder={tr("Repo đã có danh sách")}
-            options={lists.map((l) => [l.repo, l.repo] as [string, string])}
+            options={lists.map((l) => [l.repo, visible(l.repo)] as [string, string])}
           />
         </div>
       )}
@@ -224,6 +225,9 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
     });
   }
 
+  /** A folder can come to be another repo: the next question names what the host says it leads to now. */
+  const follow = (now: ReturnType<typeof fillChecks>) => setRead((r) => (r.phase === "ready" ? { ...r, main: now.repo, canFence: now.canFence } : r));
+
   function saved(list: CheckList | null) {
     setStored(list);
     show(formOf(list));
@@ -242,7 +246,11 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
     setRefusal(null);
     try {
       const { list } = await invoke<CheckSaved>("host_check_save", { ...hostArgs(hostId), args: sent });
-      saved(list);
+      if (sent.checks.length) return saved(list);
+      // removed: the folder may be another repo now, with a list of its own
+      const now = await fetchList(sent.repo).catch(() => null);
+      if (now) follow(now);
+      saved(now?.lists[0] ?? null);
     } catch (e) {
       const { code, message } = asHostError(e);
       if (code === "host_too_old") {
@@ -253,16 +261,14 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
       // no word of a failure before the list was read again: a save whose answer was lost may have arrived
       const now = await fetchList(sent.repo).catch(() => null);
       const held = now?.lists[0] ?? null;
+      if (now) follow(now);
       if (now && arrived(sent, held)) return saved(held);
       // what the state line says is of the list as the host holds it now
       if (now) setStored(held);
       setAsking(null);
       setRefusal(message);
       // the host fences otherwise than the question said: ask again with what it says now
-      if (now && now.canFence !== sent.canFence) {
-        setRead((r) => (r.phase === "ready" ? { ...r, canFence: now.canFence } : r));
-        setAsking({ ...sent, canFence: now.canFence });
-      }
+      if (now && now.canFence !== sent.canFence) setAsking({ ...sent, canFence: now.canFence });
     } finally {
       setSaving(false);
     }
@@ -277,7 +283,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
       stacked
     >
       <div className="flex flex-col gap-3">
-        {repo && <p className="font-mono text-xs break-all text-muted-foreground">{target}</p>}
+        {repo && <p className="font-mono text-xs break-all text-muted-foreground">{visible(target)}</p>}
 
         {read.phase === "reading" && <p className="text-xs text-muted-foreground">{tr("Đang đọc…")}</p>}
         {read.phase === "old" && (
@@ -566,7 +572,7 @@ function Command({ what, command }: { what: string; command: string }) {
       <span className="text-xs break-words text-muted-foreground">{what}</span>
       <code className="rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap">
         {/* each word is its own box: the line breaks between words, and inside one only when it is longer than the line */}
-        {visible(command)
+        {visibleCommand(command)
           .split(/( +)/)
           .map((part, i) =>
             i % 2 ? (
