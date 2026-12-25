@@ -369,6 +369,32 @@ describe("ikeTerm Đội, departments, uses and the Agent Board on a real host",
     expect(text.split("Agent a1 · chưa Sẵn sàng: Tạm dừng").length - 1, "once").to.equal(1);
   });
 
+  // AC98 (b). The fake runtime is a thread of the host: that the agent's process is gone is not shown here.
+  it("a workflow step run by an agent, stopped from Trang chủ, reads Đã hủy on Bảng agent (AC98)", async () => {
+    await seedAgents(browser, ["a1"], { runtime: "fake" });
+    await saveWorkflow(browser, "wf-stop", "a1", JSON.stringify([{ event: "started", runtime_session: "s-stop" }, { event: "hang" }]));
+    const run = await call(browser, "wfrun_start", { start: { workflow: "wf-stop", task: "x", cwd: tempFolder("stop-cwd"), runtime: "fake" } });
+    const step: any = await until("the step to run", 40000, async () =>
+      (await call(browser, "task_list", { limit: 50 })).find((t: any) => t.run?.run === run.id && t.run.step === "a" && t.observed === "running"),
+    );
+    await click(browser, `${AGENTS}//button[normalize-space(.)="Trang chủ"]`);
+    await click(browser, `//*[@data-stop="run-local-${run.id}"]`);
+    await click(browser, '//*[@data-confirm]//button[normalize-space(.)="Hủy lần chạy"]');
+    await until("the run and its step to be over", 40000, async () => {
+      const [r, t] = [await call(browser, "wfrun_get", { id: run.id }), await call(browser, "task_get", { id: step.id })];
+      return r.state === "cancelled" && t.executions[0].observed === "exited";
+    });
+
+    await openBoard();
+    let line = "";
+    await until("the agent's line to say how its run ended", 30000, async () => {
+      line = await textOf(browser, '//*[@data-testid="board-agent"]//*[@data-testid="board-activity"]');
+      return line.includes("Lần gần nhất: Đã hủy");
+    }).catch((e: Error) => {
+      throw new Error(`${e.message}; the line read: ${line}`);
+    });
+  });
+
   it("each agent's activity line says what the host says it runs now and how its last lần chạy ended, and the board makes no call outside the list (R24)", async () => {
     await world();
     await openAgents(() =>

@@ -1,8 +1,10 @@
 import { expect } from "chai";
-import { existsSync, readFileSync, rmSync } from "fs";
+import { execFileSync } from "child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, join } from "path";
 import { assertDataIsSafe, closeApp, dataDir, events, invoke, openApp, printed, shown, stopHost, typeLine, until } from "./session.ts";
+import { exists, reloadPage, removeTempFolders, tempRepo, textOf, useVietnamese } from "./v2.ts";
 
 describe("ikeTerm app", () => {
   let browser: any;
@@ -114,5 +116,31 @@ describe("ikeTerm app", () => {
       await pick(first);
     }
     await hostHolds(first);
+  });
+
+  // Shows the two rows only: nothing here says what the setting would run, and it is set to a command that does nothing.
+  it("a repo with a filter of its own says on its sidebar row that its changes are not read, and the repo beside it shows its numbers", async function () {
+    this.timeout(120000);
+    const [filtered, plain] = [tempRepo("filtered"), tempRepo("plain")];
+    execFileSync("git", ["config", "filter.ikt.clean", "cat"], { cwd: filtered, stdio: "ignore" });
+    for (const dir of [filtered, plain]) writeFileSync(join(dir, "new.txt"), "one file that is not committed\n");
+    await useVietnamese(browser);
+    try {
+      for (const path of [filtered, plain]) await invoke(browser, "add_recent_repo", { path });
+      await reloadPage(browser);
+      // the worktree's own line, found by the folder's name in the row's title
+      const line = (dir: string) => `//aside//div[button[contains(@title, "${basename(dir)}") and contains(@title, "Chuột phải")]]`;
+      const sentence = `${line(filtered)}/following-sibling::*[@data-testid="worktree-refused"]`;
+      await until("the sentence under the row", 60000, () => exists(browser, sentence));
+      expect(await textOf(browser, sentence)).to.include("không tự đọc thay đổi ở đây");
+      await until("the numbers of the repo beside it", 60000, async () => (await textOf(browser, line(plain))).includes("±1"));
+      expect(await textOf(browser, line(filtered))).to.not.include("±");
+      expect(await exists(browser, `${line(plain)}/following-sibling::*[@data-testid="worktree-refused"]`)).to.equal(false);
+    } finally {
+      // a browser that is gone must not hide what failed above
+      for (const path of [filtered, plain]) await invoke(browser, "remove_recent_repo", { path }).catch(() => {});
+      await reloadPage(browser).catch(() => {});
+      removeTempFolders();
+    }
   });
 });

@@ -2,7 +2,8 @@ import { expect } from "chai";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
-import { closeApp, dataDir, invoke, openApp, reset, stopHost, until } from "./session.ts";
+import { alive, closeApp, dataDir, invoke, openApp, reset, stopHost, until } from "./session.ts";
+import { click, exists, labelled, removeTempFolders, tempFolder, useVietnamese } from "./v2.ts";
 /**
  * A remote host from the real app (Phase 5, docs/p5-remote-host-spec.md): the app talks to `iketerm-host` on "another machine" through the
  * `ssh` transport. There is no sshd on a runner, so a debug build reads `IKETERM_TEST_SSH`, which replaces the whole `ssh` command by
@@ -181,6 +182,115 @@ describe("ikeTerm remote host in the real app", function () {
     await click(`${view}//*[@data-testid="task-detail"]//button[${text("Hủy", "Cancel")}]`);
     await until("the hanging Task to be cancelled on the remote host", 40000, async () => (await get(hang.id)).task.observed === "cancelled");
     expect(await invoke(browser, "task_list", { limit: 50 })).to.deep.equal([]);
+  });
+
+  /** Saves a remote host by this name and connects it. */
+  const connect = async (name: string, destination: string) => {
+    const list = await invoke<{ id: string; name: string }[]>(browser, "remote_host_save", { host: { id: "", name, destination } });
+    const { id } = list.find((h) => h.name === name)!;
+    await until(`${name} to be connected`, 60000, async () => (await state(id)).state === "connected");
+    return id;
+  };
+  const home = () => click(browser, `${labelled("Chế độ xem")}//button[normalize-space(.)="Trang chủ"]`);
+
+  // AC98, "their processes are gone", for this machine's Task only. The app cannot start a command on a remote host, and a fake run is a thread of
+  // its host with no process of its own: of the remote Task this shows that it ends there, not that a process does.
+  it("a Task stopped from Trang chủ here leaves no process, and one on a connected host ends there (AC98)", async () => {
+    const pidFile = join(tempFolder("stop"), "pid");
+    let pid = 0;
+    try {
+      await open();
+      await useVietnamese(browser);
+      const id = await connect("Loop", "me@loopback");
+      const here = await invoke<{ id: string }>(browser, "task_create", { title: "Stop here", prompt: "do the thing", cwd: homedir() });
+      const program = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)";
+      const command = [process.execPath, "-e", program, pidFile];
+      await invoke(browser, "execution_start", { task: here.id, id: "ike390-stop", cols: 80, rows: 24, command, cwd: homedir() });
+      pid = await until("the command to say its pid", 40000, () => Number(readFileSync(pidFile, "utf8")));
+      expect(alive(pid)).to.equal(true);
+      const there = await invoke<{ id: string }>(browser, "task_create", { hostId: id, title: "Stop there", prompt: "[]", cwd: homedir() });
+      const script = JSON.stringify([{ event: "started", runtime_session: "s-stop" }, { event: "hang" }]);
+      await invoke(browser, "execution_run", { hostId: id, task: there.id, runtime: "fake", prompt: script });
+      const get = () => invoke<any>(browser, "task_get", { hostId: id, id: there.id });
+      await until("the remote Task to run", 40000, async () => (await get()).task.observed === "running");
+
+      await home();
+      const stops = [`task-local-${here.id}`, `task-${id}-${there.id}`].map((key) => `//*[@data-stop="${key}"]`);
+      for (const stop of stops) {
+        await click(browser, stop);
+        await click(browser, '//*[@data-confirm]//button[normalize-space(.)="Hủy Task"]');
+        await until("the question to close", 10000, async () => !(await exists(browser, "//*[@data-confirm]")));
+      }
+      await until("the process this test started to be gone", 30000, () => !alive(pid));
+      pid = 0; // the system may give the number to another process
+      await until("the remote run to end", 40000, async () => {
+        const d = await get();
+        return d.task.observed === "cancelled" && d.executions[0].observed === "exited";
+      });
+      for (const stop of stops) await until("its row to leave", 30000, async () => !(await exists(browser, stop)));
+    } finally {
+      try {
+        if (pid) process.kill(pid, "SIGKILL");
+      } catch {
+        // gone, as it should be
+      }
+      removeTempFolders();
+    }
+  });
+
+  // The cost of one round with several hosts (the spec's note on it). All three reach one data folder: this is what the Desktop's side costs, not
+  // what three hosts' own data would. Times are printed and held to no number.
+  it("one round of Trang chủ with three connected hosts: the time of each read is printed", async () => {
+    await open();
+    await useVietnamese(browser);
+    const ids: string[] = [];
+    for (const n of [1, 2, 3]) ids.push(await connect(`Loop ${n}`, `me@loopback${n}`));
+    // the page's calls go out by `fetch` (`__TAURI_INTERNALS__.invoke` cannot be replaced)
+    await browser.execute(() => {
+      const w = window as any;
+      w.__reads = [];
+      const fetched = w.fetch.bind(w);
+      w.fetch = (input: any, ...rest: any[]) => {
+        const url = String(input?.url ?? input);
+        if (!/ipc/.test(url)) return fetched(input, ...rest);
+        // nothing here may throw: it is the app's own call
+        let args = "";
+        try {
+          const body = rest[0]?.body ?? input?.body;
+          args = typeof body === "string" ? body : new TextDecoder().decode(body);
+        } catch {
+          // a body that is not text: the read is listed as this machine's
+        }
+        const read = { cmd: decodeURIComponent(url.split("?")[0].split("/").pop() ?? ""), args, ms: null as number | null };
+        w.__reads.push(read);
+        const at = performance.now();
+        return fetched(input, ...rest).finally(() => (read.ms = Math.round(performance.now() - at)));
+      };
+    });
+    await home();
+
+    const READS = /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|sandbox_get|automatic_get|host_place_list)$/;
+    const hostOf = (args: string) => {
+      const n = ids.indexOf(/"hostId":"([^"]+)"/.exec(args)?.[1] ?? "");
+      return n < 0 ? "local" : `Loop ${n + 1}`;
+    };
+    // the first of each read of each host: a later round repeats them
+    type Read = { cmd: string; args: string; ms: number | null };
+    let seen: Read[] = [];
+    const round = await until("one answered round of every host", 60000, async () => {
+      seen = await browser.execute(() => (window as any).__reads);
+      const first = new Map<string, Read>();
+      for (const r of seen) if (READS.test(r.cmd) && !first.has(r.cmd + r.args)) first.set(r.cmd + r.args, r);
+      const once = [...first.values()];
+      const answered = (host: string, cmd: string) => once.some((r) => hostOf(r.args) === host && r.cmd === cmd);
+      const all = ["Loop 1", "Loop 2", "Loop 3"].every((host) => answered(host, "task_list") && answered(host, "automatic_get"));
+      return all && once.every((r) => r.ms !== null) ? once : null;
+    }).catch(async (e: Error) => {
+      const connected = await invoke<string[]>(browser, "hosts_connected").catch(() => []);
+      const asked = seen.map((r) => `${hostOf(r.args)} ${r.cmd} ${r.ms}`).slice(-60);
+      throw new Error(`${e.message}; connected: ${connected.map((h) => hostOf(`"hostId":"${h}"`))}; asked: ${asked.join(", ")}`);
+    });
+    for (const r of round) console.log(`      ${hostOf(r.args)} ${r.cmd} ${r.ms} ms`);
   });
 
   it("an unknown host id and a host that is taken off the list answer with a reason, not a hang", async () => {

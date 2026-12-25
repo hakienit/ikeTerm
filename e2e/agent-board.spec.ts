@@ -1414,6 +1414,24 @@ test("the activity line says it is reading, then that it could not read, never t
   await expect(line(page, AG.avail)).toHaveText(/^Đang chạy/);
 });
 
+test("the figures line stays while the activity is read and after a read that failed (AC91)", async ({ page }) => {
+  await boardAt(page, {
+    agentActivity: { agents: [act(AG.avail, "running", [12])] },
+    hostFault: { local: { host_agent_activity: { delayMs: 4_000 } } },
+  });
+  const unchanged = async () => {
+    await expect(page.getByText(FIGURES_TOTALS)).toBeVisible();
+    await expect(page.getByText(W.figuresNote)).toHaveCount(0);
+  };
+  await expect(line(page, AG.avail)).toHaveText("Đang đọc…");
+  await unchanged();
+  await expect(line(page, AG.avail)).toHaveText("Đang chạy · 12 phút", { timeout: 10_000 });
+  await setFake(page, { hostFault: {}, agentActivityError: { code: "internal", message: "activity broke" } });
+  await page.clock.runFor(10_500);
+  await expect(line(page, AG.avail)).toHaveText("Chưa đọc được hoạt động");
+  await unchanged();
+});
+
 test("on a host without the cap the Board is as before, shows no error and does not ask again", async ({ page }) => {
   await boardAt(page, {});
   for (const id of [AG.avail, AG.avail2, AG.paused]) await expect(line(page, id)).toHaveText(W.activity);

@@ -1,9 +1,10 @@
 import { expect } from "chai";
 import { createHmac } from "crypto";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import { closeApp, events, invoke, openApp, reset, stopHost, until } from "./session.ts";
+import { closeApp, dataDir, events, invoke, openApp, reset, stopHost, until } from "./session.ts";
+import { click, exists, named, reloadPage, textOf } from "./v2.ts";
 
 /**
  * Monitors on the host seen from the real app (Phase 8, docs/monitor-host-spec.md and docs/webhook-spec.md; IKE-229). The fetch is node
@@ -126,5 +127,33 @@ describe("ikeTerm monitors on the host in the real app", function () {
     expect(JSON.stringify(events())).to.not.include(secret, "the secret is never in the log");
 
     await invoke(browser, "host_monitor_delete", { id: saved.id });
+  });
+
+  it("in English, a monitor whose command prints no JSON says it cannot read the output (IKE-368 AC14)", async () => {
+    mkdirSync(repo, { recursive: true });
+    await open();
+    // the language is the webview's and outlives this spec: put back what was there
+    const before: string | null = await browser.execute(() => localStorage.getItem("iketerm.lang"));
+    try {
+      await browser.execute(() => localStorage.setItem("iketerm.lang", "en"));
+      await reloadPage(browser);
+      await until("the host to hold English", 20000, () => readFileSync(join(dataDir, "host.lang"), "utf8").trim() === "en");
+      await give();
+      const saved: any = await invoke(browser, "host_monitor_save", {
+        monitor: monitor({ requests: [{ argv: ["node", "-e", "process.stdout.write('no list here')"] }] }),
+      });
+      await invoke(browser, "host_monitor_run", { id: saved.id });
+      const error = await until("the error on the monitor", 30000, async () => (await list())[0]?.lastError);
+      expect(error).to.match(/^Cannot read the output: /);
+      const hosted = '//*[@data-testid="host-monitors"]';
+      // an earlier run may have left the panel open: a second click would close it
+      if (!(await exists(browser, hosted))) await click(browser, named("button", "Monitor"));
+      await until("the sentence on screen", 60000, async () => (await textOf(browser, hosted).catch(() => "")).includes("Cannot read the output: "));
+      await invoke(browser, "host_monitor_delete", { id: saved.id });
+    } finally {
+      await browser
+        .execute((l: string | null) => (l === null ? localStorage.removeItem("iketerm.lang") : localStorage.setItem("iketerm.lang", l)), before)
+        .catch(() => {});
+    }
   });
 });

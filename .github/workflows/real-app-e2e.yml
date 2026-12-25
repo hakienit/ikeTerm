@@ -127,7 +127,7 @@ jobs:
               fi
               sleep 1
             done
-            timeout 2400 npx mocha
+            timeout 3000 npx mocha
             TEST_RESULT=$?
             kill $DRIVER_PID 2>/dev/null || true
             exit $TEST_RESULT

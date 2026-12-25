@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { homedir } from "os";
 import { closeApp, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { ipcSeen, useVietnamese, watchIpc } from "./v2.ts";
 
 /**
  * Workflows seen from the real app (Phase 4, docs/p4-workflow-spec.md): the host runs a workflow's stages and steps through the `fake`
@@ -119,7 +120,7 @@ describe("ikeTerm workflows in the real app", function () {
     expect(logged).to.not.include("c0ffee");
   });
 
-  it("a stage that cannot be fixed fails the run; a gate and a manual stage wait for the user, who answers them on the screen", async () => {
+  it("a stage that cannot be fixed fails the run and its earlier rounds open their records (IKE-389); a gate and a manual stage wait for the user, who answers them", async () => {
     await open();
     const fixing = workflow("flow-fix", [
       stage("check", [step("t", "qa", BLOCKED)], { fixLoop: { fixer: "dev", max: 2 } }),
@@ -187,6 +188,32 @@ describe("ikeTerm workflows in the real app", function () {
     expect(after.stages[1].steps[0].note).to.equal("done by hand");
     expect(after.stages[1].steps[0].task, "a manual stage makes no Task").to.equal(undefined);
     expect(after.trace.mr).to.equal("!7");
+
+    // IKE-389: in the run that failed above, each Task of an earlier round and of the fixer opens its own record. The scripts are the same in every
+    // round, so the run asked of the host is what tells them apart. Not shown here: the working fixer's row outside the fold (no run is mid-fix).
+    const earlier = mine.filter((t: any) => t.run.step === ".fix" || t.run.round < 2);
+    expect(earlier.length, "two steps and two fixers").to.equal(4);
+    await click(`//*[@data-testid="run-${fix.id}"]`);
+    await click(`//*[@data-testid="run-stage-check"]//*[@data-loop-fold]`);
+    await watchIpc(browser);
+    const asked = async () => (await ipcSeen(browser)).filter((c) => c.cmd === "host_transcript_get").map((c) => JSON.parse(c.body).execution as string);
+    const own: string[] = [];
+    const record = '//*[@data-testid="run-record"]';
+    for (const t of earlier) {
+      own.push((await get(t.id)).executions[0].id);
+      await click(`//*[@data-testid="run-record-${t.id}"]`);
+      // a runner with no key store to read keeps no record: the dialog then says why, and still asked for this run
+      await until(
+        `the record of ${t.run.step}, round ${t.run.round}`,
+        20000,
+        async () =>
+          (await asked()).includes(own.at(-1)!) &&
+          (await browser.$(`${record}//*[@data-testid="run-record-row" or @data-testid="run-record-none"]`).isExisting()),
+      );
+      await click(`${record}//button[${text("Đóng", "Close")}]`);
+      await until("the dialog to close", 10000, async () => !(await browser.$(record).isExisting()));
+    }
+    expect([...new Set(await asked())], "each asked for its own run, and for no other").to.deep.equal(own);
   });
 
   it("a run that is cancelled, a step that fails and an answer that does not fit each end the run, and later stages do not start", async () => {
@@ -249,5 +276,24 @@ describe("ikeTerm workflows in the real app", function () {
     await new Promise((r) => setTimeout(r, 1500));
     expect((await runOf(run.id)).stages[1].steps[0].task).to.equal(undefined);
     expect(await invoke(browser, "wfrun_stage_done", { id: run.id, stage: "s1", ok: true }).catch((e: Error) => String(e))).to.be.a("string");
+  });
+
+  // AC35. Trang chủ reads every 10 s and nothing pushes a gate to it, so the worst case is one whole wait plus the read itself. The deadline gives
+  // the read and the draw 5 s on a slow runner: this does not prove a strict 10 s, the printed time is what to read for that.
+  it("a gate that opens shows under Cần bạn of Trang chủ by itself, and the time it took is printed (AC35)", async () => {
+    await open();
+    await useVietnamese(browser);
+    await give(workflow("flow-gate", [stage("one", [step("x", "dev", OK())], { gate: "Go on?" })]));
+    await click(`//*[@role="group" and @aria-label="Chế độ xem"]//button[normalize-space(.)="Trang chủ"]`);
+    const run = await start("flow-gate");
+    await until("the gate on the host", 40000, async () =>
+      (await invoke(browser, "gate_list", { task: run.taskId })).find((g: any) => g.kind === "stage" && g.state === "pending"),
+    );
+    const opened = Date.now();
+    // a stage gate is not a row of its own: it is the run's row, and only under "Cần bạn" (while the run goes, the same row is under another part)
+    const row = `//*[@data-testid="home-need"]//*[@data-testid="home-row-run-local-${run.id}"]`;
+    const READ_ALLOWANCE = 5000;
+    await until("the run's row under Cần bạn", 10000 + READ_ALLOWANCE, () => browser.$(row).isExisting());
+    console.log(`      the gate was under "Cần bạn" of Trang chủ after ${Date.now() - opened} ms`);
   });
 });
