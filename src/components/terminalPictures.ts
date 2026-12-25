@@ -5,6 +5,7 @@ import type { IDisposable, Terminal } from "@xterm/xterm";
 import { ImageAddon } from "@xterm/addon-image";
 import { tr } from "@/lib/i18n";
 import { beforeFontChange, images, imagesOn, nextAge, pictures, type ProgramPicture } from "@/lib/terminals";
+import { afterParse, gapLines, ownLines, setsRegion, skippedMb } from "@/lib/termFeed";
 import {
   IIP_BYTES_MAX,
   LIMIT_MIN,
@@ -150,8 +151,8 @@ export class TerminalImages {
   readonly #own: IDisposable[] = [];
   /** Notices the veto raised while parsing, then held until the write queue drains. */
   readonly #notes = noticeQueue(NOTICES_HELD_MAX);
-  /** The writes still queued. */
-  #pending = 0;
+  /** Whether the normal screen has a scroll region: below one, a line written at the last row would be overwritten. */
+  #region = false;
   #disposed = false;
   /** The addon's usage when the budget last looked, in units of USAGE_UNIT; a render that raises it asks for another run. */
   #seen = 0;
@@ -197,7 +198,20 @@ export class TerminalImages {
     this.#handlers();
     this.#sync();
     window.addEventListener("iketerm:images", this.#onSetting);
+    // These only watch (`false` lets xterm do its work): xterm does not tell its scroll region.
+    const normal = () => this.#term.buffer.active.type === "normal";
+    const reset = () => {
+      if (normal()) this.#region = false;
+      return false;
+    };
     this.#own.push(
+      this.#term.parser.registerCsiHandler({ final: "r" }, (params) => {
+        if (normal()) this.#region = setsRegion(params, this.#term.rows) ?? this.#region;
+        return false;
+      }),
+      this.#term.parser.registerCsiHandler({ intermediates: "!", final: "p" }, reset),
+      this.#term.parser.registerEscHandler({ final: "c" }, () => (this.#region = false)),
+      this.#term.onResize(() => (this.#region = false)),
       this.#term.onResize(() => this.#emit()),
       this.#term.onRender(() => this.#watch()),
       this.#term.buffer.onBufferChange(() => {
@@ -255,37 +269,58 @@ export class TerminalImages {
   flush() {
     return this.#guard.flush();
   }
+  /** Whether what `filter` has let through leaves no escape sequence open. */
+  get clean() {
+    return this.#guard.clean;
+  }
   /**
-   * Writes text the guard let through. Its notices and the veto's are shown once the last queued write is parsed, so a
-   * notice never lands after later output and the cursor it reads is current.
-   * ponytail: a notice can still fall inside a sequence the host split across two chunks; the guard has no "in ground"
-   * accessor to wait on (a PictureGuard change, not built).
+   * Writes a chunk of text the guard let through, then calls `done`. Its notices and the veto's are held until
+   * `mayTell`: nothing of the stream waits and no sequence is open, so a notice never splits a line or a sequence.
    */
-  write(out: string, notices: Notice[] = []) {
-    this.#pending++;
-    try {
-      this.#term.write(out, () => {
-        this.#pending--;
+  write(out: string, notices: Notice[], mayTell: () => boolean, done: () => void) {
+    this.#term.write(
+      out,
+      afterParse(out.length, () => {
         try {
-          this.#settled(notices);
+          this.#settled(notices, mayTell);
         } catch {
           // xterm calls this before it moves on: a throw here would stop this terminal's output for good
+        } finally {
+          done();
         }
-      });
-    } catch (e) {
-      // xterm throws when too much waits to be parsed, and then never calls back: the queue is not waiting for this write
-      this.#pending--;
-      throw e;
-    }
+      }),
+    );
   }
 
-  #settled(own: Notice[]) {
+  #settled(own: Notice[], mayTell: () => boolean) {
     if (this.#disposed) return;
     this.#notes.settle(own);
     if (this.#measure()) this.#reconcile();
-    if (this.#pending > 0) return;
+    if (mayTell()) this.#tell();
+  }
+
+  #tell() {
     const shown = this.#notes.take();
     if (shown.length > 0) this.#notices(shown);
+  }
+
+  /**
+   * Says where output was skipped (the feed calls it once the skipped part's state is parsed), with that part's
+   * notices. `line`: a Shell tab. In its normal screen, with no scroll region, the words are a line at the last row;
+   * else a tile, and nothing is written.
+   */
+  skipped(chars: number, notices: Notice[], line: boolean, mayTell: () => boolean) {
+    if (this.#disposed) return;
+    const text = tr("[đã bỏ qua {size} MB đầu ra: chương trình in nhanh hơn terminal đọc kịp]", { size: skippedMb(chars) });
+    this.#notes.settle(notices);
+    const buf = this.#term.buffer.active;
+    if (line && buf.type === "normal" && !this.#region) {
+      const blank = !buf.getLine(buf.baseY + this.#term.rows - 1)?.translateToString(true);
+      this.#term.write(gapLines([text, ...this.#notes.take().map((n) => tr(NOTICE_TEXT[n]))], blank));
+    } else {
+      this.tile(text);
+      if (mayTell()) this.#tell();
+    }
   }
 
   /** All the held notices at once: one write, so the cursor is read once and no blank line falls between them. */
@@ -294,7 +329,7 @@ export class TerminalImages {
     const buf = this.#term.buffer.active;
     // A full-screen program repaints over a line, and ESC 7 / ESC 8 would overwrite its own saved cursor: tiles instead.
     if (buf.type === "alternate") for (const text of texts) this.tile(text);
-    else this.#term.write(`${buf.cursorX > 0 ? "\r\n" : ""}${texts.map((text) => `\x1b[2m${text}\x1b[0m\r\n`).join("")}`);
+    else this.#term.write(ownLines(texts, buf.cursorX));
   }
 
   /** A text tile of the strip. */

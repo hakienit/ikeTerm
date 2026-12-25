@@ -98,6 +98,14 @@ The host's read loop is not touched: the answer to ConPTY's cursor query lives t
 
 The line: `[đã bỏ qua {size} MB đầu ra: chương trình in nhanh hơn terminal đọc kịp]`, in English `[{size} MB of output skipped: the program printed faster than the terminal could read]`. When the text after the gap is longer than the scrollback the line scrolls away with the rest, which is right: then nothing the owner could have scrolled to is missing.
 
+**As built, after the reviews (these win over the points above):**
+
+- After a chunk larger than 128 KiB the callback's work waits one microtask, so xterm empties its buffer first. Without it xterm keeps up to 50 finished chunks.
+- A notice is written only when nothing of the stream waits and no sequence is open; so it never splits a line that is still coming, and it is said as often as before.
+- The exit line is a chunk of its own and is never skipped. When the stream stops inside a sequence, a `CAN` goes before it.
+- The words of the gap and every notice start with a reset of colours and character set, so a program cannot hide them. `ESC 7` and `ESC 8` around the words bring the program's back. Not brought back: a base set of line drawing that the program leaves and enters again by `SO` and `SI`.
+- A scroll region belongs to its screen, as in xterm: leaving the full screen drops the region set there. Regions are followed for both screens and written last; that can add `?47l`, `?47h` or `CSI r` that were not in the stream, and moves the cursor home.
+
 ### 5.4 The state of what is skipped
 
 A scan of the skipped text (whole sequences only, since both ends are clean) keeps the sequences that set something or ask something, and drops the rest:

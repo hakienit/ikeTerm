@@ -109,6 +109,11 @@ export class PictureGuard {
   /** The core was not in ground when the last ESC came, so that ESC ended or cut something. */
   #open = false;
 
+  /** In ground with nothing held back: what `feed` has let through leaves no sequence open (the feed cuts only there). */
+  get clean() {
+    return this.#st === "g";
+  }
+
   feed(text: string): { out: string; notices: Notice[] } {
     const parts: string[] = [];
     const notices: Notice[] = [];

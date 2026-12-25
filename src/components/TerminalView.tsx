@@ -19,6 +19,7 @@ import { saveClipboardImage } from "@/lib/paste";
 import type { Notice } from "@/lib/termImages";
 import { PictureOverlay } from "@/components/PictureOverlay";
 import { TerminalPictureView } from "@/components/PictureView";
+import { termFeed, type Piece } from "@/lib/termFeed";
 import { TerminalImages, type Strip, type ViewItem } from "@/components/terminalPictures";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -272,22 +273,33 @@ export function TerminalView({
     let ended = existing === "ended";
     // Listen before spawning, so the shell's first output is not lost.
     // Output held back while the terminal waits for its repaint after a resize (see refitNow).
-    let held: { out: string; notices: Notice[] }[] | null = null;
+    let held: Piece<Notice>[] | null = null;
+    // The exit line, when it comes while the output is held: it goes after that output.
+    let exitLine = "";
+    // xterm gets one chunk at a time; what waits for it is queued here, and past a limit the oldest is skipped.
+    const feed = termFeed<Notice>({
+      write: (out, notices, mayTell, done) => pics.write(out, notices, mayTell, done),
+      hidden: () => document.hidden,
+      alt: () => term.buffer.active.type === "alternate",
+      skipped: (chars, notices, mayTell) => pics.skipped(chars, notices, command.length === 0, mayTell),
+    });
+    const give = (text: string, notices: Notice[] = []) => {
+      const piece = { text, notices, clean: pics.clean };
+      if (held) held.push(piece);
+      else feed.push([piece]);
+    };
     // The guard is in front of everything the host sends, the replay included, and in front of the resize hold.
     const listening = listen<string>(`pty-data:${id}`, (e) => {
       const { out, notices } = pics.filter(e.payload);
-      if (held) held.push({ out, notices });
-      else pics.write(out, notices);
+      give(out, notices);
     });
     const listeningExit = listen(`pty-exit:${id}`, () => {
       ended = true;
       const rest = pics.flush();
-      if (rest) {
-        if (held)
-          held.push({ out: rest, notices: [] }); // keep the order while a resize holds the output
-        else pics.write(rest);
-      }
-      term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
+      if (rest) give(rest);
+      const line = `\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`;
+      if (held) exitLine = line;
+      else feed.end(line);
       onExit();
     });
     const listeningLost = listen("host-lost", () => {
@@ -407,12 +419,9 @@ export function TerminalView({
         term.resize(size.cols, size.rows);
         const parts = held ?? [];
         held = null;
-        const out = parts.map((x) => x.out).join("");
-        if (out || parts.some((x) => x.notices.length > 0))
-          pics.write(
-            out,
-            parts.flatMap((x) => x.notices),
-          );
+        feed.push(parts);
+        if (exitLine) feed.end(exitLine);
+        exitLine = "";
       }, 80);
     };
     const refit = () => {
@@ -460,6 +469,7 @@ export function TerminalView({
       termRef.current = null;
       picsRef.current = null;
       openViewRef.current = null;
+      feed.dispose();
       pics.dispose();
       term.dispose();
     };

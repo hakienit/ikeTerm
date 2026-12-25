@@ -48,6 +48,8 @@ export const en: Record<string, string> = {
   "Tải lại cửa sổ": "Reload the window",
   "Phần đầu của đầu ra đã bị cắt: host chỉ giữ 4 MB gần nhất của mỗi terminal.":
     "The start of the output was cut: the host keeps the last 4 MB of each terminal.",
+  "[đã bỏ qua {size} MB đầu ra: chương trình in nhanh hơn terminal đọc kịp]":
+    "[{size} MB of output skipped: the program printed faster than the terminal could read]",
   "Khi thoát app mà terminal còn chạy": "When quitting while terminals still run",
   "Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.": "Ask each time, always keep them running in the background, or always stop them all.",
   "Host tự chạy khi đăng nhập": "Start the host at login",

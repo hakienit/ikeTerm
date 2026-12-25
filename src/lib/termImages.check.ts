@@ -295,6 +295,22 @@ test("AC31: the replay mark is dropped and reported once; a lookalike is left al
   const g = new PictureGuard();
   eq(g.feed(`a${ESC}`), { out: "a", notices: [] }, "a lone ESC is kept back");
   eq(g.flush(), ESC, "and flush returns it");
+  // `clean`: in ground with nothing held back
+  for (const [text, clean] of [
+    ["a", true],
+    [`a${ESC}[0m`, true],
+    [`${ESC}]0;t\u0007`, true],
+    [`a${ESC}`, false],
+    [`${ESC}[3`, false],
+    [`${ESC}(`, false],
+    [`${ESC}]0;t`, false],
+    [`${ESC}_iketerm;pic`, false],
+    [REPLAY_MARK, true],
+  ] as const) {
+    const guard = new PictureGuard();
+    guard.feed(text);
+    eq(guard.clean, clean, `clean after ${JSON.stringify(text)}`);
+  }
   const kept = new PictureGuard();
   kept.feed(`${ESC}_iketerm;pic`);
   eq(kept.flush(), `${ESC}_iketerm;pic`, "a held start of the mark is returned by flush");
