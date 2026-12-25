@@ -307,6 +307,17 @@ export async function reset() {
   mkdirSync(dataDir, { recursive: true });
 }
 
+/**
+ * Waits for the open dialog. It looks anew each time, and takes nothing while a closed dialog is still on its way out: that one keeps
+ * `role="dialog"` until its exit ends, and the driver reports no stale element for a node that left the page, so one held on to stays hidden.
+ */
+export async function dialogShown(browser: any) {
+  await until("the dialog to show", 10000, async () => {
+    if (await browser.execute(() => !!document.querySelector('[role="dialog"][data-state="closed"]'))) return false;
+    return (await browser.$('//*[@role="dialog"]')).isDisplayed();
+  });
+}
+
 /** A button of the open dialog by its text, in Vietnamese or English (other buttons of the page may carry the same words). */
 export const button = (vi: string, en: string) => `//*[@role="dialog"]//button[contains(., "${vi}") or contains(., "${en}")]`;
 

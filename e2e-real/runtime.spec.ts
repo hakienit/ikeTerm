@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { homedir } from "os";
-import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { alive, button, clickAndQuit, closeApp, dialogShown, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
 
 /**
  * Runs of a runtime seen from the real app (Phase 2, docs/p2-runtime-adapter-spec.md): the host runs Executions through the `fake` adapter
@@ -119,7 +119,7 @@ describe("ikeTerm runs of a runtime in the real app", function () {
     await until("the run to be going", 30000, async () => (await last(task.id)).observed === "running");
     const host = (await running(browser)).host;
     await invoke(browser, "quit_request");
-    await (await browser.$('//*[@role="dialog"]')).waitForDisplayed({ timeout: 10000 });
+    await dialogShown(browser);
     await clickAndQuit(browser, button("Giữ chạy nền", "Keep running"));
     await closeApp(browser);
     expect(alive(host), "the host outlives the app, because a run keeps it busy").to.equal(true);

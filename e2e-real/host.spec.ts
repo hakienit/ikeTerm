@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { mkdirSync, rmSync } from "fs";
 import { join } from "path";
-import { alive, button, clickAndQuit, closeApp, dataDir, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { alive, button, clickAndQuit, closeApp, dataDir, dialogShown, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
 
 /** The ikeTerm host seen from the real app: the terminals outlive the app, quitting asks, a dead host is recovered, a missing one is explained. */
 describe("ikeTerm host in the real app", function () {
@@ -23,9 +23,7 @@ describe("ikeTerm host in the real app", function () {
   };
   const quitDialog = async () => {
     await invoke(browser, "quit_request");
-    const dialog = await browser.$('//*[@role="dialog"]');
-    await dialog.waitForDisplayed({ timeout: 10000 });
-    return dialog;
+    await dialogShown(browser);
   };
   // a script click: the dialog zooms in, and a click by position may land while its buttons still move
   const click = async (xpath: string) => browser.execute((b: HTMLElement) => b.click(), await browser.$(xpath));

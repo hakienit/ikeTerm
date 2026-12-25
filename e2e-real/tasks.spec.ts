@@ -3,7 +3,7 @@ import { execFileSync } from "child_process";
 import { existsSync, readdirSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import { alive, button, clickAndQuit, closeApp, dataDir, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { alive, button, clickAndQuit, closeApp, dataDir, dialogShown, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
 import { call, click, exists, labelled, named, removeTempFolders, tempRepo, textOf, useVietnamese } from "./v2.ts";
 
 /** Tasks and Executions seen from the real app (Phase 1): run to the end, outlive the app, and be marked lost when the host dies. */
@@ -68,7 +68,7 @@ describe("ikeTerm Tasks in the real app", function () {
   const quitKeeping = async () => {
     const host = (await running(browser)).host;
     await invoke(browser, "quit_request");
-    await (await browser.$('//*[@role="dialog"]')).waitForDisplayed({ timeout: 10000 });
+    await dialogShown(browser);
     await clickAndQuit(browser, button("Giữ chạy nền", "Keep running"));
     await closeApp(browser);
     browser = null;
@@ -271,7 +271,7 @@ describe("ikeTerm Tasks in the real app", function () {
     await until("the run to be running", 30000, async () => (await get(task.id)).task.observed === "running");
     const host = (await running(browser)).host;
     await invoke(browser, "quit_request");
-    await (await browser.$('//*[@role="dialog"]')).waitForDisplayed({ timeout: 10000 });
+    await dialogShown(browser);
     await clickAndQuit(browser, button("Giữ chạy nền", "Keep running"));
     await closeApp(browser);
     expect(alive(host), "the host outlives the app").to.equal(true);
