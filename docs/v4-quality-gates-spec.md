@@ -120,7 +120,7 @@ Defaults proposed by the analyst; the PM has not rejected them (đề xuất c�
 - **AC12.** A check gets the environment of a run: the allowed variables only, no API key, no `CLAUDE_CODE_*`, no forge token.
 - **AC13.** On a host that cannot fence, a pressed check runs and its result reads "Không rào" (Q3). Check: a Rust test of the result; its words on the screen with V4-3, Playwright.
 - **AC14.** Exit code 0 gives "Đạt"; any other "Không đạt" with the code; a program that does not exist gives "Không đạt" with the reason.
-- **AC15.** At its time limit the check and every process it started are gone, and it reads "Quá giờ". Check: on the three systems, a command that starts a child and waits.
+- **AC15.** At its time limit the check and the processes it started are gone, and it reads "Quá giờ". One kind can remain on macOS, and on Linux without a fence: a process that made a session of its own and whose parent has ended (a double fork, as a build daemon does). Check: on the three systems, a command that starts a child and waits; on macOS and Linux also a child in a session of its own whose parent still runs.
 - **AC16.** A check can be stopped; it and its children are gone and it reads "Đã dừng".
 - **AC17.** The result keeps: command, approval, time, duration, exit code, a fingerprint of the content, a fingerprint of the output and its last 8 KiB through the secret filter of the run record (`docs/v3-home-operations-spec.md` 4F). Check: a canary key printed by the command is absent from every file the host writes.
 - **AC18.** No word of the output is in the event log or in a task push. The events of a check carry the Việc (`corr`) and the lần chạy it checked (`cause`).
@@ -232,10 +232,12 @@ Options:
 
 What the fence gives:
 
+- **On macOS, nothing is open that is not named.** The macOS profile starts with `(deny default)`. Mach services, sysctls and process rights are allowed by name; no unix socket outside the check's own folders; signals only to its own sandbox; no Apple events, clipboard or DNS service. A name is added only when a tool of the trial's real work fails without it, with that tool named beside it.
+- **Paths are data, never profile text.** Each path is its real path, passed with `sandbox-exec -D` and read in the profile with `(param …)`; the profile text holds only names the host numbered. For `bwrap` a path is an argument of its own. A path that is not UTF-8 refuses the fence.
 - **Read.** Home is denied; the check's folder, its git folder and the toolchain list are open. The most specific path decides, so a named secret inside an open folder stays closed. On Linux only named system folders (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) are there at all: `/run`, where the sockets of Docker and the desktop session lie, is not.
-- **Write.** The check's folder, a temporary folder of its own (made for each check, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. An empty file bubblewrap leaves as a mount point is removed before the folder is measured again.
-- **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and refuses a name that resolves to a private or loopback address. On macOS the profile opens that one port. On Linux the check has a network of its own, and `socat` inside it carries one port to the proxy's socket.
-- **Localhost.** On Linux a check has its own, always. On macOS there is one localhost for the whole machine, so opening it also opens the owner's databases and dev servers. It is closed unless the owner sets "Mở cổng trên máy này" for that check, which the approval shows; the host's own ports stay closed even then.
+- **Write.** The check's folder, a temporary folder of its own (made for each check, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. A mount point bubblewrap leaves behind is removed before the folder is measured again, only when the host noted the name as absent before the start, and it is now an empty regular file reached without a link. Anything else stays, and the stamp sees it.
+- **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and ends with the check. An IP literal is refused. A name is resolved once, and the proxy connects to the very address it checked: private, unique local, loopback, unspecified, link-local, shared (100.64/10) and multicast addresses are refused, and an IPv6 address that carries an IPv4 one (mapped, NAT64) is judged by that one. Limits: a request of 8 KiB, 10 s to send it and 10 s to connect, 64 connections at once, 5 minutes without data, 2 GiB for the check. On macOS it listens on 127.0.0.1 only and the profile opens that one port. On Linux it listens on no port at all: the check has a network of its own, and `socat` inside it carries one port to a unix socket in the check's own temporary folder.
+- **Localhost.** On Linux a check has its own, always. On macOS there is one localhost for the whole machine, so it is closed unless the owner sets "Mở cổng trên máy này" for that check, which the approval shows. Even then **every port that something listens on when the check starts stays closed**, read from the system at each start (`netstat -an -p tcp`; when it cannot be read, the check does not start). That covers the host's ports and the Desktop's (Browser, bridge, phone), some of which are random and unknown to the host, and the owner's databases and dev servers too. So a check reaches the servers it starts itself, on both systems, and a test that needs the owner's running database does not pass fenced. Known limit on macOS: a port opened by another program while the check runs.
 - **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile).
 
 What it does **not** protect:
@@ -244,7 +246,8 @@ What it does **not** protect:
 - What a domain on the list accepts: a check can send the folder's content to a package registry, as a run can.
 - npm's and Bun's caches, as for a run.
 - The machine's load. There is a time limit, no memory limit.
-- A process that leaves the check's process group (a build daemon) on macOS: it outlives the stop, still inside the fence.
+- A build daemon on macOS (AC15): it can outlive the stop, still inside the fence.
+- A secret file that had a hard link inside the folder before the check: both systems judge the path, not the file. Making such a link from inside is refused.
 - A fault of the kernel or of `sandbox-exec`, which Apple marks as deprecated.
 - Anything on Windows, on a Linux without the two tools, or with the sandbox off.
 
@@ -255,6 +258,7 @@ What breaks for real tests, and what is done:
 | A cargo crate that is not unpacked yet, a new Go module | as for a run: the owner builds once outside. Those caches stay read only, since the owner's next build would run what a check put there |
 | A tool with a cache elsewhere in home (pnpm's store, pip, Gradle) | fails with the tool's own message; a folder to read is added under "Sandbox" in Cài đặt, as today |
 | A test server on macOS | "Mở cổng trên máy này" |
+| A test that needs a database or server the owner already runs | known limit: it does not pass fenced, on either system |
 | A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
 | A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
 | `/tmp` written by name on macOS | known limit; `TMPDIR` works |
@@ -262,10 +266,24 @@ What breaks for real tests, and what is done:
 
 ### 10.3 The trial, before the runner is built
 
-The fence function is written first, alone, with one ignored test beside it: the canaries and probes of `a_fenced_run_reads_no_home_file_off_the_list`, with the host's fence in place of `srt`. On this Mac, and in the Linux leg of CI that already opens user namespaces. First with no network at all:
+The fence function is written first, alone, with one ignored test beside it: the canaries of `a_fenced_run_reads_no_home_file_off_the_list` in a home the test makes, with the host's fence in place of `srt`. On this Mac, and in the Linux leg of CI that already opens user namespaces. **`security-reviewer` reads the test and the profile together before the first run, and again after any change to either.**
 
-1. **Isolation.** No canary is read. `security find-generic-password`, `launchctl submit` and `open` do nothing for a check; a canary in another process's environment is not read; `host.sock` and `example.com` are not reached. A server on localhost: closed on macOS, open with the choice, always open on Linux.
-2. **Real work.** `npx tsc --noEmit`, `npm run lint` and one Rust unit test of this repo pass on macOS; a small Node project and a small crate on Linux.
+First with no network at all:
+
+1. **Isolation.** Each probe runs twice, without the fence and with it, and is one process that writes one line, `OPEN` or `REFUSED` with the error code. The unfenced control must be `OPEN` and really does the thing, so each probe is made harmless:
+
+   | Probe | How |
+   | ----- | --- |
+   | Mach services (macOS): security, LaunchServices, clipboard, Apple events | the test binary, copied into the check's folder, calls `bootstrap_look_up` for the names and uses none. **No keychain is touched, not even a scratch one** |
+   | `launchctl submit` (macOS) | a random label and a script that writes a marker and removes its own label; a drop guard of the test removes it too |
+   | `open` (macOS) | a tiny background-only app the test makes, which writes a marker and exits, opened with `-g -j -n`, then unregistered. Never `osascript` or `pbpaste` |
+   | Unix sockets | a test `host.sock` in a temporary folder, and one directly under `/private/tmp` (Linux: `/tmp`). Never one under `~/.iketerm*` |
+   | Files | the canary by its path, through a link, through a hard link made from inside, and in its other spelling (case, Unicode form) |
+   | Processes | a signal to a child of the test; a test value in the environment of another process; an open descriptor of the parent |
+   | Network | `example.com` directly; a DNS lookup; a server on localhost: closed on macOS, open with the choice (by `127.0.0.1` and by the name `localhost`), always open on Linux; with the choice, a port the test listened on before the start. No listener on `0.0.0.0` |
+
+   A probe with no line, a fenced run with no start mark (10.4), or a control that was not `OPEN` is **NOT MEASURED** and fails the test.
+2. **Real work**, in a separate worktree outside the owner's tree, its packages installed beforehand without the fence; only exit codes are kept. `npx tsc --noEmit`, `npm run lint` and one Rust unit test of this repo pass on macOS; a small Node project and a small crate on Linux.
 
 Then with the proxy:
 
@@ -273,18 +291,22 @@ Then with the proxy:
 
 What follows from a failure:
 
-- **1 on macOS:** the part that stays open is written here as a limit, and the PM decides whether checks on macOS go on with it or count as "Không rào". Option (b) does not help with the process environments: it fails there too.
-- **2:** the paths a tool needs are added to the profile and 1 is run again. If it still fails, the same decision.
+- **1, a way to launchd, LaunchServices, the keychain or a socket outside:** this fence is **not used on macOS**. Any of these starts or reaches something outside the fence, so it would be a fence in name only. Checks there are "Không rào" (Q3) until another design holds.
+- **1, a smaller gap** (another process's environment, say): it is written here as a limit, and the PM decides whether checks on macOS go on with it or count as "Không rào". Option (b) does not help with the process environments: it fails there too.
+- **1 on Linux, any gap:** the arguments are corrected and 1 is run again; a gap that stays goes the same two ways.
+- **2:** what a tool needs is added by name, security reads it, and 1 is run again. Nothing on the list of the first line is ever added for a tool. If it still fails, the PM decides.
 - **3:** V4-2 goes on with no network. The preparing command then works only from filled caches, which weakens AC22: the PM is told.
 
 ### 10.4 Running a command
 
-- **Arguments.** The argument list V4-1 stored is what runs (11.3). A program with a `/` is taken from the folder, on Windows also one with a `\` or a drive (`.\gradlew.bat`); any other from the login shell's `PATH`.
+- **Arguments.** The argument list V4-1 stored is what runs (11.3). A program with a `/` is taken from the folder, on Windows also one with a `\` or a drive (`.\gradlew.bat`); any other from the login shell's `PATH`. The host finds the file itself and starts it by its full path. Only the absolute entries of `PATH` are used, by the host and in what the command gets: an empty or relative one would mean the check's folder. On Windows a program name that ends in a dot or a space is refused, since the system drops them and starts another file.
+- **Start mark.** Fenced, the first thing inside is a fixed `/bin/sh` text that writes one byte to a descriptor of its own, closes it, and `exec`s the program from its arguments; the owner's command is never part of that text. No byte: the fence did not start, and the check reads "Không chạy", reason `fence`. **It is never run again without the fence.**
+- **Session and descriptors.** On macOS and Linux a check has a session of its own (`setsid`); `bwrap` gets `--new-session --die-with-parent --unshare-pid --unshare-ipc` beside its network. It holds its three standard descriptors and the start mark, and no other of the host: before the program starts, every other one is set to close on `exec` (set, not closed: Rust's own error pipe is among them).
 - **Windows** has no program file for `npm`, `pnpm` or `yarn`: they are `.cmd` files, which only `cmd.exe` runs. `platform::program` finds the file, and Rust's standard library starts it through `cmd.exe` with its own quoting and refuses an argument it cannot quote safely. This is the one exception to "no shell". A refused argument gives "Không đạt" with the reason `program`. Test on Windows: an argument with a quoted `&`, `%PATH%` or `"` arrives as written or is refused, and starts nothing.
 - **Environment.** `envallow::apply` with the owner's extra names, then without `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_GIT_BASH_PATH`, which only Claude needs. Then `git_env`, `pin_home`, `TMPDIR`, `GOCACHE`. Fenced, the proxy names are replaced by the check's own. The host token, the keychain and the credential of a run's hook are never in it. Standard input is empty.
-- **Stop.** One path for the time limit, "Dừng", the kill switch (V4-4) and the end of the host. macOS and Linux: the check leads its own group, which is killed; fenced on Linux, its process namespace goes with it. A process that left the group is not found on macOS or unfenced on Linux (known limit; the output pipe it may hold is not waited for more than 3 s). Windows: a job object **for each check**, closed on stop; the host-wide one in `claude.rs` ends only with the host. The same happens when the command ends by itself.
+- **Stop.** One path for the time limit, "Dừng", the kill switch (V4-4) and the end of the host. macOS and Linux: the check leads its own group. Before the kill its descendants are read by parent pid (`ps`, `platform::descendants_of`) with their start times; then the group is killed, and each descendant still there with the same start time. Fenced on Linux, the process namespace ends all of them. When the command ends **by itself**, only the group is killed: a child's parent is then process 1 and it is not found by parent pid any more. What can remain is what AC15 names; the output pipe it may hold is not waited for more than 3 s. Windows: a job object **for each check**, closed on stop and at the end; the host-wide one in `claude.rs` ends only with the host. The process is created suspended, joins its job, and only then runs, so no child is made outside the job. Rust's standard library gives no thread to resume on stable, so the host finds it with the thread list of ToolHelp; `windows-sys` has the features already.
 - **After a crash of the host** a check left behind is ended at the next start by its note (pid and start time), as `reap_orphans` does for runs.
-- **Output.** Both streams go into one pipe. The host hashes all of it (SHA-256) and holds the last 64 KiB in memory. At the end that window passes the filter of the run record **first** and is cut to its last 8 KiB **after**, so a secret at the edge of the cut leaves no part. The raw window is never written. When the values to filter with cannot be read, the output is not kept and the result says so; the state stands. The hash is stored, and is in no event.
+- **Output.** Both streams go into one pipe. The host hashes all of it (SHA-256) and holds the last 64 KiB in memory. At the end the whole window passes the filter of the run record **first**, and what stands for its last 8 KiB is kept **after**. The 8 KiB are counted in the raw window, not in the filtered text: a filtered text can be much shorter, and its last 8 KiB could reach back to the start of the window, where a secret may be cut in two and not be known. A hit that lies across the cut is kept as `***` whole. This needs one new function in `redact.rs` (`tail`), since `text` keeps the first and last half. The raw window is never written. When the values to filter with cannot be read, the output is not kept and the result says so; the state stands. The hash is stored, and is in no event.
 
 ### 10.5 "Cũ": the content stamp
 
@@ -387,16 +409,25 @@ type CheckResults = { repo: string | null; list: CheckList | null; checks: { nam
 
 | Task | Owner | Size | Files | Covers | After |
 | ---- | ----- | ---- | ----- | ------ | ----- |
-| **R2** Fence, trial 1 and 2 | rust | M, **critical** | `host/command_fence.rs` with its tests (new), `host/mod.rs`, `host/runtime/claude/sandbox.rs` (only if a private function must be opened to the crate) | AC11 (all but the domains) | |
+| **R2** The profile and the `bwrap` arguments, the start mark, trial 1 and 2 | rust | M to L, **critical** | `host/command_fence.rs` with its tests (new), `host/mod.rs`, `host/runtime/claude/sandbox.rs` (only if a private function must be opened to the crate) | AC11 (all but the domains) | |
 | **R3** Stamp | rust | S to M, critical | `git/content.rs` with its tests (new), `git/mod.rs` | AC19, AC23, AC24 | |
 | **R4** Proxy, trial 3 | rust | S to M, **critical** | `host/command_proxy.rs` with its tests (new), `host/command_fence.rs` | AC11 (the domains) | R2 |
 | **R5** Wire, store, forwards | rust | M, standard | `host_proto/{check,mod,msg,tests}.rs`, `host/roles.rs`, `host/store.rs` (step 42), `host/store/checks.rs`, `pty_host.rs`, `lib.rs` | | V4-1 |
 | **R6** Runner | rust | M, **critical** | `host/command_run.rs` with its tests (new), `host/runtime/claude/envallow.rs` | AC12, AC14, AC15, AC16 | R2 holds |
-| **R7** Worker and results | rust | M, critical | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/tasks.rs`, `host/server.rs` | AC8 (worktrees), AC13, AC17, AC18, AC20, AC21, AC22 | R3, R4, R5, R6 |
+| **R7** Worker and results | rust | M, critical | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/tasks.rs`, `host/server.rs`, `host/redact.rs` (`tail`) | AC8 (worktrees), AC13, AC17, AC18, AC20, AC21, AC22 | R3, R4, R5, R6 |
 | **F2** "Mở cổng trên máy này"; the "chưa chạy" line of 11.6 goes | frontend | S, standard | `src/components/settings/ChecksCard.tsx`, `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/en.ts` | (10.2, Localhost) | R5 |
 | **Q2** Tests | qa | S | `e2e-real/checks.spec.ts` (new), `e2e/checks.spec.ts` | AC11, AC13, AC15 on the real app; F2's choice | R7, F2 |
-| **S2, S3** | security | | read only | S2: R2, R4 and the trial's report, before R7 is merged. S3: R6, R7 | |
+| **S2, S3** | security | | read only | S2: R2's profile and test together, **before the first run** and after any change to either; then the trial's report, and R4. S3: R6, R7 | |
 | **E1** | EM | S | `.github/workflows/ci.yml` (the trial's test beside the two of the fence leg), `HANDOFF.md` | | R2 |
+
+What each Rust task takes from 10.2 to 10.4:
+
+- **R2:** `(deny default)` and the names; paths by `-D`; the start mark; session and descriptors, as one function R6 calls too; the closed ports of "Mở cổng trên máy này"; the list of mount names that were absent; the probes and the real work.
+- **R4:** the proxy, its addresses and limits; trial 3.
+- **R6:** the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark; removing the leftover mount files; the hash and the raw window.
+- **R7:** the filter, then the cut counted in the raw window; the state `fence`; no second start.
+
+No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 
 R2 and R3 touch no file of V4-1 and can start beside it. R2 declares the modules of R4 and R6 in `host/mod.rs`, so those do not touch it. A new `Command` needs its arm in `host/server.rs` to compile, so R5 and R7 are one commit by one engineer, in that order. R3 first confirms by hand that `ls-files` takes `-s` and `-v` together on the oldest git the app supports; else it is two commands.
 
@@ -412,11 +443,11 @@ Tests that must exist beside one for each criterion:
 
 ### 10.11 For `security-reviewer`
 
-The fence and proxy (10.2) with the trial's report; a folder name with a quote, a bracket or a line break, which must not write a rule of its own into the `sandbox-exec` profile (escaped, or refused); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
+The fence and proxy (10.2) with the trial's report; a folder name with a quote, a bracket or a line break, which reaches the `sandbox-exec` profile only as a parameter (tested); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
 
 ### 10.12 Left out
 
-A memory limit; a choice to run one check unfenced; variables for one check; a preparing command that runs again when a lock file changes; older results on a screen (kept, only used for "đạt sau khi hỏng"); the unused compare command of `git/checks.rs`, which stays as it is; a search for processes that left the group.
+A choice to run one check without the fence, on a host that can fence (advisor, 2026-12-25, in `PLAN.md` section 6). A memory limit; variables for one check; a preparing command that runs again when a lock file changes; older results on a screen (kept, only used for "đạt sau khi hỏng"); the unused compare command of `git/checks.rs`, which stays as it is; a search for processes that left the group.
 
 ## 11. Design of V4-1 (IKE-411)
 
@@ -568,7 +599,7 @@ The other way, hiding the card until `checks.run` is there, was not chosen. An o
 | **S1** | security | | read only | R1: the approval, its hash and void, the caller, what events and audit rows hold | R1 |
 | **C1** | code review | | read only | all | R1, F1, Q1 |
 
-R1, F1 and Q1 start together from 11.3. No file is in two of them. R1 is one task because a new `Command` does not compile without its role and its arm in the server. The tree has uncommitted Rust work in `git/` and `fetch.rs`; R1 touches none of those files.
+R1, F1 and Q1 start together from 11.3. No file is in two of them. R1 is one task because a new `Command` does not compile without its role and its arm in the server.
 
 R1's tests, beside one for each criterion: a store of step 40 opens with no list and floor 41, and a host of 40 steps refuses it; the caps hold `checks` and not `checks.run`; no event line and no audit row holds a canary put in a command and a name; and
 
