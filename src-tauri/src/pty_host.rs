@@ -163,6 +163,81 @@ pub fn reset_files(dir: &std::path::Path, state: &str) -> Vec<String> {
     files.iter().map(|f| f.to_string_lossy().into_owned()).collect()
 }
 
+/// How long output of a session is held, from the first piece held (IKE-415, docs/terminal-output-spec.md 4).
+const GROUP_FOR: Duration = Duration::from_millis(8);
+/// The text one event carries at most, unless a single piece from the host is longer.
+const GROUP_MAX: usize = 256 * 1024;
+
+#[derive(Default)]
+struct Group {
+    /// When output of this session last left.
+    sent: Option<Instant>,
+    /// When the first piece held came; `None`: nothing is held.
+    since: Option<Instant>,
+    /// The text held, from `seq` to `end`.
+    text: String,
+    seq: u64,
+    end: u64,
+}
+
+impl Group {
+    /// What is held, as one event.
+    fn release(&mut self, session: &str, now: Instant) -> Option<Event> {
+        self.since.take()?;
+        self.sent = Some(now);
+        Some(Event::Output { session: session.to_string(), seq: self.seq, end: self.end, text: std::mem::take(&mut self.text) })
+    }
+}
+
+/// Groups the output of each session: every event of the page is a script of its own, and a flood of small pieces is thousands of them. A
+/// piece after a quiet moment leaves at once, so typing is not delayed. It reads no clock: each call is told the time.
+#[derive(Default)]
+struct Grouper(HashMap<String, Group>);
+
+impl Grouper {
+    /// What may leave, in order, now that `event` has come. Everything but output lets all held text out before it.
+    fn take(&mut self, event: Event, now: Instant) -> Vec<Event> {
+        let Event::Output { session, seq, end, text } = event else {
+            let mut out = self.flush(now);
+            if let Event::Exit { session, .. } = &event {
+                self.0.remove(session);
+            }
+            out.push(event);
+            return out;
+        };
+        let group = self.0.entry(session.clone()).or_default();
+        let mut out = Vec::new();
+        if group.text.len() + text.len() > GROUP_MAX {
+            out.extend(group.release(&session, now));
+        }
+        if group.since.is_some() {
+            group.text.push_str(&text);
+            group.end = end;
+        } else if group.sent.is_none_or(|at| now.duration_since(at) >= GROUP_FOR) {
+            group.sent = Some(now);
+            out.push(Event::Output { session, seq, end, text });
+        } else {
+            (group.since, group.text, group.seq, group.end) = (Some(now), text, seq, end);
+        }
+        out
+    }
+
+    /// What has been held for `GROUP_FOR`.
+    fn due(&mut self, now: Instant) -> Vec<Event> {
+        self.0.iter_mut().filter(|(_, g)| g.since.is_some_and(|at| now.duration_since(at) >= GROUP_FOR)).filter_map(|(s, g)| g.release(s, now)).collect()
+    }
+
+    fn flush(&mut self, now: Instant) -> Vec<Event> {
+        self.0.iter_mut().filter_map(|(s, g)| g.release(s, now)).collect()
+    }
+
+    /// How long to wait for the next event: until the first held text is due.
+    fn wait(&self, now: Instant) -> Duration {
+        let due = self.0.values().filter_map(|g| g.since).min().map(|at| (at + GROUP_FOR).saturating_duration_since(now));
+        due.unwrap_or(Duration::from_millis(500))
+    }
+}
+
 /// What a refused terminal command says (IKE-277, docs/h5-host-roles-spec.md 8.6).
 pub fn not_accepted_text() -> String {
     crate::lang::tr("Desktop này chưa được host nhận: xem Cài đặt › Agent, mục Desktop được nhận.", "This Desktop is not accepted by the host yet: see Settings › Agent, Accepted Desktops.")
@@ -255,12 +330,21 @@ impl LinkCore {
         self.lost.store(true, Ordering::Relaxed);
     }
 
+    /// Reads what this machine's host pushes until the connection ends, output grouped (`Grouper`).
     fn pump(self: Arc<Self>) {
+        let mut groups = Grouper::default();
+        let send = |events: Vec<Event>| events.into_iter().for_each(|e| self.handle(e));
         loop {
-            match self.client.recv_event(Duration::from_millis(500)) {
-                Ok(event) => self.handle(event),
+            match self.client.recv_event(groups.wait(Instant::now())) {
+                Ok(event) => send(groups.take(event, Instant::now())),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    // after a failed write the reader may still be delivering: what is on its way is taken first
+                    while let Ok(event) = self.client.recv_event(Duration::from_millis(500)) {
+                        send(groups.take(event, Instant::now()));
+                    }
+                    // the text held leaves before the page hears that the host is gone
+                    send(groups.flush(Instant::now()));
                     self.mark_lost();
                     // a remote host's link says so through `host-state`; `host-lost` is this machine's host, whose loss the banner recovers
                     if !self.remote() {
@@ -270,6 +354,8 @@ impl LinkCore {
                     return;
                 }
             }
+            // after every return: a session that floods does not hold back another's
+            send(groups.due(Instant::now()));
         }
     }
 
@@ -4241,6 +4327,176 @@ mod tests {
         assert_eq!(old.transcript_keep(TranscriptKeep::default()).unwrap_err().code, "host_too_old");
         assert_eq!(heard.lock().unwrap().len(), before, "no frame");
         assert!(!old.is_lost());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- output grouped on its way to the page (IKE-415, docs/terminal-output-spec.md 3 and 4): the time is given, no test waits for a clock
+
+    fn piece(session: &str, seq: u64, text: &str) -> Event {
+        Event::Output { session: session.into(), seq, end: seq + text.len() as u64, text: text.into() }
+    }
+
+    /// (session, seq, end, text) of the output events; anything else reads as its own name.
+    fn outputs(events: Vec<Event>) -> Vec<(String, u64, u64, String)> {
+        events
+            .into_iter()
+            .map(|e| match e {
+                Event::Output { session, seq, end, text } => (session, seq, end, text),
+                Event::Exit { session, .. } => (session, 0, 0, "exit".into()),
+                Event::State { session, .. } => (session, 0, 0, "state".into()),
+                _ => (String::new(), 0, 0, "other".into()),
+            })
+            .collect()
+    }
+
+    fn out(session: &str, seq: u64, text: &str) -> (String, u64, u64, String) {
+        (session.into(), seq, seq + text.len() as u64, text.into())
+    }
+
+    #[test]
+    fn a_flood_in_one_instant_leaves_as_few_events_with_the_same_text_in_order() {
+        let (mut g, t) = (Grouper::default(), Instant::now());
+        let mut sent = Vec::new();
+        let mut all = String::new();
+        for i in 0..2000u64 {
+            let text = format!("{i:0>10240}");
+            all.push_str(&text);
+            sent.extend(g.take(piece("a", i * 10240, &text), t));
+        }
+        sent.extend(g.due(t + GROUP_FOR));
+        assert!(sent.len() <= 90, "{}", sent.len());
+        let sent = outputs(sent);
+        assert!(sent.iter().all(|e| e.3.len() <= GROUP_MAX));
+        let mut at = 0;
+        for (_, seq, end, text) in &sent {
+            assert_eq!((*seq, *end), (at, at + text.len() as u64), "from the first piece in it to the last");
+            at = *end;
+        }
+        assert_eq!(sent.into_iter().map(|e| e.3).collect::<String>(), all);
+    }
+
+    #[test]
+    fn a_piece_after_a_quiet_moment_leaves_at_once_and_a_held_one_after_8_ms_from_the_first() {
+        let (mut g, t) = (Grouper::default(), Instant::now());
+        let ms = |n| t + Duration::from_millis(n);
+        assert_eq!(g.wait(t), Duration::from_millis(500));
+        assert_eq!(outputs(g.take(piece("a", 0, "a"), t)), [out("a", 0, "a")]);
+        assert_eq!(outputs(g.take(piece("a", 1, "b"), ms(1))), []);
+        assert_eq!(g.wait(ms(3)), Duration::from_millis(6));
+        // more pieces do not move the time
+        assert_eq!(outputs(g.take(piece("a", 2, "c"), ms(7))), []);
+        assert_eq!(outputs(g.due(ms(8))), []);
+        assert_eq!(outputs(g.due(ms(9))), [out("a", 1, "bc")]);
+        assert_eq!(g.wait(ms(9)), Duration::from_millis(500));
+        // 7 ms after that event is not quiet yet, 8 ms after the next one is
+        assert_eq!(outputs(g.take(piece("a", 3, "d"), ms(16))), []);
+        assert_eq!(outputs(g.due(ms(24))), [out("a", 3, "d")]);
+        assert_eq!(outputs(g.take(piece("a", 4, "e"), ms(32))), [out("a", 4, "e")]);
+    }
+
+    #[test]
+    fn a_piece_longer_than_the_limit_goes_whole() {
+        let (mut g, t) = (Grouper::default(), Instant::now());
+        let long = "x".repeat(GROUP_MAX + 1);
+        assert_eq!(outputs(g.take(piece("a", 0, "a"), t)), [out("a", 0, "a")]);
+        assert_eq!(outputs(g.take(piece("a", 1, "b"), t)), []);
+        assert_eq!(outputs(g.take(piece("a", 2, &long), t)), [out("a", 1, "b")], "what is held leaves first");
+        assert_eq!(outputs(g.due(t + GROUP_FOR)), [out("a", 2, &long)]);
+    }
+
+    #[test]
+    fn held_text_leaves_before_every_other_event_and_one_session_does_not_delay_another() {
+        let (mut g, t) = (Grouper::default(), Instant::now());
+        g.take(piece("a", 0, "a"), t);
+        g.take(piece("a", 1, "held"), t);
+        assert_eq!(outputs(g.take(piece("b", 0, "other"), t)), [out("b", 0, "other")], "its own quiet moment");
+        let state = Event::State { session: "b".into(), desired: Desired::Running, observed: Observed::Running };
+        assert_eq!(outputs(g.take(state, t)), [out("a", 1, "held"), ("b".into(), 0, 0, "state".into())]);
+        g.take(piece("a", 5, "more"), t);
+        let exit = Event::Exit { session: "a".into(), code: Some(0), signal: None };
+        assert_eq!(outputs(g.take(exit, t)), [out("a", 5, "more"), ("a".into(), 0, 0, "exit".into())]);
+        assert!(!g.0.contains_key("a"), "an exit drops the record");
+        g.take(piece("b", 5, "last"), t);
+        assert_eq!(outputs(g.flush(t)), [out("b", 5, "last")], "as at a lost connection");
+    }
+
+    /// AC4: what is held when the connection ends reaches the page before it hears that the host is gone.
+    #[test]
+    fn held_text_leaves_before_a_lost_host_is_told() {
+        use interprocess::local_socket::traits::{Listener as _, Stream as _};
+        let d = dir("grouped-lost");
+        let listener = crate::host::transport::listen(&d).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &crate::host_proto::auth::HostInfo { proto: PROTO, pid: 4242, token: "t".repeat(32), started_at: "x".into(), version: "0.0.30".into(), host_uid: None }).unwrap();
+        // a host that answers, and at a `kill` sends two pieces at once and hangs up
+        std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(30);
+            let stream = loop {
+                match listener.accept() {
+                    Ok(s) => break s,
+                    Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) => return,
+                }
+            };
+            let _ = stream.set_nonblocking(false);
+            while let Ok(Some(Frame::Req(Request { id, cmd }))) = read_frame(&mut &stream) {
+                let last = matches!(cmd, Command::Kill(_));
+                if last {
+                    let _ = write_frame(&mut &stream, &Frame::Evt(piece("s", 0, "a")));
+                    let _ = write_frame(&mut &stream, &Frame::Evt(piece("s", 1, "b")));
+                }
+                let data = json!({ "proto": PROTO, "hostVersion": "0.0.30", "pid": 4242, "sessions": [], "caps": [], "runtimes": [], "nonce": "n", "accepted": true });
+                let _ = write_frame(&mut &stream, &Frame::Res(Response { id, ok: true, data: Some(data), error: None }));
+                if last {
+                    return;
+                }
+            }
+        });
+        let page = Arc::new(Page::default());
+        let core = LinkCore::start(HostClient::connect(&d).unwrap(), page.clone(), false);
+        core.kill("other");
+        let until = Instant::now() + Duration::from_secs(30);
+        while !page.has("host-lost") {
+            assert!(Instant::now() < until, "not told");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(page.text("s"), "ab");
+        let events = page.0.lock().unwrap();
+        let lost = events.iter().position(|(e, _)| e == "host-lost").unwrap();
+        assert!(events.iter().skip(lost).all(|(e, _)| e != "pty-data:s"), "nothing after it");
+        assert_eq!(events[lost].1["sessions"], json!(["s"]));
+        drop(events);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC4 and AC5 on a real link: the text of a program that prints a lot and ends is all on the page before its exit; a remote link's output is
+    /// still dropped and leaves no record.
+    #[test]
+    fn the_output_of_a_program_reaches_the_page_whole_and_before_its_exit() {
+        let (d, rt, core, page) = linked("grouped");
+        let script: &[&str] = if cfg!(windows) { &["powershell", "-NoProfile", "-Command", "0..2999 | % { \"line $_\" }"] } else { &["sh", "-c", "i=0; while [ $i -lt 3000 ]; do echo \"line $i\"; i=$((i+1)); done"] };
+        core.spawn("flood", 80, 24, &launch(script)).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        while !page.has("pty-exit:flood") {
+            assert!(Instant::now() < until, "no exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = page.text("flood");
+        assert!(text.contains("line 2999"), "{}", &text[text.len().saturating_sub(200)..]);
+        // ConPTY repaints in its own words, and a Unix terminal may write a carriage return twice
+        if !cfg!(windows) {
+            assert_eq!(text.replace('\r', ""), (0..3000).map(|i| format!("line {i}\n")).collect::<String>());
+        }
+        {
+            let events = page.0.lock().unwrap();
+            let exit = events.iter().position(|(e, _)| e == "pty-exit:flood").unwrap();
+            assert!(events.iter().skip(exit).all(|(e, _)| e != "pty-data:flood"), "nothing after the exit");
+        }
+
+        let far = Arc::new(Page::default());
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", far.clone());
+        remote.handle(piece("flood", 0, "far"));
+        assert!(far.0.lock().unwrap().is_empty() && remote.seq.lock().unwrap().is_empty());
+        rt.stop();
         let _ = std::fs::remove_dir_all(&d);
     }
 
