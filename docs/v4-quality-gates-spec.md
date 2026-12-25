@@ -1,0 +1,583 @@
+# V4: Kiểm tra do hệ thống chạy (IKE-408)
+
+Status: written 2026-12-25. The PM answered Q1 to Q4 the same day. V4-1 (IKE-411) is designed in section 11 and waits for nothing. V4-2 (IKE-412) is designed in section 10; its runner waits for the trial of 10.3. Nothing is built.
+
+## Quyết định của PM (2026-12-25)
+
+- **Q1 (a). "Xong" khi một kiểm tra bắt buộc không đạt, chưa chạy hoặc đã cũ:** chặn, kèm lối "Đóng dù chưa đạt" có hỏi lại và được ghi lại. Bỏ: chặn hẳn (kiểm tra hỏng vì môi trường thì phải tắt "bắt buộc" rồi duyệt lại); chỉ hiện kết quả ("Xong" không đảm bảo gì).
+- **Q2 (a). Kiểm tra tự chạy** sau mỗi Lượt giao thành công mà nội dung thư mục chưa có kết quả, ở mỗi chặng quy trình có yêu cầu, và khi bấm. Bỏ: chỉ ở chặng và khi bấm; chỉ khi bấm.
+- **Q3 (a). Trên máy không rào được, kiểm tra theo đúng việc nó kiểm:** việc giao bằng tay (hoặc bước của Plan đã duyệt) thì chạy và ghi "Không rào"; việc tự động chỉ khi công tắc cho phép của host đang bật. Giá đã nhận: kiểm tra chạy mã agent viết với toàn quyền của bạn, như chính agent đó đã chạy. Bỏ: chỉ khi bấm và hỏi mỗi lần; không chạy.
+- **Q4 (a). Kiểm tra của chặng không đạt:** người sửa của vòng sửa nhận đầu ra của lệnh (đóng khung là dữ liệu), tối đa số vòng đã đặt; hết vòng hoặc không có vòng sửa thì lần chạy quy trình thất bại và "Chạy tiếp" được. Bỏ: luôn thất bại và chờ.
+
+## 1. Goal
+
+A repo has a short list of check commands (typecheck, lint, test, build) that the owner approves.
+The host runs them itself; an agent's word is never the result.
+A result belongs to the exact content it checked.
+A workflow stage can require checks to pass.
+"Xong" of a Việc takes them into account.
+
+PM, 2026-12-25: "làm task mới". Plan row V4: "The host runs typecheck, lint, test, build; completion needs them to pass" (`docs/product-goal-v3-plan.md:64`). Built on the stage model, not the graph (D-V05-4). Size L (`docs/v3-architecture-proposal.md:505`).
+
+## 2. Today and after
+
+| What the owner sees | Today | After V4 |
+| ------------------- | ----- | -------- |
+| Whether agent work passes the tests | The agent says so, or the owner runs them by hand | A "Kiểm tra" part on the Việc and the Task, with a result per command |
+| A workflow stage | Ends when its steps answer, then its approval | Also needs its required checks, before the approval and before a push |
+| "Xong" | Needs no run going | Also looks at required checks (Q1) |
+| The command | One install and one compare command for all repos, or a guess from the repo's files | A list per repo, approved by the owner |
+
+Read in code:
+
+- Stages have steps, a fix loop, an approval label and a push flag; no check (`src-tauri/src/host_proto/workflow.rs:92-109`; `host/tasks/engine.rs:1055-1165`). `Stage` refuses unknown fields.
+- A failed or cancelled run goes on with "Chạy tiếp từ bước hỏng": succeeded stages and steps stand (`host/tasks/engine.rs:528-573`).
+- "Xong" is written by one function (`host/tasks/items.rs:519-529`, G4).
+- The host has **no fence of its own for a command**: the fence is what Claude Code applies to a run (`host/runtime/claude/sandbox.rs`); the other uses of a sandbox tool there are a probe and tests. A command Task is a terminal, unfenced.
+- Work the owner started by hand (the Desktop, a step of an approved Plan) is not refused for a missing fence or by "Dừng mọi việc tự động" (`sandbox.rs:417-421`, `host/tasks/switch.rs:299-305`).
+- The Desktop can run a compare command through a shell with a 300 s limit (`src-tauri/src/git/checks.rs:25-82`); no screen was found that calls it. Commands are guessed from fixed strings (`:84-125`). "New task" runs the post-create or guessed install command when its box is ticked (`src/App.tsx:607-625`); Giao runs neither (`docs/v1-5-board-actions-spec.md:74`).
+- The host already runs approved argument lists for monitors, at most 300 s (`src-tauri/src/fetch.rs:78-94`), and voids an approval when what was approved changes (`host/tasks/monitors.rs:230-265`).
+- The host commits only for a push (`src-tauri/src/git/review.rs:566-571`), so agent work is usually uncommitted.
+- The run limit counts headless lần chạy only (`host/store.rs:1819-1822`); the host stays up while a run or a terminal is alive (`host/mod.rs:160`).
+
+## 3. Stories
+
+- As the owner, I can write and approve the check commands of a repo, so that only what I agreed to runs.
+- As the owner, I can run them on an agent's work and see pass or fail from the host, so that I do not rely on the agent's word.
+- As the owner, I can see that a result is out of date, so that I do not trust a pass of older code.
+- As the owner, I can have a workflow stage wait for checks, so that unchecked work does not move on.
+- As the owner, I am stopped before I close a Việc whose checks did not pass, so that I do not do it by mistake.
+
+## 4. Words and states
+
+A check is a "kiểm tra", never a "gate": a gate is a person's approval.
+
+| State | When | Counts for "Xong" and a stage |
+| ----- | ---- | ----------------------------- |
+| Chờ chạy | waits for a place, or for a lần chạy in the folder to end | no |
+| Đang chạy | the command runs | no |
+| Đạt | exit code 0, content unchanged since | **yes** |
+| Không đạt | another exit code, or the command could not start | no |
+| Quá giờ | stopped at its time limit | no |
+| Đã dừng | by the owner or "Dừng mọi việc tự động" | no |
+| Mất liên lạc | the host restarted while it ran | no |
+| Không chạy | refused: approval gone, no fence, folder gone; the reason is shown | no |
+| Cũ | it was "Đạt" or "Không đạt", and the content changed | no |
+
+A repo with no approved check has no state: nothing runs and nothing is blocked. A result never moves a Việc (G0).
+
+## 5. Decisions
+
+Already decided elsewhere, not asked:
+
+- A check command comes only from the definition the owner approved, stored on the host outside every worktree, per repo folder approved at the Desktop, never per repo id (`v3-architecture-proposal.md:211`, `:318`, `:483`).
+- **The approval binds the command, not what it runs.** An approved `npm test` still runs the script of the repo's `package.json`, which an agent can edit. Hence the fence and AC24.
+- Checks run fenced wherever the host can fence (security rule 11, `docs/product-goal-v3-security.md:280`).
+- A command is a list of arguments, no shell (`v3-architecture-proposal.md:325`).
+- A phone close is never an approval (D-V04-8).
+- An old Desktop cannot open a workflow with a required check (EM default O3 a, `:463`). The older host refuses the store (`:483`).
+
+Defaults proposed by the analyst; the PM has not rejected them (đề xuất của analyst, PM chưa bác):
+
+- A running check takes a place of the run limit, and a host runs one check at a time.
+- No automatic retry. "Chạy lại" is by hand; a pass after a fail on the same content counts and says so.
+- The time limit is per check, 10 minutes unless set, 1 to 60.
+- "Digest of the output" is read as: a fingerprint of the whole output, plus its last 8 KiB, filtered of secrets, kept to show.
+- The last 10 results of a check in a folder are kept, at most 30 days.
+- A phone cannot close a Việc whose required checks did not pass.
+- A check's approval is void when a host that could not fence becomes able to, as monitor rules are.
+
+## 6. Steps
+
+| Step | What | Size | Needs |
+| ---- | ---- | ---- | ----- |
+| V4-1 | The check list of a repo and its approval (host, Settings) | M | plan D1 (built) |
+| V4-2 | Run a check on a press: the host's fence for commands, states, output, out of date | L, **high risk** | V4-1 |
+| V4-3 | The "Kiểm tra" part on the Việc and the Task | M | V4-2 |
+| V4-4 | Run by itself after a Lượt giao; places, stop, restart | M | V4-2, V3-4 |
+| V4-5 | A workflow stage requires checks; the fixer | M | V4-4 |
+| V4-6 | "Xong" looks at the checks | S to M | V4-3 |
+| V4-7 | The one QA round | S | all |
+
+`security-reviewer`: V4-1, V4-2, V4-4, V4-5, V4-6. Each criterion is checked by a Rust test on the three systems unless it names another check.
+
+### V4-1: the check list and its approval
+
+- **AC1.** Cài đặt has, for a repo and a host, a list of checks, each with a name, a command, a time limit and "bắt buộc" (on by default); and one optional "Lệnh chuẩn bị" (an install, for example). Check: Playwright.
+- **AC2.** With no list, the screen of a repo on this machine offers the test and install commands the app already guesses, never a text copied from a repo's file; for a remote host it offers none. Nothing is saved or run until "Lưu và duyệt". Check: Playwright.
+- **AC3.** The question of "Lưu và duyệt" shows every command exactly as it will run; on a host that cannot fence it adds "Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn." Check: Playwright.
+- **AC4.** A command with `&&`, `||`, `|`, `;`, `>` or `<` outside quotes is refused: "Mỗi kiểm tra là một lệnh, không nối hay chuyển hướng."
+- **AC5.** No file in the repo or a worktree can add, change or remove a check.
+- **AC6.** Only a proven Desktop saves or approves; every other caller gets `forbidden`. Check: the role table test.
+- **AC7.** A change of a name, a command, its time limit, "bắt buộc" or the preparing command takes effect only with a new "Lưu và duyệt". Until then the screen marks it "Chưa lưu", and the list the owner approved stays as it was. No command stores a change without an approval. Check: a Rust test, and Playwright for "Chưa lưu".
+- **AC8.** The list applies to the approved folder, and to a worktree only when it is a worktree of that repo under the app's workspaces folder. Check: the approved folder with V4-1; the worktree rule with V4-2, where a check starts.
+- **AC9.** When a host that could not fence becomes able to, approvals given before are void.
+- **AC10.** An older host: the screen says "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." Check: Playwright.
+
+### V4-2: one check, on a press
+
+- **AC11.** A fenced check cannot read the host's token, database, keys or secret files, nor `~/.ssh`, and reaches only the domains a run may reach. Check: a command that tries, and fails, on macOS and Linux; a machine that cannot fence reports the test as skipped, never as passed.
+- **AC12.** A check gets the environment of a run: the allowed variables only, no API key, no `CLAUDE_CODE_*`, no forge token.
+- **AC13.** On a host that cannot fence, a pressed check runs and its result reads "Không rào" (Q3). Check: a Rust test of the result; its words on the screen with V4-3, Playwright.
+- **AC14.** Exit code 0 gives "Đạt"; any other "Không đạt" with the code; a program that does not exist gives "Không đạt" with the reason.
+- **AC15.** At its time limit the check and every process it started are gone, and it reads "Quá giờ". Check: on the three systems, a command that starts a child and waits.
+- **AC16.** A check can be stopped; it and its children are gone and it reads "Đã dừng".
+- **AC17.** The result keeps: command, approval, time, duration, exit code, a fingerprint of the content, a fingerprint of the output and its last 8 KiB through the secret filter of the run record (`docs/v3-home-operations-spec.md` 4F). Check: a canary key printed by the command is absent from every file the host writes.
+- **AC18.** No word of the output is in the event log or in a task push. The events of a check carry the Việc (`corr`) and the lần chạy it checked (`cause`).
+- **AC19.** "Cũ" is about the folder's content alone, compared with the content when the check started: a tracked file that changes, or a file git does not ignore that appears or goes, makes the result "Cũ". A commit of the same content, the push gate's too, does not. Ignored files do not count.
+- **AC20.** A check whose command changed such files reads "Cũ" at once, with "Lệnh kiểm tra đã sửa tệp".
+- **AC21.** A check does not start while a lần chạy goes in its folder: it reads "Chờ chạy". A lần chạy that starts during a check makes the result "Cũ".
+- **AC22.** The preparing command runs before the first check of a folder where it has not yet succeeded; when it fails, the checks read "Không chạy: chuẩn bị không đạt".
+- **AC23.** Measuring "Cũ" runs no program named by the repo's own git settings.
+- **AC24.** When the work changed a file that decides what a check runs (`package.json`, `Cargo.toml`, `Makefile`, `go.mod`, `pyproject.toml`), the result shows "Tác tử đã sửa {file}: nó quyết định kiểm tra chạy gì."
+
+### V4-3: on the screen
+
+- **AC25.** The Việc page and the Task view show "Kiểm tra": each check of the repo with its state word of section 4, how long ago, "Chạy kiểm tra" (all) and "Chạy lại" (one). Check: Playwright.
+- **AC26.** A result opens to the command, exit code, duration and the kept output as plain text: no link, no markup, control characters visible. Check: Playwright with a tag and an address in the output.
+- **AC27.** "Cũ" is measured when the screen opens, when it is told a lần chạy or a check ended, and on "Làm mới"; not every few seconds. Check: Playwright, the mocked host counts the reads.
+- **AC28.** A repo with no approved check reads "Repo này chưa có lệnh kiểm tra" with a way to Cài đặt. Check: Playwright.
+- **AC29.** Every control works with the keyboard alone, and every new text is English when the app is in English. Check: Playwright.
+
+### V4-4: by itself
+
+- **AC30.** When a Lượt giao's lần chạy ends "Xong" and the folder's content has no result yet, every approved check is queued once (Q2). A failed or cancelled lần chạy queues none. A step of a workflow run queues none: its stages say what they need, and the run queues the checks once when it ends "done" and the content has no result.
+- **AC31.** With the app closed, queued checks run and their results are there when it is opened. The host does not end while a check runs or waits.
+- **AC32.** At most one check runs per host. With a run limit set, a running check is counted as going, and a lần chạy over the limit waits as today. With a limit of 1, a run with a required check and a fix loop still ends.
+- **AC33.** A queued check counts as started by whoever started the work it checks; a pressed one by the owner.
+- **AC34.** "Dừng mọi việc tự động" stops and removes the checks of work not started by hand, and queues none for such work while it is on. Checks of work started by hand, and pressed checks, go on.
+- **AC35.** After a host restart a check that ran reads "Mất liên lạc" and is not run again by itself; a waiting one runs after the approval and the fence were read again.
+- **AC36.** On a host that cannot fence, a check of work not started by hand runs only while the host's allow switch is on; otherwise it reads "Không chạy: máy không rào được" (Q3).
+- **AC37.** A remote host runs its own checks on its own list, also while no Desktop is connected.
+
+### V4-5: in a workflow
+
+- **AC38.** A stage of the workflow editor can require checks by name. A stage without it behaves as today. Check: Playwright.
+- **AC39.** The required checks run after the stage's steps and before its approval and its push gate; neither is made until they pass.
+- **AC40.** A stage that requires a check the run's repo does not have, or has unapproved, fails with "Chặng cần kiểm tra {name} mà repo chưa duyệt."
+- **AC41.** "Không đạt" or "Quá giờ" with a fix loop: the fixer gets the command and the kept output framed as data; then the checks run again, at most the loop's number of rounds (Q4).
+- **AC42.** Without a fix loop, or after its last round, the run fails and names the checks. "Chạy tiếp" runs the stage's checks again and no step that succeeded. No button skips a check inside a run.
+- **AC43.** The run's view in "Quy trình" shows each stage's checks with their state words and output; "Trang chủ" lists a run that failed on a check where it lists failed runs today, with the check's name. Check: Playwright.
+- **AC44.** An old Desktop with the new host lists a workflow with a required check and cannot open it; other workflows work. A client without the new cap gets no new state word. Check: a protocol test with an old client's types.
+
+### V4-6: "Xong"
+
+- **AC45.** "Xong" on a Việc whose newest Lượt giao's folder has a required check that is not "Đạt" for the content now is refused by the host, naming the checks and their states. An old Desktop shows that sentence.
+- **AC46.** The app then offers "Đóng dù chưa đạt" with a question naming them; confirmed, the Việc closes, and the names, their states and the Desktop's key are written as audit rows are. Check: Playwright, and a Rust test of the row.
+- **AC47.** A Việc with no Lượt giao, a repo with no approved check, or only optional checks closes as today. A folder that was removed leaves its last results standing.
+- **AC48.** A phone close of a Việc that AC45 would refuse is refused.
+
+### V4-7: QA round
+
+- **AC49.** Check: manual. With a scratch repo on macOS, Windows and Linux: approve two checks, give a Việc (`--model claude-haiku-5-5`), see them run, break a test, see "Không đạt", fix it, see "Đạt", edit a file, see "Cũ", close the Việc. On real macOS and Linux, a check that reads the host's token fails. On Windows, the result reads "Không rào". Repeat once on a remote host.
+
+## 7. Out of scope
+
+Guessing typecheck, lint or build commands; checks as graph nodes, conditions and retry policies (V5); running checks on every file change or on a schedule; reading test reports or coverage; marking which test failed; flaky-test detection; finding whether an agent weakened a test (only the files of AC24 are flagged); checks on a pull request of the forge; per-department check policies (V9); a check list shared through the repo.
+
+## 8. Risks
+
+| Risk | Control |
+| ---- | ------- |
+| Agent code escapes through a check | fenced (AC11, AC12); unfenced only after work that already ran unfenced, or with the allow switch (Q3) |
+| The host's new fence is weaker than a run's | the trial of 10.3 before the runner is built; V4-2 is security-reviewed; AC11 measures it |
+| Tests that pass by hand fail inside the fence | the table in 10.2; the output shows the tool's own message; "Đóng dù chưa đạt" |
+| An agent makes a check pass by editing the script or the tests | AC24 flags the script; tests are not judged (section 7); the owner still reviews |
+| A flaky or slow check blocks work | "Đóng dù chưa đạt", time limit, "bắt buộc" off |
+| A laptop is loaded | one check per host, counts in the limit, no watcher |
+| A new worktree has no dependencies | the preparing command (AC22) |
+
+## 9. Not established
+
+- Whether the fence of 10.2 holds and real tests pass inside it: the trial of 10.3 was not run.
+- What measuring "Cũ" costs in a large repo (10.5): not measured.
+- What "digest of the output" means in the architecture proposal; section 5 gives the reading taken.
+- "Chạy tiếp" was read for failed steps. Running a stage's checks again with no failed step is new behaviour, and the button reads "Chạy tiếp từ bước hỏng" today.
+- Nothing was run, by the analyst or by the architect.
+
+## 10. Design of V4-2 (IKE-412)
+
+### 10.1 In short
+
+The list and its approval are V4-1's (section 11). A press makes one row per check; one worker thread takes the rows one by one, measures the folder, runs the command behind one function (`command_fence`), measures again and stores the result. Everything but that function is the same on the three systems and does not depend on which fence is used.
+
+Reused: the lists and the "can this host fence" answer of `host/runtime/claude/sandbox.rs`, `envallow`, the filter of the run record (`known.rs`, `redact.rs`), the git guard.
+
+Not reused, and why:
+
+- **A command Task**: it is a terminal. It is unfenced, keeps raw output for replay, and has no exit state bound to content.
+- **`fetch::run_capped`**: it keeps the first bytes, cannot be cancelled, and on Windows ends only the command itself.
+- **The run queue (`places.rs`)**: V4-2 only runs what is pressed. V4-4 joins it (10.9).
+- **The stamp of `git/review.rs`**: it holds HEAD and the status text, so a commit of the same content changes it (AC19).
+
+### 10.2 The fence
+
+What there is:
+
+| System | Tool | State |
+| ------ | ---- | ----- |
+| macOS | `/usr/bin/sandbox-exec` | part of the system; what Claude Code's sandbox uses |
+| Linux | `bubblewrap` and `socat` | installed by the owner; the host already looks for both (`find_missing`) |
+| Windows | none | "Không rào" |
+
+`host/runtime/claude/sandbox.rs` does not fence anything. It writes settings, and Claude Code applies them to its own Bash. No way is known to have the CLI run one plain command without a model call.
+
+Options:
+
+- **(a) The host builds the fence from the lists it already has.** `sandbox::settings()` gives four path lists (read denied and allowed, write denied and allowed) and the domains. A new function turns them into a `sandbox-exec` profile or `bwrap` arguments. No new install. Cost: the profile is ours to get right.
+- **(b) The `sandbox-runtime` npm package** that CI uses. Cost: the owner must install it (it needs Node), it is a second engine with its own probe, so "this host can fence" would have two answers and AC9 two baselines; and it let a run read other processes' environments (M16 of `docs/h2c-read-fence-spec.md`).
+- **(c) A model run whose only job is the command.** Cost: tokens, and the result is an agent's word again.
+
+**Chosen: (a).** The deciding reason: `sandbox::fences()` stays the one answer to "can this host fence", for runs, monitors, column rules and checks.
+
+What the fence gives:
+
+- **Read.** Home is denied; the check's folder, its git folder and the toolchain list are open. The most specific path decides, so a named secret inside an open folder stays closed. On Linux only named system folders (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) are there at all: `/run`, where the sockets of Docker and the desktop session lie, is not.
+- **Write.** The check's folder, a temporary folder of its own (made for each check, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. An empty file bubblewrap leaves as a mount point is removed before the folder is measured again.
+- **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and refuses a name that resolves to a private or loopback address. On macOS the profile opens that one port. On Linux the check has a network of its own, and `socat` inside it carries one port to the proxy's socket.
+- **Localhost.** On Linux a check has its own, always. On macOS there is one localhost for the whole machine, so opening it also opens the owner's databases and dev servers. It is closed unless the owner sets "Mở cổng trên máy này" for that check, which the approval shows; the host's own ports stay closed even then.
+- **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile).
+
+What it does **not** protect:
+
+- The folder itself. A check can change or delete any file in it that is not in `.git` or `.claude`, committed or not.
+- What a domain on the list accepts: a check can send the folder's content to a package registry, as a run can.
+- npm's and Bun's caches, as for a run.
+- The machine's load. There is a time limit, no memory limit.
+- A process that leaves the check's process group (a build daemon) on macOS: it outlives the stop, still inside the fence.
+- A fault of the kernel or of `sandbox-exec`, which Apple marks as deprecated.
+- Anything on Windows, on a Linux without the two tools, or with the sandbox off.
+
+What breaks for real tests, and what is done:
+
+| Breaks | Then |
+| ------ | ---- |
+| A cargo crate that is not unpacked yet, a new Go module | as for a run: the owner builds once outside. Those caches stay read only, since the owner's next build would run what a check put there |
+| A tool with a cache elsewhere in home (pnpm's store, pip, Gradle) | fails with the tool's own message; a folder to read is added under "Sandbox" in Cài đặt, as today |
+| A test server on macOS | "Mở cổng trên máy này" |
+| A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
+| A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
+| `/tmp` written by name on macOS | known limit; `TMPDIR` works |
+| A hook installer that writes `.git/config` during an install | may fail; the trial looks |
+
+### 10.3 The trial, before the runner is built
+
+The fence function is written first, alone, with one ignored test beside it: the canaries and probes of `a_fenced_run_reads_no_home_file_off_the_list`, with the host's fence in place of `srt`. On this Mac, and in the Linux leg of CI that already opens user namespaces. First with no network at all:
+
+1. **Isolation.** No canary is read. `security find-generic-password`, `launchctl submit` and `open` do nothing for a check; a canary in another process's environment is not read; `host.sock` and `example.com` are not reached. A server on localhost: closed on macOS, open with the choice, always open on Linux.
+2. **Real work.** `npx tsc --noEmit`, `npm run lint` and one Rust unit test of this repo pass on macOS; a small Node project and a small crate on Linux.
+
+Then with the proxy:
+
+3. **Network.** `npm ci` of a small package works; `example.com` is still not reached.
+
+What follows from a failure:
+
+- **1 on macOS:** the part that stays open is written here as a limit, and the PM decides whether checks on macOS go on with it or count as "Không rào". Option (b) does not help with the process environments: it fails there too.
+- **2:** the paths a tool needs are added to the profile and 1 is run again. If it still fails, the same decision.
+- **3:** V4-2 goes on with no network. The preparing command then works only from filled caches, which weakens AC22: the PM is told.
+
+### 10.4 Running a command
+
+- **Arguments.** The argument list V4-1 stored is what runs (11.3). A program with a `/` is taken from the folder, on Windows also one with a `\` or a drive (`.\gradlew.bat`); any other from the login shell's `PATH`.
+- **Windows** has no program file for `npm`, `pnpm` or `yarn`: they are `.cmd` files, which only `cmd.exe` runs. `platform::program` finds the file, and Rust's standard library starts it through `cmd.exe` with its own quoting and refuses an argument it cannot quote safely. This is the one exception to "no shell". A refused argument gives "Không đạt" with the reason `program`. Test on Windows: an argument with a quoted `&`, `%PATH%` or `"` arrives as written or is refused, and starts nothing.
+- **Environment.** `envallow::apply` with the owner's extra names, then without `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_GIT_BASH_PATH`, which only Claude needs. Then `git_env`, `pin_home`, `TMPDIR`, `GOCACHE`. Fenced, the proxy names are replaced by the check's own. The host token, the keychain and the credential of a run's hook are never in it. Standard input is empty.
+- **Stop.** One path for the time limit, "Dừng", the kill switch (V4-4) and the end of the host. macOS and Linux: the check leads its own group, which is killed; fenced on Linux, its process namespace goes with it. A process that left the group is not found on macOS or unfenced on Linux (known limit; the output pipe it may hold is not waited for more than 3 s). Windows: a job object **for each check**, closed on stop; the host-wide one in `claude.rs` ends only with the host. The same happens when the command ends by itself.
+- **After a crash of the host** a check left behind is ended at the next start by its note (pid and start time), as `reap_orphans` does for runs.
+- **Output.** Both streams go into one pipe. The host hashes all of it (SHA-256) and holds the last 64 KiB in memory. At the end that window passes the filter of the run record **first** and is cut to its last 8 KiB **after**, so a secret at the edge of the cut leaves no part. The raw window is never written. When the values to filter with cannot be read, the output is not kept and the result says so; the state stands. The hash is stored, and is in no event.
+
+### 10.5 "Cũ": the content stamp
+
+**The stamp** is a SHA-256 over the sorted list of (path, mode, git blob) of what a commit of the folder as it is now would hold:
+
+1. `ls-files -s -v -z` gives every tracked file with its blob from the index. No file is read.
+2. `status --porcelain=v2 -uall -z` names what differs from the index and what is new. Ignored files are not in it.
+3. For those files, and for each one git was told not to look at (the marks of `-v`), `hash-object --stdin-paths` gives the blob a commit would make.
+4. A link never goes to `hash-object`, which would read what it points to: every link, changed or not, counts as the text it holds, read by the host (as `review.rs` does). A submodule counts as its commit.
+
+A commit moves a blob from step 3 to step 1 and changes nothing, so AC19 holds. `hash-object` is used **with** git's line-end conversion: without it, a Windows file with CRLF would have one blob before a commit and another after.
+
+Every command goes through `guard::at(.., Who::Auto)`. Where the guard refuses a folder, no command is started (AC23).
+
+**When it cannot be measured** (the guard refuses, more than 5000 changed files, a list over 64 MiB, a file name with a line break, another repo inside the folder that git does not ignore, more than 30 s), a check does not start: "Không chạy", with the guard's or the host's sentence. An existing result then reads "Cũ", never "Đạt".
+
+**Cost.** Two git commands whose cost grows with the number of tracked files, `status` being the one the app already runs for the sidebar, plus one that reads only changed files. It is taken before a check, after it, and when a screen asks (AC27). Not on a timer. The two around a check, and the one a stage or "Xong" decides by, always start fresh and never take an answer that is there or under way: a short check that rewrote a file would else read "Đạt". Only a screen's read may take an answer under 5 s old. It is to be measured once on a repo of about 100 000 files; over 2 s there, the screen shows the last answer while it waits.
+
+**What the check itself writes.** Ignored files (`target/`, `node_modules/`, `dist/`) do not count. If the stamp after differs from the one before, the result is stored as changed by itself and reads "Cũ" at once (AC20). It stays so even when the files are put back.
+
+**A result counts** only when its stamp is the folder's now, its command is the approved one, and no lần chạy without a person at it started in the folder while it ran (AC21).
+
+**Known limits.** A changed file inside a submodule is not seen until its commit moves. An ignored file (`.env`) can change a result and is not seen: AC19 says so. A program with the owner's rights can deceive the stamp; a fenced check or run cannot write git's settings.
+
+**AC24** uses the same reading: changed and new paths, plus `diff --name-only` from where the branch left origin's default branch (HEAD when there is none), compared by file name in any subfolder. At most five are kept.
+
+### 10.6 The store: step 42, floor 42
+
+After V4-1's step 41. The floor rises: a waiting row is a start, and later a Việc closes by these rows.
+
+```sql
+CREATE TABLE check_runs (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+  repo TEXT NOT NULL, folder TEXT NOT NULL, folder_made TEXT,   -- NULL where the system gives none; creation time: a new worktree at an old path is another folder
+  name TEXT NOT NULL,               -- of the check; '' is the preparing command
+  command TEXT NOT NULL, approval TEXT NOT NULL,
+  by TEXT NOT NULL,                 -- who started the work it checks: 'desktop' in V4-2
+  item_id TEXT, execution_id TEXT,
+  state TEXT NOT NULL CHECK (state IN ('waiting','running','passed','failed','timeout','stopped','lost','refused')),
+  reason TEXT, fenced INTEGER, asked_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, exit_code INTEGER,
+  stamp TEXT, changed TEXT CHECK (changed IN ('self','run')), flagged TEXT,
+  out_hash TEXT, out_bytes INTEGER, out_tail TEXT);
+CREATE UNIQUE INDEX check_runs_open ON check_runs (folder, name) WHERE state IN ('waiting','running');
+CREATE INDEX check_runs_of ON check_runs (folder, name, seq);
+INSERT INTO store_floor VALUES (42, 42);
+```
+
+- "Cũ" is not a stored state: it is computed when asked.
+- The unique index makes a second press give the row that is there.
+- At each end, rows past the tenth of a check in a folder and rows over 30 days old go; a waiting or running one never does.
+- `reason` is one word: `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `gone`. The sentence is made when it is shown; the guard's own is asked again, not stored.
+
+### 10.7 The contract
+
+Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusals are V4-1's (11.3). `CheckDef` gets one more field, `localPorts?: boolean` ("Mở cổng trên máy này"), left out when false, so lists approved before keep their approval; the app sends it only to a host with `checks.run`.
+
+| Wire | Tauri | Args | Answer |
+| ---- | ----- | ---- | ------ |
+| `check.run` | `host_check_run` | `{ folder, names?: string[], item?: string, execution?: string }` | `{ runs: CheckRun[] }` |
+| `check.stop` | `host_check_stop` | `{ id }` | `{}` |
+| `check.results` | `host_check_results` | `{ folder }` | `CheckResults` |
+
+```ts
+type CheckState = "waiting" | "running" | "passed" | "failed" | "timeout" | "stopped" | "lost" | "refused";
+type CheckRun = {
+  id: string; name: string; command: string; state: CheckState; reason?: string; message?: string; fenced?: boolean;
+  askedAt: string; startedAt?: string; endedAt?: string; exitCode?: number;
+  stale?: "content" | "self" | "run" | "command" | "unmeasured"; // only with passed and failed
+  passedAfterFail?: true; flagged?: string[];
+  output?: string; outputBytes?: number; outputHash?: string; outputKept?: false; // false: could not be filtered
+};
+// one entry per check of the list, in its order, with its newest row; `prepare` is the preparing command's newest row
+type CheckResults = { repo: string | null; list: CheckList | null; checks: { name: string; required: boolean; run: CheckRun | null }[]; prepare: CheckRun | null };
+```
+
+- **`check.run`** without `names` takes every check. `names: [""]` runs the preparing command again. It answers at once with the waiting rows. `folder` must be the approved repo, or a worktree that repo itself lists under a workspaces folder (the default ones or `worktreeRoot` of that host's settings), told by file reads (`recorded_git`). `item` and `execution` must exist, and the execution's folder must be this one.
+- **Push.** `Event::Checks { folder }` goes only to a connection that has asked `check.results`, so an old client never gets it. It holds no state and no text.
+- **Events** (log): `check.asked`, `check.started`, `check.ended`. They hold ids, the state, the exit code and `fenced`; never a command, a path or output. `corr` is the Việc, `cause` the lần chạy.
+
+**The worker.** One thread, woken by a press, by the end of a run and by the start of the host; no timer. For the oldest row that can go it takes in order: `fence_look_checked`, the approval (all of 11.4, read again), `sandbox::refusal` (with "Chỉ chạy khi có hàng rào" on, the check reads "Không chạy", as a run by hand is refused there), the folder, no headless run going in it, the preparing command when needed, the stamp; then it runs. The state of the list is read again right before each command starts, not only at the press. A row whose folder is busy waits and does not hold the others. While a check runs it counts in `Host::run_started`, so the host stays up. At the start of a host, `running` rows become `lost`; waiting ones go through the same steps.
+
+**AC21** is read as a headless lần chạy. A Claude tab can stay open for days, and a check would never start; what it edits meanwhile makes the result "Cũ".
+
+### 10.8 Versions
+
+| Desktop | Host | What happens |
+| ------- | ---- | ------------ |
+| of V4-1 or older | new | nothing new is asked or sent |
+| new | of V4-1 | `checks` without `checks.run`: the list works, "Chạy kiểm tra" is off with AC10's sentence, `localPorts` is not offered |
+| new | older | as in 11.5 |
+| any | an older host binary on this store | refuses to open it |
+
+### 10.9 What the later steps take from here
+
+- **V4-4.** `by` is `desktop`, `plan:<id>` or the name of what started the work, as a lần chạy has it; `by_hand(by)` decides AC33, AC34 and AC36. A check becomes an entry of the line in `tasks/places.rs` and counts in the going runs. A stage's checks start only when its steps have ended, so a limit of 1 does not lock. The kill switch calls the same stop.
+- **V4-5.** `Stage.checks: string[]`, left out when empty: an old Desktop opens every workflow that has none, and refuses the others by its unknown-field rule (AC44). The fixer gets the stored `output`, never the raw one.
+- **V4-6.** One function `checks_unmet(folder)` gives the required checks that are not "Đạt" now, with their states. The stage and "Xong" both ask it. It measures before it takes a store lock.
+
+### 10.10 Tasks
+
+| Task | Owner | Size | Files | Covers | After |
+| ---- | ----- | ---- | ----- | ------ | ----- |
+| **R2** Fence, trial 1 and 2 | rust | M, **critical** | `host/command_fence.rs` with its tests (new), `host/mod.rs`, `host/runtime/claude/sandbox.rs` (only if a private function must be opened to the crate) | AC11 (all but the domains) | |
+| **R3** Stamp | rust | S to M, critical | `git/content.rs` with its tests (new), `git/mod.rs` | AC19, AC23, AC24 | |
+| **R4** Proxy, trial 3 | rust | S to M, **critical** | `host/command_proxy.rs` with its tests (new), `host/command_fence.rs` | AC11 (the domains) | R2 |
+| **R5** Wire, store, forwards | rust | M, standard | `host_proto/{check,mod,msg,tests}.rs`, `host/roles.rs`, `host/store.rs` (step 42), `host/store/checks.rs`, `pty_host.rs`, `lib.rs` | | V4-1 |
+| **R6** Runner | rust | M, **critical** | `host/command_run.rs` with its tests (new), `host/runtime/claude/envallow.rs` | AC12, AC14, AC15, AC16 | R2 holds |
+| **R7** Worker and results | rust | M, critical | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/tasks.rs`, `host/server.rs` | AC8 (worktrees), AC13, AC17, AC18, AC20, AC21, AC22 | R3, R4, R5, R6 |
+| **F2** "Mở cổng trên máy này"; the "chưa chạy" line of 11.6 goes | frontend | S, standard | `src/components/settings/ChecksCard.tsx`, `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/en.ts` | (10.2, Localhost) | R5 |
+| **Q2** Tests | qa | S | `e2e-real/checks.spec.ts` (new), `e2e/checks.spec.ts` | AC11, AC13, AC15 on the real app; F2's choice | R7, F2 |
+| **S2, S3** | security | | read only | S2: R2, R4 and the trial's report, before R7 is merged. S3: R6, R7 | |
+| **E1** | EM | S | `.github/workflows/ci.yml` (the trial's test beside the two of the fence leg), `HANDOFF.md` | | R2 |
+
+R2 and R3 touch no file of V4-1 and can start beside it. R2 declares the modules of R4 and R6 in `host/mod.rs`, so those do not touch it. A new `Command` needs its arm in `host/server.rs` to compile, so R5 and R7 are one commit by one engineer, in that order. R3 first confirms by hand that `ls-files` takes `-s` and `-v` together on the oldest git the app supports; else it is two commands.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <module>`, and clippy for the app and for `iketerm-host`. CI runs the Rust tests on three systems: AC15, the `.cmd` test and the CRLF test prove nothing on macOS alone.
+
+Tests that must exist beside one for each criterion:
+
+- The stamp of a folder is the same before and after `git add` and `git commit`: a CRLF file with `core.autocrlf`, an executable file, a link (one that points nowhere too), a new file, a deleted one.
+- A check that ends in under a second and rewrites a tracked file reads "Cũ".
+- A file marked "assume unchanged" and then edited changes the stamp.
+- A canary that the 8 KiB cut falls on leaves no part of itself in any file of the data folder.
+- A `check_lists` row changed in the database runs nothing.
+
+### 10.11 For `security-reviewer`
+
+The fence and proxy (10.2) with the trial's report; a folder name with a quote, a bracket or a line break, which must not write a rule of its own into the `sandbox-exec` profile (escaped, or refused); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
+
+### 10.12 Left out
+
+A memory limit; a choice to run one check unfenced; variables for one check; a preparing command that runs again when a lock file changes; older results on a screen (kept, only used for "đạt sau khi hỏng"); the unused compare command of `git/checks.rs`, which stays as it is; a search for processes that left the group.
+
+## 11. Design of V4-1 (IKE-411)
+
+V4-1 stores a list and its approval. It runs nothing and reads no file of the repo on the host. It follows column rules (`host/tasks/column_rules.rs`, `host/store/column_rules.rs`), with one difference: the button is "Lưu và duyệt", so saving and approving are one act and there is no saved draft.
+
+V4-1 can be released without V4-2: the cap `checks` promises the list and its approval only, and `checks.run` comes with the runner.
+
+### 11.1 What the trial of 10.3 can still change
+
+No table, command, type or rule of V4-1. If the fence of option (a) does not hold on a system:
+
+| Part of V4-1 | Then |
+| ------------ | ---- |
+| `canFence` in `check.list`, `check.save` and the question | stays, with the same meaning: "this host can fence a check". Only the answer changes: V4-1 takes it from `sandbox::fences(&run_state(..))`, the answer for runs; V4-2 would answer `false` for checks on that system |
+| Approvals given there on `canFence: true` | the owner was not shown AC3's sentence, so V4-2's store step voids them once, there only. The column `can_fence` is kept for this |
+| The void by the fence (AC9) | stays. On that system it would ask for one approval more than needed when the fence for runs comes on: harmless |
+| `localPorts` ("Mở cổng trên máy này") | **not in V4-1**: not in the body, the type or the screen |
+
+`localPorts` is added by V4-2 as an optional field that is left out of the body when it is not set. The hash binds the stored body, so a list approved before has the same hash and stays approved; turning it on is a change like any other and needs "Lưu và duyệt". An app offers it only to a host with `checks.run`.
+
+### 11.2 The store: step 41, floor 41
+
+41 is the next free number on 2026-12-25 (the last is 40); look again before writing it. The floor rises because the row holds an approval and a void, which an older host would ignore.
+
+```sql
+CREATE TABLE check_lists (
+  id TEXT PRIMARY KEY,              -- 'cl-…', what the event log and the audit name
+  repo TEXT NOT NULL UNIQUE,        -- path of the main worktree, as `items::repo` gives it
+  repo_made TEXT,                   -- creation time of that folder at the approval; NULL: the system gives none
+  body TEXT NOT NULL,               -- JSON: checks and preparing command, each as written and as split arguments
+  can_fence INTEGER NOT NULL CHECK (can_fence IN (0, 1)),   -- what the question said
+  approved_hash TEXT,               -- NULL: the approval was taken back
+  approved_by TEXT NOT NULL,        -- the Desktop key's fingerprint
+  approved_at TEXT NOT NULL,
+  fence_void TEXT);                 -- when the fence took the approval back
+INSERT INTO store_floor VALUES (41, 41);
+```
+
+`body` is `{"checks":[{"name","command","args":[…],"minutes","required"}],"prepare":{"command","args":[…]}|null}`.
+
+### 11.3 The contract
+
+Capability: **`checks`** (V4-2 adds `checks.run`). Both commands need a proven Desktop (`Need::Desktop`), the read too: it holds the owner's commands. Both forwards serve any host, as `host_place_list` does: `host_id` absent is this machine. `HostStatus` gets `checks: boolean | null`, as `places`.
+
+| Wire | Tauri | Args | Answer |
+| ---- | ----- | ---- | ------ |
+| `check.list` | `host_check_list` | `{ repo?: string }` | `ChecksOk` |
+| `check.save` | `host_check_save` | `CheckSave` | `CheckSaved` |
+
+```ts
+type CheckDef = { name: string; command: string; minutes: number; required: boolean };
+type CheckList = {
+  id: string; repo: string; checks: CheckDef[]; prepare: string | null;
+  state: "approved" | "void";
+  void?: "fence" | "changed"; // with state "void" only (11.4)
+  approvedAt: string; // of the last approval, also when void
+};
+// `repo`: the main worktree the asked folder stands for; null when none was asked, or it is in no git repo
+type ChecksOk = { canFence: boolean; repo: string | null; lists: CheckList[] };
+type CheckSave = { repo: string; checks: CheckDef[]; prepare: string | null; canFence: boolean };
+type CheckSaved = { list: CheckList | null }; // null: removed
+```
+
+In Rust: `host_proto/check.rs`, camelCase, `minutes: u32`, args with `deny_unknown_fields`. In Tauri the args travel as `{ hostId?, args }`, as the column rule commands do.
+
+- **`check.list`** without `repo` gives every list, by path. With `repo` it looks for that exact stored path first, and resolves the folder to its main worktree only when there is none; so a folder that is gone is still found. A row whose body cannot be read comes with empty `checks`, `void`, `changed`, and does not hide the others.
+- **`check.save`** takes these steps in order, and writes nothing unless all pass:
+  1. the caller;
+  2. the names and commands, by the rules below;
+  3. the repo (`items::repo`, so a worktree's path saves the list of its repo) and its creation time;
+  4. no secret in a command (below);
+  5. `fence_look_checked`: an error refuses the save. An approval given just after the fence came on is then not voided by the next look;
+  6. `canFence` compared with the host's answer;
+  7. the audit signer;
+  8. in one transaction: the count of lists (a new one only), the row with its hash and an empty `fence_void`, and the audit row.
+- **To remove** a list, send `checks: []` and `prepare: null`. The exact stored path is looked for first, as in `check.list`. Only the caller is checked: no `canFence`, no look at the fence, and the audit key is not waited for (`stop_signer`, as `column_rule_withdraw`); a row the audit could not take is the event `check_list.audit_failed`. A list that is not there answers `list: null` too. A preparing command without a check is refused.
+- **The question** names the repo by `ChecksOk.repo`, and the app sends that path. It shows each check's time limit, and "tối đa 10 phút" for the preparing command, whose limit is fixed.
+- **Limits:** 100 lists on a host, 10 checks in a list, a name of 1 to 40 characters, unique whatever its case, a command of 1 to 1000 bytes, 1 to 60 minutes.
+- **Hidden characters** are refused anywhere, in a name and in a command, quoted or not: `char::is_control`, `steprun::is_format`, U+2028, U+2029, and any white space but the plain space.
+- **A command becomes arguments once, when it is saved.** Spaces separate; single and double quotes group and are taken away; nothing is expanded (`$X`, `~`, `*` and `\` stay as written). Refused outside quotes: `&`, `|`, `;`, `<`, `>`, with AC4's sentence (a single `&` too: a shell reads it as "in the background"). Refused anywhere: a `\` right before a quote or a space, since a shell would read it another way; a quote that is not closed; an empty command or an empty first argument; a first argument with `=`, looked at after its quotes are gone.
+- **No secret in a command.** The filter of the run record (`known.rs`: its own `Run`, dropped after) judges each command; one it would change is refused, named by position only. Every argument is first searched, as written, for the saved values alone (a small `Filter` method over `values_in`). Then the list is read by `Filter::input`, where an argument that does not start with `-` and is made only of letters, digits and `- _ . / :` is read with a space for each `:`, or `npm run auth:test` and `//auth:all` would be refused as a name with its value. An unknown secret typed as `token:abc` passes: the owner sees it in the question, and it stays on this host. When the saved keys cannot be read, the save is refused.
+- **Time.** Reading the keys can take 45 s and the audit key 5 s, over the 20 s a call waits. The forward of `check.save` uses `call_within` with 90 s, and the button shows that it is working. After a call with no answer the app reads the list again before it says anything.
+
+Refusals (`invalid_args` unless named), each with one sentence in the app's language:
+
+| When | Vietnamese |
+| ---- | ---------- |
+| a sign of AC4 | Mỗi kiểm tra là một lệnh, không nối hay chuyển hướng. |
+| a first word with `=` | Lệnh bắt đầu bằng tên chương trình, không đặt biến ở trước. |
+| a hidden character, in a name or a command | Tên hoặc lệnh có ký tự ẩn: gõ lại bằng tay. |
+| a quote not closed, empty, an empty first argument | Lệnh kiểm tra không đọc được: xem lại dấu nháy. |
+| a `\` before a quote or a space | Dấu \ ngay trước dấu nháy hoặc dấu cách không dùng được ở đây. |
+| a secret in a command | Kiểm tra thứ {n} có khóa hoặc mật khẩu trong lệnh. Hãy bỏ nó ra. ("Lệnh chuẩn bị có…" for the preparing command) |
+| the saved keys, or the fence, could not be read | Host chưa kiểm tra được danh sách này nên chưa duyệt. Thử lại sau. |
+| two checks of one name | Hai kiểm tra trùng tên. |
+| over a limit | the limit, with its number |
+| `canFence` is not so any more | Cách host rào lệnh vừa đổi, hãy xem lại rồi duyệt. |
+| not a proven Desktop | `forbidden`, as the item commands |
+| an older host | `host_too_old`, AC10's sentence |
+
+The screen shows a refusal beside the list and keeps what was typed. After "vừa đổi" it reads the list again and asks again.
+
+### 11.4 The approval and what makes it void
+
+`approved_hash` is the SHA-256 of `{v: 1, repo, repoMade, canFence, body}` as compact JSON, made of the values stored in the row, `body` parsed first so key order does not matter. What the host can do later does not enter it.
+
+A list is `approved` when none of these holds, looked at in this order each time it is read:
+
+1. **`fence`**: `fence_void` is set or `approved_hash` is NULL. The host went from not fencing to fencing: `fence_void` in `store/switch.rs` sets `approved_hash` NULL and the time, in the transaction that voids monitors and column rules, one audit row each.
+2. **`changed`**: the hash, computed now, is not the stored one.
+3. **`changed`**: the folder `repo` is there, `repo_made` is not NULL, and the folder's creation time is another or cannot be read. Another repo took the place. A folder that is gone is not judged; V4-2 runs nothing there.
+4. **`fence`**: `can_fence` is 0 and the host can fence now. This is needed beside 1: `fence_look` records "cannot fence" only after two probes that agree, so a list approved before that would miss the void.
+
+Only a new save lifts 1 to 3; 4 also ends when the host cannot fence again, which is what the owner was told.
+
+- **An edit in the app is never a stored state.** It is an unsaved form ("Chưa lưu", AC7), and `check.save` stores it approved. `changed` is about what happened outside the app.
+- A host that stops being able to fence does not void (Q3): V4-2 then goes by the work it checks.
+- **What the hash is worth.** It finds a damaged row and a careless edit. A body that cannot be read is `changed` before any hash is made, so it never counts as approved (`column_rule_hash` hashes such a body as `null`: not copied). It does not stop a program with the owner's rights, which can write a row and its hash. The hash is also in the signed row `check_list.approved` (`to_state`), so the audit tells later which list was approved.
+- **What the creation time is worth.** It tells a repo that was replaced, not one whose files were. Some programs change it (a restore, a copy with old times on macOS): the owner approves once more. Windows may give a folder made again within seconds under the same name the old time; not measured.
+
+Audit kinds, all three in `DECISION_KINDS`: `check_list.approved` (class `Refused`: without the key nothing is saved), and `check_list.removed` and `check_list.voided`, the only two in `stop_class`. Events: `check_list.saved` `{list, checks: number}`, `check_list.removed` `{list}`, `check_list.void` `{list, reason: "fence"}`, `check_list.audit_failed` `{list}`. No event and no audit row holds a command, a name or a path.
+
+### 11.5 Versions
+
+| Desktop | Host | What happens |
+| ------- | ---- | ------------ |
+| old | new | it does not know the cap and sends nothing; lists stay as they are |
+| new | old | no cap `checks`: no frame is sent, the forward answers `host_too_old`, the screen shows AC10's sentence |
+| new | none, or not known yet | `checks` is `null`: "host not ready" as today, not AC10's sentence |
+| any | an older host binary on this store | refuses to open it (floor 41) |
+
+### 11.6 The screen
+
+A card "Kiểm tra" under the worktree part of Cài đặt, for the repo chosen there. It has its own save, apart from the form of the page. A host is chosen when there is more than one; for a remote host the repo's path on that host is typed, or picked from its lists. With no list on this machine it offers what `repo_scripts` gives (install as "Lệnh chuẩn bị", test as a check named "test") as unsaved rows ("Chưa lưu").
+
+A void list reads, for `fence`: "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại." For `changed`: "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại."
+
+**While nothing runs yet, the card is shown and says so.** A saved list reads "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau." V4-2's app takes this line out (F2). On a host with `checks` and no `checks.run` it then shows AC10's sentence, since a newer host is there to start.
+
+The other way, hiding the card until `checks.run` is there, was not chosen. An older host must show AC10's sentence, so the owner would restart the host as told and see the card disappear. The PM could also not accept V4-1 in the app. Its cost was weighed: a release between the two steps has a list that does nothing yet, and says it.
+
+### 11.7 Tasks
+
+| Task | Owner | Size | Files | Covers | After |
+| ---- | ----- | ---- | ----- | ------ | ----- |
+| **R1** Host | rust | M, **critical** | `host_proto/check.rs` (new), `host_proto/{mod,msg,tests}.rs`, `host/roles.rs`, `host/server.rs`, `host/store.rs` (step 41), `host/store/checks.rs` (new), `host/store/switch.rs`, `host/audit.rs`, `host/tasks.rs`, `host/tasks/checks.rs`, `host/tasks/checks_tests.rs` (new), `host/tasks/switch.rs`, `host/tasks/transcripts.rs` (one accessor for `records.known`), `pty_host.rs`, `lib.rs` | AC4 to AC9; AC10 (the refusal) | |
+| **F1** Card | frontend | M, standard | `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/components/settings/ChecksCard.tsx` (new), `src/components/settings/ConfigSections.tsx`, `src/types.ts`, `src/lib/en.ts`, `package.json` (check script), one draft in `docs/ui-sandbox/` and its README | AC1, AC2, AC3, AC10 | |
+| **Q1** Tests | qa | S, standard | `e2e/checks.spec.ts` (new), `e2e/mock.ts` | AC1, AC2, AC3, AC10 | |
+| **S1** | security | | read only | R1: the approval, its hash and void, the caller, what events and audit rows hold | R1 |
+| **C1** | code review | | read only | all | R1, F1, Q1 |
+
+R1, F1 and Q1 start together from 11.3. No file is in two of them. R1 is one task because a new `Command` does not compile without its role and its arm in the server. The tree has uncommitted Rust work in `git/` and `fetch.rs`; R1 touches none of those files.
+
+R1's tests, beside one for each criterion: a store of step 40 opens with no list and floor 41, and a host of 40 steps refuses it; the caps hold `checks` and not `checks.run`; no event line and no audit row holds a canary put in a command and a name; and
+
+- **Void.** A row whose `body`, `repo`, `repo_made`, `can_fence` or hash is changed by SQL reads `void`, `changed`, and one with an unreadable body does not hide the others. A fence that comes on voids a list, a monitor and a column rule in one transaction, sets `approved_hash` NULL, and a save lifts it. A list approved with `canFence: false` after one probe only, on a host that then fences, reads `void`, `fence`. A host that stops fencing leaves the hash and the state as they are.
+- **Repo.** A folder removed and made again at the same path reads `changed` (a test that sets another `repo_made` where the system gives no time). A folder that is gone stays as it was, is listed by its exact path and is removed. A save from a worktree stores the main worktree, and `check.list` gives it as `repo`.
+- **Save and remove.** A look at the fence that fails, an audit key that cannot be used, and saved keys that cannot be read each save nothing; a removal works with all three, with one `check_list.audit_failed` when its audit row could not be written. Two saves of new lists at 99 leave 100. The hash in `to_state` is the row's.
+- **Splitter**, as a table: signs in quotes and out; `a=b c`, `"a=b" c`; an open quote; `"" x`; `a\ b`, `"C:\x\"`, `C:\x\y.bat`; each kind of hidden character, in a name and in quotes.
+- **Secrets.** A saved token, a saved value with a `:` in it, `--token x`, `--token:abc`, `--token: x` and `https://u:p@h` in a command are refused, and the sentence holds the position and nothing of the name or the command. `npm run auth:test`, `bazel test //auth:all`, `cargo test auth_token` and an unknown `token:abc` are taken.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib checks`, `… --lib roles`, `… --lib host_proto`, `… --lib store`; clippy for the app and for `iketerm-host`; `npx tsc --noEmit`; `node --experimental-strip-types src/lib/checks.check.ts`; `npx playwright test e2e/checks.spec.ts --workers=1`.
+
+Risk: an approval that says more than it does. The list is approved text, not approved code: the question says so on a host that cannot fence (AC3), and AC24 comes with V4-2.

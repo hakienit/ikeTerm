@@ -596,3 +596,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## The record of a run (2026-12-24)
 
 `2026-12-24-run-record.html`: V3-7 D0 (IKE-388, `docs/v3-home-operations-spec.md` 4G and 4G.9). The dialog "Bản ghi" with every kind of entry, folds, a sub-agent and each gap; a going record with "Có mục mới" of a run without a fence; no record with its reason; an incomplete one with a failed read; the button on the three screens; the row of the switch (on, off with "Xóa lại", no fence, an old host); the question before turning off; the one notice; a narrow frame.
+
+## Checks the host runs (2026-12-25)
+
+`2026-12-25-v4-quality-gates.html`: draft of V4 (IKE-408, `docs/v4-quality-gates-spec.md`). The check list of a repo in Settings and its approval, the "Kiểm tra" part on a Việc and a Task in every state, "Xong" while a required check has not passed, a workflow stage with checks, and the Home row; each frame wide and at 240 px.

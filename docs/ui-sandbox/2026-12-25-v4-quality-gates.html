@@ -1,0 +1,1587 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiểm tra do hệ thống chạy (V4, IKE-408)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+:root{--background:#0e0e13;--foreground:#ececf1;--card:#17171e;--popover:#17171e;--primary:oklch(0.58 0.2 277);--primary-fg:oklch(0.99 0 0);--muted:#202029;--muted-fg:#9a9aa8;--destructive:oklch(0.704 0.191 22.216);--border:oklch(1 0 0 / 9%);--input:oklch(1 0 0 / 13%);--ring:oklch(0.64 0.17 277);--waiting:#f5a524;--busy:#3ecf8e;--error:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
+header.doc{padding:12px 16px;border-bottom:1px solid var(--border)}header.doc h1{margin:0;font-size:15px}
+.sec{padding:8px 16px 16px;border-bottom:1px solid var(--border)}.sec h2{font-size:14px;margin:8px 0}
+.note{margin:4px 0;color:var(--muted-fg);font-size:12px;max-width:900px}
+.state h3.t{margin:16px 0 6px;font-size:12px;font-weight:500;color:var(--muted-fg)}
+.pair{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.w,.n{container-type:inline-size;min-width:0;display:flex;flex-direction:column;gap:8px}
+.w{width:680px;max-width:100%}.n{width:var(--narrow,240px);outline:1px dashed var(--border);outline-offset:4px}
+p,h3,h4,h5,ul,dl,dd{margin:0}ul{list-style:none;padding:0}
+.i{width:12px;height:12px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button{font:inherit;color:inherit}
+button.b{display:inline-flex;flex-shrink:0;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 12px;border:1px solid transparent;border-radius:8px;font-weight:500;font-size:12.8px;white-space:nowrap;cursor:pointer;background:none}
+button.b.xs{height:24px;padding:0 10px;font-size:12px}button.b.sq{width:24px;padding:0}
+button.b.def{background:var(--primary);color:var(--primary-fg)}button.b.out{border-color:var(--input);background:color-mix(in oklch,var(--input) 30%,transparent)}
+button.b.des{background:color-mix(in oklch,var(--destructive) 20%,transparent);color:var(--destructive)}
+button:disabled{opacity:.5}
+button:focus-visible,input:focus-visible,summary:focus-visible,pre:focus-visible,.focus{outline:none;border-color:var(--ring)!important;box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent)}
+.badge{display:inline-flex;flex-shrink:0;align-items:center;gap:4px;height:20px;padding:0 8px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.busy{background:color-mix(in srgb,var(--busy) 15%,transparent);color:var(--busy)}.badge.waiting{background:color-mix(in srgb,var(--waiting) 15%,transparent);color:var(--waiting)}
+.badge.error{background:color-mix(in srgb,var(--error) 15%,transparent);color:var(--error)}.badge.outline{border-color:var(--border)}
+.small{color:var(--muted-fg);font-size:12px;overflow-wrap:anywhere}
+.mono,code{font-family:ui-monospace,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+.card{border:1px solid var(--border);border-radius:14px;background:var(--card);min-width:0}
+.pad{padding:10px 12px}
+.picks{display:flex;flex-wrap:wrap;gap:8px}.pick{display:inline-flex;height:28px;align-items:center;padding:0 10px;border:1px solid var(--input);border-radius:8px;font-size:12.8px}
+.group{display:flex;flex-direction:column;gap:8px}.ghead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 4px}
+.ghead h3{font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.025em;color:var(--muted-fg)}
+.srow{display:flex;flex-direction:column;gap:8px;padding:12px}.card>*+*{border-top:1px solid var(--border)}
+.sfields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 92px;gap:8px}
+.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted-fg);min-width:0}
+input{width:100%;min-width:0;height:28px;padding:0 10px;border:1px solid var(--input);border-radius:8px;background:color-mix(in oklch,var(--input) 30%,transparent);color:var(--foreground);font:13px "Geist Variable",sans-serif}
+input.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}input.bad{border-color:var(--destructive)}
+.sctl{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}.swl{display:inline-flex;align-items:center;gap:8px;font-size:12px}.order{display:inline-flex;gap:2px}
+.sw{width:32px;height:18px;padding:2px;border:1px solid transparent;border-radius:999px;background:var(--input)}.sw::after{content:"";display:block;width:12px;height:12px;border-radius:50%;background:var(--foreground)}.sw.on{background:var(--primary)}.sw.on::after{margin-left:14px}
+.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}.foot .push{flex:1}.foot.left{justify-content:flex-start}
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:20px 12px;text-align:center}.empty>.i{width:24px;height:24px;color:var(--muted-fg)}
+.alert{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;font-size:13px}
+.alert>.i{margin-top:3px}.alert>span{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+.alert.err{border-color:color-mix(in srgb,var(--error) 45%,transparent);background:color-mix(in srgb,var(--error) 8%,transparent)}.alert.err>.i{color:var(--error)}
+.alert.warn-a{border-color:color-mix(in srgb,var(--waiting) 45%,transparent);background:color-mix(in srgb,var(--waiting) 8%,transparent)}.alert.warn-a>.i{color:var(--waiting)}
+.why{font-size:12px;overflow-wrap:anywhere}.why.warn{display:flex;gap:6px;color:var(--waiting)}.why.warn .i{margin-top:3px}.why.err{color:var(--error)}
+.dlg{display:flex;flex-direction:column;gap:12px;width:100%;max-width:640px;padding:16px;border-radius:14px;background:var(--popover);box-shadow:0 0 0 1px color-mix(in srgb,var(--foreground) 10%,transparent)}
+.dlg h5{font-size:16px;font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.path{padding:6px 8px;border-radius:8px;background:var(--muted)}
+.cmds{display:grid;gap:8px}.cmds li{display:flex;flex-direction:column;gap:2px}.cmds code{padding:6px 8px;border-radius:8px;background:var(--muted)}
+.named{display:grid;gap:6px}.named li{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.under{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--muted-fg);font-size:12px}
+.region{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px}
+.rhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.rhead h4{font-size:12px;font-weight:600}.rbtns{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.chks{display:grid;grid-template-columns:minmax(0,1fr)}.chk{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 0}.chk+.chk{border-top:1px solid var(--border)}
+.chk-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}.chk-id{display:flex;flex:1 1 110px;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}.chk-id b{font-weight:500;font-size:13px;overflow-wrap:anywhere}.chk-act{margin-left:auto}
+details summary{display:flex;align-items:center;gap:6px;width:fit-content;padding:2px 4px;border:1px solid transparent;border-radius:8px;list-style:none;cursor:pointer;color:var(--muted-fg);font-size:12px}
+summary::-webkit-details-marker{display:none}details[open]>summary .i{transform:rotate(90deg)}
+dl{display:grid;grid-template-columns:5rem minmax(0,1fr);gap:2px 10px;font-size:12px;margin:6px 0}dt{color:var(--muted-fg)}
+pre{margin:4px 0 0;padding:10px;max-height:160px;overflow:auto;border:1px solid transparent;border-radius:8px;background:var(--muted);font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.pane{display:flex;flex-direction:column;gap:8px}.h{font-weight:600;font-size:14px}
+.audit{display:flex;gap:8px;font-size:12px}.audit .i{margin-top:3px;color:var(--waiting)}
+.stage{border:1px solid var(--border);border-radius:10px;background:var(--card)}
+.shead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px}.num{display:grid;width:18px;height:18px;place-items:center;border:1px solid var(--border);border-radius:50%;font-size:11px;color:var(--muted-fg)}.sbadges{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.sbody{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:6px 10px;border-top:1px solid var(--border)}
+.step{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px}.dot{width:8px;height:8px;border-radius:50%;background:var(--muted-fg)}.dot.busy{background:var(--busy)}.who{min-width:6rem;font-weight:500}.note2{flex:1 1 100px;color:var(--muted-fg)}
+.sfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-top:1px solid var(--border)}
+.hlist{display:grid;gap:8px}.hrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px}.card.hrow>*+*{border-top:0}
+.hmain{min-width:0;flex:1 1 12rem}.ht{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}.hmeta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--muted-fg);font-size:12px}.hbtn{margin-left:auto}
+@container (max-width:30rem){.sfields{grid-template-columns:minmax(0,1fr)}.dlg{padding:12px}.foot{justify-content:stretch}.foot>.b{flex:1 1 auto}.foot .push{display:none}}
+table{border-collapse:collapse;font-size:12px;max-width:900px}td{padding:2px 12px 2px 0;vertical-align:top;color:var(--muted-fg)}td:first-child{color:var(--foreground)}
+</style>
+<body>
+<header class="doc"><h1>V4: “Kiểm tra” do host chạy (IKE-408). Bản nháp</h1>
+<p class="note">Mỗi khung vẽ hai lần: rộng (680 px) và hẹp (240 px, viền nét đứt). Theo docs/v4-quality-gates-spec.md với đáp án (a). Trạng thái luôn có chữ và icon, không chỉ màu. Dữ liệu là giả.</p></header>
+<section class="sec"><h2>1. Cài đặt: lệnh kiểm tra của một repo (mục Worktree)</h2><p class="note">Bàn phím: chọn host, chọn repo, Lệnh chuẩn bị, rồi từng kiểm tra theo thứ tự: tên, lệnh, phút, công tắc, lên, xuống, xóa; cuối cùng Thêm, Bỏ thay đổi, Lưu và duyệt. Trong câu hỏi duyệt, Hủy được chọn sẵn, Esc đóng, focus về nút Lưu và duyệt. Sau khi đổi thứ tự, focus ở lại nút của dòng vừa chuyển.</p>
+<details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Chữ tiếng Anh</span></summary><table><tr><td>Máy này</td><td>This machine</td></tr><tr><td>Đang đọc…</td><td>Reading…</td></tr><tr><td>Không đọc được danh sách kiểm tra: host không trả lời</td><td>Could not read the check list: the host did not answer</td></tr><tr><td>Thử lại</td><td>Try again</td></tr><tr><td>Thêm lệnh như typecheck, lint, test hoặc build. Không có gì chạy cho tới khi bạn bấm "Lưu và duyệt".</td><td>Add commands such as typecheck, lint, test or build. Nothing runs until you press "Save and approve".</td></tr><tr><td>Gợi ý theo loại dự án. Chưa lưu và chưa chạy gì. Sửa lại nếu cần.</td><td>Suggested from the kind of project. Nothing is saved or run yet. Change it as you need.</td></tr><tr><td>Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</td><td>Runs once before the first check of each folder, to install packages for example.</td></tr><tr><td>Bản đã duyệt vẫn còn hiệu lực cho tới khi bạn lưu.</td><td>The approved list still holds until you save.</td></tr><tr><td>Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.</td><td>This host can fence check commands now. Read the list again, then approve it again.</td></tr><tr><td>Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.</td><td>The list or the repo folder changed since the approval. Read it again, then approve it again.</td></tr><tr><td>Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</td><td>Approved. This version of ikeTerm does not run checks yet; the list is kept for a later one.</td></tr><tr><td>Bỏ thay đổi, Đưa {name} lên, Đưa {name} xuống, Xóa {name}</td><td>Drop changes, Move {name} up, Move {name} down, Remove {name}</td></tr><tr><td>Duyệt lệnh kiểm tra của {repo}?</td><td>Approve the check commands of {repo}?</td></tr><tr><td>Đúng các lệnh này, không qua shell, cho thư mục sau và các worktree của nó.</td><td>Exactly these commands, with no shell, for this folder and its worktrees.</td></tr><tr><td>Đường dẫn repo trên host, Repo đã có danh sách</td><td>Path of the repo on the host, Repos with a list</td></tr><tr><td>Chuẩn bị · tối đa {count} phút</td><td>Setup · up to {count} minute|Setup · up to {count} minutes</td></tr><tr><td>bắt buộc, không bắt buộc, Hủy</td><td>required, optional, Cancel</td></tr><tr><td>Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.</td><td>This host cannot run checks yet. Stop its terminals, then open ikeTerm again to use the new host.</td></tr><tr><td>Host chưa sẵn sàng. Đây là lần đọc cuối, chưa lưu được.</td><td>The host is not ready. This is the last reading; nothing can be saved yet.</td></tr><tr><td>Chưa lưu được: host không cho phép ứng dụng này duyệt lệnh.</td><td>Not saved: the host does not let this app approve commands.</td></tr><tr><td>Kiểm tra của repo</td><td>Repo checks</td></tr><tr><td>Đã duyệt / Chưa lưu / Cần duyệt lại</td><td>Approved / Not saved / Needs approval again</td></tr><tr><td>Lệnh chuẩn bị (có thể để trống)</td><td>Setup command (may be empty)</td></tr><tr><td>Tên, Lệnh, Tối đa (phút), Bắt buộc</td><td>Name, Command, Limit (minutes), Required</td></tr><tr><td>Thêm kiểm tra, Bỏ gợi ý, Lưu và duyệt</td><td>Add check, Drop suggestion, Save and approve</td></tr><tr><td>Mỗi kiểm tra là một lệnh, không nối hay chuyển hướng.</td><td>A check is one command, with no chaining or redirection.</td></tr><tr><td>Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.</td><td>This machine cannot fence check commands: the code in the folder runs with your full rights.</td></tr><tr><td>Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</td><td>This version of ikeTerm does not run checks yet; the list is kept for a later one.</td></tr></table></details>
+<div class="state"><h3 class="t">1a. Đang đọc, đọc lỗi</h3><div class="pair"><div class="w" id="f1"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card"><p class="pad small">Đang đọc…</p></div>
+</div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card"><div class="pad"><div class="alert err"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Không đọc được danh sách kiểm tra: host không trả lời</span><button class="b xs out">Thử lại</button></div></div></div>
+</div></div><div class="n" id="f2"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card"><p class="pad small">Đang đọc…</p></div>
+</div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card"><div class="pad"><div class="alert err"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Không đọc được danh sách kiểm tra: host không trả lời</span><button class="b xs out">Thử lại</button></div></div></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1b. Trống, host ở xa (không gợi ý)</h3><div class="pair"><div class="w" id="f3"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card"><div class="empty"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg><b>Repo này chưa có lệnh kiểm tra</b><p class="small">Thêm lệnh như typecheck, lint, test hoặc build. Không có gì chạy cho tới khi bạn bấm "Lưu và duyệt".</p><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button></div></div>
+</div></div><div class="n" id="f4"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card"><div class="empty"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg><b>Repo này chưa có lệnh kiểm tra</b><p class="small">Thêm lệnh như typecheck, lint, test hoặc build. Không có gì chạy cho tới khi bạn bấm "Lưu và duyệt".</p><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button></div></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1c. Trống, repo trên máy này: gợi ý chưa lưu</h3><div class="pair"><div class="w" id="f5"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa lưu</span></div>
+  <div class="card"><p class="pad small">Gợi ý theo loại dự án. Chưa lưu và chưa chạy gì. Sửa lại nếu cần.</p><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ gợi ý</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f6"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa lưu</span></div>
+  <div class="card"><p class="pad small">Gợi ý theo loại dự án. Chưa lưu và chưa chạy gì. Sửa lại nếu cần.</p><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ gợi ý</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1d. Đã duyệt, chưa sửa gì</h3><div class="pair"><div class="w" id="f7"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div><div class="n" id="f8"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1e. Đang sửa một lệnh đã duyệt: chưa lưu</h3><div class="pair"><div class="w" id="f9"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa lưu</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test -- --coverage"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  <p class="why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Bản đã duyệt <code>npm test</code> vẫn còn hiệu lực cho tới khi bạn lưu.</span></p>
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f10"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa lưu</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test -- --coverage"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  <p class="why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Bản đã duyệt <code>npm test</code> vẫn còn hiệu lực cho tới khi bạn lưu.</span></p>
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1f. Duyệt hết hiệu lực vì hàng rào: host nay đã rào được</h3><div class="pair"><div class="w" id="f11"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Cần duyệt lại</span></div>
+  <div class="card"><p class="pad why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.</span></p><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f12"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Cần duyệt lại</span></div>
+  <div class="card"><p class="pad why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.</span></p><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1f2. Duyệt hết hiệu lực vì đã đổi ngoài app</h3><div class="pair"><div class="w" id="f13"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Cần duyệt lại</span></div>
+  <div class="card"><p class="pad why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.</span></p><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f14"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Cần duyệt lại</span></div>
+  <div class="card"><p class="pad why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.</span></p><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1g. Lệnh bị từ chối</h3><div class="pair"><div class="w" id="f15"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card">
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono bad" value="npm test && npm run build" aria-invalid="true"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  <p class="why err">Mỗi kiểm tra là một lệnh, không nối hay chuyển hướng.</p>
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div><div class="n" id="f16"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3></div>
+  <div class="card">
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono bad" value="npm test && npm run build" aria-invalid="true"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  <p class="why err">Mỗi kiểm tra là một lệnh, không nối hay chuyển hướng.</p>
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1h. Câu hỏi duyệt (nút Hủy được chọn sẵn)</h3><div class="pair"><div class="w" id="f17">
+<div class="dlg" role="dialog" aria-label="Duyệt lệnh kiểm tra">
+  <h5>Duyệt lệnh kiểm tra của shop?</h5>
+  <p class="small">Đúng các lệnh này, không qua shell, cho thư mục sau và các worktree của nó.</p>
+  <p class="mono path">/Users/me/code/shop</p>
+  
+  <ul class="cmds">
+    <li><span class="small">Chuẩn bị · tối đa 10 phút</span><code>npm ci</code></li>
+    <li><span class="small">typecheck · bắt buộc · tối đa 5 phút</span><code>npx tsc --noEmit</code></li>
+    <li><span class="small">test · bắt buộc · tối đa 10 phút</span><code>npm test</code></li>
+    <li><span class="small">lint · không bắt buộc · tối đa 5 phút</span><code>npm run lint</code></li>
+  </ul>
+  <p class="small">Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</p>
+  <div class="foot"><button class="b xs out focus">Hủy</button><button class="b xs def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f18">
+<div class="dlg" role="dialog" aria-label="Duyệt lệnh kiểm tra">
+  <h5>Duyệt lệnh kiểm tra của shop?</h5>
+  <p class="small">Đúng các lệnh này, không qua shell, cho thư mục sau và các worktree của nó.</p>
+  <p class="mono path">/Users/me/code/shop</p>
+  
+  <ul class="cmds">
+    <li><span class="small">Chuẩn bị · tối đa 10 phút</span><code>npm ci</code></li>
+    <li><span class="small">typecheck · bắt buộc · tối đa 5 phút</span><code>npx tsc --noEmit</code></li>
+    <li><span class="small">test · bắt buộc · tối đa 10 phút</span><code>npm test</code></li>
+    <li><span class="small">lint · không bắt buộc · tối đa 5 phút</span><code>npm run lint</code></li>
+  </ul>
+  <p class="small">Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</p>
+  <div class="foot"><button class="b xs out focus">Hủy</button><button class="b xs def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1i. Câu hỏi duyệt trên host không rào được</h3><div class="pair"><div class="w" id="f19">
+<div class="dlg" role="dialog" aria-label="Duyệt lệnh kiểm tra">
+  <h5>Duyệt lệnh kiểm tra của shop?</h5>
+  <p class="small">Đúng các lệnh này, không qua shell, cho thư mục sau và các worktree của nó.</p>
+  <p class="mono path">/Users/me/code/shop</p>
+  <div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg><span>Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.</span></div>
+  <ul class="cmds">
+    <li><span class="small">Chuẩn bị · tối đa 10 phút</span><code>npm ci</code></li>
+    <li><span class="small">typecheck · bắt buộc · tối đa 5 phút</span><code>npx tsc --noEmit</code></li>
+    <li><span class="small">test · bắt buộc · tối đa 10 phút</span><code>npm test</code></li>
+    <li><span class="small">lint · không bắt buộc · tối đa 5 phút</span><code>npm run lint</code></li>
+  </ul>
+  <p class="small">Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</p>
+  <div class="foot"><button class="b xs out focus">Hủy</button><button class="b xs def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f20">
+<div class="dlg" role="dialog" aria-label="Duyệt lệnh kiểm tra">
+  <h5>Duyệt lệnh kiểm tra của shop?</h5>
+  <p class="small">Đúng các lệnh này, không qua shell, cho thư mục sau và các worktree của nó.</p>
+  <p class="mono path">/Users/me/code/shop</p>
+  <div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg><span>Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.</span></div>
+  <ul class="cmds">
+    <li><span class="small">Chuẩn bị · tối đa 10 phút</span><code>npm ci</code></li>
+    <li><span class="small">typecheck · bắt buộc · tối đa 5 phút</span><code>npx tsc --noEmit</code></li>
+    <li><span class="small">test · bắt buộc · tối đa 10 phút</span><code>npm test</code></li>
+    <li><span class="small">lint · không bắt buộc · tối đa 5 phút</span><code>npm run lint</code></li>
+  </ul>
+  <p class="small">Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</p>
+  <div class="foot"><button class="b xs out focus">Hủy</button><button class="b xs def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1j. Host không rào được (trên trang)</h3><div class="pair"><div class="w" id="f21"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div><div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg><span>Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div><div class="n" id="f22"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div><div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg><span>Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1l. Host chưa sẵn sàng: giữ lần đọc cuối, chưa lưu được</h3><div class="pair"><div class="w" id="f23"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div><div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host chưa sẵn sàng. Đây là lần đọc cuối, chưa lưu được.</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input disabled class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input disabled value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input disabled class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input disabled value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button disabled class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button disabled class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button disabled class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button disabled class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input disabled value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input disabled class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input disabled value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button disabled class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button disabled class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button disabled class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button disabled class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input disabled value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input disabled class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input disabled value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button disabled class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button disabled class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button disabled class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button disabled class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div><div class="n" id="f24"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div><div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host chưa sẵn sàng. Đây là lần đọc cuối, chưa lưu được.</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input disabled class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input disabled value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input disabled class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input disabled value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button disabled class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button disabled class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button disabled class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button disabled class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input disabled value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input disabled class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input disabled value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button disabled class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button disabled class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button disabled class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button disabled class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input disabled value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input disabled class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input disabled value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button disabled class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button disabled class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button disabled class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button disabled class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1m. Host từ chối lưu: giữ nguyên bản đang sửa</h3><div class="pair"><div class="w" id="f25"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa lưu</span></div>
+  <div class="card">
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test -- --coverage"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div><div class="pad"><div class="alert err" role="alert"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Chưa lưu được: host không cho phép ứng dụng này duyệt lệnh.</span></div></div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div><div class="n" id="f26"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa lưu</span></div>
+  <div class="card">
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test -- --coverage"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div><div class="pad"><div class="alert err" role="alert"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Chưa lưu được: host không cho phép ứng dụng này duyệt lệnh.</span></div></div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost">Bỏ thay đổi</button><button class="b sm def">Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1n. Host ở xa: gõ đường dẫn repo, hoặc chọn repo đã có danh sách</h3><div class="pair"><div class="w" id="f27"><div class="picks"><span class="pick">build-01 ▾</span><input class="mono" style="width:16rem;max-width:100%" aria-label="Đường dẫn repo trên host" value="/srv/app"><span class="pick">Repo đã có danh sách ▾</span></div><p class="mono">/srv/app</p>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div><div class="n" id="f28"><div class="picks"><span class="pick">build-01 ▾</span><input class="mono" style="width:16rem;max-width:100%" aria-label="Đường dẫn repo trên host" value="/srv/app"><span class="pick">Repo đã có danh sách ▾</span></div><p class="mono">/srv/app</p>
+<div class="group"><div class="ghead"><h3>Kiểm tra của repo</h3><span class="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.</span></div>
+  <div class="card"><div class="srow"><label class="f cmd"><span>Lệnh chuẩn bị (có thể để trống)</span><input class="mono" value="npm ci" placeholder="vd: npm ci"></label><p class="small">Chạy một lần trước kiểm tra đầu tiên của mỗi thư mục, ví dụ để cài gói.</p></div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="typecheck"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npx tsc --noEmit"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: typecheck"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" disabled aria-label="Đưa typecheck lên" title="Đưa typecheck lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa typecheck xuống" title="Đưa typecheck xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa typecheck" title="Xóa typecheck"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="test"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm test"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="10" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw on" role="switch" aria-checked="true" aria-label="Bắt buộc: test"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa test lên" title="Đưa test lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" aria-label="Đưa test xuống" title="Đưa test xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa test" title="Xóa test"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div>
+<div class="srow">
+  <div class="sfields">
+    <label class="f name"><span>Tên</span><input value="lint"></label>
+    <label class="f cmd"><span>Lệnh</span><input class="mono" value="npm run lint"></label>
+    <label class="f min"><span>Tối đa (phút)</span><input value="5" inputmode="numeric"></label>
+  </div>
+  
+  <div class="sctl"><span class="swl"><button class="sw" role="switch" aria-checked="false" aria-label="Bắt buộc: lint"></button>Bắt buộc</span>
+    <span class="order"><button class="b xs ghost sq" aria-label="Đưa lint lên" title="Đưa lint lên"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button><button class="b xs ghost sq" disabled aria-label="Đưa lint xuống" title="Đưa lint xuống"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button><button class="b xs ghost sq" aria-label="Xóa lint" title="Xóa lint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></span></div>
+</div></div><div class="foot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Thêm kiểm tra</button><span class="push"></span><button class="b xs ghost" disabled>Bỏ thay đổi</button><button class="b sm def" disabled>Lưu và duyệt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">1k. Host cũ</h3><div class="pair"><div class="w" id="f29"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div><div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.</span></div></div><div class="n" id="f30"><div class="picks"><span class="pick">Máy này ▾</span><span class="pick">shop ▾</span></div><div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.</span></div></div></div></div>
+</section>
+<section class="sec"><h2>2. “Kiểm tra” trên Việc và trên Task</h2><p class="note">Bàn phím: Chạy kiểm tra, Làm mới, rồi từng dòng: Chạy lại hoặc Dừng, “Lệnh và đầu ra” (Enter hoặc Space mở, đóng), khối đầu ra (cuộn bằng mũi tên). Nút Chạy lại và Dừng có nhãn đọc kèm tên kiểm tra. Dừng xong, focus chuyển sang Chạy lại của cùng dòng.</p>
+<details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Chữ tiếng Anh</span></summary><table><tr><td>Chờ chạy</td><td>Queued</td></tr><tr><td>Đang chạy</td><td>Running</td></tr><tr><td>Đạt</td><td>Passed</td></tr><tr><td>Không đạt</td><td>Failed</td></tr><tr><td>Quá giờ</td><td>Timed out</td></tr><tr><td>Đã dừng</td><td>Stopped</td></tr><tr><td>Mất liên lạc</td><td>Lost contact</td></tr><tr><td>Không chạy</td><td>Not run</td></tr><tr><td>Cũ</td><td>Out of date</td></tr><tr><td>Chưa chạy</td><td>Never run</td></tr><tr><td>Không rào, không bắt buộc</td><td>Unfenced, optional</td></tr><tr><td>Chạy kiểm tra, Chạy lại, Dừng, Làm mới</td><td>Run checks, Run again, Stop, Refresh</td></tr><tr><td>Lệnh và đầu ra</td><td>Command and output</td></tr><tr><td>Kiểm tra, Chạy</td><td>Checks, Run</td></tr><tr><td>Đang kiểm tra, Chưa đạt đủ, Bắt buộc đã đạt</td><td>Checking, Not all passed, Required ones passed</td></tr><tr><td>{count} bắt buộc chưa đạt</td><td>{count} required check not passed|{count} required checks not passed</td></tr><tr><td>Theo Lượt giao mới nhất, thư mục {folder}</td><td>By the newest Lượt giao, folder {folder}</td></tr><tr><td>Việc này chưa có Lượt giao nên chưa có thư mục để kiểm tra. “Xong” không bị chặn.</td><td>This item has no Lượt giao yet, so there is no folder to check. “Done” is not blocked.</td></tr><tr><td>mã thoát {code}, tối đa {count} phút, dừng sau {count} phút</td><td>exit code {code}, up to {count} minutes, stopped after {count} minutes</td></tr><tr><td>lần trước: Đạt / Không đạt</td><td>last time: Passed / Failed</td></tr><tr><td>đạt sau khi từng không đạt trên cùng nội dung</td><td>passed after failing on the same content</td></tr><tr><td>Nội dung thư mục đã đổi sau lần kiểm tra này.</td><td>The folder changed after this check.</td></tr><tr><td>Chờ host rảnh: mỗi lúc một kiểm tra</td><td>Waiting for the host: one check at a time</td></tr><tr><td>Chờ lần chạy trong thư mục kết thúc</td><td>Waiting for the run in this folder to end</td></tr><tr><td>Không chạy được lệnh: không tìm thấy chương trình {program}.</td><td>The command did not start: program {program} was not found.</td></tr><tr><td>Bạn đã dừng</td><td>You stopped it</td></tr><tr><td>Dừng bởi “Dừng mọi việc tự động”</td><td>Stopped by “Stop all automatic work”</td></tr><tr><td>Host khởi động lại khi lệnh đang chạy. Không tự chạy lại.</td><td>The host restarted while the command ran. It is not run again by itself.</td></tr><tr><td>Chuẩn bị không đạt ({command}, mã thoát {code}).</td><td>Setup failed ({command}, exit code {code}).</td></tr><tr><td>Máy không rào được, và công tắc cho phép việc tự động đang tắt.</td><td>This machine cannot fence, and the switch that allows automatic work is off.</td></tr><tr><td>Duyệt không còn hiệu lực. Duyệt lại trong Cài đặt.</td><td>The approval no longer holds. Approve again in Settings.</td></tr><tr><td>Thư mục không còn.</td><td>The folder is gone.</td></tr><tr><td>Lệnh, Thư mục, Mã thoát, Thời gian</td><td>Command, Folder, Exit code, Duration</td></tr><tr><td>8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</td><td>Last 8 KiB of the output, secrets filtered out. Opens at the last line.</td></tr><tr><td>Mở Cài đặt</td><td>Open Settings</td></tr><tr><td>Không đọc được kết quả kiểm tra: {why}</td><td>Could not read the check results: {why}</td></tr><tr><td>Host chưa sẵn sàng. Đây là lần đọc cuối, chưa chạy được gì.</td><td>The host is not ready. This is the last reading; nothing can run yet.</td></tr><tr><td>Tác tử đã sửa {file}: nó quyết định kiểm tra chạy gì.</td><td>An agent edited {file}: it decides what the check runs.</td></tr><tr><td>Lệnh kiểm tra đã sửa tệp.</td><td>The check command changed files.</td></tr><tr><td>Repo này chưa có lệnh kiểm tra</td><td>This repo has no check command yet</td></tr></table></details>
+<div class="state"><h3 class="t">2a. Trên trang Việc: có kiểm tra bắt buộc chưa đạt, một đầu ra đang mở</h3><div class="pair"><div class="w" id="f31"><div class="dlg"><h5><span class="mono">SHOP-12</span> · Làm tròn tổng tiền giỏ hàng</h5>
+  <div class="under"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Đang xem lại</span><span>Lỗi</span></div>
+  <div class="foot left"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Tải lại chi tiết</button><button class="b xs out">Giao…</button><button class="b xs out">Xem thay đổi</button></div>
+  
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>2 bắt buộc chưa đạt</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  <p class="small">Theo Lượt giao mới nhất, thư mục <span class="mono">gio-hang</span></p>
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">mã thoát 1 · 42 giây · 3 phút trước</p>
+  
+  <p class="why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Tác tử đã sửa package.json: nó quyết định kiểm tra chạy gì.</span></p>
+  <details open><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>build</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">lần trước: Đạt · 2 giờ trước</p>
+  <p class="why">Nội dung thư mục đã đổi sau lần kiểm tra này.</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run build</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">18 giây · 3 phút trước · đạt sau khi từng không đạt trên cùng nội dung</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run typecheck</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa chạy</span><b>lint</b><span class="small">không bắt buộc</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy</button></span>
+  </div>
+  
+  
+  
+  
+</li></ul>
+</section>
+  <p class="small">Mô tả, Lượt giao và lịch sử ở dưới như hiện nay.</p></div></div><div class="n" id="f32"><div class="dlg"><h5><span class="mono">SHOP-12</span> · Làm tròn tổng tiền giỏ hàng</h5>
+  <div class="under"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Đang xem lại</span><span>Lỗi</span></div>
+  <div class="foot left"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Tải lại chi tiết</button><button class="b xs out">Giao…</button><button class="b xs out">Xem thay đổi</button></div>
+  
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>2 bắt buộc chưa đạt</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  <p class="small">Theo Lượt giao mới nhất, thư mục <span class="mono">gio-hang</span></p>
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">mã thoát 1 · 42 giây · 3 phút trước</p>
+  
+  <p class="why warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Tác tử đã sửa package.json: nó quyết định kiểm tra chạy gì.</span></p>
+  <details open><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>build</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">lần trước: Đạt · 2 giờ trước</p>
+  <p class="why">Nội dung thư mục đã đổi sau lần kiểm tra này.</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run build</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">18 giây · 3 phút trước · đạt sau khi từng không đạt trên cùng nội dung</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run typecheck</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Chưa chạy</span><b>lint</b><span class="small">không bắt buộc</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy</button></span>
+  </div>
+  
+  
+  
+  
+</li></ul>
+</section>
+  <p class="small">Mô tả, Lượt giao và lịch sử ở dưới như hiện nay.</p></div></div></div></div>
+<div class="state"><h3 class="t">2b. Trên trang Task: đang chạy và chờ</h3><div class="pair"><div class="w" id="f33"><div class="pane"><p class="h">Sửa làm tròn tổng tiền</p><div class="card pad small">Sửa hàm tính tổng để làm tròn hai chữ số, thêm test.</div>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Đang kiểm tra</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>Dừng</button></span>
+  </div>
+  <p class="small">1 phút 12 giây · tối đa 10 phút</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Chờ chạy</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>Dừng</button></span>
+  </div>
+  <p class="small">Chờ host rảnh: mỗi lúc một kiểm tra</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Chờ chạy</span><b>lint</b><span class="small">không bắt buộc</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>Dừng</button></span>
+  </div>
+  <p class="small">Chờ lần chạy trong thư mục kết thúc</p>
+  
+  
+  
+</li></ul>
+</section><p class="h">Các lần chạy</p><div class="card pad small"><b>Lần 1: Xong</b></div></div></div><div class="n" id="f34"><div class="pane"><p class="h">Sửa làm tròn tổng tiền</p><div class="card pad small">Sửa hàm tính tổng để làm tròn hai chữ số, thêm test.</div>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Đang kiểm tra</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>Dừng</button></span>
+  </div>
+  <p class="small">1 phút 12 giây · tối đa 10 phút</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Chờ chạy</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>Dừng</button></span>
+  </div>
+  <p class="small">Chờ host rảnh: mỗi lúc một kiểm tra</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Chờ chạy</span><b>lint</b><span class="small">không bắt buộc</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>Dừng</button></span>
+  </div>
+  <p class="small">Chờ lần chạy trong thư mục kết thúc</p>
+  
+  
+  
+</li></ul>
+</section><p class="h">Các lần chạy</p><div class="card pad small"><b>Lần 1: Xong</b></div></div></div></div></div>
+<div class="state"><h3 class="t">2g. Việc chưa có Lượt giao: không có gì để kiểm tra, “Xong” như trước</h3><div class="pair"><div class="w" id="f35">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <p class="small">Việc này chưa có Lượt giao nên chưa có thư mục để kiểm tra. “Xong” không bị chặn.</p>
+  
+</section></div><div class="n" id="f36">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <p class="small">Việc này chưa có Lượt giao nên chưa có thư mục để kiểm tra. “Xong” không bị chặn.</p>
+  
+</section></div></div></div>
+<div class="state"><h3 class="t">2c. Quá giờ, không chạy được lệnh, đã dừng, mất liên lạc, cũ vì chính lệnh</h3><div class="pair"><div class="w" id="f37">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Chưa đạt đủ</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4"/><path d="M4.6 11a8 8 0 0 0 1.7 8.7 8 8 0 0 0 8.7 1.7"/><path d="M7.4 7.4a8 8 0 0 1 10.3 1 8 8 0 0 1 .9 10.2"/><path d="m2 2 20 20"/><path d="M12 12v-2"/></svg>Quá giờ</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">dừng sau 10 phút · hôm qua</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>build</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">2 phút trước</p>
+  <p class="why">Không chạy được lệnh: không tìm thấy chương trình pnpm.</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run build</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>Đã dừng</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">Bạn đã dừng · 5 phút trước</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>Đã dừng</span><b>e2e</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">Dừng bởi “Dừng mọi việc tự động” · 5 phút trước</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>Mất liên lạc</span><b>unit</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">Host khởi động lại khi lệnh đang chạy. Không tự chạy lại.</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>gen</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">lần trước: Đạt · vừa xong</p>
+  <p class="why">Lệnh kiểm tra đã sửa tệp.</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run gen</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li></ul>
+</section></div><div class="n" id="f38">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Chưa đạt đủ</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4"/><path d="M4.6 11a8 8 0 0 0 1.7 8.7 8 8 0 0 0 8.7 1.7"/><path d="M7.4 7.4a8 8 0 0 1 10.3 1 8 8 0 0 1 .9 10.2"/><path d="m2 2 20 20"/><path d="M12 12v-2"/></svg>Quá giờ</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">dừng sau 10 phút · hôm qua</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>build</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">2 phút trước</p>
+  <p class="why">Không chạy được lệnh: không tìm thấy chương trình pnpm.</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run build</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>Đã dừng</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">Bạn đã dừng · 5 phút trước</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>Đã dừng</span><b>e2e</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">Dừng bởi “Dừng mọi việc tự động” · 5 phút trước</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>Mất liên lạc</span><b>unit</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">Host khởi động lại khi lệnh đang chạy. Không tự chạy lại.</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>gen</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">lần trước: Đạt · vừa xong</p>
+  <p class="why">Lệnh kiểm tra đã sửa tệp.</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run gen</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li></ul>
+</section></div></div></div>
+<div class="state"><h3 class="t">2d. Không chạy, kèm lý do</h3><div class="pair"><div class="w" id="f39">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Chưa đạt đủ</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Chuẩn bị không đạt (npm ci, mã thoát 1).</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>build</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Máy không rào được, và công tắc cho phép việc tự động đang tắt.</p>
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>lint</b></span>
+    <span class="chk-act"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Duyệt không còn hiệu lực. Duyệt lại trong Cài đặt.</p>
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Thư mục không còn.</p>
+  
+  
+</li></ul>
+</section></div><div class="n" id="f40">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Chưa đạt đủ</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Chuẩn bị không đạt (npm ci, mã thoát 1).</p>
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>build</b></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Máy không rào được, và công tắc cho phép việc tự động đang tắt.</p>
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>lint</b></span>
+    <span class="chk-act"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Duyệt không còn hiệu lực. Duyệt lại trong Cài đặt.</p>
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>typecheck</b></span>
+    <span class="chk-act"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  
+  <p class="why">Thư mục không còn.</p>
+  
+  
+</li></ul>
+</section></div></div></div>
+<div class="state"><h3 class="t">2e. Host không rào được</h3><div class="pair"><div class="w" id="f41">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Bắt buộc đã đạt</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>test</b><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg>Không rào</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">42 giây · 3 phút trước</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>lint</b><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg>Không rào</span><span class="small">không bắt buộc</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">mã thoát 1 · 9 giây · 3 phút trước</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run lint</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li></ul>
+</section></div><div class="n" id="f42">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Bắt buộc đã đạt</span><span class="rbtns"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy kiểm tra</button><button class="b xs ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Làm mới</button></span></div>
+  
+  
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>test</b><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg>Không rào</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">42 giây · 3 phút trước</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>lint</b><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg>Không rào</span><span class="small">không bắt buộc</span></span>
+    <span class="chk-act"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">mã thoát 1 · 9 giây · 3 phút trước</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run lint</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li></ul>
+</section></div></div></div>
+<div class="state"><h3 class="t">2f. Chưa có lệnh, đang đọc, lỗi, host chưa sẵn sàng</h3><div class="pair"><div class="w" id="f43">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <div class="empty"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg><b>Repo này chưa có lệnh kiểm tra</b><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>Mở Cài đặt</button></div>
+  
+</section>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <p class="small">Đang đọc…</p>
+  
+</section>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <div class="alert err"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Không đọc được kết quả kiểm tra: thư mục không mở được</span><button class="b xs out">Thử lại</button></div>
+  
+</section>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host chưa sẵn sàng. Đây là lần đọc cuối, chưa chạy được gì.</span></div>
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">3 phút trước</p>
+  
+  
+  
+</li></ul>
+</section></div><div class="n" id="f44">
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <div class="empty"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg><b>Repo này chưa có lệnh kiểm tra</b><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>Mở Cài đặt</button></div>
+  
+</section>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <p class="small">Đang đọc…</p>
+  
+</section>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <div class="alert err"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Không đọc được kết quả kiểm tra: thư mục không mở được</span><button class="b xs out">Thử lại</button></div>
+  
+</section>
+<section class="region" aria-label="Kiểm tra">
+  <div class="rhead"><h4>Kiểm tra</h4></div>
+  
+  <div class="alert warn-a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Host chưa sẵn sàng. Đây là lần đọc cuối, chưa chạy được gì.</span></div>
+  <ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>test</b></span>
+    <span class="chk-act"><button class="b xs out" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy lại</button></span>
+  </div>
+  <p class="small">3 phút trước</p>
+  
+  
+  
+</li></ul>
+</section></div></div></div>
+</section>
+<section class="sec"><h2>3. “Xong” khi kiểm tra bắt buộc chưa đạt</h2><p class="note">Bàn phím: câu hỏi mở với Hủy được chọn; Tab tới Xem kiểm tra, Đóng dù chưa đạt. Enter không bao giờ đóng nhầm. Esc đóng, focus về thẻ Việc.</p>
+<details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Chữ tiếng Anh</span></summary><table><tr><td>{key} chưa đạt kiểm tra</td><td>{key} has not passed its checks</td></tr><tr><td>Đóng Việc này dù chưa đạt? Tên kiểm tra và trạng thái được ghi vào lịch sử.</td><td>Close this item although they have not passed? Check names and states go into its history.</td></tr><tr><td>Xem kiểm tra, Đóng dù chưa đạt</td><td>See checks, Close without passing</td></tr><tr><td>Các kiểm tra bắt buộc này chưa đạt cho nội dung hiện tại:</td><td>These required checks have not passed for the current content:</td></tr><tr><td>Lịch sử, Desktop của bạn, vừa xong</td><td>History, your Desktop, just now</td></tr><tr><td>Đóng dù chưa đạt · {names and states}</td><td>Closed without passing · {names and states}</td></tr><tr><td>Chưa đóng được {key}. Kiểm tra bắt buộc chưa đạt: {names and states}.</td><td>{key} is not closed. Required checks not passed: {names and states}.</td></tr></table></details>
+<div class="state"><h3 class="t">3a. Bấm “Xong” (menu thẻ, hoặc kéo sang cột Xong): host từ chối, app hỏi</h3><div class="pair"><div class="w" id="f45"><div class="dlg" role="alertdialog" aria-label="Chưa đóng được SHOP-12">
+  <h5>SHOP-12 chưa đạt kiểm tra</h5>
+  <p class="small">Các kiểm tra bắt buộc này chưa đạt cho nội dung hiện tại:</p>
+  <ul class="named"><li><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>test</b></li><li><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>build</b></li></ul>
+  <p>Đóng Việc này dù chưa đạt? Tên kiểm tra và trạng thái được ghi vào lịch sử.</p>
+  <div class="foot"><button class="b xs out focus">Hủy</button><button class="b xs out">Xem kiểm tra</button><button class="b xs des">Đóng dù chưa đạt</button></div>
+</div></div><div class="n" id="f46"><div class="dlg" role="alertdialog" aria-label="Chưa đóng được SHOP-12">
+  <h5>SHOP-12 chưa đạt kiểm tra</h5>
+  <p class="small">Các kiểm tra bắt buộc này chưa đạt cho nội dung hiện tại:</p>
+  <ul class="named"><li><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>test</b></li><li><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>build</b></li></ul>
+  <p>Đóng Việc này dù chưa đạt? Tên kiểm tra và trạng thái được ghi vào lịch sử.</p>
+  <div class="foot"><button class="b xs out focus">Hủy</button><button class="b xs out">Xem kiểm tra</button><button class="b xs des">Đóng dù chưa đạt</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">3b. Sau khi đóng: dòng ghi lại trong lịch sử của Việc</h3><div class="pair"><div class="w" id="f47"><section class="region"><div class="rhead"><h4>Lịch sử</h4></div><p class="audit"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Đóng dù chưa đạt</b> · test: Không đạt, build: Cũ<br><span class="small">Desktop của bạn · vừa xong</span></span></p></section></div><div class="n" id="f48"><section class="region"><div class="rhead"><h4>Lịch sử</h4></div><p class="audit"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>Đóng dù chưa đạt</b> · test: Không đạt, build: Cũ<br><span class="small">Desktop của bạn · vừa xong</span></span></p></section></div></div></div>
+<div class="state"><h3 class="t">3c. Đóng lỗi vì lý do khác (hoặc app cũ): câu của host, không có nút bỏ qua</h3><div class="pair"><div class="w" id="f49"><div class="alert err"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Chưa đóng được SHOP-12. Kiểm tra bắt buộc chưa đạt: test (Không đạt), build (Cũ).</span></div></div><div class="n" id="f50"><div class="alert err"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><span>Chưa đóng được SHOP-12. Kiểm tra bắt buộc chưa đạt: test (Không đạt), build (Cũ).</span></div></div></div></div>
+</section>
+<section class="sec"><h2>4. Một chặng quy trình có kiểm tra</h2><p class="note">Bàn phím: trong chặng, các bước trước, rồi các kiểm tra, rồi nút cuối chặng. Không có nút bỏ qua kiểm tra trong lần chạy.</p>
+<details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Chữ tiếng Anh</span></summary><table><tr><td>Duyệt và push chỉ hỏi sau khi kiểm tra bắt buộc đạt.</td><td>Approval and push are asked only after the required checks pass.</td></tr><tr><td>Hết {count} vòng sửa, kiểm tra chưa đạt: {names}.</td><td>After {count} fix rounds, checks still not passing: {names}.</td></tr><tr><td>Chạy tiếp từ kiểm tra</td><td>Resume from the checks</td></tr><tr><td>Chặng cần kiểm tra {name} mà repo chưa duyệt.</td><td>The stage needs check {name}, which the repo has not approved.</td></tr><tr><td>Vòng sửa {count}, nhận lệnh và đầu ra của {name}</td><td>Fix round {count}, given the command and output of {name}</td></tr><tr><td>{name} không đạt</td><td>{name} failed</td></tr></table></details>
+<div class="state"><h3 class="t">4a. Kiểm tra đang chạy sau các bước: chưa hỏi duyệt</h3><div class="pair"><div class="w" id="f51">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Đang kiểm tra</span></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span><b>test</b></span>
+    
+  </div>
+  <p class="small">20 giây · tối đa 10 phút</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Chờ chạy</span><b>typecheck</b></span>
+    
+  </div>
+  
+  
+  
+  
+</li></ul></div>
+  <div class="sfoot"><span class="small">Duyệt và push chỉ hỏi sau khi kiểm tra bắt buộc đạt.</span></div>
+</div></div><div class="n" id="f52">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Đang kiểm tra</span></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span><b>test</b></span>
+    
+  </div>
+  <p class="small">20 giây · tối đa 10 phút</p>
+  
+  
+  
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Chờ chạy</span><b>typecheck</b></span>
+    
+  </div>
+  
+  
+  
+  
+</li></ul></div>
+  <div class="sfoot"><span class="small">Duyệt và push chỉ hỏi sau khi kiểm tra bắt buộc đạt.</span></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">4b. Không đạt, người sửa đang sửa (vòng 1)</h3><div class="pair"><div class="w" id="f53">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Vòng sửa 1</span><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div><div class="step"><span class="dot busy"></span><span class="who">Người sửa</span><span class="note2">Vòng sửa 1 · nhận lệnh và đầu ra của test</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>test không đạt</span></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>test</b></span>
+    
+  </div>
+  <p class="small">lần trước: Không đạt · mã thoát 1</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>typecheck</b></span>
+    
+  </div>
+  <p class="small">lần trước: Đạt</p>
+  
+  
+  
+</li></ul></div>
+  
+</div></div><div class="n" id="f54">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Vòng sửa 1</span><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Đang chạy</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div><div class="step"><span class="dot busy"></span><span class="who">Người sửa</span><span class="note2">Vòng sửa 1 · nhận lệnh và đầu ra của test</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>test không đạt</span></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>test</b></span>
+    
+  </div>
+  <p class="small">lần trước: Không đạt · mã thoát 1</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Cũ</span><b>typecheck</b></span>
+    
+  </div>
+  <p class="small">lần trước: Đạt</p>
+  
+  
+  
+</li></ul></div>
+  
+</div></div></div></div>
+<div class="state"><h3 class="t">4c. Hết vòng sửa: lần chạy hỏng, chạy tiếp được</h3><div class="pair"><div class="w" id="f55">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Vòng sửa 3</span><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Hỏng</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div><div class="step"><span class="dot busy"></span><span class="who">Người sửa</span><span class="note2">Vòng sửa 3 · Xong</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>test không đạt</span></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>test</b></span>
+    
+  </div>
+  <p class="small">mã thoát 1 · 40 giây</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>typecheck</b></span>
+    
+  </div>
+  <p class="small">18 giây</p>
+  
+  
+  
+</li></ul></div>
+  <div class="sfoot"><p class="why err">Hết 3 vòng sửa, kiểm tra chưa đạt: test.</p><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy tiếp từ kiểm tra</button></div>
+</div></div><div class="n" id="f56">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>Vòng sửa 3</span><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Hỏng</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div><div class="step"><span class="dot busy"></span><span class="who">Người sửa</span><span class="note2">Vòng sửa 3 · Xong</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>test không đạt</span></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Không đạt</span><b>test</b></span>
+    
+  </div>
+  <p class="small">mã thoát 1 · 40 giây</p>
+  
+  
+  <details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Lệnh và đầu ra</span></summary>
+<dl><dt>Lệnh</dt><dd class="mono">npm run test</dd><dt>Thư mục</dt><dd class="mono">~/iketerm/workspaces/shop/gio-hang</dd><dt>Mã thoát</dt><dd>1</dd><dt>Thời gian</dt><dd>42 giây</dd></dl>
+<p class="small">8 KiB cuối của đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.</p>
+<pre tabindex="0">✗ cart total rounds to two decimals
+  expected "19.90" received "19.899999999999995"
+  at src/cart.test.ts:41:18
+␛[31m&lt;img src=x onerror=alert(1)&gt; https://example.invalid ␛[0m
+Tests: 1 failed, 214 passed</pre></details>
+</li>
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge busy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>Đạt</span><b>typecheck</b></span>
+    
+  </div>
+  <p class="small">18 giây</p>
+  
+  
+  
+</li></ul></div>
+  <div class="sfoot"><p class="why err">Hết 3 vòng sửa, kiểm tra chưa đạt: test.</p><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy tiếp từ kiểm tra</button></div>
+</div></div></div></div>
+<div class="state"><h3 class="t">4d. Chặng cần một kiểm tra repo chưa duyệt</h3><div class="pair"><div class="w" id="f57">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Hỏng</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>build</b></span>
+    
+  </div>
+  
+  <p class="why">Chặng cần kiểm tra build mà repo chưa duyệt.</p>
+  
+  
+</li></ul></div>
+  <div class="sfoot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>Mở Cài đặt</button><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy tiếp từ kiểm tra</button></div>
+</div></div><div class="n" id="f58">
+<div class="stage" tabindex="-1">
+  <div class="shead"><span class="num">2</span><b>Làm</b><span class="sbadges"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Hỏng</span></span></div>
+  <div class="sbody"><div class="step"><span class="dot busy"></span><span class="who">Người làm</span><span class="note2">Xong</span><button class="b xs ghost">Bản ghi</button></div></div>
+  <div class="sbody"><div class="rhead"><h4>Kiểm tra</h4></div><ul class="chks">
+<li class="chk">
+  <div class="chk-top">
+    <span class="chk-id"><span class="badge outline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg>Không chạy</span><b>build</b></span>
+    
+  </div>
+  
+  <p class="why">Chặng cần kiểm tra build mà repo chưa duyệt.</p>
+  
+  
+</li></ul></div>
+  <div class="sfoot"><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>Mở Cài đặt</button><button class="b xs out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Chạy tiếp từ kiểm tra</button></div>
+</div></div></div></div>
+</section>
+<section class="sec"><h2>5. Trang chủ</h2><p class="note">Bàn phím: như hàng Trang chủ hiện nay (Mở). Mở đưa tới lần chạy, focus vào chặng hỏng.</p>
+<details><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Chữ tiếng Anh</span></summary><table><tr><td>Kiểm tra không đạt: {names}</td><td>Checks failed: {names}</td></tr><tr><td>Kiểm tra quá giờ: {names}</td><td>Checks timed out: {names}</td></tr></table></details>
+<div class="state"><h3 class="t">5a. “Vừa xong”: lần chạy quy trình hỏng vì kiểm tra</h3><div class="pair"><div class="w" id="f59"><div class="group"><div class="ghead"><span class="dot muted"></span><h3>Vừa xong</h3></div><ul class="hlist"><li class="card hrow"><div class="hmain"><p class="ht" title="Làm tròn tổng tiền giỏ hàng">Làm tròn tổng tiền giỏ hàng</p><p class="hmeta"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Lỗi</span><span>Kiểm tra không đạt: test</span><span>Quy trình</span><span class='mono'>SHOP-12</span><span>3 phút</span></p></div><div class="hbtn"><button class="b xs out" aria-label="Mở Làm tròn tổng tiền giỏ hàng">Mở</button></div></li><li class="card hrow"><div class="hmain"><p class="ht" title="Thêm mã giảm giá theo nhóm khách">Thêm mã giảm giá theo nhóm khách</p><p class="hmeta"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Lỗi</span><span>Kiểm tra quá giờ: e2e, test</span><span>Quy trình</span><span>1 giờ</span></p></div><div class="hbtn"><button class="b xs out" aria-label="Mở Thêm mã giảm giá theo nhóm khách">Mở</button></div></li></ul></div></div><div class="n" id="f60"><div class="group"><div class="ghead"><span class="dot muted"></span><h3>Vừa xong</h3></div><ul class="hlist"><li class="card hrow"><div class="hmain"><p class="ht" title="Làm tròn tổng tiền giỏ hàng">Làm tròn tổng tiền giỏ hàng</p><p class="hmeta"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Lỗi</span><span>Kiểm tra không đạt: test</span><span>Quy trình</span><span class='mono'>SHOP-12</span><span>3 phút</span></p></div><div class="hbtn"><button class="b xs out" aria-label="Mở Làm tròn tổng tiền giỏ hàng">Mở</button></div></li><li class="card hrow"><div class="hmain"><p class="ht" title="Thêm mã giảm giá theo nhóm khách">Thêm mã giảm giá theo nhóm khách</p><p class="hmeta"><span class="badge error"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>Lỗi</span><span>Kiểm tra quá giờ: e2e, test</span><span>Quy trình</span><span>1 giờ</span></p></div><div class="hbtn"><button class="b xs out" aria-label="Mở Thêm mã giảm giá theo nhóm khách">Mở</button></div></li></ul></div></div></div></div>
+</section>
+
+<section class="sec"><h2>Thành phần</h2>
+<p class="note"><b>Dùng lại:</b> Card, Badge (kèm icon), Button (xs, sm, outline, ghost, destructive, default), Input, Switch, Select, Dialog / confirmDialog, Alert, Empty, Collapsible, khung <code>Region</code> của trang Việc, thẻ chặng và hàng bước của màn Quy trình, hàng của Trang chủ, <code>SettingsPage</code> (Card, SettingRow).</p>
+<p class="note"><b>Mới:</b> một khối “Kiểm tra” dùng chung cho Việc, Task và chặng quy trình; một hàng kiểm tra (trạng thái, tên, dấu, nút, lệnh và đầu ra); bảng trạng thái sang chữ, icon, màu ở <code>src/lib/checks.ts</code> kèm <code>checks.check.ts</code>; biểu mẫu danh sách kiểm tra trong Cài đặt; ô chọn thư mục theo host (RepoPick chọn mã repo của máy này nên không dùng được). Câu hỏi “Đóng dù chưa đạt” cần ba nút: confirmDialog chỉ có hai, nên là Dialog riêng.</p>
+<p class="note"><b>Chữ của spec không vừa màn hình:</b> “Không chạy: chuẩn bị không đạt” và “Không chạy: máy không rào được” quá dài cho một badge ở 240 px: badge ghi “Không chạy”, lý do ở dòng dưới. “Cũ” một mình làm mất kết quả trước: thêm “lần trước: Đạt / Không đạt”. “Chạy tiếp từ bước hỏng” sai khi không bước nào hỏng: đề xuất “Chạy tiếp từ kiểm tra”. “Chưa chạy” không có trong bảng trạng thái mục 4 nhưng Q1 có nhắc: bản nháp dùng nó cho kiểm tra chưa có kết quả.</p>
+</section>
+<script>for (const p of document.querySelectorAll("pre")) p.scrollTop = p.scrollHeight;</script>
