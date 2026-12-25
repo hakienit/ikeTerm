@@ -1,6 +1,6 @@
 # Heavy terminal output (IKE-415)
 
-Status: design, 2026-12-25. Nothing is built and nothing was run for this file: the measurements in section 2 are the EM's, the rest comes from reading the code. One question for the PM (section 9). Module: Terminal (`docs/terminal.html`).
+Status: built, 2026-12-25 (f3bae3a9, bcad5fc0); the measurements after it are at the end, AC15 is not measured. Module: Terminal (`docs/terminal.html`).
 
 ## 1. Goal
 
@@ -174,3 +174,18 @@ Then `code-reviewer` on all, `security-reviewer` on T2, and the flow page (skill
 **Answered by the PM, 2026-12-25: (a).** ikeTerm skips the oldest waiting part, keeps at least the newest 4 MiB, and says how many MB it skipped.
 
 **Measured the same day, hidden window of ikeTerm Dev:** work in slices of 12 ms, each continued by `setTimeout(0)` as xterm does, got 13 slices in 25 s. The gaps grew from a few ms to about 1 s, and the last one was longer than the rest of the time. So the slowed timers of section 2 are real, and a tick can take longer than a second: AC14 decides whether chunks of 4 MiB are enough.
+
+**Measured after it was built (M1), 2026-12-25, ikeTerm Dev, debug build, the same 19.7 MB in a real Shell tab.** "Read" is the time until the terminal answers the cursor query after the text.
+
+| Window | `cat` ended | Read | CPU: app, page, host |
+| ------ | ----------- | ---- | -------------------- |
+| hidden, before | 0.8 s | not after 90 s | about 6 s, 3.5 s, 2.4 s |
+| hidden for under a minute, after | 0.7 s | 0.7 s | 0.9 s, 0.6 s, 1.4 s |
+| hidden for 7 minutes, after | 1.1 s | 3.0 s | 3.4 s, 1.4 s, 1.6 s |
+| visible, after | 1.3 s | 1.3 s | 1.2 s, 0.8 s, 1.8 s |
+
+- AC14 (12 MB, hidden for under a minute): 0.6 s. Holds (target 15 s); the 19.7 MB after 7 minutes hold it for a longer hiding too.
+- Key to echo, visible: p50 2 ms, p95 4 ms, longest 9 ms (before: 3, 10 and 13 ms, with a busier machine).
+- Memory of the page: 226 MB right after the text, 100 MB 45 s later.
+- 19.7 MB went through without words about skipped output being looked for; whether a part was skipped was not checked in these runs. The 12 MB run is below the limit.
+- Not measured: AC15 (`yes` and Ctrl+C), a release build, Windows and Linux.

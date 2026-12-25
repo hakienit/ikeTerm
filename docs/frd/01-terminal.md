@@ -55,6 +55,28 @@ Host (`iketerm-host`) giữ phiên sống khi app đóng. Desktop gọi các l�
 - `kill {session}`: dừng phiên (desired = stopped).
 - `list {}`: liệt kê mọi phiên.
 
+## Yêu cầu khi chương trình in nhiều
+
+### FR-TH3. Output nhiều (IKE-415)
+
+Spec: `docs/terminal-output-spec.md`, mục 3 (AC1 đến AC15) và phần "As built" của mục 5. Áp dụng cho terminal của máy này; host, giao thức và sự kiện `pty-data` không đổi, nên Desktop mới chạy được với host cũ. Cỡ tính theo độ dài chuỗi ở trang.
+
+- **Gom output trên đường tới trang.** Mẩu đầu tiên sau 8 ms im lặng của một phiên đi ngay; mẩu bị giữ đi muộn nhất 8 ms sau mẩu giữ đầu tiên (Windows có thể thêm vài ms). Một sự kiện không quá 256 KiB, trừ khi riêng một mẩu từ host đã lớn hơn. Chữ đang giữ đi trước sự kiện thoát, sự kiện trạng thái và `host-lost`. Phiên này không làm phiên khác phải chờ.
+- **Trang đưa cho terminal từng khối một**, không quá 128 KiB khi cửa sổ hiện và 4 MiB khi ẩn. Chữ chờ từ 16 MB trở xuống thì không mất ký tự nào.
+- **Quá 16 MB đang chờ** thì phần cũ nhất bị bỏ qua và ít nhất 4 MB mới nhất được giữ. Không bao giờ quá 32 MB đang chờ: nếu tới lúc đó vẫn không có chỗ cắt sạch thì bỏ hết phần đang chờ, và còn lại ít hơn 4 MB.
+- **App nói bỏ bao nhiêu**, theo MB tròn, ít nhất 1: "[đã bỏ qua {size} MB đầu ra: chương trình in nhanh hơn terminal đọc kịp]". Trong tab Shell, ở màn hình thường và không có vùng cuộn, đó là một dòng ở hàng cuối của terminal. Trong tab mở bằng một lệnh (như Claude), hoặc khi chương trình chạy toàn màn hình hay đã đặt vùng cuộn, đó là một thẻ trong dải trên terminal, không ghi gì vào terminal.
+- **Giữ từ phần bị bỏ:** màn hình thường hay toàn màn hình, bracketed paste, theo dõi chuột, phím con trỏ kiểu ứng dụng, con trỏ ẩn hay hiện, vùng cuộn, màu chữ và tiêu đề. Câu hỏi về con trỏ hay thiết bị vẫn được trả lời (câu giống nhau trả lời một lần). Không chuỗi điều khiển dở dang nào hiện ra thành chữ.
+- **Không giữ:** ảnh bị bỏ không được vẽ (thông báo "quá lớn", "không giữ" vẫn hiện); vị trí con trỏ; con trỏ đã cất và các điểm tab. Hình của chương trình toàn màn hình có thể chưa đủ cho tới khi chương trình vẽ lại.
+- `[Process đã thoát]` đến sau mọi output và không bao giờ bị bỏ. Thông báo không chen vào giữa một dòng còn đang đến. Đóng tab thì bỏ phần đang chờ.
+- Chưa kiểm ở đây: AC14 và AC15 đo trên app thật (spec không ghi kết quả); Windows và Linux trên máy thật.
+
+- AC:
+  - Gom output (AC1 đến AC5). Rust: `a_flood_in_one_instant_leaves_as_few_events_with_the_same_text_in_order`, `a_piece_after_a_quiet_moment_leaves_at_once_and_a_held_one_after_8_ms_from_the_first`, `a_piece_longer_than_the_limit_goes_whole`, `held_text_leaves_before_every_other_event_and_one_session_does_not_delay_another`, `held_text_leaves_before_a_lost_host_is_told`, `the_output_of_a_program_reaches_the_page_whole_and_before_its_exit`.
+  - Khối, giới hạn bỏ qua và đóng tab (AC6, AC7, AC8, AC13): `src/lib/termFeed.check.ts`.
+  - Dưới giới hạn (AC7): `e2e: AC7, AC12: below the limit nothing is skipped or said, every query is answered, and the exit line is last`.
+  - Dòng chữ và những gì được giữ (AC8 đến AC10): `e2e: AC9, AC10, AC12: past the limit a shell says in a line what was skipped, keeps the modes and colour, answers the query once`, `e2e: AC9, AC10: a full-screen program switched on in the skipped part is in its screen and region, and the words are a tile`, `e2e: AC9, AC12: in a tab started with a command the words are a tile, nothing is written, and the title of the skipped part is taken`, `e2e: AC9: a region set in a full screen that the skipped part left again does not stay on the normal screen`. Vùng cuộn trong tab Shell: `e2e/terminal-output.spec.ts`.
+  - Ảnh, thông báo và dòng thoát (AC11, AC12): `e2e: AC11: a skipped picture is not drawn and shows no data, and the notices of the skipped text still appear`, `e2e: AC12: output and an exit that come while a resize holds the output end with the exit line`, `e2e: a notice does not split a line whose rest still waits in the feed`.
+
 ## Yêu cầu theo flow
 
 Mỗi nhóm flow là một FR. Mỗi flow là một AC.
@@ -387,5 +409,6 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Phiên không tự khôi phục khi host khởi động lại (không lưu vào SQLite).
 - Ring buffer giữ 4 MB cuối cùng; nếu output lớn hơn thì mất phần đầu.
+- Chương trình in nhanh hơn terminal đọc, quá 16 MB đang chờ, thì phần cũ nhất bị bỏ qua và app nói bỏ bao nhiêu (FR-TH3). Chương trình không bị bắt chờ.
 - Windows ConPTY có hành vi khác (ống giữ mở sau exit), cần thăm dò.
 - Khôi phục phiên Claude chỉ hoạt động với `--resume <sessionId>`, không tự làm.
