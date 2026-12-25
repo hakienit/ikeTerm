@@ -212,9 +212,10 @@ finish_run() {
   [ "$n" -ge 4 ] || die "could not make search patterns from the backup; the backup is kept"
   pass "search patterns ready ($n)"
   # 4. copies, whole or inside larger files; paths only. The backup stays until the search and the prompts are done, so an
-  #    interrupted --finish can be run again (patterns are rebuilt from the backup). -D skip: a FIFO must not hang grep.
+  #    interrupted --finish can be run again (patterns are rebuilt from the backup). A search that stops early keeps it too.
   echo "Searching $HOME and ${TMPDIR:-/tmp} for copies of the old key (this can take minutes)..."
-  grep -rlF -D skip -f "$w/patterns" --exclude-dir="$(basename "$w")" --exclude="$(basename "$backup")" "$HOME" "${TMPDIR:-/tmp}" > "$w/hits" 2> "$w/grep.err" || true
+  /usr/bin/python3 -I scripts/find-copies.py "$w/patterns" "$w/skipped" "$w" "$backup" -- "$HOME" "${TMPDIR:-/tmp}" > "$w/hits" ||
+    die "the search did not finish: the backup is kept, run --finish again"
   hits=$(wc -l < "$w/hits" | tr -d ' ')
   echo "copies found: $hits"
   while IFS= read -r p; do
@@ -226,8 +227,12 @@ finish_run() {
       echo "holds the old key inside a larger file, clean it by hand: $p"
     fi
   done < "$w/hits"
-  sed -n 's/^grep: \(.*\): Operation not permitted$/\1/p' "$w/grep.err" | sort -u | sed 's/^/not searched (macOS privacy): /' | head -n 20 || true # head closes the pipe early
-  # 5. delete the backup, last
+  n=$(wc -l < "$w/skipped" | tr -d ' ')
+  echo "not searched: $n"
+  head -n 20 "$w/skipped"
+  # 5. delete the backup, last, and only when the owner has read the lists above
+  read -rp "Delete the backup of the old key now? [y/N] " ans </dev/tty || ans=
+  [ "$ans" = y ] || die "the backup is kept: run --finish again when you are ready"
   rm -f "$backup" "$key.tmp"
   pass "backup deleted"
   # 6. what the owner must handle alone
