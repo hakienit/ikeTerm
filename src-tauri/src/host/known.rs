@@ -497,7 +497,12 @@ mod tests {
         assert_eq!(*count.lock().unwrap(), 1);
         assert!(filters.iter().all(|f| Arc::ptr_eq(f, &filters[0])), "one filter for all of them");
         assert!(matches(&filters[0], &canary("a")) && matches(&filters[0], &canary("host")));
-        known.advance(LIFE - Duration::from_secs(1));
+        // how old the reading is by this clock, which is the real time and what `advance` adds: a slow machine counts
+        let age = || {
+            let st = known.lock();
+            Known::now(&st).saturating_duration_since(st.last.as_ref().unwrap().at)
+        };
+        known.advance((LIFE - Duration::from_secs(1)).saturating_sub(age()));
         runs[0].filter(&[]).unwrap();
         assert_eq!(*count.lock().unwrap(), 1);
         known.advance(Duration::from_secs(2));
