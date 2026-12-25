@@ -297,8 +297,16 @@ pub(crate) fn absent(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
 }
 
+#[cfg(test)]
+thread_local!(pub(crate) static DENIED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
+
 /// What lies at `p` itself (a link is not followed), `None` when nothing is there, `Err` when that cannot be told.
 pub(crate) fn look(p: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    // a test has the system refuse one place
+    #[cfg(test)]
+    if DENIED.with(|denied| denied.borrow().as_deref() == Some(p)) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
     match std::fs::symlink_metadata(p) {
         Ok(found) => Ok(Some(found)),
         Err(e) if absent(&e) => Ok(None),
@@ -651,7 +659,7 @@ fn refused(key: &str) -> String {
 }
 
 /// The most of the index's listing that is read; a longer listing refuses the folder.
-const INDEX_CAP: usize = 64 << 20;
+pub(crate) const INDEX_CAP: usize = 64 << 20;
 
 /// git follows object folder lists this many steps on from the repository's own.
 const ALTERNATES_DEPTH: usize = 5;
@@ -701,30 +709,38 @@ fn refused_file(what: &str) -> String {
 }
 
 /// The lists of further object folders (`objects/info/alternates`), which git opens: the one of `objects` and, as git does, those of each
-/// folder named. An entry is judged by its text before anything under it is opened; `what` names the first list in a refusal.
-fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
+/// folder named. `read` gives the folder git counts from and the text of its list; `next` judges an entry, before anything under it is
+/// opened, and says which folder it names; `bad` is for a list that is not followed.
+pub(crate) fn object_lists<E>(objects: PathBuf, read: impl Fn(PathBuf) -> Result<Option<(PathBuf, String)>, E>, next: impl Fn(&Path, &str) -> Result<PathBuf, E>, bad: impl Fn(&Path) -> E) -> Result<(), E> {
     let (mut queue, mut seen) = (vec![(objects, 0)], 0);
     while let Some((dir, depth)) = queue.pop() {
-        // git counts what a list names from where its folder really lies
-        if !followed(&dir) {
-            return Some(refused_file(what));
-        }
-        let dir = canonical(&dir).unwrap_or(dir);
-        let text = match small_file(&dir.join("info/alternates"), false) {
-            Ok(Some(t)) => t,
-            Ok(None) => continue,
-            Err(_) => return Some(refused_file(what)),
-        };
+        let Some((dir, text)) = read(dir)? else { continue };
         for entry in text.split('\n').map(line).filter(|e| !e.is_empty() && !e.starts_with('#')) {
             seen += 1;
-            let Some(to) = pointed_to(&dir, entry).filter(|_| !entry.starts_with('"') && seen <= ALTERNATES_MAX) else { return Some(refused_file(what)) };
+            if entry.starts_with('"') || seen > ALTERNATES_MAX {
+                return Err(bad(&dir));
+            }
             // a relative entry counts from the object folder that lists it
+            let to = next(&dir, entry)?;
             if depth < ALTERNATES_DEPTH {
                 queue.push((to, depth + 1));
             }
         }
     }
-    None
+    Ok(())
+}
+
+/// The host's refusal for the object folder lists of `objects`; `what` names the first list in it.
+fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
+    let read = |dir: PathBuf| {
+        if !followed(&dir) {
+            return Err(());
+        }
+        // git counts what a list names from where its folder really lies
+        let dir = canonical(&dir).unwrap_or(dir);
+        small_file(&dir.join("info/alternates"), false).map(|text| text.map(|text| (dir, text))).map_err(|_| ())
+    };
+    object_lists(objects, read, |dir, entry| pointed_to(dir, entry).ok_or(()), |_| ()).err().map(|()| refused_file(what))
 }
 
 /// What a system leaves in any folder. git runs only files with a hook's name.

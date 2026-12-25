@@ -232,7 +232,7 @@ mod tests {
     use std::process::Command;
 
     fn sh(dir: &Path, args: &[&str]) {
-        let out = Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        let out = Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false", "-c", "gc.auto=0"]).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
@@ -348,6 +348,7 @@ mod tests {
     #[test]
     fn sync_fast_forwards_a_clean_primary_only() {
         let (dir, upstream) = repo("sync");
+        crate::git::guard::local_remotes(&dir);
         let primary = dir.join("primary");
         sh(&dir, &["clone", "-q", upstream.to_str().unwrap(), "primary"]);
         let commit = |n: &str| {

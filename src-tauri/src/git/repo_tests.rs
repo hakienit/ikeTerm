@@ -10,7 +10,7 @@ use super::*;
 fn run(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .current_dir(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(args)
         .status()
         .unwrap()
@@ -749,6 +749,7 @@ fn rebase_plain_and_interactive_remote_branches_force_with_lease_and_tags() {
     let _ = fs::remove_dir_all(&base);
     let (remote, repo) = (base.join("remote.git"), base.join("repo"));
     fs::create_dir_all(&repo).unwrap();
+    super::guard::local_remotes(&base);
     run(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
     run(&repo, &["init", "-q", "-b", "main"]);
     run(&repo, &["config", "user.name", "t"]);
@@ -842,7 +843,8 @@ fn rebase_plain_and_interactive_remote_branches_force_with_lease_and_tags() {
 /// What the app's git was handed in folders whose path holds `name`, each command as one line.
 fn handed(name: &str) -> Vec<String> {
     let all = HANDED.lock().unwrap_or_else(|e| e.into_inner());
-    all.iter().filter(|(dir, _)| dir.to_string_lossy().contains(name)).map(|(_, args)| args.join(" ")).collect()
+    // the listing of the index the check of a folder makes is left out: it is no command a caller asked for
+    all.iter().filter(|(dir, _)| dir.to_string_lossy().contains(name)).map(|(_, args)| args.join(" ")).filter(|line| !line.ends_with("ls-files -s -z")).collect()
 }
 
 /// IKE-401: every git call of a timed command carries the empty hooks folder, a pressed one's none; a remote and a branch follow `--`.
@@ -860,6 +862,7 @@ fn timed_commands_hand_git_the_empty_hooks_folder_and_pressed_ones_do_not() {
         base.join(to).to_string_lossy().into_owned()
     };
     let hooks = format!("-c core.hooksPath={}", super::guard::test_data().join("no-hooks").display());
+    super::guard::local_remotes(&base);
     let (synced, branches, fetched, pressed) = (clone("synced"), clone("branches"), clone("fetched"), clone("pressed"));
     run(&up, &["commit", "-q", "--allow-empty", "-m", "b"]);
     crate::primary::sync(Path::new(&synced)).unwrap();
@@ -970,6 +973,7 @@ fn a_repo_with_a_setting_of_its_own_is_told_with_its_sentence_and_the_others_are
         run(&base.join(to), &["config", "user.email", "t@t"]);
         base.join(to).to_string_lossy().into_owned()
     };
+    super::guard::local_remotes(&base);
     let (good, held) = (clone("good"), clone("held"));
     run(&up, &["commit", "-q", "--allow-empty", "-m", "b"]);
     git_fetch(held.clone(), true).unwrap();

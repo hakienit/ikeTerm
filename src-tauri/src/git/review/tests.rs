@@ -17,7 +17,8 @@ pub fn leaks(text: &str) -> bool {
 }
 
 pub fn run(dir: &Path, args: &[&str]) {
-    let ok = Command::new("git").current_dir(dir).args(args).output().unwrap().status.success();
+    // a commit must not start git's maintenance, which takes away a worktree entry a test planted
+    let ok = Command::new("git").current_dir(dir).args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]).args(args).output().unwrap().status.success();
     assert!(ok, "git {args:?}");
 }
 

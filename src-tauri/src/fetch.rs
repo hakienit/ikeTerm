@@ -76,6 +76,11 @@ fn taken((buf, done): (Arc<Mutex<Vec<u8>>>, Receiver<()>), until: Instant) -> St
 
 /// `monitor_exec` with the token itself.
 pub fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
+    exec_checked(crate::git::guard::network, cwd, argv, stdin, token, timeout_secs)
+}
+
+/// `refused` says why nothing may start in a folder: `gh` and `glab` run git where they are started.
+fn exec_checked(refused: fn(&std::path::Path) -> Option<String>, cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
     let (program, args) = argv.split_first().ok_or("empty command")?;
     let input = match stdin {
         Some(text) => Some(fill_secret(&text, token.as_deref())?),
@@ -84,6 +89,9 @@ pub fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token
     let mut cmd = Command::new(crate::platform::program(program));
     cmd.args(args);
     if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
+        if let Some(why) = refused(std::path::Path::new(&dir)) {
+            return Err(why);
+        }
         cmd.current_dir(dir);
     }
     if let Some(path) = crate::pty::login_path() {
@@ -229,5 +237,17 @@ mod tests {
         let out = run_capped(cmd, None, Duration::from_secs(1)).unwrap();
         assert!(t.elapsed() < Duration::from_secs(1 + 2 + 3), "{:?}", t.elapsed());
         assert!(out.stdout.contains("hi"), "{:?}", out.stdout);
+    }
+
+    #[test]
+    fn nothing_starts_in_a_folder_that_is_refused() {
+        let dir = std::env::temp_dir().join(format!("iketerm-exec-refused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |refused: fn(&std::path::Path) -> Option<String>| exec_checked(refused, Some(dir.to_string_lossy().into_owned()), ["git", "init", "-q", "made"].map(String::from).to_vec(), None, None, None);
+        assert_eq!(run(|_| Some("why".into())).err(), Some("why".into()));
+        assert!(!dir.join("made").exists());
+        assert_eq!(run(|_| None).map(|o| o.code).ok(), Some(Some(0)));
+        assert!(dir.join("made").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
