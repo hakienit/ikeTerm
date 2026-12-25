@@ -787,8 +787,8 @@ fn over_cap(vi: String, en: String) -> String {
     tr(format!("Lần chạy không bắt đầu: {vi}"), format!("a run does not start: {en}"))
 }
 
-/// The host's data folder and every folder of home named `.iketerm*` (both channels and their backups; real paths, name order, each once),
-/// as `(as written, real path)`. The data folder is first (IKE-335 C4). No cap here: the folder check takes them all, and `build` refuses a
+/// The host's data folder, every folder of home named `.iketerm*` (both channels and their backups; real paths, name order, each once)
+/// and the two channels' names also where they are no folder, as `(as written, real path)`. The data folder is first (IKE-335 C4). No cap here: the folder check takes them all, and `build` refuses a
 /// run when there are more than `MAX_IKETERM` of home, because a folder past a cap would get no rule.
 fn iketerm_roots(home: &Path, data: &Path) -> Vec<(PathBuf, PathBuf)> {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -801,6 +801,13 @@ fn iketerm_roots(home: &Path, data: &Path) -> Vec<(PathBuf, PathBuf)> {
             continue;
         }
         out.push((p, r));
+    }
+    // both channels have rules whether or not their folder is there
+    for name in [".iketerm", ".iketerm-dev"] {
+        let (p, r) = (home.join(name), real(home).join(name));
+        if !p.is_dir() && !out.iter().any(|(_, o)| key(o, CI) == key(&r, CI)) {
+            out.push((p, r));
+        }
     }
     out
 }
@@ -4228,12 +4235,28 @@ mod tests {
         assert!(e.contains("(x)"), "{e}");
     }
 
+    #[test]
+    fn both_channels_folders_are_ruled_whether_or_not_they_are_there() {
+        let r = rig("rb-channels");
+        mk(&[&r.home.join(".iketerm-dev")]);
+        for file in [false, true] {
+            if file {
+                std::fs::write(r.home.join(".iketerm"), "x").unwrap();
+            }
+            let deny = list(&r.head().unwrap()["permissions"]["deny"]);
+            for name in [".iketerm", ".iketerm-dev"] {
+                assert!(has_all(&deny, &rules_of(&r.home.join(name).join("host.json"), &["Read"])), "{name}, a file: {file}");
+            }
+            assert_eq!(r.home.join(".iketerm").exists(), file, "nothing is made");
+        }
+    }
+
     /// IKE-335 review: a cap that would leave an ikeTerm folder, a name or an account with no rule refuses the run, naming the cap, on the
     /// interactive path too; the 16th folder of home starts, the 17th does not; the data folder that is one of home's counts once.
     #[test]
     fn a_cap_that_would_leave_an_iketerm_folder_without_a_rule_refuses_the_run() {
         let r = rig("rb-cap");
-        for i in 1..MAX_IKETERM {
+        for i in 1..MAX_IKETERM - 1 {
             mk(&[&r.home.join(format!(".iketerm-backup{i:02}"))]);
         }
         mk(&[&r.home.join(".iketerm-dev")]);
@@ -4242,6 +4265,8 @@ mod tests {
         assert!(has_all(&dev_deny, &rules_of(&r.home.join(".iketerm-dev").join("host.json"), &["Read"])), "`.iketerm-dev` sorts after the backups and still has its rules");
         let dot = r.home.join(".iketerm");
         mk(&[&dot]);
+        assert!(r.head().is_ok(), "`.iketerm` has its place before it is there");
+        mk(&[&r.home.join(".iketerm-backup99")]);
         for e in [r.head().unwrap_err(), fenced(&r.data, &r.run()).unwrap_err()] {
             assert!(e.contains(&MAX_IKETERM.to_string()) && e.contains(".iketerm"), "the 17th refuses, naming the cap: {e}");
         }

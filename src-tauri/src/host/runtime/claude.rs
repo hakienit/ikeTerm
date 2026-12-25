@@ -1074,7 +1074,8 @@ mod tests;
 #[cfg(test)]
 pub(crate) fn npm_style_claude(dir: &Path) -> (PathBuf, PathBuf) {
     let (js, out) = (dir.join("argv.js"), dir.join("argv.json"));
-    std::fs::write(&js, "require('fs').writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)))").unwrap();
+    // the arguments, and beside them a copy of the settings: where they go by a file it is gone when the run ends
+    std::fs::write(&js, "const fs=require('fs'),a=process.argv.slice(3);fs.writeFileSync(process.argv[2],JSON.stringify(a));const i=a.lastIndexOf('--settings');if(i>=0){const v=a[i+1];fs.writeFileSync(process.argv[2]+'.settings',v.startsWith('{')?v:fs.readFileSync(v))}").unwrap();
     #[cfg(windows)]
     let program = {
         let p = dir.join("claude.cmd");

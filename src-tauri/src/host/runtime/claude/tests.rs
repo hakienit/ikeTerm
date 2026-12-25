@@ -352,6 +352,11 @@ fn strict_mcp_config_is_in_every_headless_run_once_and_a_proposal_gets_no_mcp_co
     }
 }
 
+/// What the stand-in of `npm_style_claude` was given as `--settings`, read while the run had it.
+fn settings_given(out: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(format!("{}.settings", out.display())).unwrap()).unwrap()
+}
+
 /// IKE-335 AC15: a `--settings` over 64 KiB goes by file (every system), a small one inline (except on Windows).
 #[test]
 fn a_settings_value_over_64_kib_goes_by_file_on_every_system() {
@@ -455,14 +460,14 @@ fn a_host_runs_settings_reach_an_npm_installed_claude() {
     }
     let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
     let value = &got[got.iter().rposition(|a| a == "--settings").expect("--settings") + 1];
-    if cfg!(windows) {
+    // inline or by file (`sandbox::needs_file`): a file is the run's, and gone when the run ended
+    if !value.starts_with('{') {
         assert_eq!(Path::new(value), settings_path(&runs, "ex-spill"));
         assert!(!Path::new(value).exists(), "gone when the run ended");
-    } else {
-        let v: Value = serde_json::from_str(value).unwrap();
-        assert!(v["sandbox"].is_object() && v["permissions"]["deny"].to_string().contains("Read(//"), "{v}");
-        assert!(v["permissions"]["allow"].to_string().contains("Read(//"), "the run's own folder is an allow rule in the settings: {v}");
     }
+    let v = settings_given(&out);
+    assert!(v["sandbox"].is_object() && v["permissions"]["deny"].to_string().contains("Read(//"), "{v}");
+    assert!(v["permissions"]["allow"].to_string().contains("Read(//"), "the run's own folder is an allow rule in the settings: {v}");
     sandbox::home_for_tests(&data, None);
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&home);
@@ -515,13 +520,8 @@ fn a_run_that_must_be_fenced_is_refused_without_a_fence_and_asks_claude_to_refus
             assert!(Instant::now() < end, "the run did not end");
             std::thread::sleep(Duration::from_millis(50));
         }
-        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-        let value = &got[got.iter().rposition(|a| a == "--settings").expect("--settings") + 1];
-        // on Windows the settings go by a file that is gone with the run: only that the run starts is seen there
-        if !cfg!(windows) {
-            let v: Value = serde_json::from_str(value).unwrap();
-            assert_eq!(v["sandbox"]["failIfUnavailable"], must, "{id}: {v}");
-        }
+        let v = settings_given(&out);
+        assert_eq!(v["sandbox"]["failIfUnavailable"], must, "{id}: {v}");
     }
     sandbox::reading_for_tests(&data, None, false);
     sandbox::home_for_tests(&data, None);
@@ -879,7 +879,7 @@ mod process {
     #[test]
     fn a_run_of_the_host_gets_the_sandbox_settings_last() {
         let d = dir("fence");
-        let script = format!(r#"for a; do last2=$prev; prev=$a; done; printf '%s\n%s' "$last2" "$prev" > "{d}/args"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        let script = format!(r#"for a; do last2=$prev; prev=$a; done; [ -f "$prev" ] && prev=$(cat "$prev"); printf '%s\n%s' "$last2" "$prev" > "{d}/args"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
         home_for(&d.join("data"));
         let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(d.join("data")), req_in(&d, "p"));
         assert!(started.is_ok());
