@@ -403,6 +403,8 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
 pub struct Parsed {
     pub events: Vec<RunEvent>,
     pub ended: Option<(Outcome, Option<String>)>,
+    /// The end is the `error_during_execution` that `claude` also writes when it is interrupted.
+    pub error_during_execution: bool,
 }
 
 /// Reads the lines `claude -p --output-format stream-json` writes. It is tolerant: a line that is not JSON, a type it does not know and a
@@ -581,6 +583,7 @@ impl Parser {
                 other => Outcome::Failed(format!("claude reported {}", other.chars().take(60).collect::<String>())),
             }
         };
+        out.error_during_execution = subtype == "error_during_execution" && matches!(outcome, Outcome::Failed(_));
         out.ended = Some((outcome, text));
     }
 }
@@ -851,7 +854,8 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
                 for e in p.events {
                     sink.event(e);
                 }
-                if p.ended.is_some() && ended.is_none() {
+                // Written after the run was told to stop, that error is the stop's own doing: why it was stopped is how it ended.
+                if p.ended.is_some() && ended.is_none() && !(p.error_during_execution && stopping != Stopping::No) {
                     ended = p.ended;
                     ended_at = Some(Instant::now());
                 }
@@ -907,7 +911,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
         let _ = std::fs::remove_file(settings_path(dir, &execution));
     }
     let code = exit.and_then(|s| s.code());
-    // The end is what Claude said when it said it; otherwise why the process ended.
+    // The end is what Claude said when it said it of the run; otherwise why the process ended.
     let (outcome, result) = match (ended, stopping) {
         (Some(done), _) => done,
         (None, Stopping::Cancel) => (Outcome::Cancelled, None),

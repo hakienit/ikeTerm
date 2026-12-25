@@ -1132,6 +1132,54 @@ mod process {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// IKE-410: `claude` writes a result line while it is interrupted. The error it says there is the stop's own doing; any other
+    /// answer, and an error from before the stop, is what happened.
+    #[test]
+    fn a_stopped_run_is_told_by_why_it_was_stopped_and_not_by_the_error_of_the_interrupt() {
+        const STOPPED: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1}"#;
+        const TURNS: &str = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":3}"#;
+        const GOOD: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":1}"#;
+        let failed = |events: &[RunEvent], why: &str| matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Failed(r), .. }) if r.contains(why));
+        // the line `claude` writes when it is interrupted, whether the owner cancels, and how the run then reads
+        for (n, (line, cancel)) in [(STOPPED, true), (STOPPED, false), (TURNS, true), (GOOD, true)].into_iter().enumerate() {
+            let d = dir(&format!("on-int{n}"));
+            std::fs::write(d.join("line"), format!("{line}\n")).unwrap();
+            let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; trap 'cat "{d}/line"; exit 0' INT TERM; echo $$ > "{d}/me"; while :; do sleep 0.1; done"#, d = d.display());
+            let mut req = req_in(&d, "p");
+            // the run that is not cancelled is stopped by its time
+            req.limits.max_seconds = (!cancel).then_some(1);
+            // Time to say its line before a harder step. TERM is trapped too: tests started as a shell's background job ignore INT.
+            let patient = Timing { step: Duration::from_secs(3), ..quick() };
+            let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(patient), req);
+            let handle = started.unwrap();
+            if cancel {
+                let end = Instant::now() + Duration::from_secs(60);
+                while pid_of(&d.join("me")).is_none() {
+                    assert!(Instant::now() < end, "the script did not start");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                handle.cancel();
+            }
+            let events = sink.wait(30);
+            let ok = match (line, cancel) {
+                (STOPPED, true) => matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, .. })),
+                (STOPPED, false) => failed(&events, "longer than the maximum time"),
+                (TURNS, _) => failed(&events, "maximum number of turns"),
+                _ => matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Succeeded, .. })),
+            };
+            let read = events.iter().any(|e| matches!(e, RunEvent::Usage { .. }));
+            assert!(ok && read, "{line} cancel {cancel}: {events:?}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        // the same error said before anything stopped the run: it failed, also where it is then ended for not leaving
+        let d = dir("error-first");
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}' '{STOPPED}'; sleep 300"#);
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let events = sink.wait(30);
+        assert!(failed(&events, "claude stopped on an error"), "{events:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_run_that_takes_longer_than_its_time_is_stopped_and_fails_with_the_reason() {
         let d = dir("timeout");
