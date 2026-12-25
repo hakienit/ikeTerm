@@ -637,15 +637,8 @@ impl Tasks {
 
     /// One look at the DM. `Ok(false)` when there is nothing to listen for any more, or this listener (`stop`) was told to stop.
     fn phone_tick(&self, d: &Discord, queue: &std::sync::mpsc::SyncSender<(String, Job)>, stop: &AtomicBool) -> Result<bool, DErr> {
-        let pairing = {
-            let mut g = self.phone.pairing.lock().unwrap();
-            if g.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
-                *g = None;
-                *self.phone.error.lock().unwrap() = Some(tr("Mã gắn đã hết hạn.", "The pairing code has expired.").to_string());
-            }
-            g.as_ref().map(|p| (p.user_id.clone(), p.channel_id.clone(), p.last_id.clone()))
-        };
-        if let Some((user, channel, last)) = pairing {
+        let pairing = self.phone.pairing.lock().unwrap().as_ref().map(|p| (p.user_id.clone(), p.channel_id.clone(), p.last_id.clone(), p.expires <= Instant::now()));
+        if let Some((user, channel, last, expired)) = pairing {
             let msgs = d.messages(&channel, last.as_deref())?;
             for m in msgs {
                 // `run`, as for a mark below (IKE-352): a stopped look reads no code, counts no attempt and writes no pairing.
@@ -657,7 +650,12 @@ impl Tasks {
                 let mut g = self.phone.pairing.lock().unwrap();
                 let Some(p) = g.as_mut() else { return Ok(true) };
                 p.last_id = Some(m.id.clone());
-                if m.author != user || m.bot {
+                // in the chat that is already paired, what a pairing reads is read for good: a pairing given up leaves no code to the model (IKE-394)
+                if self.store.phone_get().ok().flatten().is_some_and(|r| r.channel_id == channel) {
+                    let _ = self.store.phone_seen(&m.id);
+                }
+                // an expired code pairs nothing, but is read all the same before the pairing is dropped
+                if expired || m.author != user || m.bot {
                     continue;
                 }
                 if m.content.trim() == p.code {
@@ -691,6 +689,14 @@ impl Tasks {
                     return Ok(true);
                 }
             }
+            if expired {
+                let mut g = self.phone.pairing.lock().unwrap();
+                // not one that was opened while this look was out
+                if g.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
+                    *g = None;
+                    *self.phone.error.lock().unwrap() = Some(tr("Mã gắn đã hết hạn.", "The pairing code has expired.").to_string());
+                }
+            }
             return Ok(true);
         }
         let Some(row) = self.store.phone_get().ok().flatten().filter(|r| r.enabled) else { return Ok(false) };
@@ -703,6 +709,10 @@ impl Tasks {
                 let _run = self.phone.run.lock().unwrap();
                 if stop.load(Ordering::Relaxed) {
                     return Ok(false);
+                }
+                // this look began before the chat was paired again: what it holds may be the code, and is the pairing's to read (IKE-394)
+                if self.phone.pairing.lock().unwrap().as_ref().is_some_and(|p| p.channel_id == row.channel_id) {
+                    return Ok(true);
                 }
                 let _ = self.store.phone_seen(&m.id);
             }
@@ -1385,6 +1395,59 @@ mod tests {
         r.wait("answered two", |r| r.sent().iter().any(|m| m == "echo two"));
         assert_eq!(r.asked.load(Ordering::SeqCst), 1);
         r.t.phone_stop();
+    }
+
+    /// The chat is paired, and a look at its DM is out while it is paired again: what is said before `go` is what that look gets.
+    fn paired_again_with_a_look_out(name: &str) -> (Rig, String, std::sync::mpsc::Sender<()>) {
+        let r = rig(name, |i| Ok(format!("echo {}", last_line(i))));
+        r.paired();
+        let (here, go) = r.hold();
+        here.recv_timeout(Duration::from_secs(60)).expect("the listener looks at the DM");
+        let code = r.pair();
+        (r, code, go)
+    }
+
+    /// One worker takes the questions in order: once this one is answered, whatever was queued before it has been asked.
+    fn nothing_but_the_next_message_is_asked(r: &Rig) {
+        r.say(USER, "after");
+        r.wait("answered", |r| r.sent().iter().any(|m| m == "echo after"));
+        assert_eq!(r.asked.load(Ordering::SeqCst), 1, "{:?}", r.sent());
+        r.t.phone_stop();
+    }
+
+    /// IKE-394: the code of a second pairing is for the pairing only, also when a look that began before it reads it.
+    #[test]
+    fn the_code_of_a_second_pairing_in_one_chat_is_not_a_question() {
+        let (r, code, go) = paired_again_with_a_look_out("again");
+        r.say(USER, &code);
+        go.send(()).unwrap();
+        r.wait("paired again", |r| r.sent().iter().filter(|m| m.starts_with("Paired.") || m.starts_with("Đã gắn.")).count() == 2);
+        nothing_but_the_next_message_is_asked(&r);
+    }
+
+    /// IKE-394: a second pairing given up after wrong codes leaves none of them for the model.
+    #[test]
+    fn wrong_codes_of_a_second_pairing_are_not_questions_afterwards() {
+        let (r, _, go) = paired_again_with_a_look_out("again-wrong");
+        for _ in 0..WRONG_MAX {
+            r.say(USER, "not the code");
+        }
+        go.send(()).unwrap();
+        r.wait("given up", |r| r.sent().iter().any(|m| m.starts_with("Too many wrong codes") || m.starts_with("Sai mã quá nhiều")));
+        nothing_but_the_next_message_is_asked(&r);
+    }
+
+    /// IKE-394: a code typed after it has expired is not a question either.
+    #[test]
+    fn an_expired_code_of_a_second_pairing_is_not_a_question() {
+        let (r, code, go) = paired_again_with_a_look_out("again-expired");
+        r.t.phone.pairing.lock().unwrap().as_mut().unwrap().expires = Instant::now();
+        r.say(USER, &code);
+        go.send(()).unwrap();
+        r.wait("dropped", |r| r.t.phone.pairing.lock().unwrap().is_none());
+        let error = r.t.phone_state().unwrap().error.unwrap_or_default();
+        assert!(error.contains("expired") || error.contains("hết hạn"), "{error}");
+        nothing_but_the_next_message_is_asked(&r);
     }
 
     #[test]
