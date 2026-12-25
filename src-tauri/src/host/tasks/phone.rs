@@ -637,9 +637,19 @@ impl Tasks {
 
     /// One look at the DM. `Ok(false)` when there is nothing to listen for any more, or this listener (`stop`) was told to stop.
     fn phone_tick(&self, d: &Discord, queue: &std::sync::mpsc::SyncSender<(String, Job)>, stop: &AtomicBool) -> Result<bool, DErr> {
-        let pairing = self.phone.pairing.lock().unwrap().as_ref().map(|p| (p.user_id.clone(), p.channel_id.clone(), p.last_id.clone(), p.expires <= Instant::now()));
+        // an expired pairing is dropped before its chat is read, which may fail for good. Only in the chat already paired is it read once
+        // more: what was typed there is not left to the model (IKE-394)
+        let paired = self.store.phone_get().ok().flatten().map(|r| r.channel_id);
+        let pairing = {
+            let mut g = self.phone.pairing.lock().unwrap();
+            if g.as_ref().is_some_and(|p| Some(&p.channel_id) != paired.as_ref()) {
+                self.phone_drop_expired(&mut g);
+            }
+            g.as_ref().map(|p| (p.user_id.clone(), p.channel_id.clone(), p.last_id.clone(), p.expires <= Instant::now()))
+        };
         if let Some((user, channel, last, expired)) = pairing {
             let msgs = d.messages(&channel, last.as_deref())?;
+            let newest = msgs.last().map(|m| m.id.clone());
             for m in msgs {
                 // `run`, as for a mark below (IKE-352): a stopped look reads no code, counts no attempt and writes no pairing.
                 // Order: `run`, `pairing`, store. It is let go before anything is sent
@@ -651,7 +661,8 @@ impl Tasks {
                 let Some(p) = g.as_mut() else { return Ok(true) };
                 p.last_id = Some(m.id.clone());
                 // in the chat that is already paired, what a pairing reads is read for good: a pairing given up leaves no code to the model (IKE-394)
-                if self.store.phone_get().ok().flatten().is_some_and(|r| r.channel_id == channel) {
+                let here = self.store.phone_get().ok().flatten().is_some_and(|r| r.channel_id == channel);
+                if here {
                     let _ = self.store.phone_seen(&m.id);
                 }
                 // an expired code pairs nothing, but is read all the same before the pairing is dropped
@@ -680,6 +691,10 @@ impl Tasks {
                 }
                 p.wrong += 1;
                 if p.wrong >= WRONG_MAX {
+                    // what came with the last try is read for good as well
+                    if let Some(newest) = newest.as_deref().filter(|_| here) {
+                        let _ = self.store.phone_seen(newest);
+                    }
                     *g = None;
                     drop(g);
                     drop(run);
@@ -690,12 +705,8 @@ impl Tasks {
                 }
             }
             if expired {
-                let mut g = self.phone.pairing.lock().unwrap();
-                // not one that was opened while this look was out
-                if g.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
-                    *g = None;
-                    *self.phone.error.lock().unwrap() = Some(tr("Mã gắn đã hết hạn.", "The pairing code has expired.").to_string());
-                }
+                // not one that was opened while this look was out: it has not expired
+                self.phone_drop_expired(&mut self.phone.pairing.lock().unwrap());
             }
             return Ok(true);
         }
@@ -754,6 +765,14 @@ impl Tasks {
         }
         self.phone_report(d, &row.channel_id)?;
         Ok(true)
+    }
+
+    /// Drops the pairing if its code has expired, and says so.
+    fn phone_drop_expired(&self, pairing: &mut Option<Pairing>) {
+        if pairing.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
+            *pairing = None;
+            *self.phone.error.lock().unwrap() = Some(tr("Mã gắn đã hết hạn.", "The pairing code has expired."));
+        }
     }
 
     /// What the user approved here and has ended since is told in the chat, once, in the host's words: which proposal, and how it ended.
@@ -835,16 +854,18 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
         std::thread::spawn(move || super::phone_gateway::gateway_thread(me, d, stop, clicked));
     }
     let mut wait = POLL;
-    let mut failing = false;
+    let mut failed: Option<String> = None;
     while !stop.load(Ordering::Relaxed) {
         let Some(t) = me.upgrade() else { break };
         match t.phone_tick(&d, &tx, &stop) {
             Ok(true) => {
                 wait = POLL;
                 // what the network did is over; what a pairing said (a wrong code, an expired one) stays until Settings starts again
-                if failing {
-                    *t.phone.error.lock().unwrap() = None;
-                    failing = false;
+                if let Some(said) = failed.take() {
+                    let mut error = t.phone.error.lock().unwrap();
+                    if error.as_ref() == Some(&said) {
+                        *error = None;
+                    }
                 }
             }
             Ok(false) => break,
@@ -854,8 +875,8 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
             }
             Err(DErr::Limited(w)) => wait = w.max(POLL),
             Err(e) => {
-                failing = true;
-                *t.phone.error.lock().unwrap() = Some(e.text());
+                failed = Some(e.text());
+                *t.phone.error.lock().unwrap() = failed.clone();
                 wait = if wait == POLL { BACKOFF } else { (wait * 2).min(Duration::from_secs(60)) };
             }
         }
@@ -1065,6 +1086,8 @@ mod tests {
         next: u64,
         /// The next calls answer with this status (and a `Retry-After: 0` for 429), this many times.
         fail: Option<(u16, usize)>,
+        /// The stranger's DM answers 403 to a look.
+        shut: bool,
         gets: usize,
         /// The next look at the DM waits at the door: it says it is there, and is answered only when let go, with what was said by then.
         hold: Option<(std::sync::mpsc::Sender<()>, Receiver<()>)>,
@@ -1201,7 +1224,14 @@ mod tests {
                         f.callbacks.push((path.clone(), body.clone()));
                         (if f.callback_status == 0 { 204 } else { f.callback_status }, false, json!({}))
                     } else if method == "POST" && path == "/users/@me/channels" {
-                        (200, false, json!({ "id": "900" }))
+                        (200, false, json!({ "id": if body["recipient_id"] == STRANGER { "901" } else { "900" } }))
+                    } else if method == "POST" && path == "/channels/901/messages" {
+                        (200, false, json!({ "id": "1" }))
+                    } else if method == "GET" && path.starts_with("/channels/901/messages") {
+                        match f.shut {
+                            true => (403, false, json!({ "message": "Missing Access", "code": 50001 })),
+                            false => (200, false, json!([])),
+                        }
                     } else if method == "GET" && path.starts_with("/channels/900/messages") {
                         let after: u64 = path.split("after=").nth(1).and_then(|r| r.split('&').next()).and_then(|v| v.parse().ok()).unwrap_or(0);
                         let mut list: Vec<Value> = f.messages.iter().filter(|m| m["id"].as_str().and_then(|i| i.parse::<u64>().ok()).unwrap_or(0) > after).cloned().collect();
@@ -1437,6 +1467,18 @@ mod tests {
         nothing_but_the_next_message_is_asked(&r);
     }
 
+    /// IKE-394: nor are the ones that came with the last try, in the same look.
+    #[test]
+    fn codes_typed_past_the_last_try_are_not_questions_either() {
+        let (r, _, go) = paired_again_with_a_look_out("again-more");
+        for _ in 0..WRONG_MAX + 2 {
+            r.say(USER, "not the code");
+        }
+        go.send(()).unwrap();
+        r.wait("given up", |r| r.sent().iter().any(|m| m.starts_with("Too many wrong codes") || m.starts_with("Sai mã quá nhiều")));
+        nothing_but_the_next_message_is_asked(&r);
+    }
+
     /// IKE-394: a code typed after it has expired is not a question either.
     #[test]
     fn an_expired_code_of_a_second_pairing_is_not_a_question() {
@@ -1448,6 +1490,35 @@ mod tests {
         let error = r.t.phone_state().unwrap().error.unwrap_or_default();
         assert!(error.contains("expired") || error.contains("hết hạn"), "{error}");
         nothing_but_the_next_message_is_asked(&r);
+    }
+
+    /// IKE-394: an expired pairing of another chat is dropped, also when that chat cannot be read, and the paired one is heard.
+    #[test]
+    fn an_expired_pairing_of_a_chat_that_cannot_be_read_leaves_the_paired_one_heard() {
+        let r = rig("again-shut", |i| Ok(format!("echo {}", last_line(i))));
+        r.paired();
+        r.t.phone_pair(STRANGER, CLIENT_DESKTOP).unwrap();
+        r.fake.lock().unwrap().shut = true;
+        r.t.phone.pairing.lock().unwrap().as_mut().unwrap().expires = Instant::now();
+        nothing_but_the_next_message_is_asked(&r);
+        assert!(r.t.phone.pairing.lock().unwrap().is_none());
+    }
+
+    /// What a pairing says stays, also when the look before the one that says it had failed.
+    #[test]
+    fn an_expired_code_is_still_told_after_a_look_that_failed() {
+        let (r, _, go) = paired_again_with_a_look_out("again-failed");
+        r.t.phone.pairing.lock().unwrap().as_mut().unwrap().expires = Instant::now();
+        // the look that is out fails, and the next one finds the code expired
+        r.fake.lock().unwrap().fail = Some((500, 1));
+        go.send(()).unwrap();
+        r.wait("dropped", |r| r.t.phone.pairing.lock().unwrap().is_none());
+        // answered by a later look: whatever the listener does after a look has been done
+        r.say(USER, "after");
+        r.wait("answered", |r| r.sent().iter().any(|m| m == "echo after"));
+        let error = r.t.phone_state().unwrap().error.unwrap_or_default();
+        assert!(error.contains("expired") || error.contains("hết hạn"), "{error}");
+        r.t.phone_stop();
     }
 
     #[test]
