@@ -272,6 +272,7 @@ What breaks for real tests, and what is done:
 | A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
 | A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
 | `/tmp` written by name on macOS | known limit; `TMPDIR` works |
+| A repo whose `.claude` or `.mcp.json` is a link, on Linux | known limit: the check gets no fence and does not run. On macOS it works |
 | A hook installer that writes `.git/config` during an install | may fail; the trial looks |
 
 ### 10.3 The trial, before the runner is built
@@ -435,7 +436,7 @@ What each Rust task takes from 10.2 to 10.4:
 - **R2:** `(deny default)` and the names; paths by `-D`; the start mark; session and descriptors, as one function R6 calls too; the typed ports in the profile and the function that binds them before a start; the list of mount names that were absent; the probes and the real work.
 - **R4:** the proxy, its addresses and limits; trial 3.
 - **R6:** the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark or when a typed port is taken; removing the leftover mount files; the hash and the raw window.
-- **R7:** the filter, then the cut counted in the raw window; the reasons `fence` and `port`; `localPorts` in `check.save`; no second start.
+- **R7:** the worker applies the switch "only fenced runs" itself through `sandbox::refusal`, before a check starts (the fence's own list no longer refuses for it); a test holds it; the filter, then the cut counted in the raw window; the reasons `fence` and `port`; `localPorts` in `check.save`; no second start.
 
 No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 

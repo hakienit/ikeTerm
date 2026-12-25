@@ -68,7 +68,8 @@ Spec: `docs/terminal-output-spec.md`, mục 3 (AC1 đến AC15) và phần "As b
 - **Giữ từ phần bị bỏ:** màn hình thường hay toàn màn hình, bracketed paste, theo dõi chuột, phím con trỏ kiểu ứng dụng, con trỏ ẩn hay hiện, vùng cuộn, màu chữ và tiêu đề. Câu hỏi về con trỏ hay thiết bị vẫn được trả lời (câu giống nhau trả lời một lần). Không chuỗi điều khiển dở dang nào hiện ra thành chữ.
 - **Không giữ:** ảnh bị bỏ không được vẽ (thông báo "quá lớn", "không giữ" vẫn hiện); vị trí con trỏ; con trỏ đã cất và các điểm tab. Hình của chương trình toàn màn hình có thể chưa đủ cho tới khi chương trình vẽ lại.
 - `[Process đã thoát]` đến sau mọi output và không bao giờ bị bỏ. Thông báo không chen vào giữa một dòng còn đang đến. Đóng tab thì bỏ phần đang chờ.
-- Chưa kiểm ở đây: AC14 và AC15 đo trên app thật (spec không ghi kết quả); Windows và Linux trên máy thật.
+- Đo trên app Dev (macOS, bản debug): AC14 đạt. AC15 **chưa đạt** khi cửa sổ ẩn: sau 30 giây in liên tục, terminal mất 76 tới 84 giây mới đọc hết (mục tiêu 15 giây).
+- Chưa kiểm ở đây: Windows và Linux trên máy thật.
 
 - AC:
   - Gom output (AC1 đến AC5). Rust: `a_flood_in_one_instant_leaves_as_few_events_with_the_same_text_in_order`, `a_piece_after_a_quiet_moment_leaves_at_once_and_a_held_one_after_8_ms_from_the_first`, `a_piece_longer_than_the_limit_goes_whole`, `held_text_leaves_before_every_other_event_and_one_session_does_not_delay_another`, `held_text_leaves_before_a_lost_host_is_told`, `the_output_of_a_program_reaches_the_page_whole_and_before_its_exit`.
