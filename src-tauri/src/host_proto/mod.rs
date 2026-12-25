@@ -6,6 +6,7 @@ pub mod agent_def;
 pub mod api;
 pub mod audit;
 pub mod auth;
+pub mod check;
 pub mod column_rule;
 pub mod frame;
 pub mod item;
@@ -21,6 +22,7 @@ pub mod workflow_use;
 
 pub use agent_def::*;
 pub use api::*;
+pub use check::*;
 pub use column_rule::*;
 pub use item::*;
 pub use frame::{encode, read_frame, split_output, write_frame, FrameError, FrameReader, MAX_FRAME, OUTPUT_CHUNK};

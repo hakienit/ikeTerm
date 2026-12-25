@@ -1130,6 +1130,35 @@ fn the_automatic_commands_and_state_have_their_wire_names_and_an_older_state_rea
     assert!(serde_json::from_value::<AutomaticStopOk>(json!({ "state": { "stopped": true }, "ending": 4 })).is_ok());
 }
 
+/// V4-1 (11.3): the two commands have their wire names; their args refuse a field they do not know and ask for every field of a check; the
+/// answers are camelCase, with `void` left out of an approved list; the cap is `checks` alone and `PROTO` stays 1.
+#[test]
+fn the_check_list_commands_have_their_wire_shapes_and_refuse_a_field_they_do_not_know() {
+    assert_eq!((PROTO, CAP_CHECKS), (1, "checks"));
+    let def = CheckDef { name: "test".into(), command: "npm test".into(), minutes: 5, required: true };
+    let save = CheckSave { repo: "/r".into(), checks: vec![def.clone()], prepare: None, can_fence: true };
+    let cmds = [(Command::CheckList(CheckListArgs::default()), "check.list"), (Command::CheckSave(save.clone()), "check.save")];
+    for (c, name) in cmds {
+        assert_eq!(wire(&req(1, c.clone()))["cmd"], name);
+        roundtrip(req(1, c));
+    }
+    assert_eq!(serde_json::to_value(&save).unwrap(), json!({ "repo": "/r", "checks": [{ "name": "test", "command": "npm test", "minutes": 5, "required": true }], "prepare": null, "canFence": true }));
+    let list = CheckList { id: "cl-1".into(), repo: "/r".into(), checks: vec![def], prepare: None, state: "approved".into(), void: None, approved_at: "x".into() };
+    let v = serde_json::to_value(ChecksOk { can_fence: false, repo: None, lists: vec![list] }).unwrap();
+    assert_eq!((v["canFence"].clone(), v["repo"].clone(), v["lists"][0]["approvedAt"].clone(), v["lists"][0].get("void")), (json!(false), json!(null), json!("x"), None));
+    assert_eq!(serde_json::to_value(CheckSaved { list: None }).unwrap(), json!({ "list": null }));
+    for bad in [
+        json!({ "repo": "/r", "checks": [], "prepare": null, "canFence": true, "extra": 1 }),
+        json!({ "repo": "/r", "checks": [{ "name": "t", "command": "x", "minutes": 5 }], "prepare": null, "canFence": true }),
+        json!({ "repo": "/r", "checks": [{ "name": "t", "command": "x", "minutes": 5, "required": true, "cwd": "/" }], "prepare": null, "canFence": true }),
+        json!({ "repo": "/r", "checks": [{ "name": "t", "command": "x", "minutes": -1, "required": true }], "prepare": null, "canFence": true }),
+        json!({ "repo": "/r", "checks": [] }),
+    ] {
+        assert!(serde_json::from_value::<CheckSave>(bad.clone()).is_err(), "{bad}");
+    }
+    assert!(serde_json::from_value::<CheckListArgs>(json!({ "path": "/r" })).is_err());
+}
+
 /// V1-8 (AC2, AC3, 12.4): the five commands have their wire names; the answers are camelCase and leave out the host's optional fields when they
 /// are none; a rule that is saved refuses a field it does not know, and so does the list and the approval; a status the host has no rule for is a
 /// word the shape knows (the host refuses it, not the decoder); the cap is one name and `PROTO` stays 1.

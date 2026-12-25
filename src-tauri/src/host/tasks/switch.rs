@@ -265,7 +265,7 @@ impl Tasks {
         let s = self.stop_signer();
         let voided = self.store.fence_void(&s)?;
         self.audit_flush(&s);
-        let Some(Voided { mut ids, rules, audit_failed }) = voided else { return Ok(vec![]) };
+        let Some(Voided { mut ids, rules, lists, audit_failed }) = voided else { return Ok(vec![]) };
         let _ = self.log.append(None, "fence.seen", json!({ "fenced": true, "at": look_name(at) }));
         if audit_failed {
             let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": "fence" }));
@@ -276,6 +276,10 @@ impl Tasks {
         // V1-8: the column rules voided in the same transaction; their ids (`cr-…`) never meet a monitor's (`hm-…`), so one list serves both
         for id in &rules {
             let _ = self.log.append(None, "column_rule.void", json!({ "rule": id, "reason": "fence" }));
+        }
+        // V4-1: the check lists voided with them; nothing that asks for this answer looks for one
+        for id in &lists {
+            let _ = self.log.append(None, "check_list.void", json!({ "list": id, "reason": "fence" }));
         }
         ids.extend(rules);
         Ok(ids)

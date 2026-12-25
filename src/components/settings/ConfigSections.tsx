@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { type RepoScripts } from "@/types";
 import { autoRenameOn, primarySyncOn, setAutoRename, setPrimarySync } from "@/lib/workspaceName";
 import { SettingRow, Card } from "./ui";
+import { ChecksCard } from "./ChecksCard";
 import { SandboxCard } from "@/components/SandboxGuard";
 import { type Form, type ListRow, up } from "./form";
 
@@ -143,7 +144,7 @@ export function AgentSection({ form, set }: FormProps) {
 }
 
 /** Worktrees: branch names, the primary kept up to date, where new ones go and what runs in them. */
-export function WorktreeSection({ form, set, repo }: FormProps & { repo: string | null }) {
+export function WorktreeSection({ form, set, repo, repos }: FormProps & { repo: string | null; repos: string[] }) {
   const [autoRename, setAutoRenameState] = useState(autoRenameOn);
   const [primarySync, setPrimarySyncState] = useState(primarySyncOn);
   // What an empty command falls back to, shown for the current repo.
@@ -160,71 +161,76 @@ export function WorktreeSection({ form, set, repo }: FormProps & { repo: string 
     if (typeof picked === "string") set({ worktreeRoot: picked });
   }
   return (
-    <Card>
-      <SettingRow
-        htmlFor="set-autorename"
-        title={tr("Tự đổi tên nhánh theo việc")}
-        description={tr(
-          "Workspace để trống tên được đặt một từ ngẫu nhiên. Khi agent đặt tiêu đề cho phiên, nhánh đổi theo tiêu đề đó. Nhánh đã push không bị đổi; thư mục giữ nguyên.",
-        )}
-        keywords="branch rename auto name workspace"
-      >
-        <Switch id="set-autorename" checked={autoRename} onCheckedChange={(on) => (setAutoRename(on), setAutoRenameState(on))} />
-      </SettingRow>
-      <SettingRow
-        htmlFor="set-primarysync"
-        title={tr("Giữ primary cập nhật")}
-        description={tr("Mỗi 5 phút, worktree primary của mỗi repo được fetch và fast-forward theo nhánh remote, khi không có file đang sửa hay commit riêng.")}
-        keywords="primary pull fetch update upstream sync"
-      >
-        <Switch id="set-primarysync" checked={primarySync} onCheckedChange={(on) => (setPrimarySync(on), setPrimarySyncState(on))} />
-      </SettingRow>
-      <SettingRow
-        htmlFor="set-root"
-        title={tr("Thư mục workspace")}
-        description={tr("Mỗi repo một thư mục con: <thư mục>/<repo>/<task>. Worktree đã tạo vẫn ở chỗ cũ.")}
-        keywords="folder path worktree root"
-        stacked
-      >
-        {/* Picked with the system folder dialog, not typed. Empty is the default folder. */}
-        <div className="flex gap-2">
-          <Input id="set-root" readOnly className="font-mono" value={form.worktreeRoot} placeholder="~/iketerm/workspaces" />
-          <Button type="button" variant="outline" onClick={() => void browse()}>
-            <FolderOpen data-icon="inline-start" />
-            {tr("Chọn thư mục…")}
-          </Button>
-          {form.worktreeRoot && (
-            <Button type="button" variant="ghost" onClick={() => set({ worktreeRoot: "" })}>
-              {tr("Mặc định")}
-            </Button>
+    <>
+      <Card>
+        <SettingRow
+          htmlFor="set-autorename"
+          title={tr("Tự đổi tên nhánh theo việc")}
+          description={tr(
+            "Workspace để trống tên được đặt một từ ngẫu nhiên. Khi agent đặt tiêu đề cho phiên, nhánh đổi theo tiêu đề đó. Nhánh đã push không bị đổi; thư mục giữ nguyên.",
           )}
-        </div>
-      </SettingRow>
-      <SettingRow
-        htmlFor="set-post"
-        title={tr("Lệnh chạy sau khi tạo worktree")}
-        description={guessNote(scripts?.install)}
-        keywords="post create install setup"
-        stacked
-      >
-        <Input
-          id="set-post"
-          className="font-mono"
-          value={form.postCreate}
-          onChange={(e) => set({ postCreate: e.target.value })}
-          placeholder={tr("Tự nhận theo repo")}
-        />
-      </SettingRow>
-      <SettingRow htmlFor="set-compare" title={tr("Lệnh của bảng so sánh")} description={guessNote(scripts?.test)} keywords="compare test check" stacked>
-        <Input
-          id="set-compare"
-          className="font-mono"
-          value={form.compare}
-          onChange={(e) => set({ compare: e.target.value })}
-          placeholder={tr("Tự nhận theo repo")}
-        />
-      </SettingRow>
-    </Card>
+          keywords="branch rename auto name workspace"
+        >
+          <Switch id="set-autorename" checked={autoRename} onCheckedChange={(on) => (setAutoRename(on), setAutoRenameState(on))} />
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-primarysync"
+          title={tr("Giữ primary cập nhật")}
+          description={tr(
+            "Mỗi 5 phút, worktree primary của mỗi repo được fetch và fast-forward theo nhánh remote, khi không có file đang sửa hay commit riêng.",
+          )}
+          keywords="primary pull fetch update upstream sync"
+        >
+          <Switch id="set-primarysync" checked={primarySync} onCheckedChange={(on) => (setPrimarySync(on), setPrimarySyncState(on))} />
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-root"
+          title={tr("Thư mục workspace")}
+          description={tr("Mỗi repo một thư mục con: <thư mục>/<repo>/<task>. Worktree đã tạo vẫn ở chỗ cũ.")}
+          keywords="folder path worktree root"
+          stacked
+        >
+          {/* Picked with the system folder dialog, not typed. Empty is the default folder. */}
+          <div className="flex gap-2">
+            <Input id="set-root" readOnly className="font-mono" value={form.worktreeRoot} placeholder="~/iketerm/workspaces" />
+            <Button type="button" variant="outline" onClick={() => void browse()}>
+              <FolderOpen data-icon="inline-start" />
+              {tr("Chọn thư mục…")}
+            </Button>
+            {form.worktreeRoot && (
+              <Button type="button" variant="ghost" onClick={() => set({ worktreeRoot: "" })}>
+                {tr("Mặc định")}
+              </Button>
+            )}
+          </div>
+        </SettingRow>
+        <SettingRow
+          htmlFor="set-post"
+          title={tr("Lệnh chạy sau khi tạo worktree")}
+          description={guessNote(scripts?.install)}
+          keywords="post create install setup"
+          stacked
+        >
+          <Input
+            id="set-post"
+            className="font-mono"
+            value={form.postCreate}
+            onChange={(e) => set({ postCreate: e.target.value })}
+            placeholder={tr("Tự nhận theo repo")}
+          />
+        </SettingRow>
+        <SettingRow htmlFor="set-compare" title={tr("Lệnh của bảng so sánh")} description={guessNote(scripts?.test)} keywords="compare test check" stacked>
+          <Input
+            id="set-compare"
+            className="font-mono"
+            value={form.compare}
+            onChange={(e) => set({ compare: e.target.value })}
+            placeholder={tr("Tự nhận theo repo")}
+          />
+        </SettingRow>
+      </Card>
+      <ChecksCard repo={repo} repos={repos} />
+    </>
   );
 }
 

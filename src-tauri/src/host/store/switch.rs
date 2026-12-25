@@ -70,6 +70,8 @@ pub(in crate::host) struct Voided {
     pub ids: Vec<String>,
     /// The column rules (`cr-…`), voided in the same transaction as the monitors.
     pub rules: Vec<String>,
+    /// The check lists (`cl-…`, V4-1), voided in the same transaction.
+    pub lists: Vec<String>,
     /// The void landed but the rows of it could not be written.
     pub audit_failed: bool,
 }
@@ -358,7 +360,9 @@ impl Store {
     /// `monitor.rule_voided` appended. A row that cannot be written never keeps the void from landing: the transaction is run again without
     /// the rows and `audit_failed` says so. V1-8 (docs/v1-8-column-rules-spec.md 12.7): every column rule that holds an approval (`rule_hash` set) is
     /// voided in the same transaction: `rule_hash` and `rule_content` NULL, `fence_void` set, and the stop-class row `column_rule.voided`. A save
-    /// writes no approval column, so only `column_rule_approve` lifts it.
+    /// writes no approval column, so only `column_rule_approve` lifts it. V4-1 (docs/v4-quality-gates-spec.md 11.4): every check list that
+    /// holds an approval is voided in the same transaction: `approved_hash` NULL, `fence_void` set, and the stop-class row `check_list.voided`;
+    /// only a save that approves lifts it.
     pub(in crate::host) fn fence_void(&self, s: &Signer) -> Result<Option<Voided>, String> {
         let mut c = self.conn.lock().unwrap();
         let mut audit_failed = false;
@@ -402,8 +406,25 @@ impl Store {
                     }
                 }
             }
+            let lists: Vec<String> = {
+                let mut st = tx.prepare("SELECT id FROM check_lists WHERE approved_hash IS NOT NULL ORDER BY rowid").map_err(db_err)?;
+                let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+                rows.collect::<Result<_, _>>().map_err(db_err)?
+            };
+            for id in &lists {
+                tx.execute("UPDATE check_lists SET approved_hash = NULL, fence_void = ?2 WHERE id = ?1", params![id, at]).map_err(db_err)?;
+                if !audit_failed {
+                    let row = NewRow { outcome: Some("fence".into()), ..NewRow::new("check_list.voided", "host", None, "check_list", id) };
+                    if append(&tx, &row, s).is_err() {
+                        drop(tx);
+                        s.abandon();
+                        audit_failed = true;
+                        continue 'again;
+                    }
+                }
+            }
             commit(tx, s)?;
-            return Ok(Some(Voided { ids, rules, audit_failed }));
+            return Ok(Some(Voided { ids, rules, lists, audit_failed }));
         }
     }
 

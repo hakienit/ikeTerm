@@ -807,6 +807,30 @@ impl LinkCore {
         self.transcripts_ready()?;
         self.client.call::<TranscriptKeepOk>(Command::TranscriptKeep(a)).map_err(coded)
     }
+    /// The check lists (V4-1): the cap first, `host_too_old` with no frame without it. A remote host too, as the place commands.
+    fn checks_ready(&self) -> Result<(), HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if !self.lists(CAP_CHECKS) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr(
+                    "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.",
+                    "This host cannot run checks yet. Stop its terminals, then open ikeTerm again to use the new host.",
+                ),
+            ));
+        }
+        Ok(())
+    }
+    pub fn check_list(&self, a: CheckListArgs) -> Result<ChecksOk, HostError> {
+        self.checks_ready()?;
+        self.client.call::<ChecksOk>(Command::CheckList(a)).map_err(coded)
+    }
+    /// A save reads the saved keys (up to 45 s) and the audit key (5 s), over the 20 s a call waits.
+    pub fn check_save(&self, a: CheckSave) -> Result<CheckSaved, HostError> {
+        self.checks_ready()?;
+        self.client.call_within::<CheckSaved>(Command::CheckSave(a), Duration::from_secs(90)).map_err(coded)
+    }
+
     pub fn place_list(&self) -> Result<PlacesOk, HostError> {
         self.places_ready()?;
         self.client.call::<PlacesOk>(Command::PlaceList(Empty {})).map_err(coded)
@@ -1727,7 +1751,7 @@ pub struct HostStatus {
     item_start: bool,
     /// The host lists the cap `column_rules` (V1-8). `null` while there is no host: the Desktop then cannot tell, and runs no column timer.
     column_rules: Option<bool>,
-    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4), `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4) and `transcripts` (V3-6): the page
+    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4), `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4), `transcripts` (V3-6) and `checks` (V4-1): the page
     /// knows before it writes or asks anything.
     /// `null` while there is no host.
     teams: Option<bool>,
@@ -1735,6 +1759,7 @@ pub struct HostStatus {
     item_assignee: Option<bool>,
     agent_activity: Option<bool>,
     places: Option<bool>,
+    checks: Option<bool>,
     transcripts: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
@@ -1753,11 +1778,11 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 /// The status while there is no host: the `bool` caps false, the `Option` ones unknown (`null`).
 fn status_down(down: Option<HostDown>) -> HostStatus {
     let retry = down.as_ref().is_some_and(|d| d.retry);
-    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, api: false, sessions: vec![] }
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, checks: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), checks: Some(core.lists(CAP_CHECKS)), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2500,6 +2525,15 @@ pub fn host_column_rule_delete(link: State<HostLink>, host_id: Option<String>, a
 #[tauri::command(async)]
 pub fn host_agent_activity(link: State<HostLink>, host_id: Option<String>) -> Result<AgentActivityOk, HostError> {
     local(&link, host_id.as_deref())?.agent_activity()
+}
+// ---- check lists (V4-1): any host, as `execution_run`.
+#[tauri::command(async)]
+pub fn host_check_list(link: State<HostLink>, host_id: Option<String>, args: CheckListArgs) -> Result<ChecksOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_list(args)
+}
+#[tauri::command(async)]
+pub fn host_check_save(link: State<HostLink>, host_id: Option<String>, args: CheckSave) -> Result<CheckSaved, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_save(args)
 }
 // ---- the limit of runs (V3-4): any host, as `execution_run`.
 #[tauri::command(async)]
@@ -4125,7 +4159,7 @@ mod tests {
     /// V3-2 (AC56): each flag of `host_status` is true exactly when the host's `hello` lists that cap, and `null` while there is no host.
     #[test]
     fn host_status_says_which_newer_caps_the_host_lists() {
-        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES), ("transcripts", CAP_TRANSCRIPTS)];
+        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES), ("transcripts", CAP_TRANSCRIPTS), ("checks", CAP_CHECKS)];
         // none of the four, then each one alone: a flag read from another's cap would show
         for (n, listed) in [None].into_iter().chain(flags.map(|(_, cap)| Some(cap))).enumerate() {
             let caps: Vec<&str> = [CAP_TASKS].into_iter().chain(listed).collect();
@@ -4205,6 +4239,38 @@ mod tests {
         let e = old.transcript_get(TranscriptGet { execution: "ex-1".into(), after: None }).unwrap_err();
         assert!(e.code == "host_too_old" && (e.message.contains("bản ghi của lần chạy") || e.message.contains("no record of runs")), "{}", e.message);
         assert_eq!(old.transcript_keep(TranscriptKeep::default()).unwrap_err().code, "host_too_old");
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame");
+        assert!(!old.is_lost());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V4-1 (AC10): a host without the cap `checks` is sent no frame; one with it gets each command as it was given, a remote one too.
+    #[test]
+    fn the_check_forwards_reach_a_host_with_the_cap_and_send_nothing_to_an_older_one() {
+        for name in ["host_check_list", "host_check_save"] {
+            assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+        }
+        let answer = |name: &str, _: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "check.list" => json!({ "canFence": true, "repo": null, "lists": [] }),
+                _ => json!({ "list": null }),
+            })
+        };
+        let removal = CheckSave { repo: "/r".into(), checks: vec![], prepare: None, can_fence: true };
+        let (d, heard) = fake_host("checks-remote", &[CAP_TASKS, CAP_CHECKS], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        assert!(remote.check_list(CheckListArgs { repo: Some("/r".into()) }).unwrap().can_fence);
+        assert!(remote.check_save(removal.clone()).unwrap().list.is_none());
+        let sent: Vec<Value> = heard.lock().unwrap().iter().filter(|f| f["cmd"].as_str().is_some_and(|c| c.starts_with("check."))).cloned().collect();
+        assert_eq!(sent, [json!({ "cmd": "check.list", "args": { "repo": "/r" } }), json!({ "cmd": "check.save", "args": { "repo": "/r", "checks": [], "prepare": null, "canFence": true } })]);
+        let _ = std::fs::remove_dir_all(&d);
+
+        let (d, heard) = fake_host("checks-old", &[CAP_TASKS], answer);
+        let old = linked_to(&d);
+        let before = heard.lock().unwrap().len();
+        let e = old.check_list(CheckListArgs::default()).unwrap_err();
+        assert!(e.code == "host_too_old" && (e.message.starts_with("Host này chưa chạy được kiểm tra.") || e.message.starts_with("This host cannot run checks yet.")), "{}", e.message);
+        assert_eq!(old.check_save(removal).unwrap_err().code, "host_too_old");
         assert_eq!(heard.lock().unwrap().len(), before, "no frame");
         assert!(!old.is_lost());
         let _ = std::fs::remove_dir_all(&d);

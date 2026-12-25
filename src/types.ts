@@ -132,8 +132,29 @@ export type HostStatus = {
   /** The host lists the cap `column_rules` (V1-8): `null` while the host is down, absent on an older Tauri build. */ columnRules?: boolean | null;
   /** The host lists the cap `transcripts` (V3-6): `null` while there is no host, absent on an older Tauri build. */ transcripts?: boolean | null;
   /** The host lists the cap `item_assignee` (V2-5): `null` while there is no host, absent on an older Tauri build. */ itemAssignee?: boolean | null;
+  /** The host lists the cap `checks` (V4-1): `null` while there is no host, absent on an older Tauri build. */ checks?: boolean | null;
   sessions: HostSession[];
 };
+
+/** One check of a repo's list (V4-1): the command as written, the host splits it. */
+export type CheckDef = { name: string; command: string; minutes: number; required: boolean };
+export type CheckList = {
+  id: string;
+  repo: string;
+  checks: CheckDef[];
+  prepare: string | null;
+  /** void: the approval no longer holds, and `void` says why. */
+  state: "approved" | "void";
+  /** `fence`: the host fences now and did not. `changed`: the list or the repo's folder changed outside the app; `checks` may then be empty. */
+  void?: "fence" | "changed";
+  /** Of the last approval, also when void. */
+  approvedAt: string;
+};
+/** `repo`: the main worktree the asked folder stands for, the path to save. null when none was asked, or it is in no git repo. */
+export type ChecksOk = { canFence: boolean; repo: string | null; lists: CheckList[] };
+/** `checks: []` with `prepare: null` removes the list. */
+export type CheckSave = { repo: string; checks: CheckDef[]; prepare: string | null; canFence: boolean };
+export type CheckSaved = { list: CheckList | null };
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };

@@ -1,0 +1,341 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { callsTo, installTauri, type Fake } from "./mock";
+import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
+
+// V4-1 / IKE-411: the check list of a repo and its approval (docs/v4-quality-gates-spec.md AC1, AC2, AC3, AC7, AC9, AC10; 11.3, 11.5, 11.6).
+// Written from the spec before the card exists. The mock stores what it is sent: splitting a command and refusing it are the host's (Rust).
+
+const REPO = "/r/app";
+const H1 = { id: "h1", name: "build-01", destination: "me@build-01" };
+
+const NO_FENCE = "Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.";
+const OLD_HOST = "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
+const VOID = "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.";
+const CHANGED = "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.";
+const NOT_YET = "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.";
+const DUPLICATE = "Hai kiểm tra trùng tên.";
+const FENCE_CHANGED = "Cách host rào lệnh vừa đổi, hãy xem lại rồi duyệt.";
+
+const check = (name: string, command: string, minutes = 10, required = true) => ({ name, command, minutes, required });
+const approved = (over: Record<string, unknown> = {}) => ({
+  id: "cl-1",
+  repo: REPO,
+  checks: [check("typecheck", "npx tsc --noEmit", 5), check("lint", "npm run lint", 7, false)],
+  prepare: "npm ci",
+  state: "approved",
+  approvedAt: "2026-12-25T09:00:00Z",
+  ...over,
+});
+/** A host with the cap `checks`, holding these lists. */
+const holds = (lists: unknown[] = [], canFence = true) => ({ canFence, lists });
+
+/** The card of the repo `app`, under Cài đặt > Worktree. */
+async function openCard(page: Page, fake: Record<string, unknown>, [settings, sections] = ["Cài đặt", "Mục cài đặt"]) {
+  await installTauri(page, fake as unknown as Fake);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
+  await page.getByRole("button", { name: settings }).click();
+  await page.getByRole("navigation", { name: sections }).getByRole("button", { name: "Worktree", exact: true }).click();
+  const card = page.getByTestId("checks-card");
+  await expect(card).toBeVisible();
+  return card;
+}
+
+const rows = (page: Page) => page.locator('[data-testid^="checks-row-"]');
+/** The fields of one row; the agreed ids stop at the row, so these go by label and role. */
+const fields = (row: Locator) => ({
+  name: row.getByLabel(/^Tên/),
+  command: row.getByLabel(/^Lệnh/),
+  minutes: row.getByLabel(/phút/),
+  required: row.getByRole("switch"),
+});
+const state = (page: Page) => page.getByTestId("checks-state");
+const prepare = (page: Page) => page.getByTestId("checks-prepare");
+const save = (page: Page) => page.getByTestId("checks-save");
+const ask = (page: Page) => page.getByTestId("checks-ask");
+const yes = (page: Page) => page.getByTestId("checks-ask-yes");
+const saves = async (page: Page) => (await callsTo(page, "host_check_save")).map((c) => c.args);
+const reads = async (page: Page) => (await callsTo(page, "host_check_list")).length;
+
+async function addCheck(page: Page, name: string, command: string) {
+  const before = await rows(page).count();
+  await page.getByTestId("checks-add").click();
+  await expect(rows(page)).toHaveCount(before + 1);
+  const row = fields(rows(page).nth(before));
+  await row.name.fill(name);
+  await row.command.fill(command);
+  return row;
+}
+
+test("AC1, AC7: the stored list is shown, says that nothing runs yet, and every edit of it reads unsaved until discarded", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
+  await expect(rows(page)).toHaveCount(2);
+  const first = fields(rows(page).nth(0));
+  const second = fields(rows(page).nth(1));
+  await expect(first.name).toHaveValue("typecheck");
+  await expect(first.command).toHaveValue("npx tsc --noEmit");
+  await expect(first.minutes).toHaveValue("5");
+  await expect(first.required).toBeChecked();
+  await expect(second.name).toHaveValue("lint");
+  await expect(second.required).not.toBeChecked();
+  await expect(prepare(page)).toHaveValue("npm ci");
+  await expect(state(page)).toContainText("Đã duyệt");
+  await expect(card).toContainText(NOT_YET);
+  await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+
+  const edits = [
+    () => first.name.fill("types"),
+    () => first.command.fill("npx tsc -b"),
+    () => first.minutes.fill("6"),
+    () => first.required.click(),
+    () => prepare(page).fill("npm install"),
+  ];
+  for (const edit of edits) {
+    await edit();
+    await expect(card.getByText("Chưa lưu").first()).toBeVisible();
+    await page.getByTestId("checks-discard").click();
+    await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+  }
+  await expect(first.name).toHaveValue("typecheck");
+  await expect(first.command).toHaveValue("npx tsc --noEmit");
+  await expect(first.minutes).toHaveValue("5");
+  await expect(first.required).toBeChecked();
+  await expect(prepare(page)).toHaveValue("npm ci");
+  await expect(state(page)).toContainText("Đã duyệt");
+  expect(await saves(page)).toEqual([]);
+});
+
+test("AC2, AC3: guessed commands are unsaved rows, and only the yes of the question sends exactly what it showed, in its order", async ({ page }) => {
+  const main = "/Users/me/code/app";
+  const card = await openCard(page, { checkLists: { local: { ...holds(), main } }, repoScripts: { install: "npm ci", test: "npm test" } });
+  await expect(rows(page)).toHaveCount(1);
+  const guessed = fields(rows(page).nth(0));
+  await expect(guessed.name).toHaveValue("test");
+  await expect(guessed.command).toHaveValue("npm test");
+  await expect(prepare(page)).toHaveValue("npm ci");
+  await expect(card.getByText("Chưa lưu").first()).toBeVisible();
+
+  const added = await addCheck(page, "lint", "npm run lint");
+  await expect(added.required).toBeChecked();
+  await expect(added.minutes).toHaveValue("10");
+  await added.minutes.fill("3");
+  await added.required.click();
+  await guessed.minutes.fill("8");
+
+  await save(page).click();
+  await expect(ask(page)).toContainText(main);
+  // the preparing command counts
+  await expect(ask(page)).toContainText("Đúng 3 lệnh này, không qua shell");
+  // each check's limit, and the preparing command's fixed one
+  await expect(ask(page)).toContainText(/\b8 phút/);
+  await expect(ask(page)).toContainText(/\b3 phút/);
+  await expect(ask(page)).toContainText("tối đa 10 phút");
+  const asked = await ask(page).innerText();
+  const at = ["npm ci", "npm test", "npm run lint"].map((command) => asked.indexOf(command));
+  expect(at[0]).toBeGreaterThanOrEqual(0);
+  expect(at[1]).toBeGreaterThan(at[0]);
+  expect(at[2]).toBeGreaterThan(at[1]);
+  await expect(ask(page)).not.toContainText(NO_FENCE);
+  expect(await saves(page)).toEqual([]);
+
+  await ask(page).getByRole("button", { name: "Hủy" }).click();
+  await expect(ask(page)).toBeHidden();
+  await expect(added.command).toHaveValue("npm run lint");
+  expect(await saves(page)).toEqual([]);
+
+  await save(page).click();
+  await yes(page).click();
+  await expect(card).toContainText(NOT_YET);
+  await expect(state(page)).toContainText("Đã duyệt");
+  await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+  const sent = await saves(page);
+  expect(sent).toHaveLength(1);
+  // no `hostId` for this machine, and no key beside the contract's: the Rust args refuse unknown fields
+  expect(sent[0].hostId ?? null).toBeNull();
+  expect(Object.keys(sent[0]).filter((k) => k !== "hostId")).toEqual(["args"]);
+  expect(sent[0].args).toEqual({
+    repo: main,
+    checks: [check("test", "npm test", 8), check("lint", "npm run lint", 3, false)],
+    prepare: "npm ci",
+    canFence: true,
+  });
+});
+
+test("AC3: on a host that cannot fence the question says so, and a hostile name and command are only text", async ({ page }) => {
+  const name = "<b>boom</b>";
+  const command = "echo '<img src=x onerror=window.__pwned=1>'";
+  await openCard(page, { checkLists: { local: holds([approved({ checks: [check(name, command)], prepare: null })], false) } });
+  const row = fields(rows(page).nth(0));
+  await expect(row.command).toHaveValue(command);
+  await row.minutes.fill("11");
+  await save(page).click();
+  await expect(ask(page)).toContainText(NO_FENCE);
+  await expect(ask(page)).toContainText(command);
+  await expect(ask(page)).toContainText(name);
+  await expect(ask(page).locator("img")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  await yes(page).click();
+  await expect.poll(async () => (await saves(page)).map((s) => s.args.canFence)).toEqual([false]);
+});
+
+test("11.3: a refusal keeps what was typed, and a changed fence reads the list again and asks again", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: { ...holds([approved()]), refuse: { code: "invalid_args", message: DUPLICATE } } } });
+  const first = fields(rows(page).nth(0));
+  await first.command.fill("npx tsc -b");
+  await save(page).click();
+  await yes(page).click();
+  await expect(card).toContainText(DUPLICATE);
+  await expect(first.command).toHaveValue("npx tsc -b");
+  await expect(card.getByText("Chưa lưu").first()).toBeVisible();
+
+  // the fence goes away on the host while the screen still holds `canFence: true`
+  await page.evaluate(() => ((window as any).__fake.state.checkLists.local.canFence = false));
+  const before = await reads(page);
+  await save(page).click();
+  await expect(ask(page)).not.toContainText(NO_FENCE);
+  await yes(page).click();
+  await expect.poll(() => reads(page)).toBeGreaterThan(before);
+  await expect(ask(page)).toContainText(NO_FENCE);
+  await expect(page.getByText(FENCE_CHANGED).first()).toBeVisible();
+  await yes(page).click();
+  await expect(card).toContainText(NOT_YET);
+  await expect(first.command).toHaveValue("npx tsc -b");
+  expect((await saves(page)).map((s) => s.args.canFence)).toEqual([true, true, false]);
+});
+
+test("AC9: a void approval reads as to be approved again, and can be without an edit", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved({ state: "void", void: "fence" })]) } });
+  await expect(state(page)).toContainText("Cần duyệt lại");
+  await expect(card).toContainText(VOID);
+  await expect(card).not.toContainText(NOT_YET);
+  await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+  await save(page).click();
+  await expect(ask(page)).toContainText("npx tsc --noEmit");
+  await yes(page).click();
+  await expect(card).toContainText(NOT_YET);
+  await expect(card).not.toContainText(VOID);
+  expect(await saves(page)).toHaveLength(1);
+});
+
+test("11.4: a list that changed outside the app says so, and gets no suggestion even when it holds no check", async ({ page }) => {
+  const list = approved({ state: "void", void: "changed", checks: [], prepare: null });
+  const card = await openCard(page, { checkLists: { local: holds([list]) }, repoScripts: { install: "npm ci", test: "npm test" } });
+  await expect(state(page)).toContainText("Cần duyệt lại");
+  await expect(card).toContainText(CHANGED);
+  await expect(card).not.toContainText(VOID);
+  await expect(card).not.toContainText(NOT_YET);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+});
+
+test("11.3: a save shows that it works, and one with no answer reads the list again", async ({ page }) => {
+  const card = await openCard(page, {
+    checkLists: { local: { ...holds([approved()]), lose: true } },
+    hostFault: { local: { host_check_save: { delayMs: 3000 } } },
+  });
+  await fields(rows(page).nth(0)).command.fill("npx tsc -b");
+  await save(page).click();
+  const before = await reads(page);
+  await yes(page).click();
+  // no second press while it works, on the question's button or on the card's
+  await expect.poll(async () => ((await ask(page).isVisible()) ? yes(page) : save(page)).isEnabled(), { timeout: 1000 }).toBe(false);
+  await expect.poll(() => reads(page), { timeout: 10_000 }).toBeGreaterThan(before);
+  await expect(card).toContainText(NOT_YET);
+  await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+  await expect(fields(rows(page).nth(0)).command).toHaveValue("npx tsc -b");
+  expect(await saves(page)).toHaveLength(1);
+});
+
+test("11.3: deleting every check and the preparing command removes the list, after the question", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
+  await expect(rows(page)).toHaveCount(2);
+  for (const left of [1, 0]) {
+    await rows(page).nth(0).getByRole("button", { name: /^Xóa/ }).click();
+    await expect(rows(page)).toHaveCount(left);
+  }
+  await prepare(page).fill("");
+  await expect(card.getByText("Chưa lưu").first()).toBeVisible();
+  await expect(save(page)).toHaveText("Bỏ danh sách");
+  await save(page).click();
+  expect(await saves(page)).toEqual([]);
+  await yes(page).click();
+  await expect.poll(async () => (await saves(page)).map((s) => s.args)).toEqual([{ repo: REPO, checks: [], prepare: null, canFence: true }]);
+  await expect(card).not.toContainText(NOT_YET);
+});
+
+test("AC10: an older host is named as such, and nothing can be saved to it", async ({ page }) => {
+  const card = await openCard(page, { repoScripts: { install: "npm ci", test: "npm test" } });
+  await expect(card).toContainText(OLD_HOST);
+  await expect(page.locator('[data-testid="checks-save"]:enabled')).toHaveCount(0);
+  expect(await saves(page)).toEqual([]);
+});
+
+test("11.5: a host that is not ready is not called an older one", async ({ page }) => {
+  const card = await openCard(page, { hostDown: "host không khởi động được", checkLists: { local: holds() } });
+  // the spec gives this state no sentence of its own ("as today"): these are the words of the screen
+  await expect(card).toContainText("Host chưa sẵn sàng");
+  await expect(card).not.toContainText(OLD_HOST);
+  await expect(page.locator('[data-testid="checks-save"]:enabled')).toHaveCount(0);
+  expect(await saves(page)).toEqual([]);
+});
+
+test("AC1, AC2: a remote host has its own list, with no suggestion, and is saved to by its id", async ({ page }) => {
+  const checkLists = { local: holds(), h1: { ...holds(), main: "/data/app" } };
+  const card = await openCard(page, { hosts: [H1], checkLists, repoScripts: { install: "npm ci", test: "npm test" } });
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("combobox", { name: "Máy", exact: true }).click();
+  await page.getByRole("option", { name: "build-01" }).click();
+  const path = card.getByRole("textbox", { name: "Đường dẫn repo trên host", exact: true });
+  await path.fill("/srv/app");
+  await path.press("Enter");
+
+  await expect.poll(async () => (await callsTo(page, "host_check_list")).some((c) => c.args?.hostId === "h1")).toBe(true);
+  await expect(page.getByTestId("checks-add")).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+  // no preparing field in an empty list is as good as an empty one
+  const prepared = await page.locator('[data-testid="checks-prepare"]').evaluateAll((all) => all.map((e) => (e as HTMLInputElement).value));
+  expect(prepared.filter(Boolean)).toEqual([]);
+
+  await addCheck(page, "test", "make test");
+  await save(page).click();
+  await expect(ask(page)).toContainText("/data/app");
+  await yes(page).click();
+  await expect
+    .poll(() => saves(page))
+    .toEqual([{ hostId: "h1", args: { repo: "/data/app", checks: [check("test", "make test")], prepare: null, canFence: true } }]);
+});
+
+const LEAVES = [
+  { how: "clearing the search", leave: (page: Page) => page.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("") },
+  { how: "opening a search result", leave: (page: Page) => page.getByRole("button", { name: /Kiểm tra viên/ }).click() },
+];
+for (const { how, leave } of LEAVES) {
+  test(`AC7: an edit made in the settings search is asked about before ${how}, and staying keeps it`, async ({ page }) => {
+    // a role the search finds beside the card
+    const role = { ...SEED_ROLES[0], id: "checker", name: "Kiểm tra viên", builtin: false };
+    const framework = JSON.stringify({ version: 1, roles: [...SEED_ROLES, role], workflows: SEED_WORKFLOWS, bindings: [] });
+    await openCard(page, { checkLists: { local: holds([approved()]) }, framework });
+    const search = page.getByRole("searchbox", { name: "Tìm cài đặt" });
+    await search.fill("kiểm tra");
+    const command = fields(rows(page).nth(0)).command;
+    await command.fill("npx tsc -b");
+
+    await leave(page);
+    const question = page.locator("[data-confirm]");
+    await expect(question).toContainText("Bỏ thay đổi chưa lưu");
+    // cancel is the first button of the in-app confirm
+    await question.getByRole("button").first().click();
+    await expect(question).toHaveCount(0);
+    await expect(search).toHaveValue("kiểm tra");
+    await expect(command).toHaveValue("npx tsc -b");
+  });
+}
+
+test("AC1: the card reads in English", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  const card = await openCard(page, { checkLists: { local: holds([approved()]) } }, ["Settings", "Settings sections"]);
+  await expect(state(page)).toContainText("Approved. This version of ikeTerm does not run checks yet; the list is kept for a later one.");
+  await expect(save(page)).toHaveText("Save and approve");
+  await expect(card).not.toContainText("Đã duyệt");
+});

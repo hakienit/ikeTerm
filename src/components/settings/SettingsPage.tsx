@@ -222,7 +222,7 @@ export function SettingsPage({
         openJobs={(id) => jobs.filter((j) => !j.closed && j.workflow.id === id).length}
       />
     ),
-    worktree: <WorktreeSection form={form} set={set} repo={repo} />,
+    worktree: <WorktreeSection form={form} set={set} repo={repo} repos={repos} />,
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
     design: null,
@@ -297,8 +297,8 @@ export function SettingsPage({
                 value={query}
                 onChange={(e) => {
                   const v = e.target.value;
-                  // the search draws other sections: an open editor goes away
-                  if (!searching && v.trim()) guarded(() => setQuery(v));
+                  // the search draws other sections: when it starts and when it ends, an open editor goes away
+                  if (searching !== !!v.trim()) guarded(() => setQuery(v));
                   else setQuery(v);
                 }}
               />
@@ -363,7 +363,7 @@ export function SettingsPage({
                       <FrameworkHits
                         query={query.trim()}
                         framework={framework}
-                        open={(part, id) => (setQuery(""), setPanelError(null), setFwPart(part), setFwPick(id), setSection("framework"))}
+                        open={(part, id) => guarded(() => (setQuery(""), setPanelError(null), setFwPart(part), setFwPick(id), setSection("framework")))}
                       />
                     )}
                     {searching

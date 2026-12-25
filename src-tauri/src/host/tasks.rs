@@ -12,6 +12,9 @@ use super::steprun;
 mod agent_defs;
 mod api;
 mod audit;
+mod checks;
+#[cfg(test)]
+mod checks_tests;
 mod column_rules;
 mod engine;
 mod evals;

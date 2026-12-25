@@ -32,6 +32,7 @@ Trong phạm vi:
 - Agent đang chạy gì và các cờ của `host_status`: lệnh chỉ đọc `agent.activity`, năng lực `agent_activity` (FR-H19).
 - Giới hạn số lần chạy headless cùng lúc: lệnh `place.list`, `place.limit` và `place.cancel`, năng lực `places`, bước kho 38 và 39 (FR-H20).
 - Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; lưu, đọc, dọn, xóa và công tắc (FR-H21).
+- Danh sách lệnh kiểm tra của repo và việc duyệt: lệnh `check.list` và `check.save`, năng lực `checks`, bước kho 41; chưa chạy lệnh nào (FR-H22).
 
 Ngoài phạm vi:
 
@@ -630,6 +631,39 @@ Spec: `docs/v3-home-operations-spec.md` mục 4F (AC166 đến AC202) và 4G (AC
 - Cả hai lệnh chỉ dành cho Desktop đã chứng minh, năng lực `transcripts`, và tới được host ở máy khác. Host cũ trả `host_too_old`, không gửi khung nào. Cờ `transcripts` của `host_status` cho biết host có năng lực này không.
 - Thư mục `transcripts` nằm trong danh sách cấm của hàng rào: lần chạy không đọc, không sửa được.
 - Host nhớ tên (không nhớ giá trị) của các token và bí mật webhook đã lưu, để bộ lọc biết phải tìm gì. Tên được ghi trước khi lưu token; tên mới không ghi được thì lần lưu bị từ chối, còn thay token đã có tên thì không phụ thuộc bảng này.
+
+### FR-H22. Danh sách lệnh kiểm tra của repo và việc duyệt (V4-1, IKE-411)
+
+Spec: `docs/v4-quality-gates-spec.md` mục 6 (AC1 đến AC10) và mục 11. Bản này chỉ lưu danh sách và việc duyệt. **Chưa có gì chạy lệnh kiểm tra** (V4-2): không có kết quả, và không có gì bị chặn vì danh sách này. Thẻ nói "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau."
+
+- **Thẻ "Kiểm tra"** ở Cài đặt, mục Worktree, cho một repo trên một máy. Mỗi kiểm tra có tên, lệnh, thời gian tối đa theo phút (mặc định 10) và công tắc "Bắt buộc" (mặc định bật); thứ tự đổi được. Thêm một "Lệnh chuẩn bị" tùy chọn. Tối đa 10 kiểm tra một danh sách, 100 danh sách một host; tên 1 đến 40 ký tự, không trùng nhau dù khác hoa thường; lệnh 1 đến 1000 byte; thời gian 1 đến 60 phút; lệnh chuẩn bị cần ít nhất một kiểm tra.
+- Repo trên máy này chưa có danh sách thì thẻ điền sẵn lệnh cài đặt và lệnh test mà app tự đoán, dưới dạng chưa lưu. Repo trên host khác không có gợi ý: bạn nhập đường dẫn repo trên host đó, hoặc chọn repo đã có danh sách.
+- **Lưu và duyệt là một việc**, không có bản nháp trên host. Câu hỏi nêu đường dẫn repo và từng lệnh đúng như sẽ chạy, kể cả lệnh chuẩn bị (giới hạn cố định 10 phút); chỉ nút xác nhận mới gửi. Máy không rào được thì thẻ và câu hỏi nói "Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn."
+- Sửa trên màn hình chỉ có hiệu lực sau một lần "Lưu và duyệt" mới. Trước đó thẻ ghi "Chưa lưu", bản đã duyệt giữ nguyên, "Bỏ thay đổi" trả lại bản đó, và rời thẻ thì app hỏi trước.
+- Danh sách thuộc thư mục chính của repo. Host chỉ lưu vào đúng đường dẫn câu hỏi đã nêu; đường dẫn đó không còn là repo thì từ chối. Không file nào trong repo hay worktree thêm, sửa hay bỏ được một kiểm tra. Việc áp danh sách cho worktree của repo thuộc V4-2.
+- **Lệnh được tách thành đối số một lần, lúc lưu**, không qua shell. Host từ chối: nối hoặc chuyển hướng ngoài dấu nháy, đặt biến ở trước, dấu nháy không đóng, dấu `\` ngay trước dấu nháy hoặc dấu cách, ký tự ẩn trong tên hoặc lệnh, và lệnh có khóa hay mật khẩu (chỉ nêu vị trí). Không đọc được các khóa đã lưu hoặc không xem được hàng rào thì không duyệt. Khi cách host rào lệnh đã khác với câu hỏi, app đọc lại và hỏi lại. Lần từ chối không ghi gì, và màn hình giữ những gì bạn đã gõ. Lần lưu không có câu trả lời thì app đọc lại danh sách trước khi nói gì.
+- **Cần duyệt lại** có hai lý do, gỡ bằng một lần duyệt mới:
+  - Hàng rào: host trước không rào được, nay rào được ("Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại."). Nếu host chưa kịp ghi lại lần đổi này thì dấu cũng hết khi máy lại không rào được.
+  - Đã đổi: hàng đã lưu khác bản đã duyệt hoặc không đọc được, hay thư mục repo đã được tạo lại ("Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.").
+  - Host mất khả năng rào thì việc duyệt giữ nguyên. Thư mục không còn thì danh sách vẫn được liệt kê và bỏ được.
+- **Bỏ danh sách:** xóa hết kiểm tra và lệnh chuẩn bị rồi bấm "Bỏ danh sách" và xác nhận. Chỉ đường dẫn đã lưu được tìm. Việc bỏ không chờ hàng rào, khóa đã lưu hay khóa kiểm toán.
+- Hai lệnh `check.list` và `check.save` là `Need::Desktop`, kể cả lệnh đọc, và tới được host ở máy khác; mỗi host giữ danh sách của chính nó. Năng lực `checks`; `host_status` trả `checks`, `null` khi chưa có host. Host cũ: không khung nào được gửi và thẻ nói "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." Host chưa sẵn sàng thì thẻ nói "Host chưa sẵn sàng.", không gọi nó là host cũ.
+- Lần duyệt, lần bỏ và lần mất hiệu lực vì hàng rào ghi dòng kiểm toán; lần duyệt bị từ chối khi khóa kiểm toán chưa dùng được. Sự kiện và dòng kiểm toán không chứa lệnh, tên kiểm tra hay đường dẫn.
+- Kho: bước 41 thêm bảng `check_lists` và nâng mức sàn lên 41.
+- Chưa kiểm: app thật; host thật ở máy khác; thời điểm tạo thư mục trên Windows khi một thư mục được tạo lại cùng tên (vòng QA V4-7).
+
+- AC (mỗi dòng nêu tiêu chí của spec và test của nó):
+  - AC1: danh sách trên màn hình, cho máy này và host khác. `e2e: AC1, AC7: the stored list is shown, says that nothing runs yet, and every edit of it reads unsaved until discarded`, `e2e: AC1, AC2: a remote host has its own list, with no suggestion, and is saved to by its id`, `e2e: AC1: the card reads in English`.
+  - AC2, AC3: gợi ý và câu hỏi duyệt. `e2e: AC2, AC3: guessed commands are unsaved rows, and only the yes of the question sends exactly what it showed, in its order`, `e2e: AC3: on a host that cannot fence the question says so, and a hostile name and command are only text`.
+  - AC4: tách lệnh, giới hạn, khóa trong lệnh. Rust: `a_command_is_split_into_words_once_and_signs_outside_quotes_are_refused`, `each_bad_list_is_refused_with_its_sentence_and_nothing_is_stored`, `a_command_with_a_secret_is_refused_by_its_place_only`, `saved_keys_that_cannot_be_read_refuse_a_save_and_let_a_removal_pass`.
+  - AC5: Rust: `no_file_in_the_repo_changes_its_list`, `the_exact_stored_path_comes_before_the_repo_the_folder_is_in_now`, `a_save_from_a_worktree_takes_the_path_the_list_gives`.
+  - AC6: chỉ Desktop đã được chấp nhận. Rust: `only_an_accepted_desktop_may_read_or_save_the_lists`, `every_command_has_a_role_and_the_read_only_ones_are_the_ones_the_spec_lists`.
+  - AC7: một lần lưu là một lần duyệt. Rust: `a_save_stores_the_words_of_each_command_and_approves_the_list_with_one_keyed_row`, `the_check_list_kinds_are_decision_kinds_and_only_the_approval_is_not_stop_class`. `e2e: 11.3: a refusal keeps what was typed, and a changed fence reads the list again and asks again`, `e2e: 11.3: a save shows that it works, and one with no answer reads the list again`.
+  - AC8: phần thư mục đã duyệt; phần worktree kiểm cùng V4-2.
+  - AC9: mất hiệu lực. Rust: `a_fence_that_comes_on_voids_a_list_with_the_monitors_and_the_column_rules`, `a_list_approved_without_a_fence_after_one_probe_is_void_where_the_host_now_fences`, `a_host_that_stops_fencing_leaves_the_approval_as_it_is`, `a_changed_row_reads_void_and_one_that_cannot_be_read_does_not_hide_the_others`, `a_folder_made_again_reads_changed_and_a_folder_that_is_gone_is_still_listed_and_removed`. `e2e: AC9: a void approval reads as to be approved again, and can be without an edit`, `e2e: 11.4: a list that changed outside the app says so, and gets no suggestion even when it holds no check`.
+  - AC10: host cũ và host chưa sẵn sàng. Rust: `the_check_forwards_reach_a_host_with_the_cap_and_send_nothing_to_an_older_one`. `e2e: AC10: an older host is named as such, and nothing can be saved to it`, `e2e: 11.5: a host that is not ready is not called an older one`.
+  - Bỏ danh sách: Rust: `a_list_goes_when_the_fence_and_the_audit_cannot_be_asked_and_says_that_no_row_was_written`. `e2e: 11.3: deleting every check and the preparing command removes the list, after the question`.
+  - Hình dạng trên dây và kho: Rust: `the_check_list_commands_have_their_wire_shapes_and_refuse_a_field_they_do_not_know`, `step_41_adds_the_check_lists_and_raises_the_floor`, `two_saves_of_new_lists_at_one_under_the_limit_leave_the_limit`, `a_fence_that_cannot_be_looked_at_or_has_changed_and_a_locked_audit_key_save_nothing`.
 
 ## Giới hạn
 

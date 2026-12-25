@@ -395,6 +395,12 @@ export type Fake = {
       error?: { code: string; message: string };
     }
   >;
+  /**
+   * V4-1 (docs/v4-quality-gates-spec.md 11.3): the check lists of each host, by "local" or a host id. No entry: a host without the cap.
+   * `canFence` (absent: true) is what the host says now, and a save that says otherwise is refused. `main`: the main worktree the asked folder
+   * stands for (absent: the asked one). `refuse`: the next save throws this, once. `lose`: the next save is stored and its answer is lost.
+   */
+  checkLists?: Record<string, { canFence?: boolean; main?: string; lists?: any[]; refuse?: { code: string; message: string }; lose?: boolean }>;
   placeSeq?: number;
   /**
    * V3-7: the records of each host, by "local" or a host id. No entry: a host without the cap, as in every test before V3-7.
@@ -651,6 +657,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       const p = state.places?.[a.hostId ?? "local"];
       if (!p || (here && state.hostOld)) throw err("host_too_old", "host này chưa có giới hạn lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới");
       return p;
+    };
+    /** V4-1: as `placesOf`, for the check lists: the link, then the cap. */
+    const checksOf = (a: any) => {
+      const here = !a.hostId || a.hostId === "local";
+      if (here && state.hostDown) throw err("no_host", state.hostDown);
+      const c = state.checkLists?.[a.hostId ?? "local"];
+      if (!c || (here && state.hostOld)) throw err("host_too_old", "host này chưa có danh sách kiểm tra");
+      return c;
     };
     /** V3-7: as `placesOf`, for the record of a run (`pty_host.rs` `transcripts_ready`): the link, then the cap, then the host's refusal. */
     const recordsOf = (a: any) => {
@@ -2137,6 +2151,33 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
       worktree_run_check: (a) => state.checks[a.path],
+      // V4-1: the mock stores what it is sent; splitting a command and refusing it are the host's, tested in Rust
+      host_check_list: (a) => {
+        const c = checksOf(a);
+        const asked = A(a).repo;
+        const repo = asked ? (c.main ?? asked) : null;
+        return clone({ canFence: c.canFence ?? true, repo, lists: (c.lists ?? []).filter((l: any) => !repo || l.repo === repo) });
+      },
+      host_check_save: (a) => {
+        const c = checksOf(a);
+        const { repo, checks, prepare, canFence } = A(a);
+        if (c.refuse) {
+          const refusal = c.refuse;
+          delete c.refuse;
+          throw refusal;
+        }
+        // 11.3: a removal (no check, no preparing command) is not compared with the fence
+        if (!checks.length && prepare !== null) throw err("invalid_args", "a preparing command needs a check");
+        if (checks.length && canFence !== (c.canFence ?? true)) throw err("invalid_args", "Cách host rào lệnh vừa đổi, hãy xem lại rồi duyệt.");
+        const kept = (c.lists ?? []).filter((l: any) => l.repo !== repo);
+        const list = checks.length ? { id: "cl-1", repo, checks, prepare, state: "approved", approvedAt: "2026-12-25T10:00:00Z" } : null;
+        c.lists = list ? [...kept, list] : kept;
+        if (c.lose) {
+          delete c.lose;
+          throw err("no_host", "no answer from the host");
+        }
+        return clone({ list });
+      },
       repo_scripts: () => state.repoScripts ?? { install: null, test: null },
       device_profiles: () => state.deviceProfiles ?? [],
       device_import: (a) => `/Users/me/.iketerm/claude-profiles/${a.id}/home`,
@@ -2476,6 +2517,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           itemAssignee: state.itemAssignee !== undefined ? state.itemAssignee : cap(!!state.viec && !state.viec.typedOff),
           agentActivity: cap(!!state.agentActivity),
           places: cap(!!state.places?.local),
+          checks: cap(!!state.checkLists?.local),
           transcripts: cap(!!state.records?.local),
           api: !!state.api,
           sessions: state.hostSessions ?? [],

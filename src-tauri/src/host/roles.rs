@@ -138,6 +138,9 @@ pub fn need(cmd: &Command) -> Need {
         | Command::ColumnRuleApprove(_)
         | Command::ColumnRuleDisable(_)
         | Command::ColumnRuleDelete(_)
+        // V4-1: the check lists, the read too: they hold the owner's commands
+        | Command::CheckList(_)
+        | Command::CheckSave(_)
         // V2-1: agent definitions, every one the proven Desktop's (the list too: a definition holds the owner's text)
         | Command::AgentDefList(_)
         | Command::AgentActivity(_)
@@ -248,6 +251,9 @@ mod tests {
             serde_json::json!({ "cmd": "column_rule.approve", "args": { "id": "cr-1", "approvalHash": "h" } }),
             serde_json::json!({ "cmd": "column_rule.disable", "args": { "id": "cr-1" } }),
             serde_json::json!({ "cmd": "column_rule.delete", "args": { "id": "cr-1" } }),
+            // V4-1 (AC6): the two commands of check lists, the read too
+            serde_json::json!({ "cmd": "check.list", "args": {} }),
+            serde_json::json!({ "cmd": "check.save", "args": { "repo": "/r", "checks": [], "prepare": null, "canFence": true } }),
             // V2-1 (AC14): the three agent definition commands, every one the proven Desktop's, the list too
             serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
             // V3-2 (AC55)

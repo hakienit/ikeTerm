@@ -28,7 +28,7 @@ const TEXT_MAX: usize = 256;
 pub const DECISION_KINDS: &[&str] = &[
     "item.created", "item.moved", "item.cancelled", "item.reopened", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "gate.decided",
     "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
-    "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided",
+    "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided", "check_list.approved", "check_list.removed", "check_list.voided",
     "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
     "team.saved", "team.deleted", "department.saved", "department.deleted",
     "workflow_use.saved", "workflow_use.deleted",
@@ -264,7 +264,7 @@ pub enum Class {
 /// signer's callers, by the insert and by verify.
 pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
-        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" | "team.saved" | "team.deleted" | "department.saved" | "department.deleted" | "workflow_use.saved" | "workflow_use.deleted" => true,
+        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "check_list.removed" | "check_list.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" | "team.saved" | "team.deleted" | "department.saved" | "department.deleted" | "workflow_use.saved" | "workflow_use.deleted" => true,
         "gate.decided" => outcome == Some("rejected"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
@@ -1365,6 +1365,16 @@ mod tests {
         }
         assert!(!stop_class("column_rule.approved", None));
         assert!(!stop_class("column_rule.started", None) && !stop_class("column_rule", None), "no other kind of the family is a stop");
+    }
+
+    /// V4-1 (IKE-411, 11.4): the three check list kinds are decisions; a removal and the fence's void are stop class, the approval opens.
+    #[test]
+    fn the_check_list_kinds_are_decision_kinds_and_only_the_approval_is_not_stop_class() {
+        for k in ["check_list.approved", "check_list.removed", "check_list.voided"] {
+            assert!(DECISION_KINDS.contains(&k), "{k}");
+        }
+        assert!(stop_class("check_list.removed", None) && stop_class("check_list.voided", Some("fence")));
+        assert!(!stop_class("check_list.approved", None));
     }
 
     /// V2-1 (IKE-336, 12.8): the six agent definition kinds are decisions; a save (a narrowing or a stored-only change), pause, terminate and delete

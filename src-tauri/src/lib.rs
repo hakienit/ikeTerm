@@ -394,6 +394,8 @@ pub fn run() {
             pty_host::host_column_rule_disable,
             pty_host::host_column_rule_delete,
             pty_host::host_agent_activity,
+            pty_host::host_check_list,
+            pty_host::host_check_save,
             pty_host::host_place_list,
             pty_host::host_place_limit,
             pty_host::host_place_cancel,

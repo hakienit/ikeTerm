@@ -148,8 +148,8 @@ export const stageFor = (role: string): Stage => ({
   gate: "",
 });
 
-/** The stages with stage i moved one place up (-1) or down (1); unchanged at either end. */
-export function moveStage(stages: Stage[], i: number, d: -1 | 1): Stage[] {
+/** The stages (or any ordered list) with entry i moved one place up (-1) or down (1); unchanged at either end. */
+export function moveStage<T>(stages: T[], i: number, d: -1 | 1): T[] {
   const to = i + d;
   if (to < 0 || to >= stages.length) return stages;
   const next = [...stages];

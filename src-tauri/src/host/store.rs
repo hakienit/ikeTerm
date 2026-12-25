@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 mod agent_defs;
 mod audit;
+mod checks;
 mod column_rules;
 mod item_view;
 mod items;
@@ -20,6 +21,7 @@ pub(in crate::host) mod workflow_uses;
 pub(in crate::host) use transcripts::{RecordLook, RecordRow};
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite, TargetOff};
+pub(in crate::host) use checks::{CheckApproval, CheckRow};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
 pub(in crate::host) use agent_defs::{AgentDefRow, AgentPin, AgentRead, DefDelete, DefPatch, DefWrite, PinnedDef, DEF_CHANGED};
 #[cfg(test)]
@@ -550,7 +552,20 @@ CREATE TABLE phone_web (
  CREATE TABLE transcript_keep (id INTEGER PRIMARY KEY CHECK (id = 1), keep INTEGER NOT NULL CHECK (keep IN (0, 1)));
  INSERT INTO transcript_keep VALUES (1, 1);
  CREATE TABLE token_names (name TEXT PRIMARY KEY);
- INSERT INTO store_floor VALUES (40, 39);"];
+ INSERT INTO store_floor VALUES (40, 39);",
+// 41: check lists and their approval (V4-1, IKE-411, docs/v4-quality-gates-spec.md 11.2). The floor rises: the row holds an approval and a void,
+// which an older host would ignore.
+"CREATE TABLE check_lists (
+   id TEXT PRIMARY KEY,
+   repo TEXT NOT NULL UNIQUE,
+   repo_made TEXT,
+   body TEXT NOT NULL,
+   can_fence INTEGER NOT NULL CHECK (can_fence IN (0, 1)),
+   approved_hash TEXT,
+   approved_by TEXT NOT NULL,
+   approved_at TEXT NOT NULL,
+   fence_void TEXT);
+ INSERT INTO store_floor VALUES (41, 41);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -3865,7 +3880,8 @@ mod tests {
             s.task_create(&new_task("kept"), &Decider::desktop()).unwrap();
             s.run_limit_set(Some(2)).unwrap();
         }
-        let s = Store::open(&d).unwrap();
+        // the host of 40 steps: step 41 raises the floor, so a store it brought up to date would refuse the host of 39
+        let s = Store::open_steps(&d, &MIGRATIONS[..40]).unwrap();
         assert_eq!((s.task_list(None, 10, None).unwrap().len(), s.run_limit().unwrap()), (1, Some(2)));
         assert_eq!((s.transcript_keep().unwrap(), s.token_names().unwrap().len()), (true, 0), "on by default, no name");
         let task = s.task_list(None, 10, None).unwrap().remove(0).id;
@@ -3886,6 +3902,27 @@ mod tests {
         drop(old);
         let before = kept(&d);
         let err = Store::open_steps(&d, &MIGRATIONS[..38]).err().expect("a host of 38 steps is refused");
+        assert!(err.contains("newer"), "{err}");
+        assert_eq!(kept(&d), before, "and leaves it as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V4-1: a store of 40 steps gets the table of check lists, empty, and floor 41: the host of 40 steps then refuses it and leaves it as it was.
+    #[test]
+    fn step_41_adds_the_check_lists_and_raises_the_floor() {
+        let d = dir("checks-step");
+        drop(Store::open_steps(&d, &MIGRATIONS[..40]).unwrap());
+        let s = Store::open(&d).unwrap();
+        assert!(s.check_lists(None).unwrap().is_empty());
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            let floor: i64 = c.query_row("SELECT floor FROM store_floor WHERE step = 41", [], |r| r.get(0)).unwrap();
+            assert_eq!(floor, 41);
+            assert!(c.execute("INSERT INTO check_lists VALUES ('cl-1', '/r', NULL, '{}', 2, 'h', 'by', 't', NULL)", []).is_err(), "the CHECK holds the flag");
+        }
+        drop(s);
+        let before = kept(&d);
+        let err = Store::open_steps(&d, &MIGRATIONS[..40]).err().expect("a host of 40 steps is refused");
         assert!(err.contains("newer"), "{err}");
         assert_eq!(kept(&d), before, "and leaves it as it was");
         let _ = std::fs::remove_dir_all(&d);

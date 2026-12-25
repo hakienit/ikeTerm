@@ -4,6 +4,7 @@ use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanStat
 use super::agent_def::{AgentDefMove, AgentDefSave};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
+use super::check::{CheckListArgs, CheckSave};
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::team::{DepartmentSave, RecordDelete, TeamSave};
@@ -282,6 +283,12 @@ pub enum Command {
     ColumnRuleDisable(IdRef),
     #[serde(rename = "column_rule.delete")]
     ColumnRuleDelete(IdRef),
+    /// Check lists (V4-1, cap "checks"), the Desktop only, the read too: the commands the owner approves for a repo. `check.save` saves and
+    /// approves in one act; with no check and no preparing command it removes the list.
+    #[serde(rename = "check.list")]
+    CheckList(CheckListArgs),
+    #[serde(rename = "check.save")]
+    CheckSave(CheckSave),
     /// Agent definitions (V2-1, cap "agent_defs"), Desktop only: the record beside a Role. `save` with version 0 makes a draft, any other number
     /// is the version the client saw; `move` names available, paused or terminated. Nothing in the Desktop sends them yet.
     #[serde(rename = "agent_def.list")]
@@ -559,6 +566,8 @@ pub const CAP_AGENT_ACTIVITY: &str = "agent_activity";
 pub const CAP_PLACES: &str = "places";
 /// The record of a headless run's conversation (V3-6): `transcript.get` and `transcript.keep`.
 pub const CAP_TRANSCRIPTS: &str = "transcripts";
+/// The check lists of repos and their approval (V4-1): `check.list`, `check.save`. It does not promise that the host runs a check.
+pub const CAP_CHECKS: &str = "checks";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).

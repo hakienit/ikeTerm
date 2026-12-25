@@ -138,6 +138,13 @@ impl Filter {
         }
     }
 
+    /// Whether `text` holds a saved value as it is written: no shape, no decoding and no other view (V4-1, the arguments of a check).
+    pub(in crate::host) fn holds_value(&self, text: &str) -> bool {
+        let mut hits = Vec::new();
+        self.values_in(text.as_bytes(), &mut hits);
+        !hits.is_empty()
+    }
+
     /// Every range of `text` to take out, sorted and merged.
     fn found(&self, text: &str) -> Vec<Range<usize>> {
         let views = views(text);
@@ -870,7 +877,7 @@ fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 }
 
 /// What a terminal or a page does not show: no search reads it, and `shown` marks it.
-fn hidden(c: char) -> bool {
+pub(in crate::host) fn hidden(c: char) -> bool {
     (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
         || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
 }

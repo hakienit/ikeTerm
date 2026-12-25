@@ -356,6 +356,7 @@ impl Server {
                         CAP_AGENT_ACTIVITY.to_string(),
                         CAP_PLACES.to_string(),
                         CAP_TRANSCRIPTS.to_string(),
+                        CAP_CHECKS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -733,6 +734,15 @@ impl Server {
                 Some(r) => r,
             },
             Command::ColumnRuleDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_delete(&a.id, d).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
+            // V4-1: check lists. A save may wait 45 s on the saved keys and 5 s on the audit key, and a read looks at repo folders
+            Command::CheckList(a) => match self.item_off(out, id, key, name, move |t, d| t.check_list(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::CheckSave(a) => match self.item_off(out, id, key, name, move |t, d| t.check_save(&a, d)) {
                 None => return,
                 Some(r) => r,
             },
