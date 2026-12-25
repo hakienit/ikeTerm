@@ -148,7 +148,7 @@ From the security report, section D3. "Checked" means the main session opened th
 | 7 | The bot's read deny list is nine file-name patterns | high | yes (`botread.rs`) | D2 (a secret-content filter is a separate step) |
 | 8 | A Discord approval code arrives and is typed on the same channel | high | yes (`phone_decide`: the code is shown under the proposal and typed back in the chat; the run starts with the phone profile's permissions) | D3 |
 | 9 | A client holding only the host token can spawn an unfenced terminal and shut the host down; the hook uses the full host token | high | partly (`Command::Spawn` is served to a connected client; roles not traced) | none: role-scoped connections and a per-run hook credential |
-| 10 | Updater key without a password; CI actions pinned by tag; no dependency audit (built as H6, IKE-290, 2026-12-24; the owner's `--finish` is open) | high | yes for the key (`release.sh`) | D13 |
+| 10 | Updater key without a password; CI actions pinned by tag; no dependency audit (built as H6, IKE-290, 2026-12-24; the owner's last step done 2026-12-25) | high | yes for the key (`release.sh`) | D13 |
 
 Checked and not a finding: host runs pass `--setting-sources user` and `--strict-mcp-config` (`host/runtime/claude.rs:185`, `:264`, IKE-335), so a repository's own hooks and MCP servers do not load, and with `--strict-mcp-config` the user's own MCP servers do not load either (measured: 23 servers without, 0 with; `docs/read-boundary-spec.md` section 11). The user's global hooks still load, outside the fence (security report, A2.7).
 
