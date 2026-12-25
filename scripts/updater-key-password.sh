@@ -229,7 +229,7 @@ finish_run() {
   done < "$w/hits"
   n=$(wc -l < "$w/skipped" | tr -d ' ')
   echo "not searched: $n"
-  head -n 20 "$w/skipped"
+  LC_ALL=C sort "$w/skipped" | head -n 20 || true # what macOS refused comes first; head closes the pipe early
   # 5. delete the backup, last, and only when the owner has read the lists above
   read -rp "Delete the backup of the old key now? [y/N] " ans </dev/tty || ans=
   [ "$ans" = y ] || die "the backup is kept: run --finish again when you are ready"
