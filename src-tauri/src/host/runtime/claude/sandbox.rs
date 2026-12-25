@@ -28,11 +28,15 @@ const CONFIG_TMP: &str = "sandbox.json.tmp";
 const PROFILES: &str = "claude-profiles";
 /// The host's and the Desktop's files, also when they do not exist yet as a run starts (the tools' rules name each one: a rule on the
 /// whole folder would also take the accounts' folders).
-// ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
+// ponytail: a folder or a file with no dot in its name that the app starts writing later must be added here (a test looks for it); a name with
+// a dot is covered by `DOTTED`, and what exists at a run's start is covered anyway
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
     "framework.json", "session.json", "state.json", "state.json.tmp", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::keychain::STAMP, crate::keychain::STAMP_TMP, crate::host::transcript::DIR, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
+    "skills", "extensions-src", crate::git::hardened::NO_HOOKS, "bot", "phonebot", "no-git-dir",
 ];
+/// Every name with a dot in an ikeTerm folder, also one that is not there yet. `PROFILES` has none, so the run's own account stays reachable.
+const DOTTED: &str = "*.*";
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
 pub const DOMAINS: &[&str] = &["codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
 /// Names that older versions allowed by default and a run no longer needs: it holds no credential for a forge (IKE-273). A saved list without
@@ -1512,6 +1516,7 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
                 names.push(n);
             }
         }
+        names.push(DOTTED.to_string());
         for n in &names {
             both(&mut deny, &rule_path(&root.join(n)));
         }
@@ -1788,6 +1793,81 @@ mod tests {
             for wanted in [format!("Read({rule}/{f})"), format!("Read({rule}/{f}/**)"), format!("Edit({rule}/{f})"), format!("Edit({rule}/{f}/**)")] {
                 assert!(deny.contains(&wanted), "{wanted}: {deny:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_dot_and_each_folder_of_the_app_are_denied_before_they_are_there() {
+        let d = tmp("dotted");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join(".iketerm-old"), &home.join("work")]);
+        let v = fenced(&data, &run_in(&home.join("work"), &home)).unwrap();
+        let deny = list(&v["permissions"]["deny"]);
+        for root in [std::fs::canonicalize(&data).unwrap(), std::fs::canonicalize(home.join(".iketerm-old")).unwrap()] {
+            let rule = rule_path(&root);
+            for name in ["*.*", "skills", "extensions-src", "no-hooks", "bot", "phonebot", "no-git-dir"] {
+                for wanted in [format!("Read({rule}/{name})"), format!("Read({rule}/{name}/**)"), format!("Edit({rule}/{name})"), format!("Edit({rule}/{name}/**)")] {
+                    assert!(deny.contains(&wanted), "{wanted}: {deny:?}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The names the sources join to the app's data folder. A folder is told by how the code names it; `dir` counts in the files where that
+    /// is the data folder.
+    fn joined_to_the_data_folder() -> Vec<(String, String)> {
+        fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push((path.to_string_lossy().replace('\\', "/"), text.lines().take_while(|l| !l.starts_with("mod tests")).collect::<Vec<_>>().join("\n")));
+                }
+            }
+        }
+        const DATA: [&str; 7] = ["data", "self.data", "data_dir", "data_dir(&app)?", "data_dir(app)?", "store.dir()", "self.dir()"];
+        const DIR_IS_DATA: [&str; 3] = ["/host/lifecycle.rs", "/pty_host.rs", "/host_proto/proof.rs"];
+        let mut files = vec![];
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let ident = |c: char| c.is_alphanumeric() || c == '_';
+        let constant = |name: &str| {
+            let head = format!("const {name}: &str = \"");
+            files.iter().find_map(|(_, text)| text.split_once(&head).and_then(|(_, rest)| rest.split_once('"')).map(|(value, _)| value.to_string()))
+        };
+        let mut found = vec![];
+        for (path, text) in &files {
+            for (at, _) in text.match_indices(".join(") {
+                let receiver = text[..at].trim_end();
+                let is = |name: &str| receiver.strip_suffix(name).is_some_and(|before| !before.ends_with(ident));
+                if !(DATA.iter().any(|n| is(n)) || is("dir") && DIR_IS_DATA.iter().any(|f| path.ends_with(f))) {
+                    continue;
+                }
+                let arg = text[at + ".join(".len()..].split(')').next().unwrap_or("").trim();
+                let name = match arg.strip_prefix('"') {
+                    // `data` may also be a list, joined by a separator: only a plain file name is one of the folder's
+                    Some(literal) => literal.split('"').next().filter(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))).map(str::to_string),
+                    None => Some(constant(arg.rsplit("::").next().unwrap_or(arg)).unwrap_or_else(|| panic!("{path} joins {arg:?} to the data folder, a name this test cannot read"))),
+                };
+                if let Some(name) = name {
+                    found.push((name.split('/').next().unwrap_or("").to_string(), path.clone()));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_name_with_no_dot_that_the_app_joins_to_its_data_folder_is_listed() {
+        let found = joined_to_the_data_folder();
+        // the scan still sees the ways the code writes it
+        for name in ["skills", "bot", "extensions-src", "no-hooks", "no-git-dir", "phonebot", "paste", "runs", "voice", "events", "desktop-keys", "transcripts", PROFILES] {
+            assert!(found.iter().any(|(n, _)| n == name), "the scan no longer finds {name}: {found:?}");
+        }
+        for (name, file) in &found {
+            assert!(name.contains('.') || name == PROFILES || HOST_FILES.contains(&name.as_str()), "{file} joins {name:?} to the data folder: add it to HOST_FILES");
         }
     }
 
