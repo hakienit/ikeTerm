@@ -192,6 +192,24 @@ Then `code-reviewer` on all, `security-reviewer` on T2, and the flow page (skill
 - 19.7 MB is above the 16 MB limit, and whether a part was skipped in those runs was not checked. The clean figure is 12 MB, below the limit, after 7 minutes hidden: `cat` ended at 0.6 s, read at 1.9 s.
 - **AC15 does not hold, hidden window (two runs, 30 s of `yes`, then Ctrl+C):** the program stopped after 0.1 s; the terminal had read everything after 76 s and 84 s (target 15 s), on a debug build. In that time the app used 76 s and 77 s of CPU, the page 22 s and 21 s, the host 8 s and 9 s. The host's memory rose from 27 to 432 MB and from 14 to 531 MB in the flood; a minute after the end app, page and host were at or below where they began. The text waits before it reaches the page, where the 16 MB limit does not see it.
 - In both of these runs the call that typed Ctrl+C (`pty_write`) returned without an error, 18.0 s and 17.6 s after it was made (the time includes the measuring bridge).
+
+**Measured after part 3 (M2), 2026-12-26, ikeTerm Dev, debug build, host started new (0c75f2f1), the program a counting writer of the same line as before, 30 s, then Ctrl+C:**
+
+| | Before (7ff92e05) | After (0c75f2f1) |
+| - | ----------------- | ---------------- |
+| Window hidden a short time: terminal has read everything after Ctrl+C | 26.6 s (159 MB written) | 2.5 s (725 MB written) |
+| Window hidden for an hour: the same | not measured | 1.4 s (587 MB written) |
+| Window visible: the same | 0.13 s | 0.12 s |
+| Key echo in a second session during the flood, hidden | no answer in 20 s | p50 160 ms and 117 ms, longest 643 ms and 247 ms |
+| Key echo in a second session during the flood, visible | p50 2 ms, longest 14 ms | p50 4 ms, longest 19 ms |
+| Page memory 60 s after, hidden | 1.3 GB, still 1.26 GB at 45 s | 195 to 320 MB (+125), the same at 180 s |
+| Page memory, visible | not measured | 331 to 547 MB at 60 s (+216, over the 150 MB of AC15), 238 MB five minutes later |
+| Host and app memory | host 190 MB | host +25 MB, app flat |
+
+- The page took 792 `pty-mark` events and 31 `pty-skipped` events, each with a number and a string: the host's skip ran on the real app. 12 MB with the window visible is read after 0.54 s.
+- Not like for like: the machine was calmer in the "after" runs (load 2 to 5 against 11), and the program wrote more in 30 s because it is no longer held up by a queue.
+- The visible page keeps about 216 MB more for a few minutes (xterm and WebKit), then gives it back; AC15's memory clause is **not met for a visible page at 60 s**, met for a hidden one.
+- Not measured: Windows and Linux on the real app, a release build; AC24b's 1 s on the real app (the test allows 10 s in a debug build); a new app with an old host (the ignored test `OLD_HOST_EXE`).
 - Not measured: AC15 with a visible window (the window stayed hidden in both runs), Windows and Linux. The PM asked for the Dev app only, no release build.
 
 ## 10. Part 3: a limit in front of the page

@@ -325,16 +325,29 @@ What follows from a failure:
 
 1. `ls-files -s -v -z` gives every tracked file with its blob from the index. No file is read.
 2. `status --porcelain=v2 -uall -z` names what differs from the index and what is new. Ignored files are not in it.
-3. For those files, and for each one git was told not to look at (the marks of `-v`), `hash-object --stdin-paths` gives the blob a commit would make.
-4. A link never goes to `hash-object`, which would read what it points to: every link, changed or not, counts as the text it holds, read by the host (as `review.rs` does). A submodule counts as its commit.
+3. For those files, and for each one marked by `-v`, the blob is the one `git add` would write, computed in a temporary index (`GIT_INDEX_FILE`): `ls-files -s -z` of those paths goes into `update-index -z --index-info`, the paths go into `update-index --add --remove --info-only -z --stdin`, and `ls-files -s -z` reads the result. Both `update-index` calls use `-c core.ignoreStat=false`. No object is written. A marked file that is not on disk is not fed: it counts as its index blob. `hash-object` is not used.
+4. A submodule counts as its commit. A link needs no rule: `update-index` hashes the text it holds and does not follow it.
 
-A commit moves a blob from step 3 to step 1 and changes nothing, so AC19 holds. `hash-object` is used **with** git's line-end conversion: without it, a Windows file with CRLF would have one blob before a commit and another after.
+A commit moves a blob from step 3 to step 1 and changes nothing, so AC19 holds.
 
-Every command goes through `guard::at(.., Who::Auto)`. Where the guard refuses a folder, no command is started (AC23).
+**Why a temporary index** (the Rust engineer's probe, 2026-12-26, git 2.54: 60 of 60 cases gave the blob of `git add` and wrote no object, with `core.autocrlf` true, input and false, ten attribute settings with a clean filter and `ident` among them, and CRLF or LF in the index):
 
-**When it cannot be measured** (the guard refuses, more than 5000 changed files, a list over 64 MiB, a file name with a line break, another repo inside the folder that git does not ignore, more than 30 s), a check does not start: "Không chạy", with the guard's or the host's sentence. An existing result then reads "Cũ", never "Đạt".
+- `hash-object` gives another blob than `git add` when the index already holds CRLF and git decides the line ends by itself (`core.autocrlf` true or input, or `text=auto`): it converts them, `git add` keeps them. `--no-filters` and `-c core.autocrlf=false` both fail with a clean filter. `hash-object --stdin-paths` also stops at a skip-worktree file that is not on disk (a sparse checkout).
+- A copy of the real index does not do: it keeps the marks, and an edited "assume unchanged" file was missed. Rows fed by `--index-info` carry no marks, but the mode, which Windows cannot read from the file; the mode in the stamp is the one of the result too.
 
-**Cost.** Two git commands whose cost grows with the number of tracked files, `status` being the one the app already runs for the sidebar, plus one that reads only changed files. It is taken before a check, after it, and when a screen asks (AC27). Not on a timer. The two around a check, and the one a stage or "Xong" decides by, always start fresh and never take an answer that is there or under way: a short check that rewrote a file would else read "Đạt". Only a screen's read may take an answer under 5 s old. It is to be measured once on a repo of about 100 000 files; over 2 s there, the screen shows the last answer while it waits.
+**How it is fed.** The rows for `--index-info` are those of step 1 without their tag (`<tag> <mode> <id> <stage>\t<path>`; the tags H, S, h and s were seen), so no path is ever an argument: 5000 of them do not fit a command line on Windows, and git would read some names as patterns. The paths for `--stdin` go in the order `status` gives them, tracked before new, so that a file that became a folder, or a folder that became a file, is taken out before the new one comes in.
+
+**The temporary index** has an absolute path in a new folder of its own for each measurement, in the host's data folder, where a fenced check cannot write; it is removed afterwards, also after a failure. It holds paths and ids, no content. The real index is never written. `-c core.splitIndex=false` goes on both `update-index` calls too: with that setting on, git would put a shared part of the index into the repo's own `.git`. (This and the order above come from reading, not from the probe: R3 tests them.)
+
+**Oldest git: 2.15**, for `--no-optional-locks`; `status --porcelain=v2` needs 2.11, and the options of `ls-files` and `update-index` used here are older than both. The app's sidebar uses the first two already, so the stamp asks for nothing newer. These numbers are from knowledge of git and **not tested on an older git**: only 2.54 was run. A git that refuses an option gives "cannot be measured", never a stamp.
+
+**Not tested yet:** unmerged paths, `core.safecrlf`, Windows.
+
+Every command goes through `guard::at(.., Who::Auto)`; the host sets `GIT_INDEX_FILE` on the command it gets back, since the guard takes an inherited one away. Where the guard refuses a folder, no command is started (AC23).
+
+**When it cannot be measured** (the guard refuses, more than 5000 changed files, a list over 64 MiB, another repo inside the folder that git does not ignore, more than 30 s), a check does not start: "Không chạy", with the guard's or the host's sentence. An existing result then reads "Cũ", never "Đạt".
+
+**Cost.** Two git commands whose cost grows with the number of tracked files, `status` being the one the app already runs for the sidebar, plus the three of step 3, which see only the changed and marked files (none of them runs when there are none). It is taken before a check, after it, and when a screen asks (AC27). Not on a timer. The two around a check, and the one a stage or "Xong" decides by, always start fresh and never take an answer that is there or under way: a short check that rewrote a file would else read "Đạt". Only a screen's read may take an answer under 5 s old. It is to be measured once on a repo of about 100 000 files; over 2 s there, the screen shows the last answer while it waits.
 
 **What the check itself writes.** Ignored files (`target/`, `node_modules/`, `dist/`) do not count. If the stamp after differs from the one before, the result is stored as changed by itself and reads "Cũ" at once (AC20). It stays so even when the files are put back.
 
@@ -440,13 +453,14 @@ What each Rust task takes from 10.2 to 10.4:
 
 No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 
-R2 and R3 touch no file of V4-1 and can start beside it. R2 declares the modules of R4 and R6 in `host/mod.rs`, so those do not touch it. A new `Command` needs its arm in `host/server.rs` to compile, so R5 and R7 are one commit by one engineer, in that order. R3 first confirms by hand that `ls-files` takes `-s` and `-v` together on the oldest git the app supports; else it is two commands.
+R2 and R3 touch no file of V4-1 and can start beside it. R2 declares the modules of R4 and R6 in `host/mod.rs`, so those do not touch it. A new `Command` needs its arm in `host/server.rs` to compile, so R5 and R7 are one commit by one engineer, in that order. `ls-files` takes `-s`, `-v` and `-z` together on git 2.54 (probe of 2026-12-26), so it is one command. R3 first confirms that a `GIT_INDEX_FILE` set on the command of `guard::at` reaches git: `git::command` removes only the inherited one, by reading; a test holds it, with the real index unchanged byte for byte.
 
-Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <module>`, and clippy for the app and for `iketerm-host`. CI runs the Rust tests on three systems: AC15, the `.cmd` test and the CRLF test prove nothing on macOS alone.
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <module>`, and clippy for the app and for `iketerm-host`. CI runs the Rust tests on three systems: AC15 and the `.cmd` test prove nothing on macOS alone. The CRLF test does reproduce there, as written below.
 
 Tests that must exist beside one for each criterion:
 
-- The stamp of a folder is the same before and after `git add` and `git commit`: a CRLF file with `core.autocrlf`, an executable file, a link (one that points nowhere too), a new file, a deleted one.
+- The stamp of a folder is the same before and after `git add` and `git commit`: a CRLF file, an executable file, a link (one that points nowhere too), a new file, a deleted one, a file that became a folder and the reverse, a name with a line break, an unmerged path once it is resolved. The CRLF file is committed with `core.autocrlf` off, which is then turned on, and the file edited: only so does the index hold CRLF, on every system.
+- Taking the stamp writes no object, leaves the real index as it was and adds no file to `.git`, also with `core.splitIndex` on. A sparse checkout, whose marked files are not on disk, is measured.
 - A check that ends in under a second and rewrites a tracked file reads "Cũ".
 - A file marked "assume unchanged" and then edited changes the stamp.
 - A canary that the 8 KiB cut falls on leaves no part of itself in any file of the data folder.
