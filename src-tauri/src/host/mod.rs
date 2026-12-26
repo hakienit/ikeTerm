@@ -8,6 +8,11 @@ pub mod autostart;
 pub mod botread;
 pub mod ceiling;
 pub mod client;
+/// The fence of a check (V4-2, IKE-412). Nothing calls it until the runner is written.
+#[allow(dead_code)]
+mod command_fence;
+mod command_proxy;
+mod command_run;
 pub mod desktops;
 pub mod detach;
 /// The exact values a run's record is filtered with (V3-6, 4F.9 D4).

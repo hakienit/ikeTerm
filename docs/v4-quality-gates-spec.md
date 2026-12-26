@@ -245,7 +245,7 @@ What the fence gives:
   - The preparing command has no ports.
   - Known limit: a server that a check starts on `0.0.0.0` or `::` may be reachable from the local network while it runs, as when the owner starts it by hand. Binding there works by the same rule (measured with a bind that never listens). The trial listens and accepts on `127.0.0.1` and `::1` only, under the real profile.
   - On Linux the ports open nothing and are not bound by the host: the check has a network of its own. Without a fence they have no effect either.
-- **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile).
+- **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile). On macOS process information is shut by a rule of its own, `(deny process-info*)`, before the allowance for the check's own processes. So the list, the paths, the folders and the environment of other processes are not read either. Three sysctl names are allowed beside the fourteen: `kern.version`, `kern.hostname`, `hw.machine`, for Node's `os` module and `uname`; the cost is that a check can read the computer's name.
 
 What it does **not** protect:
 

@@ -195,7 +195,7 @@ pub fn clean_env(host: impl IntoIterator<Item = (OsString, OsString)>) -> Vec<(O
 }
 
 /// The PATH the host's programs are found on and get: the login one, less a relative entry and any entry inside `folder`.
-fn clean_path(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn clean_path(folder: &Path) -> Vec<PathBuf> {
     let raw = crate::pty::login_path().map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_default();
     path_without(&raw, folder)
 }
@@ -207,7 +207,7 @@ fn path_without(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
 }
 
 /// `name` by absolute path on `path`, or why not (the host has no git, or no `gh` login to make a pull request with).
-fn find_program(name: &str, path: &[PathBuf], folder: &Path) -> Result<PathBuf, String> {
+pub(crate) fn find_program(name: &str, path: &[PathBuf], folder: &Path) -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some((bin, _)) = seam(folder)
         && bin.join(name).is_file()

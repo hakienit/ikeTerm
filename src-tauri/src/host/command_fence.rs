@@ -1,0 +1,432 @@
+//! The fence of a check (V4-2, IKE-412; `docs/v4-quality-gates-spec.md` 10.2): the path lists a run's sandbox is told
+//! (`sandbox::settings`) made into a `sandbox-exec` profile (macOS) or `bwrap` arguments (Linux), the start mark, and the session and
+//! descriptors a fenced program starts with. There is no fence on Windows.
+//!
+//! A path is data: it reaches `sandbox-exec` by `-D` and `(param …)` and `bwrap` as an argument of its own, never inside the profile's text.
+
+use crate::git::hardened::{clean_path, find_program};
+use crate::host::runtime::claude::sandbox::{self, RunFolders};
+use crate::host_proto::SandboxState;
+use crate::lang::tr;
+use serde_json::Value;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// At most this many ports are typed for a list of checks, none under `MIN_PORT`.
+pub const MAX_PORTS: usize = 20;
+pub const MIN_PORT: u16 = 1024;
+
+/// The fixed text that runs first inside the fence: one byte to the descriptor of the start mark, which is closed, then the program from
+/// the arguments. No text of the owner is part of it.
+const MARK: &str = r#"printf . >&3; exec 3>&-; exec "$@""#;
+#[cfg(unix)]
+const MARK_FD: i32 = 3;
+
+/// The system folders that are there at all inside `bwrap`. `/run`, where the sockets of Docker and of the desktop session lie, is not.
+const SYSTEM: [&str; 10] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix"];
+
+/// What the C library and the runtimes read of the machine as they start.
+const SYSCTLS: [&str; 17] = [
+    "hw.activecpu",
+    "hw.cachelinesize",
+    "hw.logicalcpu",
+    "hw.logicalcpu_max",
+    "hw.memsize",
+    "hw.ncpu",
+    "hw.pagesize",
+    "hw.pagesize_compat",
+    "kern.argmax",
+    "kern.maxfilesperproc",
+    "kern.osproductversion",
+    "kern.osrelease",
+    "kern.ostype",
+    "kern.osversion",
+    // for Node's `os` module, `uname`
+    "kern.version",
+    "kern.hostname",
+    "hw.machine",
+];
+
+/// What a check may read and write. The most specific path decides; of two that say otherwise about one path, the one that shuts.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Lists {
+    pub deny_read: Vec<PathBuf>,
+    pub allow_read: Vec<PathBuf>,
+    pub deny_write: Vec<PathBuf>,
+    pub allow_write: Vec<PathBuf>,
+    /// The check's own folders: the only ones a unix socket is made or reached in (macOS).
+    pub own: Vec<PathBuf>,
+}
+
+/// A fence ready to start a program in.
+#[derive(Debug)]
+pub struct Fence {
+    pub program: PathBuf,
+    /// Everything before the program that runs inside.
+    pub args: Vec<OsString>,
+    /// `bwrap`: names that were not there as the arguments were made, and may be left behind as mount points.
+    pub absent: Vec<PathBuf>,
+}
+
+fn refuse(why: &str) -> String {
+    tr(format!("không dựng được hàng rào: {why}"), format!("no fence could be built: {why}"))
+}
+
+impl Lists {
+    /// `sandbox.filesystem` of the settings of a run. Settings without a fence have none.
+    pub fn of(settings: &Value) -> Result<Lists, String> {
+        let list = |name: &str| -> Result<Vec<PathBuf>, String> {
+            let all = settings["sandbox"]["filesystem"][name].as_array().ok_or_else(|| refuse(&format!("no `{name}` list")))?;
+            all.iter().map(|v| v.as_str().map(PathBuf::from).ok_or_else(|| refuse(&format!("`{name}` holds something that is no path")))).collect()
+        };
+        Ok(Lists { deny_read: list("denyRead")?, allow_read: list("allowRead")?, deny_write: list("denyWrite")?, allow_write: list("allowWrite")?, own: vec![] })
+    }
+
+    /// The lists of one check: those of a run in the folder, with the folder and the check's temporary folder writable, and stricter than a
+    /// run: nothing of git, `.claude` or `.mcp.json` is written. A host that cannot fence builds no lists.
+    pub fn check(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path) -> Result<Lists, String> {
+        // the settings of a host that cannot fence skip their refusals: never a fence from them
+        if !sandbox::fences(st) {
+            return Err(refuse("this host cannot fence"));
+        }
+        // "only fenced runs" refuses an account whose Claude settings widen a run's fence: this fence never reads that file
+        let mut st = st.clone();
+        st.set.only_fenced = false;
+        let mut lists = Lists::of(&sandbox::settings(data, run, &st)?)?;
+        let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| refuse(&format!("{}: {e}", p.display())));
+        // the temporary folder is a folder of its own, never a link
+        if tmp.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(refuse(&format!("{} is a link", tmp.display())));
+        }
+        let (folder, tmp) = (real(&run.folder)?, real(tmp)?);
+        // on Linux a run writes `.claude`
+        lists.allow_write.retain(|p| *p != folder.join(".claude"));
+        for own in [&folder, &tmp] {
+            lists.allow_read.push(own.clone());
+            lists.allow_write.push(own.clone());
+            lists.own.push(own.clone());
+        }
+        lists.deny_write.extend([".git", ".claude", ".mcp.json"].map(|n| folder.join(n)));
+        // a linked worktree: its git folder and the shared one. Naming one more folder here only shuts more.
+        if let Ok((_, gitdir, common)) = crate::git::hardened::git_dirs(&folder) {
+            lists.deny_write.extend([gitdir, common].into_iter().filter_map(|p| std::fs::canonicalize(p).ok()));
+        }
+        Ok(lists)
+    }
+
+    /// The lists ready to be written down: every path absolute and text, its real path beside it, and what may not be read inside a folder
+    /// that is written may not be written either (else it could be moved to a name that is read).
+    fn ready(&self) -> Result<Lists, String> {
+        let real = |list: &[PathBuf]| -> Result<Vec<PathBuf>, String> {
+            let mut out: Vec<PathBuf> = vec![];
+            for p in list {
+                if !p.has_root() || p.to_str().is_none_or(|t| t.contains('\u{fffd}')) {
+                    return Err(refuse(&format!("{} is not an absolute path in text", p.display())));
+                }
+                for q in [Some(p.clone()), std::fs::canonicalize(p).ok()].into_iter().flatten() {
+                    if q.to_str().is_none() {
+                        return Err(refuse(&format!("{} is not an absolute path in text", q.display())));
+                    }
+                    if !out.contains(&q) {
+                        out.push(q);
+                    }
+                }
+            }
+            Ok(out)
+        };
+        let mut l = Lists { deny_read: real(&self.deny_read)?, allow_read: real(&self.allow_read)?, deny_write: real(&self.deny_write)?, allow_write: real(&self.allow_write)?, own: real(&self.own)? };
+        let inside: Vec<PathBuf> = l.deny_read.iter().filter(|p| l.allow_write.iter().any(|w| p.starts_with(w)) && !l.deny_write.contains(p)).cloned().collect();
+        l.deny_write.extend(inside);
+        Ok(l)
+    }
+}
+
+/// `open` and `shut` as rules in the order they are read: a deeper path after the folder that holds it, shut after open on one path.
+fn by_depth<'a>(open: &'a [PathBuf], shut: &'a [PathBuf]) -> Vec<(&'a Path, bool)> {
+    let mut all: Vec<(&Path, bool)> = open.iter().map(|p| (p.as_path(), false)).chain(shut.iter().map(|p| (p.as_path(), true))).collect();
+    all.sort_by_key(|(p, shut)| (p.components().count(), *shut, p.to_path_buf()));
+    all
+}
+
+/// The ports typed for a list: at most `MAX_PORTS`, none under `MIN_PORT`.
+fn typed(ports: &[u16]) -> Result<(), String> {
+    if ports.len() > MAX_PORTS || ports.iter().any(|p| *p < MIN_PORT) {
+        return Err(refuse(&format!("at most {MAX_PORTS} ports, each from {MIN_PORT} to 65535")));
+    }
+    Ok(())
+}
+
+/// The `sandbox-exec` fence (macOS): nothing is open that is not named. `ports` are the typed ones, each allowed by its number.
+pub fn profile(lists: &Lists, ports: &[u16]) -> Result<Fence, String> {
+    typed(ports)?;
+    let lists = lists.ready()?;
+    let mut params: Vec<PathBuf> = vec![];
+    // the name in the profile of a path: the profile holds these names only
+    let mut name = |p: &Path| {
+        let at = params.iter().position(|q| q == p).unwrap_or_else(|| {
+            params.push(p.to_path_buf());
+            params.len() - 1
+        });
+        format!("(param \"P{at}\")")
+    };
+    let mut text = String::from(
+        "(version 1)\n\
+         (deny default)\n\
+         ; a program starts, and starts others; it sees and signals only what is in its own fence\n\
+         (allow process-fork)\n\
+         (allow process-exec)\n\
+         (deny process-info*)\n\
+         (allow process-info* (target same-sandbox))\n\
+         (allow signal (target same-sandbox))\n",
+    );
+    text += &format!("(allow sysctl-read\n{})\n", SYSCTLS.map(|n| format!("  (sysctl-name \"{n}\")\n")).concat());
+    text += "; files are read but for what is shut below; the last rule that matches decides\n(allow file-read*)\n(allow file-map-executable)\n";
+    for (p, shut) in by_depth(&lists.allow_read, &lists.deny_read) {
+        let verb = if shut { "deny" } else { "allow" };
+        text += &format!("({verb} file-read* (subpath {}))\n", name(p));
+    }
+    // the folders on the way to an open folder inside a shut one: their names are looked up, not listed
+    let mut ways: Vec<&Path> = vec![];
+    for open in &lists.allow_read {
+        for above in open.ancestors().skip(1) {
+            if lists.deny_read.iter().any(|shut| above.starts_with(shut)) && !ways.contains(&above) {
+                ways.push(above);
+            }
+        }
+    }
+    ways.sort();
+    for way in ways {
+        text += &format!("(allow file-read-metadata (literal {}))\n", name(way));
+    }
+    // after every other read rule: of `/dev` these and no other
+    text += &format!("(deny file-read* (subpath {}))\n", name(Path::new("/dev")));
+    for device in ["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom"] {
+        text += &format!("(allow file-read* (literal {}))\n", name(Path::new(device)));
+    }
+    text += &format!("(allow file-read* (subpath {}))\n", name(Path::new("/dev/fd")));
+    text += &format!("(allow file-write-data (literal {}))\n", name(Path::new("/dev/null")));
+    // the standard streams open by their names: the name is looked up, the descriptor it stands for is written
+    for stream in ["/dev/stdin", "/dev/stdout", "/dev/stderr"] {
+        text += &format!("(allow file-read-metadata (literal {}))\n", name(Path::new(stream)));
+    }
+    text += &format!("(allow file-write-data (subpath {}))\n", name(Path::new("/dev/fd")));
+    for (p, shut) in by_depth(&lists.allow_write, &lists.deny_write) {
+        let verb = if shut { "deny" } else { "allow" };
+        text += &format!("({verb} file-write* (subpath {}))\n", name(p));
+    }
+    // a written folder stays where it is, and so does a folder on the way to it or to a shut path
+    let mut held: Vec<&Path> = lists.allow_write.iter().map(PathBuf::as_path).collect();
+    for path in lists.deny_write.iter().chain(&lists.allow_write) {
+        for above in path.ancestors().skip(1) {
+            if lists.allow_write.iter().any(|w| above.starts_with(w)) && !held.contains(&above) {
+                held.push(above);
+            }
+        }
+    }
+    held.sort();
+    for p in held {
+        text += &format!("(deny file-write-unlink (literal {}))\n", name(p));
+    }
+    if !lists.own.is_empty() {
+        text += "; unix sockets: in the check's own folders only\n(allow system-socket (socket-domain AF_UNIX))\n";
+        for p in &lists.own {
+            let p = name(p);
+            text += &format!("(allow network-bind (local unix-socket (subpath {p})))\n(allow network-inbound (local unix-socket (subpath {p})))\n(allow network-outbound (remote unix-socket (subpath {p})))\n");
+        }
+    }
+    // by number only: a deny after a wildcard does not hold
+    for port in ports {
+        text += &format!("(allow network-bind (local ip \"localhost:{port}\"))\n(allow network-inbound (local ip \"localhost:{port}\"))\n(allow network-outbound (remote ip \"localhost:{port}\"))\n");
+    }
+    let mut args: Vec<OsString> = vec![];
+    for (i, p) in params.iter().enumerate() {
+        let mut one = OsString::from(format!("P{i}="));
+        one.push(p);
+        args.extend(["-D".into(), one]);
+    }
+    args.extend(["-p".into(), text.into()]);
+    Ok(Fence { program: "/usr/bin/sandbox-exec".into(), args, absent: vec![] })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mount {
+    Read,
+    Write,
+    Shut,
+    Hidden,
+}
+
+/// The `bwrap` fence (Linux): only what is mounted is there. A check has a network of its own, so typed ports open nothing.
+pub fn bwrap(lists: &Lists, folder: &Path) -> Result<Fence, String> {
+    let lists = lists.ready()?;
+    let mut all: Vec<(PathBuf, Mount)> = SYSTEM.iter().map(|p| (PathBuf::from(p), Mount::Read)).collect();
+    for (list, mount) in [(&lists.allow_read, Mount::Read), (&lists.allow_write, Mount::Write), (&lists.deny_write, Mount::Shut), (&lists.deny_read, Mount::Hidden)] {
+        all.extend(list.iter().map(|p| (p.clone(), mount)));
+    }
+    // a mount covers the ones made before it, so a folder comes before what it holds
+    all.sort_by_key(|(p, mount)| (p.components().count(), *mount as u8));
+    let mut args: Vec<OsString> = ["--new-session", "--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"].map(OsString::from).to_vec();
+    let mut done: Vec<(PathBuf, Mount)> = vec![];
+    let (mut absent, mut hidden): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
+    for (path, mount) in all {
+        // what is seen at `path` now: the last mount of it or of a folder above it
+        let now = done.iter().rev().find(|(p, _)| path.starts_with(p)).map(|(_, m)| *m);
+        let flag = match (mount, now) {
+            (Mount::Read, None | Some(Mount::Hidden)) => Some("--ro-bind-try"),
+            // also inside a written folder: a mount point stays where it is
+            (Mount::Write, _) => Some("--bind-try"),
+            (Mount::Shut, Some(Mount::Write)) => Some("--ro-bind"),
+            (Mount::Hidden, Some(Mount::Read | Mount::Write | Mount::Shut)) => Some(""),
+            _ => None,
+        };
+        let Some(flag) = flag else { continue };
+        let mut at = path.clone();
+        match mount {
+            Mount::Read | Mount::Write => args.extend([flag.into(), at.clone().into(), at.clone().into()]),
+            Mount::Shut | Mount::Hidden => {
+                let there = at.symlink_metadata().ok();
+                if there.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
+                    // a link cannot be covered: in a folder that is written it stays free to change, so no fence. Elsewhere what it leads to
+                    // is covered by its real path.
+                    if now == Some(Mount::Write) {
+                        return Err(refuse(&format!("{} is a link", at.display())));
+                    }
+                    continue;
+                }
+                match there {
+                    Some(_) if mount == Mount::Shut => args.extend([flag.into(), at.clone().into(), at.clone().into()]),
+                    Some(m) if m.is_dir() => {
+                        args.extend(["--tmpfs".into(), at.clone().into()]);
+                        hidden.push(at.clone());
+                    }
+                    Some(_) => args.extend(["--ro-bind".into(), "/dev/null".into(), at.clone().into()]),
+                    // not there, in a folder that is written: its first missing name is taken, so nothing is made below it
+                    None if now == Some(Mount::Write) => {
+                        while at.parent().is_some_and(|up| up.symlink_metadata().is_err()) {
+                            at.pop();
+                        }
+                        args.extend(["--ro-bind".into(), "/dev/null".into(), at.clone().into()]);
+                        absent.push(at.clone());
+                    }
+                    None => continue,
+                }
+            }
+        }
+        done.push((at, mount));
+    }
+    for at in hidden {
+        args.extend(["--remount-ro".into(), at.into()]);
+    }
+    args.extend(["--chdir".into(), folder.into(), "--".into()]);
+    Ok(Fence { program: "bwrap".into(), args, absent })
+}
+
+/// The fence of one check on this system: `run` says the folder, `tmp` is the check's temporary folder, `ports` the typed ones.
+pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports: &[u16]) -> Result<Fence, String> {
+    typed(ports)?;
+    let lists = Lists::check(data, run, st, tmp)?;
+    if cfg!(target_os = "macos") {
+        profile(&lists, ports)
+    } else if cfg!(target_os = "linux") {
+        let folder = std::fs::canonicalize(&run.folder).map_err(|e| refuse(&e.to_string()))?;
+        let mut fence = bwrap(&lists, &folder)?;
+        // on the login PATH, which a run gets too, and never inside the folder that is fenced. The sandbox probe looks on the host process's
+        // own PATH (IKE-420): where the two differ, a check may be refused or not start, and nothing runs unfenced
+        fence.program = find_program("bwrap", &clean_path(&folder), &folder).map_err(|e| refuse(&e))?;
+        Ok(fence)
+    } else {
+        Err(refuse("this system has no fence"))
+    }
+}
+
+impl Fence {
+    /// `argv` behind the fence, after the start mark. Start it with `spawn`: without it the mark has no descriptor.
+    pub fn command(&self, argv: &[OsString]) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args).args(["/bin/sh", "-c", MARK, "sh"]).args(argv);
+        cmd
+    }
+}
+
+/// Starts `cmd` in a session of its own, holding its three standard descriptors and the start mark and no other of the host. The file
+/// reads the mark (`started`).
+#[cfg(unix)]
+pub fn spawn(cmd: &mut Command) -> std::io::Result<(std::process::Child, std::io::PipeReader)> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    // both ends close on `exec`: the program's own copy is made below
+    let (read, write) = std::io::pipe()?;
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: a plain call on a struct of this function.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let top = limit.rlim_cur.min(1 << 20) as i32;
+    let mark = write.as_raw_fd();
+    // SAFETY: only calls that are safe between `fork` and `exec`.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // set, not closed: Rust's own error pipe is among them
+            for fd in MARK_FD..top {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+            // should that pipe sit at the mark's number, a failed `exec` writes there instead, and its first byte is not the mark
+            if libc::dup2(mark, MARK_FD) == -1 || libc::fcntl(MARK_FD, libc::F_SETFD, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = cmd.spawn()?;
+    drop(write);
+    Ok((child, read))
+}
+
+/// Whether the start mark came: the fence started. No byte, or another one, and the program did not run behind it.
+#[cfg(unix)]
+pub fn started(mut mark: std::io::PipeReader) -> bool {
+    let mut byte = [0u8];
+    std::io::Read::read_exact(&mut mark, &mut byte).is_ok() && byte == *b"."
+}
+
+/// The first of `ports` that cannot be had now (macOS, right before a command): each is bound on every address of both families, without
+/// `SO_REUSEADDR`, never listened on, and closed. A bind that cannot be tried counts as taken.
+#[cfg(unix)]
+pub fn taken(ports: &[u16]) -> Option<u16> {
+    ports.iter().copied().find(|port| !(binds(libc::AF_INET, *port) && binds(libc::AF_INET6, *port)))
+}
+
+#[cfg(unix)]
+fn binds(family: i32, port: u16) -> bool {
+    // SAFETY: the address structs are zeroed, filled and passed with their own size; the socket is closed before the return.
+    unsafe {
+        let socket = libc::socket(family, libc::SOCK_STREAM, 0);
+        if socket < 0 {
+            return false;
+        }
+        libc::fcntl(socket, libc::F_SETFD, libc::FD_CLOEXEC);
+        let bound = if family == libc::AF_INET {
+            let mut at: libc::sockaddr_in = std::mem::zeroed();
+            at.sin_family = libc::AF_INET as libc::sa_family_t;
+            at.sin_port = port.to_be();
+            libc::bind(socket, std::ptr::from_ref(&at).cast(), size_of_val(&at) as libc::socklen_t) == 0
+        } else {
+            let only: i32 = 1;
+            let mut at: libc::sockaddr_in6 = std::mem::zeroed();
+            at.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+            at.sin6_port = port.to_be();
+            libc::setsockopt(socket, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, std::ptr::from_ref(&only).cast(), size_of_val(&only) as libc::socklen_t) == 0
+                && libc::bind(socket, std::ptr::from_ref(&at).cast(), size_of_val(&at) as libc::socklen_t) == 0
+        };
+        libc::close(socket);
+        bound
+    }
+}
+
+#[cfg(test)]
+#[path = "command_fence_tests.rs"]
+mod tests;
