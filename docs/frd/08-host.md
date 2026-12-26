@@ -33,6 +33,7 @@ Trong phạm vi:
 - Giới hạn số lần chạy headless cùng lúc: lệnh `place.list`, `place.limit` và `place.cancel`, năng lực `places`, bước kho 38 và 39 (FR-H20).
 - Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; lưu, đọc, dọn, xóa và công tắc (FR-H21).
 - Danh sách lệnh kiểm tra của repo và việc duyệt: lệnh `check.list` và `check.save`, năng lực `checks`, bước kho 41; chưa chạy lệnh nào (FR-H22).
+- Điều trang Việc và Task view cần để hiện kết quả kiểm tra: năng lực `checks.run`, lệnh `check.run`, `check.stop`, `check.results` và sự kiện đẩy của chúng; chưa làm (FR-H22, cuối mục).
 
 Ngoài phạm vi:
 
@@ -651,6 +652,13 @@ Spec: `docs/v4-quality-gates-spec.md` mục 6 (AC1 đến AC10) và mục 11. B�
 - Lần duyệt, lần bỏ và lần mất hiệu lực vì hàng rào ghi dòng kiểm toán; lần duyệt bị từ chối khi khóa kiểm toán chưa dùng được. Sự kiện và dòng kiểm toán không chứa lệnh, tên kiểm tra hay đường dẫn.
 - Kho: bước 41 thêm bảng `check_lists` và nâng mức sàn lên 41.
 - Chưa kiểm: app thật; host thật ở máy khác; thời điểm tạo thư mục trên Windows khi một thư mục được tạo lại cùng tên (vòng QA V4-7).
+
+**Điều trang Việc và Task view cần từ host (V4-3, IKE-428; phía host là V4-2, IKE-412, R5 đến R7, chưa làm).** Trang dùng những thứ sau; spec là `docs/v4-quality-gates-spec.md` mục 10.7. Màn hình của nó là FR-AH2 trong FRD Agents view. Chưa có test Rust nào: chúng đến cùng R5 và R7.
+
+- Năng lực `checks.run`, riêng với `checks` (host đã gửi `checks` từ V4-1 mà không chạy gì). Host chỉ liệt kê nó khi bộ chạy thật sự chạy được (R5, R6 và R7 đều xong). `host_status` thêm `checksRun`: `null` khi chưa có host, `false` khi host liệt kê `checks` mà không có `checks.run`, `true` khi có. Trường và năng lực vào `main` trong một commit, vì chỉ có trường thì host mới bị trang coi là cũ. Cờ chỉ nói về host của máy này; với host khác, lệnh chạy trả `host_too_old` mà không gửi khung nào, và lệnh `check.list` trả thêm `canRun`.
+- Ba lệnh `check.run`, `check.stop` và `check.results` (Tauri: `host_check_run`, `host_check_stop`, `host_check_results`), cùng vai và cùng đường chuyển tiếp như `check.list` và `check.save`. `check.results {folder}` trả, cho mỗi kiểm tra của danh sách theo thứ tự của nó, hàng mới nhất (`state`, `stale`, `waitsFor`, `message`, `exitCode`, `output`, `outputBytes`, `outputKept` và các trường khác của `CheckRun`), hàng của lệnh chuẩn bị, `folderGone` khi thư mục không còn và `unmeasured` khi không đo được nội dung. `check.run` không có `names` là chạy mọi kiểm tra, `names: [""]` là chạy lại lệnh chuẩn bị, và trả ngay các hàng đang chờ. `check.stop {id}` nhận `id` của mọi hàng, kể cả lệnh chuẩn bị: hàng đang chờ thành `stopped` ngay, hàng đang chạy thành `stopped` khi các tiến trình đã mất, hàng đã xong giữ nguyên, `id` lạ trả `not_found`.
+- Sự kiện đẩy `Event::Checks {folder}` (trang nhận là `checks-changed {hostId, folder}`) khi một hàng được tạo, đổi trạng thái hoặc đổi `waitsFor`; chỉ tới kết nối đã hỏi `check.results` của thư mục đó; không mang trạng thái hay chữ. `folder` là đúng chữ mà trang đã hỏi, từng byte, không phải đường dẫn đã giải; hai cách viết của một thư mục cho hai sự kiện.
+- `message` của hàng bị từ chối hoặc không khởi động được do host viết, bằng ngôn ngữ của Desktop đó, và trang chỉ hiện nó như chữ thường; trang không tự viết câu từ `reason`. Một lần mở thư mục đã xóa vẫn trả kết quả cuối.
 
 - AC (mỗi dòng nêu tiêu chí của spec và test của nó):
   - AC1: danh sách trên màn hình, cho máy này và host khác. `e2e: AC1, AC7: the stored list is shown, says that nothing runs yet, and every edit of it reads unsaved until discarded`, `e2e: AC1, AC2: a remote host has its own list, with no suggestion, and is saved to by its id`, `e2e: AC1: the card reads in English`.

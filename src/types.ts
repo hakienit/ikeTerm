@@ -133,6 +133,8 @@ export type HostStatus = {
   /** The host lists the cap `transcripts` (V3-6): `null` while there is no host, absent on an older Tauri build. */ transcripts?: boolean | null;
   /** The host lists the cap `item_assignee` (V2-5): `null` while there is no host, absent on an older Tauri build. */ itemAssignee?: boolean | null;
   /** The host lists the cap `checks` (V4-1): `null` while there is no host, absent on an older Tauri build. */ checks?: boolean | null;
+  /** The host lists the cap `checks.run` (V4-2): `null` while there is no host, absent on a build with no `host_check_*` run commands. */ checksRun?:
+    boolean | null;
   sessions: HostSession[];
 };
 
@@ -155,6 +157,47 @@ export type ChecksOk = { canFence: boolean; repo: string | null; lists: CheckLis
 /** `checks: []` with `prepare: null` removes the list. */
 export type CheckSave = { repo: string; checks: CheckDef[]; prepare: string | null; canFence: boolean };
 export type CheckSaved = { list: CheckList | null };
+
+// Running the checks (V4-2, docs/v4-quality-gates-spec.md 10.7).
+export type CheckState = "waiting" | "running" | "passed" | "failed" | "timeout" | "stopped" | "lost" | "refused";
+/** Why a passed or failed result no longer counts; the first that holds, in this order. */
+export type CheckStale = "approval" | "command" | "self" | "run" | "unmeasured" | "content";
+export type CheckRun = {
+  id: string;
+  name: string;
+  command: string;
+  state: CheckState;
+  reason?: string;
+  /** The host's own sentence for a refused run, or a program that could not start. */
+  message?: string;
+  fenced?: boolean;
+  /** Only with `waiting`; absent until the worker has looked at the row. */
+  waitsFor?: "run" | "check" | "port";
+  askedAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  exitCode?: number;
+  stale?: CheckStale;
+  passedAfterFail?: true;
+  flagged?: string[];
+  output?: string;
+  outputBytes?: number;
+  outputHash?: string;
+  /** false: the output could not be filtered, and none is kept. */
+  outputKept?: false;
+};
+/** `check.results`: one entry per check of the list, in its order, with its newest run. `prepare`: the preparing command's newest run. */
+export type CheckResults = {
+  repo: string | null;
+  list: CheckList | null;
+  checks: { name: string; required: boolean; run: CheckRun | null }[];
+  prepare: CheckRun | null;
+  folderGone?: true;
+  /** Why the content cannot be measured now, for every run with that `stale`. */
+  unmeasured?: string;
+};
+/** The Tauri event `checks-changed`: a run of this folder was made, or changed its state or what it waits for. */
+export type CheckEvent = { hostId?: string | null; folder: string };
 
 /** Commands guessed from a repo's files (`repo_scripts`), used when config.json leaves them empty. */
 export type RepoScripts = { install: string | null; test: string | null };

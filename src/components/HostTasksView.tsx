@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { ChecksPart } from "@/components/ChecksPart";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -297,6 +298,7 @@ export function HostTasksView({
                 <Card size="sm" className="py-1.5 text-xs">
                   <span className="whitespace-pre-wrap">{w.detail.task.prompt}</span>
                 </Card>
+                <ChecksPart key={`${w.hostId}\n${w.detail.task.cwd}\n${epoch}`} hostId={w.hostId} source={{ folder: w.detail.task.cwd }} />
                 <div className="grid gap-2">
                   <span className="text-sm font-semibold">{tr("Các lần chạy")}</span>
                   {w.detail.executions.length === 0 && <p className="text-xs text-muted-foreground">{tr("Chưa chạy lần nào.")}</p>}

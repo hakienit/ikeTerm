@@ -56,6 +56,7 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
+import { OPEN_CHECK_SETTINGS } from "@/lib/checks";
 import { onViecCaps, resetViecCaps, seeItemAssignee, useViecCaps } from "@/lib/useViec";
 import { sawCapAfter, timerAllowed, type HostRulesSeen } from "@/lib/columnRules";
 import { HostTimelineView } from "@/components/HostTimelineView";
@@ -184,6 +185,12 @@ export default function App() {
     setSettingsSection(section);
     setSettingsOpen(true);
   };
+  // "Kiểm tra" of a Việc or a Task leads to its list (V4-3, AC28)
+  useEffect(() => {
+    const open = () => (setSettingsSection("worktree"), setSettingsOpen(true));
+    window.addEventListener(OPEN_CHECK_SETTINGS, open);
+    return () => window.removeEventListener(OPEN_CHECK_SETTINGS, open);
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);

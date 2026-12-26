@@ -1,5 +1,7 @@
 // Run: node --experimental-strip-types src/lib/checks.check.ts
-import type { CheckList } from "@/types";
+// @ts-expect-error The project has no @types/node. Node runs this file.
+import { readFileSync } from "node:fs";
+import type { CheckEvent, CheckList, CheckResults, CheckRun, HostStatus } from "@/types";
 import {
   arrived,
   fillChecks,
@@ -14,6 +16,24 @@ import {
   suggestion,
   toSave,
   visibleCommand,
+  ago,
+  anyOpen,
+  changedWords,
+  checksGate,
+  duration,
+  fillResults,
+  gateOfError,
+  headline,
+  isCheckEvent,
+  isRunEnd,
+  keptOutput,
+  metaLine,
+  notes,
+  reader,
+  rowState,
+  runLocked,
+  STATE_WORD,
+  withRuns,
 } from "./checks.ts";
 import { en } from "./en.ts";
 import { moveStage as moved } from "./framework.ts";
@@ -103,5 +123,253 @@ eq([arrived(sent, null), arrived(toSave("/r/app", formOf(null), true), null)], [
 // what the question shows of a command: nothing in it is invisible
 eq(visibleCommand("npm run test\ufe0f a\u200cb\u200dc\u202e"), "npm run test⟨U+FE0F⟩ a⟨U+200C⟩b⟨U+200D⟩c⟨U+202E⟩", "hidden characters of a command are marked");
 eq(visibleCommand("npm run test -- -t 'Việt'"), "npm run test -- -t 'Việt'", "a plain command is as written");
+
+// ---- V4-3: the part on a Việc and a Task ----
+const NOW = Date.parse("2026-12-27T10:00:00Z");
+const run = (patch: Partial<CheckRun> = {}): CheckRun => ({
+  id: "r1",
+  name: "test",
+  command: "npm test",
+  state: "passed",
+  askedAt: "2026-12-27T09:56:00Z",
+  startedAt: "2026-12-27T09:56:15Z",
+  endedAt: "2026-12-27T09:56:57Z",
+  exitCode: 0,
+  fenced: true,
+  ...patch,
+});
+const results = (patch: Partial<CheckResults> = {}): CheckResults => ({
+  repo: "/r/app",
+  list,
+  checks: [
+    { name: "test", required: true, run: run() },
+    { name: "lint", required: false, run: null },
+  ],
+  prepare: null,
+  ...patch,
+});
+const one = (r: CheckRun | null, required = true) => results({ checks: [{ name: "test", required, run: r }] });
+
+// the gate (10.7): no flag draws nothing, `checks` alone (V4-1) does not open it, only `false` is an old host; another host is asked
+const status = (checksRun?: boolean | null) => ({ checksRun }) as HostStatus;
+eq(
+  [
+    checksGate(null, true),
+    checksGate(status(undefined), true),
+    checksGate(status(undefined), false),
+    checksGate(status(null), true),
+    checksGate(status(false), true),
+    checksGate(status(true), true),
+    checksGate(status(null), false),
+    checksGate(status(false), false),
+  ],
+  ["down", null, null, "down", "old", "go", "go", "go"],
+  "gate",
+);
+eq(checksGate({ checks: true } as HostStatus, true), null, "V4-1's flag opens nothing");
+eq(["host_too_old", "no_host", "host_stopping", "internal"].map(gateOfError), ["old", "down", "down", null], "refusals");
+
+// AC27: what makes it read again, and nothing else
+eq(
+  [
+    isCheckEvent({ hostId: "local", folder: "/r/app" }, "local", "/r/app"),
+    isCheckEvent({ hostId: null, folder: "/r/app/" }, "local", "/r/app"),
+    isCheckEvent({ hostId: "h1", folder: "/r/app" }, "local", "/r/app"),
+    isCheckEvent({ hostId: "local", folder: "/r/other" }, "local", "/r/app"),
+    isCheckEvent({ hostId: "local", folder: "/r/app" }, "local", null),
+  ],
+  [true, true, false, false, false],
+  "a check event of this folder",
+);
+const ended = (kind: string, cwd = "/r/app", hostId?: string) => isRunEnd({ kind, hostId, task: { cwd } }, "local", "/r/app");
+eq(
+  [
+    ended("execution.exited"),
+    ended("execution.lost"),
+    ended("execution.running"),
+    ended("task.updated"),
+    ended("execution.exited", "/r/x"),
+    ended("execution.exited", "/r/app", "h1"),
+  ],
+  [true, true, false, false, false, false],
+  "only the end of a lần chạy here",
+);
+{
+  let reads = 0;
+  const gates: (() => void)[] = [];
+  const read = reader(() => new Promise<void>((done) => (reads++, gates.push(done))));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  void read(false);
+  void read(false); // StrictMode's second effect shares it
+  eq(reads, 1, "one read on open");
+  gates.shift()!();
+  await tick();
+  eq(reads, 1, "nothing follows by itself");
+  void read(true);
+  void read(true);
+  void read(true); // told twice while one is out: one more, not two
+  gates.shift()!();
+  await tick();
+  eq(reads, 3, "one out, one queued");
+  gates.shift()!();
+  await tick();
+  eq(reads, 3, "and no more");
+  void read(false);
+  void read(true);
+  void read(false); // a caller who only shares does not take back what was told
+  gates.shift()!();
+  await tick();
+  eq(reads, 5, "still one queued");
+  gates.shift()!();
+  await tick();
+}
+
+// state words: "Cũ" over a result that no longer counts, never run, and a state from a newer host
+eq(
+  [
+    rowState(null),
+    rowState(run()),
+    rowState(run({ stale: "content" })),
+    rowState(run({ state: "failed", stale: "self" })),
+    rowState(run({ state: "stopped", stale: "content" })),
+  ],
+  ["never", "passed", "stale", "stale", "stopped"],
+  "row state",
+);
+eq(rowState(run({ state: "novel" as CheckRun["state"] })), "refused", "an unknown state");
+
+// the header badge, and only required checks count
+eq(headline(results()), { kind: "met" }, "the optional one does not count");
+eq(headline(one(run({ stale: "approval" }))), { kind: "unmet", count: 1 }, "Cũ does not count");
+eq(headline(one(null)), { kind: "unmet", count: 1 }, "never run does not count");
+eq(headline(one(run({ state: "running" }))), { kind: "open" }, "something goes");
+eq(headline(results({ prepare: run({ name: "", state: "waiting" }) })), { kind: "open" }, "the preparing command goes too");
+eq(headline(one(run({ state: "failed" }), false)), null, "nothing required: nothing to say");
+
+// locks: by the list and the folder, never by why an old run was refused
+eq(
+  [
+    runLocked(results()),
+    runLocked(results({ list: { ...list, state: "void" } })),
+    runLocked(results({ folderGone: true })),
+    runLocked(one(run({ state: "refused", reason: "approval" }))),
+  ],
+  [false, true, true, false],
+  "locks",
+);
+eq([anyOpen(results()), anyOpen(results({ prepare: run({ state: "running" }) }))], [false, true], "open rows");
+
+eq([duration(tr, 42_000), duration(tr, 600_000), duration(tr, 72_000), duration(tr, -5)], ["42 giây", "10 phút", "1 phút 12 giây", "0 giây"], "durations");
+eq(
+  [ago(tr, "2026-12-27T09:59:30Z", NOW), ago(tr, "2026-12-27T09:57:00Z", NOW), ago(tr, "2026-12-26T14:00:00Z", NOW), ago(tr, "junk", NOW)],
+  ["vừa xong", "3 phút trước", "20 giờ trước", "vừa xong"],
+  "how long ago",
+);
+
+const meta = (patch: Partial<CheckRun>) => metaLine(tr, run(patch), 10, NOW);
+eq(meta({}), "42 giây · 3 phút trước", "passed");
+eq(meta({ passedAfterFail: true }), "42 giây · 3 phút trước · đạt sau khi từng không đạt trên cùng nội dung", "passed after a fail");
+eq(meta({ state: "failed", exitCode: 1 }), "mã thoát 1 · 42 giây · 3 phút trước", "failed");
+eq(meta({ state: "failed", exitCode: undefined }), "3 phút trước", "a program that did not start has no code");
+eq(meta({ state: "timeout", startedAt: "2026-12-27T09:46:57Z" }), "dừng sau 10 phút · 3 phút trước", "timeout");
+eq(meta({ state: "timeout", startedAt: undefined }), "3 phút trước", "no start: no time to say");
+eq(meta({ state: "stopped", startedAt: undefined }), "3 phút trước", "stopped while it waited");
+eq(meta({ state: "running", endedAt: undefined, startedAt: "2026-12-27T09:58:48Z" }), "1 phút 12 giây · tối đa 10 phút", "running");
+eq(meta({ stale: "content" }), "lần trước: Đạt · 3 phút trước", "stale");
+eq(
+  ["run", "check", "port", undefined, "quota"].map((waitsFor) => meta({ state: "waiting", waitsFor: waitsFor as CheckRun["waitsFor"] })),
+  ["Chờ lần chạy trong thư mục kết thúc", "Chờ host rảnh: mỗi lúc một kiểm tra", "Chờ cổng đã khai được trả lại", "", ""],
+  "why it waits",
+);
+eq(metaLine(tr, null, 10, NOW), "", "never run");
+
+const said = (patch: Partial<CheckRun>, r: Partial<CheckResults> = {}) => notes(tr, run(patch), results(r)).map((n) => n.text);
+eq(said({}), [], "a fresh pass says nothing");
+eq(
+  (["approval", "command", "self", "run", "content"] as const).map((stale) => said({ stale })[0]),
+  [
+    "Danh sách phải duyệt lại, nên kết quả này không còn được tính.",
+    "Lệnh trong danh sách đã đổi từ lần chạy đó.",
+    "Lệnh kiểm tra đã sửa tệp.",
+    "Một lần chạy đã bắt đầu trong lúc kiểm tra chạy.",
+    "Nội dung thư mục đã đổi sau lần kiểm tra này.",
+  ],
+  "why it is Cũ",
+);
+eq(said({ stale: "unmeasured" }, { unmeasured: "Git không nhận tệp x\u202e." }), ["Git không nhận tệp x⟨U+202E⟩."], "the host's sentence, nothing hidden");
+eq(said({ stale: "unmeasured" }), ["Không đo được nội dung thư mục."], "none from the host");
+eq(notes(tr, run({ state: "refused", message: "Thư mục không còn." }), results()), [{ tone: "warn", text: "Thư mục không còn." }], "refused");
+eq(notes(tr, run({ state: "failed", exitCode: undefined, message: "Không khởi động được pnpm." }), results())[0].tone, "error", "program");
+eq(said({ fenced: false }), ["Lệnh đã chạy với toàn quyền của bạn trên máy đó."], "unfenced");
+eq(said({ fenced: false, state: "running", endedAt: undefined }), [], "not said of a run that goes");
+eq(said({ state: "lost" }), ["Host khởi động lại khi lệnh đang chạy. Không tự chạy lại."], "lost");
+eq(said({ flagged: ["package\u200b.json"] }), ["Tác tử đã sửa package⟨U+200B⟩.json: nó quyết định kiểm tra chạy gì."], "flagged");
+
+// AC26: the output is plain text with its control characters seen, and a tag and an address are text
+const out = keptOutput(tr, run({ output: "\u001b[31m<img src=x> https://e.invalid\rx\n\tok", outputBytes: 300_000 }));
+eq(out.text, "⟨U+001B⟩[31m<img src=x> https://e.invalid⟨U+000D⟩x\n\tok", "plain text");
+eq(out.note, "40 B cuối trong 293 KiB đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.", "the last part of it");
+eq(keptOutput(tr, run({ output: "ok", outputBytes: 60 })).note, "Toàn bộ đầu ra, đã lọc khóa bí mật.", "all of it");
+const sized = (outputBytes: number) => keptOutput(tr, run({ output: "ok", outputBytes })).note!.startsWith("Toàn bộ");
+eq([sized(8192), sized(8193)], [true, false], "whole up to 8 KiB");
+eq(keptOutput(tr, run({ outputKept: false })), { note: "Không giữ đầu ra: không lọc được khóa bí mật trong đó.", text: null }, "not kept");
+eq(keptOutput(tr, run()), { note: null, text: null }, "nothing printed");
+
+eq(changedWords(tr, null, results()), "", "the first read says nothing");
+eq(changedWords(tr, one(run({ state: "running" })), one(run({ state: "failed" }))), "test: Không đạt", "a changed word is told");
+eq(changedWords(tr, results(), results()), "", "nothing changed");
+const hidden = (r: CheckRun) => results({ checks: [{ name: "te\u202est", required: true, run: r }] });
+eq(changedWords(tr, hidden(run({ state: "running" })), hidden(run())), "te⟨U+202E⟩st: Đạt", "nothing hidden in the name that is read out");
+
+const waiting = run({ id: "r2", state: "waiting" });
+eq(withRuns(results(), [waiting]).checks[0].run, waiting, "the answer of a press is shown");
+eq(withRuns(one(run({ id: "r2", state: "running" })), [waiting]).checks[0].run?.state, "running", "a later read of that run stays");
+eq(withRuns(results(), [run({ id: "p1", name: "", state: "waiting" })]).prepare?.id, "p1", "the preparing command");
+
+eq(fillResults(undefined), { repo: null, list: null, checks: [], prepare: null }, "no answer");
+
+for (const word of Object.values(STATE_WORD)) tr(word);
+
+// the wire shapes the host, this page and the mock share
+const wire = JSON.parse(readFileSync(new URL("./check_fixtures.json", import.meta.url), "utf8")) as {
+  folder: string;
+  pageEvent: { name: string; payload: CheckEvent };
+  runs: Record<string, CheckRun>;
+  results: Record<string, CheckResults>;
+};
+for (const [name, answer] of Object.entries(wire.results)) eq(fillResults(answer), answer, `${name} is read as it is`);
+eq(isCheckEvent(wire.pageEvent.payload, "local", wire.folder), true, "the push of the fixture");
+for (const [name, r] of Object.entries(wire.runs)) {
+  const shown = notes(tr, r, results()).map((n) => n.text);
+  if (r.message) eq(shown[0], r.message, `${name}: the host's sentence as it came`);
+  if (r.stale) eq([rowState(r), shown.length > 0], ["stale", true], `${name}: Cũ, and why`);
+  if (r.waitsFor) eq(metaLine(tr, r, 10, NOW) !== "", true, `${name}: why it waits`);
+  metaLine(tr, r, 10, NOW);
+  keptOutput(tr, r);
+}
+const all = Object.values(wire.runs);
+const seen = (pick: (r: CheckRun) => string | undefined) => [...new Set(all.map(pick).filter(Boolean))].sort();
+eq(
+  seen((r) => r.state),
+  ["failed", "lost", "passed", "refused", "running", "stopped", "timeout", "waiting"],
+  "every state",
+);
+eq(
+  seen((r) => r.reason),
+  ["approval", "fence", "folder", "gone", "port", "prepare", "program", "unmeasured"],
+  "every reason",
+);
+eq(
+  seen((r) => r.stale),
+  ["approval", "command", "content", "run", "self", "unmeasured"],
+  "every stale",
+);
+eq(
+  seen((r) => r.waitsFor),
+  ["check", "port", "run"],
+  "every wait",
+);
+eq([headline(wire.results.approved), runLocked(wire.results.void), runLocked(wire.results.folderGone)], [{ kind: "unmet", count: 1 }, true, true], "results");
+eq(fillResults(results({ folderGone: true, unmeasured: "x" })), results({ folderGone: true, unmeasured: "x" }), "answer");
 
 console.log("checks ok");

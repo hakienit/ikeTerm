@@ -1,10 +1,12 @@
 // The check list of a repo and its approval (docs/v4-quality-gates-spec.md section 11, V4-1): the form, what makes it unsaved, the limits and
 // what is sent. Pure code (no Tauri): src/lib/checks.check.ts runs it under node. The host owns the list and splits each command into arguments;
 // nothing here does.
-// V4-2 (F2): the card's "chưa chạy kiểm tra" sentences are fixed text, since `HostStatus` says nothing of `checks.run` yet.
-import type { CheckList, CheckSave, ChecksOk, RepoScripts } from "@/types";
+// The second half is the "Kiểm tra" part of a Việc and a Task (V4-3, AC25 to AC29): what a run reads as, when the host is asked, what is off.
+// V4-2 (F2): the card's "chưa chạy kiểm tra" sentences are fixed text.
+import type { CheckList, CheckResults, CheckRun, CheckSave, CheckStale, ChecksOk, CheckState, HostStatus, RepoScripts } from "@/types";
 import type { Tr } from "./automaticStop.ts";
 import { visible } from "./transcript.ts";
+import { LOCAL_HOST } from "./workflows.ts";
 
 /** `visible`, and marking the three it lets through for text a person writes: in a command they only hide. */
 export const visibleCommand = (command: string): string =>
@@ -89,4 +91,229 @@ export const arrived = (sent: CheckSave, held: CheckList | null): boolean =>
 export function fillChecks(answer: unknown): ChecksOk {
   const a = (answer && typeof answer === "object" ? answer : {}) as Partial<ChecksOk>;
   return { canFence: a.canFence === true, repo: typeof a.repo === "string" ? a.repo : null, lists: Array.isArray(a.lists) ? a.lists : [] };
+}
+
+// ---- running them: the part on a Việc and a Task (V4-3) ----
+
+/** The window event that opens Settings where the check list is (AC28). */
+export const OPEN_CHECK_SETTINGS = "iketerm:check-settings";
+
+export type ChecksGate = "old" | "down" | "go";
+
+/** The `host_status` field that says this machine's host runs checks (10.7). Not `checks`: hosts have sent that since V4-1 and run nothing. */
+export const CHECKS_RUN_FLAG = "checksRun" satisfies keyof HostStatus;
+
+/**
+ * The flag of 10.7: `true` checks run, `false` an old host, `null` the host is not ready, absent (a build with no run commands) nothing is drawn
+ * (null). Another host's age is told by the read's own refusal. A `host_status` that fails is a host that is not ready.
+ */
+export function checksGate(status: HostStatus | null, local: boolean): ChecksGate | null {
+  if (!status) return "down";
+  const flag = status[CHECKS_RUN_FLAG];
+  if (flag === undefined) return null;
+  if (!local) return "go";
+  return flag === null ? "down" : flag ? "go" : "old";
+}
+
+/** What a refused read says about the host; null: the read itself failed. */
+export const gateOfError = (code: string): ChecksGate | null =>
+  code === "host_too_old" ? "old" : code === "no_host" || code === "host_stopping" ? "down" : null;
+
+/**
+ * One read at a time (AC27). `again`: something was told since the one out was sent, so exactly one more follows it, however many ask. Without it
+ * the caller shares the one out (StrictMode's second effect). `read` handles its own failures.
+ */
+export function reader(read: () => Promise<void>): (again: boolean) => Promise<void> {
+  let out: Promise<void> | null = null;
+  let more = false;
+  return (again) => {
+    if (out) {
+      more ||= again;
+      return out;
+    }
+    return (out = (async () => {
+      try {
+        do {
+          more = false;
+          await read();
+        } while (more);
+      } finally {
+        out = null;
+      }
+    })());
+  };
+}
+
+const folderKey = (path: string) => path.replace(/(?<=.)[/\\]+$/, "");
+
+/** A `checks-changed` of this host and folder. */
+export const isCheckEvent = (e: { hostId?: string | null; folder: string }, hostId: string, folder: string | null): boolean =>
+  folder !== null && (e.hostId ?? LOCAL_HOST) === hostId && folderKey(e.folder) === folderKey(folder);
+
+/** A `task-event` that says a lần chạy in this folder has ended: it may have edited what was checked (AC27). */
+export const isRunEnd = (e: { hostId?: string; kind: string; task?: { cwd?: string } }, hostId: string, folder: string | null): boolean =>
+  (e.kind === "execution.exited" || e.kind === "execution.lost") &&
+  folder !== null &&
+  (e.hostId ?? LOCAL_HOST) === hostId &&
+  folderKey(e.task?.cwd ?? "") === folderKey(folder);
+
+/** The answer of host_check_results; what is not the shape of one reads as empty. */
+export function fillResults(answer: unknown): CheckResults {
+  const a = (answer && typeof answer === "object" ? answer : {}) as Partial<CheckResults>;
+  return {
+    repo: typeof a.repo === "string" ? a.repo : null,
+    list: a.list && Array.isArray(a.list.checks) ? a.list : null,
+    checks: Array.isArray(a.checks) ? a.checks.filter((c) => c && typeof c.name === "string") : [],
+    prepare: a.prepare ?? null,
+    ...(a.folderGone && { folderGone: true as const }),
+    ...(typeof a.unmeasured === "string" && { unmeasured: a.unmeasured }),
+  };
+}
+
+/** The runs `check.run` answered with, put in their rows. A row that already reads that run was read later, and stays. */
+export function withRuns(results: CheckResults, runs: CheckRun[]): CheckResults {
+  const newer = (now: CheckRun | null, name: string) => {
+    const run = runs.find((r) => r.name === name);
+    return run && run.id !== now?.id ? run : now;
+  };
+  return { ...results, checks: results.checks.map((c) => ({ ...c, run: newer(c.run, c.name) })), prepare: newer(results.prepare, "") };
+}
+
+/** What a row reads as: the run's state, "Cũ" over a result that no longer counts, or never run. */
+export type RowState = CheckState | "stale" | "never";
+
+export const STATE_WORD: Record<RowState, string> = {
+  never: "Chưa chạy",
+  waiting: "Chờ chạy",
+  running: "Đang chạy",
+  passed: "Đạt",
+  failed: "Không đạt",
+  timeout: "Quá giờ",
+  stopped: "Đã dừng",
+  lost: "Mất liên lạc",
+  refused: "Không chạy",
+  stale: "Cũ",
+};
+
+export function rowState(run: CheckRun | null): RowState {
+  if (!run) return "never";
+  if (run.stale && (run.state === "passed" || run.state === "failed")) return "stale";
+  // a state this page does not know does not count, and says no more than that it did not run
+  return run.state in STATE_WORD ? run.state : "refused";
+}
+
+export const isOpen = (run: CheckRun | null): boolean => run?.state === "waiting" || run?.state === "running";
+
+/** A check or the preparing command waits or runs: "Chạy kiểm tra" is off. */
+export const anyOpen = (r: CheckResults): boolean => isOpen(r.prepare) || r.checks.some((c) => isOpen(c.run));
+
+/** No run can be asked for: the list has to be approved again, or the folder is gone. Never by the reason of an old run. */
+export const runLocked = (r: CheckResults): boolean => !!r.folderGone || r.list?.state === "void";
+
+/** The header's badge: something goes, this many required checks are not "Đạt", all of them are, or nothing to say. */
+export function headline(r: CheckResults): { kind: "open" } | { kind: "unmet"; count: number } | { kind: "met" } | null {
+  if (anyOpen(r)) return { kind: "open" };
+  const required = r.checks.filter((c) => c.required);
+  const count = required.filter((c) => rowState(c.run) !== "passed").length;
+  return count ? { kind: "unmet", count } : required.length ? { kind: "met" } : null;
+}
+
+export function duration(tr: Tr, ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return tr("{n} giây", { n: s });
+  const rest = s % 60;
+  return tr("{n} phút", { n: Math.floor(s / 60) }) + (rest ? ` ${tr("{n} giây", { n: rest })}` : "");
+}
+
+export function ago(tr: Tr, at: string, now: number): string {
+  const min = Math.floor((now - Date.parse(at)) / 60_000);
+  if (!(min >= 1)) return tr("vừa xong");
+  return min < 60 ? tr("{n} phút trước", { n: min }) : tr("{n} giờ trước", { n: Math.floor(min / 60) });
+}
+
+/** How long an ended or a going run has taken; null when it never started. */
+export function took(tr: Tr, run: CheckRun, now: number): string | null {
+  if (!run.startedAt) return null;
+  return duration(tr, (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt));
+}
+
+const WAITS = {
+  run: "Chờ lần chạy trong thư mục kết thúc",
+  check: "Chờ host rảnh: mỗi lúc một kiểm tra",
+  port: "Chờ cổng đã khai được trả lại",
+};
+
+/** The line under a row. `minutes`: the time limit of this check in the list. */
+export function metaLine(tr: Tr, run: CheckRun | null, minutes: number | undefined, now: number): string {
+  if (!run) return "";
+  const time = took(tr, run, now);
+  const when = ago(tr, run.endedAt ?? run.askedAt, now);
+  const code = run.exitCode === undefined ? null : tr("mã thoát {code}", { code: run.exitCode });
+  const parts = (...all: (string | null | false | undefined)[]) => all.filter(Boolean).join(" · ");
+  if (run.state === "waiting") return run.waitsFor && Object.hasOwn(WAITS, run.waitsFor) ? tr(WAITS[run.waitsFor]) : "";
+  if (run.state === "running") return parts(time, !!minutes && tr("tối đa {count} phút", { count: minutes }));
+  if (rowState(run) === "stale") return parts(tr("lần trước: {state}", { state: tr(STATE_WORD[run.state]) }), when);
+  if (run.state === "passed") return parts(time, when, run.passedAfterFail && tr("đạt sau khi từng không đạt trên cùng nội dung"));
+  if (run.state === "failed") return parts(code, code && time, when);
+  if (run.state === "timeout") {
+    // it was stopped at its limit: whole minutes, of the run itself since the list may have changed
+    const count = Math.max(1, Math.round((Date.parse(run.endedAt ?? "") - Date.parse(run.startedAt ?? "")) / 60_000));
+    return parts(count > 0 && tr("dừng sau {count} phút", { count }), when);
+  }
+  if (run.state === "stopped") return parts(time && tr("chạy được {time}", { time }), when);
+  return when;
+}
+
+const STALE: Record<CheckStale, string> = {
+  approval: "Danh sách phải duyệt lại, nên kết quả này không còn được tính.",
+  command: "Lệnh trong danh sách đã đổi từ lần chạy đó.",
+  self: "Lệnh kiểm tra đã sửa tệp.",
+  run: "Một lần chạy đã bắt đầu trong lúc kiểm tra chạy.",
+  unmeasured: "Không đo được nội dung thư mục.",
+  content: "Nội dung thư mục đã đổi sau lần kiểm tra này.",
+};
+
+export type Note = { tone: "warn" | "error"; text: string };
+
+/** The sentences under a row. What the host wrote is shown as it came, with nothing in it invisible. */
+export function notes(tr: Tr, run: CheckRun | null, results: CheckResults): Note[] {
+  if (!run) return [];
+  const out: Note[] = [];
+  const warn = (text: string) => out.push({ tone: "warn", text });
+  if (run.message) out.push({ tone: run.state === "failed" ? "error" : "warn", text: visible(run.message) });
+  if (rowState(run) === "stale") {
+    const stale = run.stale!;
+    if (stale === "unmeasured" && results.unmeasured) warn(visible(results.unmeasured));
+    else warn(tr(STALE[stale] ?? STALE.content));
+  }
+  if (run.state === "lost") warn(tr("Host khởi động lại khi lệnh đang chạy. Không tự chạy lại."));
+  if (run.fenced === false && run.endedAt && run.startedAt) warn(tr("Lệnh đã chạy với toàn quyền của bạn trên máy đó."));
+  for (const file of run.flagged ?? []) warn(tr("Tác tử đã sửa {file}: nó quyết định kiểm tra chạy gì.", { file: visible(file) }));
+  return out;
+}
+
+/** What the host keeps of an output; the filter can make the kept text shorter than a whole one, so the total says which it is. */
+const KEPT_BYTES = 8 * 1024;
+const kib = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KiB`);
+
+/** The line above the kept output, and the output as plain text: control characters read as ⟨U+001B⟩. Null text: none to show. */
+export function keptOutput(tr: Tr, run: CheckRun): { note: string | null; text: string | null } {
+  if (run.outputKept === false) return { note: tr("Không giữ đầu ra: không lọc được khóa bí mật trong đó."), text: null };
+  if (!run.output) return { note: null, text: null };
+  const kept = bytes(run.output);
+  const size = run.outputBytes ?? kept;
+  const note =
+    size > KEPT_BYTES
+      ? tr("{kept} cuối trong {size} đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối.", { kept: kib(kept), size: kib(size) })
+      : tr("Toàn bộ đầu ra, đã lọc khóa bí mật.");
+  return { note, text: visible(run.output) };
+}
+
+/** What a screen reader is told after a read: the rows whose word changed, each with its new one. Nothing on the first read. */
+export function changedWords(tr: Tr, before: CheckResults | null, after: CheckResults | null): string {
+  if (!before || !after) return "";
+  return after.checks
+    .filter((c) => before.checks.some((b) => b.name === c.name && rowState(b.run) !== rowState(c.run)))
+    .map((c) => `${visible(c.name)}: ${tr(STATE_WORD[rowState(c.run)])}`)
+    .join(". ");
 }

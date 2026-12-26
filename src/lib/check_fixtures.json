@@ -1,0 +1,538 @@
+{
+  "folder": "/Users/me/iketerm/workspaces/shop/gio-hang",
+  "event": {
+    "type": "checks",
+    "folder": "/Users/me/iketerm/workspaces/shop/gio-hang"
+  },
+  "pageEvent": {
+    "name": "checks-changed",
+    "payload": {
+      "hostId": null,
+      "folder": "/Users/me/iketerm/workspaces/shop/gio-hang"
+    }
+  },
+  "runs": {
+    "waiting": {
+      "id": "ck-waiting",
+      "name": "test",
+      "command": "npm run test",
+      "state": "waiting",
+      "askedAt": "2026-12-27T09:56:00Z"
+    },
+    "waitingRun": {
+      "id": "ck-wait-run",
+      "name": "test",
+      "command": "npm run test",
+      "state": "waiting",
+      "waitsFor": "run",
+      "askedAt": "2026-12-27T09:56:00Z"
+    },
+    "waitingCheck": {
+      "id": "ck-wait-check",
+      "name": "test",
+      "command": "npm run test",
+      "state": "waiting",
+      "waitsFor": "check",
+      "askedAt": "2026-12-27T09:56:00Z"
+    },
+    "waitingPort": {
+      "id": "ck-wait-port",
+      "name": "e2e",
+      "command": "npm run e2e",
+      "state": "waiting",
+      "waitsFor": "port",
+      "askedAt": "2026-12-27T09:56:00Z"
+    },
+    "running": {
+      "id": "ck-running",
+      "name": "test",
+      "command": "npm run test",
+      "state": "running",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z"
+    },
+    "passed": {
+      "id": "ck-passed",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0
+    },
+    "passedAfterFail": {
+      "id": "ck-flaky",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "passedAfterFail": true
+    },
+    "unfenced": {
+      "id": "ck-unfenced",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": false,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0
+    },
+    "failed": {
+      "id": "ck-failed",
+      "name": "test",
+      "command": "npm run test",
+      "state": "failed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 1,
+      "flagged": ["package.json"],
+      "output": "expected 19.90\n\u001b[31m<img src=x onerror=alert(1)>\u001b[0m\nsee https://example.invalid/report\nloading\rdone\n1 failed, 214 passed",
+      "outputBytes": 217088,
+      "outputHash": "0f1e2d3c"
+    },
+    "outputNotKept": {
+      "id": "ck-nokeep",
+      "name": "test",
+      "command": "npm run test",
+      "state": "failed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 2,
+      "outputKept": false
+    },
+    "timeout": {
+      "id": "ck-timeout",
+      "name": "test",
+      "command": "npm run test",
+      "state": "timeout",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z"
+    },
+    "stopped": {
+      "id": "ck-stopped",
+      "name": "test",
+      "command": "npm run test",
+      "state": "stopped",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z"
+    },
+    "lost": {
+      "id": "ck-lost",
+      "name": "test",
+      "command": "npm run test",
+      "state": "lost",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:58:00Z"
+    },
+    "staleApproval": {
+      "id": "ck-stale-approval",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "stale": "approval"
+    },
+    "staleCommand": {
+      "id": "ck-stale-command",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "stale": "command"
+    },
+    "staleSelf": {
+      "id": "ck-stale-self",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "stale": "self"
+    },
+    "staleRun": {
+      "id": "ck-stale-run",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "stale": "run"
+    },
+    "staleUnmeasured": {
+      "id": "ck-stale-unmeasured",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "stale": "unmeasured"
+    },
+    "staleContent": {
+      "id": "ck-stale-content",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0,
+      "stale": "content"
+    },
+    "refusedApproval": {
+      "id": "ck-approval",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "approval",
+      "message": "Duyệt không còn hiệu lực. Duyệt lại trong Cài đặt.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "refusedGone": {
+      "id": "ck-gone",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "gone",
+      "message": "Danh sách kiểm tra đã đổi từ lúc bấm chạy. Chạy lại để dùng lệnh đang có.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "refusedFence": {
+      "id": "ck-fence",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "fence",
+      "message": "Không dựng được hàng rào, nên lệnh không được chạy.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "refusedFolder": {
+      "id": "ck-folder",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "folder",
+      "message": "Thư mục này không còn là worktree của repo đã duyệt.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "refusedUnmeasured": {
+      "id": "ck-unmeasured",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "unmeasured",
+      "message": "Git không nhận tệp x/git~1/f, nên không đo được nội dung thư mục.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "refusedPrepare": {
+      "id": "ck-prepare",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "prepare",
+      "message": "Chuẩn bị không đạt (npm ci, mã thoát 1).",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "refusedPort": {
+      "id": "ck-port",
+      "name": "test",
+      "command": "npm run test",
+      "state": "refused",
+      "reason": "port",
+      "message": "Một trong các cổng đã khai (4173) đang có chương trình khác dùng. Đóng chương trình đó rồi chạy lại.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    },
+    "program": {
+      "id": "ck-program",
+      "name": "e2e",
+      "command": "pnpm e2e",
+      "state": "failed",
+      "reason": "program",
+      "message": "Không khởi động được pnpm. Xem nó đã được cài trên máy của host chưa.",
+      "askedAt": "2026-12-27T09:56:00Z",
+      "endedAt": "2026-12-27T09:56:01Z"
+    }
+  },
+  "results": {
+    "approved": {
+      "repo": "/Users/me/shop",
+      "list": {
+        "id": "cl-1",
+        "repo": "/Users/me/shop",
+        "checks": [
+          {
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "test",
+            "command": "npm run test",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "lint",
+            "command": "npm run lint",
+            "minutes": 10,
+            "required": false
+          }
+        ],
+        "prepare": "npm ci",
+        "state": "approved",
+        "approvedAt": "2026-12-27T09:00:00Z"
+      },
+      "checks": [
+        {
+          "name": "typecheck",
+          "required": true,
+          "run": {
+            "id": "ck-typecheck",
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "state": "passed",
+            "fenced": true,
+            "askedAt": "2026-12-27T09:56:00Z",
+            "startedAt": "2026-12-27T09:56:15Z",
+            "endedAt": "2026-12-27T09:56:57Z",
+            "exitCode": 0
+          }
+        },
+        {
+          "name": "test",
+          "required": true,
+          "run": {
+            "id": "ck-failed",
+            "name": "test",
+            "command": "npm run test",
+            "state": "failed",
+            "fenced": true,
+            "askedAt": "2026-12-27T09:56:00Z",
+            "startedAt": "2026-12-27T09:56:15Z",
+            "endedAt": "2026-12-27T09:56:57Z",
+            "exitCode": 1,
+            "flagged": ["package.json"],
+            "output": "expected 19.90\n\u001b[31m<img src=x onerror=alert(1)>\u001b[0m\nsee https://example.invalid/report\nloading\rdone\n1 failed, 214 passed",
+            "outputBytes": 217088,
+            "outputHash": "0f1e2d3c"
+          }
+        },
+        {
+          "name": "lint",
+          "required": false,
+          "run": null
+        }
+      ],
+      "prepare": {
+        "id": "ck-prepare",
+        "name": "",
+        "command": "npm ci",
+        "state": "passed",
+        "fenced": true,
+        "askedAt": "2026-12-27T09:56:00Z",
+        "startedAt": "2026-12-27T09:56:15Z",
+        "endedAt": "2026-12-27T09:56:57Z",
+        "exitCode": 0
+      }
+    },
+    "void": {
+      "repo": "/Users/me/shop",
+      "list": {
+        "id": "cl-1",
+        "repo": "/Users/me/shop",
+        "checks": [
+          {
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "test",
+            "command": "npm run test",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "lint",
+            "command": "npm run lint",
+            "minutes": 10,
+            "required": false
+          }
+        ],
+        "prepare": "npm ci",
+        "state": "void",
+        "approvedAt": "2026-12-27T09:00:00Z",
+        "void": "changed"
+      },
+      "checks": [
+        {
+          "name": "typecheck",
+          "required": true,
+          "run": {
+            "id": "ck-typecheck",
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "state": "passed",
+            "fenced": true,
+            "askedAt": "2026-12-27T09:56:00Z",
+            "startedAt": "2026-12-27T09:56:15Z",
+            "endedAt": "2026-12-27T09:56:57Z",
+            "exitCode": 0,
+            "stale": "approval"
+          }
+        },
+        {
+          "name": "test",
+          "required": true,
+          "run": {
+            "id": "ck-passed",
+            "name": "test",
+            "command": "npm run test",
+            "state": "passed",
+            "fenced": true,
+            "askedAt": "2026-12-27T09:56:00Z",
+            "startedAt": "2026-12-27T09:56:15Z",
+            "endedAt": "2026-12-27T09:56:57Z",
+            "exitCode": 0,
+            "stale": "approval"
+          }
+        },
+        {
+          "name": "lint",
+          "required": false,
+          "run": null
+        }
+      ],
+      "prepare": null
+    },
+    "folderGone": {
+      "repo": "/Users/me/shop",
+      "list": {
+        "id": "cl-1",
+        "repo": "/Users/me/shop",
+        "checks": [
+          {
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "test",
+            "command": "npm run test",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "lint",
+            "command": "npm run lint",
+            "minutes": 10,
+            "required": false
+          }
+        ],
+        "prepare": "npm ci",
+        "state": "approved",
+        "approvedAt": "2026-12-27T09:00:00Z"
+      },
+      "checks": [
+        {
+          "name": "typecheck",
+          "required": true,
+          "run": {
+            "id": "ck-typecheck",
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "state": "passed",
+            "fenced": true,
+            "askedAt": "2026-12-27T09:56:00Z",
+            "startedAt": "2026-12-27T09:56:15Z",
+            "endedAt": "2026-12-27T09:56:57Z",
+            "exitCode": 0,
+            "stale": "unmeasured"
+          }
+        },
+        {
+          "name": "test",
+          "required": true,
+          "run": {
+            "id": "ck-passed",
+            "name": "test",
+            "command": "npm run test",
+            "state": "passed",
+            "fenced": true,
+            "askedAt": "2026-12-27T09:56:00Z",
+            "startedAt": "2026-12-27T09:56:15Z",
+            "endedAt": "2026-12-27T09:56:57Z",
+            "exitCode": 0,
+            "stale": "unmeasured"
+          }
+        },
+        {
+          "name": "lint",
+          "required": false,
+          "run": null
+        }
+      ],
+      "prepare": null,
+      "folderGone": true,
+      "unmeasured": "Thư mục không còn."
+    },
+    "noList": {
+      "repo": "/Users/me/shop",
+      "list": null,
+      "checks": [],
+      "prepare": null
+    },
+    "outsideGit": {
+      "repo": null,
+      "list": null,
+      "checks": [],
+      "prepare": null
+    }
+  }
+}

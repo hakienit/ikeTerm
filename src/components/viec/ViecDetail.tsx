@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ChecksPart } from "@/components/ChecksPart";
 import { LinkDialog, focusBack } from "@/components/viec/ViecDialogs";
 import { ViecGive } from "@/components/viec/ViecGive";
 import { GATE_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
@@ -472,6 +473,15 @@ export function ViecDetail({
                   </p>
                 )}
               </Region>
+              {/* the newest Lượt giao's folder (AC45); the host lists them newest first */}
+              <ChecksPart
+                key={detail.tasks[0]?.id ?? ""}
+                hostId={LOCAL_HOST}
+                source={detail.tasks[0] ? { task: detail.tasks[0].id } : null}
+                off={off || caps !== "ready"}
+                item={id}
+                onSettings={onClose}
+              />
 
               <Region name={tr("Lần chạy")} cut={cuts("runs")}>
                 {detail.runs.length === 0 && <p className="text-xs text-muted-foreground">{tr("Chưa có lần chạy nào.")}</p>}
