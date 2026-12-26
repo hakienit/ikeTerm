@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). Nothing is built. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. **Q8 is open** and blocks V5-6 and V5-7. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. The design (commands, types, store steps) comes after V4-5 and is not in this file.
+Status: written 2026-12-27 (analyst). Nothing is built. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. The design (commands, types, store steps) comes after V4-5 and is not in this file.
 
 ## Decided already, not asked again
 
@@ -332,7 +332,7 @@ The questions stay as they were asked, with the options that were not taken. Eac
 - (b) Thay hẳn danh sách bằng sơ đồ.
 - (c) Một màn hình riêng trong Agents.
 
-**Q8. Sửa quy trình trong Cài đặt rồi thì host nhận bằng cách nào? CHƯA QUYẾT. (đổi AC29, AC39; V4-5 cần câu này trước, cho AC38 của V4)** Hiện nay trình sửa chỉ lưu bản của app; host nhận bản đó một lần, khi host chưa có quy trình nào, nên sửa sau đó không tới host.
+**Q8. Sửa quy trình trong Cài đặt rồi thì host nhận bằng cách nào? ĐÃ QUYẾT: (a) nút "Lưu lên host", không tự đồng bộ (advisor, theo ủy quyền của PM, 2026-12-27); thiết kế chi tiết chốt ở V4-5, chưa có mã V5 trước khi V4 xong. (đổi AC29, AC39; V4-5 cần câu này trước, cho AC38 của V4)** Hiện nay trình sửa chỉ lưu bản của app; host nhận bản đó một lần, khi host chưa có quy trình nào, nên sửa sau đó không tới host.
 - (a) Trong trình sửa có nút "Lưu lên host": chọn host, xem khác gì với bản trên host đó, rồi xác nhận. Trình sửa ghi rõ bản trên host đang giống hay khác. **Khuyến nghị:** bạn bấm mới ghi, dùng được cho cả host từ xa, và giống cách định nghĩa agent đang được đẩy lên host.
 - (b) Trình sửa đọc và sửa thẳng quy trình trên host, bản của app thôi không dùng. Chỉ còn một nơi giữ quy trình, nhưng phải làm lại phần Quy trình của Cài đặt và không sửa được khi host chưa sẵn sàng.
 - (c) Tự đẩy lên host của máy này mỗi lần lưu. Ít bấm nhất, nhưng một lần lưu có thể làm mất hiệu lực các quy tắc đã duyệt mà bạn không thấy, và host từ xa vẫn không nhận được.
