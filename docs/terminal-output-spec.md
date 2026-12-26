@@ -203,12 +203,12 @@ Then `code-reviewer` on all, `security-reviewer` on T2, and the flow page (skill
 | Key echo in a second session during the flood, hidden | no answer in 20 s | p50 160 ms and 117 ms, longest 643 ms and 247 ms |
 | Key echo in a second session during the flood, visible | p50 2 ms, longest 14 ms | p50 4 ms, longest 19 ms |
 | Page memory 60 s after, hidden | 1.3 GB, still 1.26 GB at 45 s | 195 to 320 MB (+125), the same at 180 s |
-| Page memory, visible | not measured | 331 to 547 MB at 60 s (+216, over the 150 MB of AC15), 238 MB five minutes later |
+| Page memory, visible | not measured | 331 to 547 MB at 60 s (+216, over the 150 MB of AC15), 238 MB about three minutes later (93 MB below where it began) |
 | Host and app memory | host 190 MB | host +25 MB, app flat |
 
 - The page took 792 `pty-mark` events and 31 `pty-skipped` events, each with a number and a string: the host's skip ran on the real app. 12 MB with the window visible is read after 0.54 s.
 - Not like for like: the machine was calmer in the "after" runs (load 2 to 5 against 11), and the program wrote more in 30 s because it is no longer held up by a queue.
-- The visible page keeps about 216 MB more for a few minutes (xterm and WebKit), then gives it back; AC15's memory clause is **not met for a visible page at 60 s**, met for a hidden one.
+- The visible page keeps about 216 MB more for a few minutes (xterm and WebKit), then gives it back (below its start about three minutes later); AC15's memory clause is **not met for a visible page at 60 s**, met for a hidden one.
 - Not measured: Windows and Linux on the real app, a release build; AC24b's 1 s on the real app (the test allows 10 s in a debug build); a new app with an old host (the ignored test `OLD_HOST_EXE`).
 - Not measured: AC15 with a visible window (the window stayed hidden in both runs), Windows and Linux. The PM asked for the Dev app only, no release build.
 

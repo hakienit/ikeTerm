@@ -343,7 +343,7 @@ A commit moves a blob from step 3 to step 1 and changes nothing, so AC19 holds.
 
 **Not tested yet:** unmerged paths, `core.safecrlf`, Windows.
 
-Every command goes through `guard::at(.., Who::Auto)`; the host sets `GIT_INDEX_FILE` on the command it gets back, since the guard takes an inherited one away. Where the guard refuses a folder, no command is started (AC23).
+Every command goes through `guard::at(.., Who::Auto)`; the host sets `GIT_INDEX_FILE` on the command it gets back. Where the guard refuses a folder, no command is started (AC23).
 
 **When it cannot be measured** (the guard refuses, more than 5000 changed files, a list over 64 MiB, another repo inside the folder that git does not ignore, more than 30 s), a check does not start: "Không chạy", with the guard's or the host's sentence. An existing result then reads "Cũ", never "Đạt".
 
