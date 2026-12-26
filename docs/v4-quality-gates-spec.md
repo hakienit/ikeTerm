@@ -54,7 +54,8 @@ A check is a "kiểm tra", never a "gate": a gate is a person's approval.
 
 | State | When | Counts for "Xong" and a stage |
 | ----- | ---- | ----------------------------- |
-| Chờ chạy | waits for a place, or for a lần chạy in the folder to end | no |
+| Chưa chạy | in the list, and never run in this folder (the word: advisor, on the PM's delegation, 2026-12-26; not a stored state) | no |
+| Chờ chạy | waits for a place, for a lần chạy in the folder to end, or for a typed port | no |
 | Đang chạy | the command runs | no |
 | Đạt | exit code 0, content unchanged since | **yes** |
 | Không đạt | another exit code, or the command could not start | no |
@@ -62,7 +63,7 @@ A check is a "kiểm tra", never a "gate": a gate is a person's approval.
 | Đã dừng | by the owner or "Dừng mọi việc tự động" | no |
 | Mất liên lạc | the host restarted while it ran | no |
 | Không chạy | refused: approval gone, no fence, folder gone; the reason is shown | no |
-| Cũ | it was "Đạt" or "Không đạt", and the content changed | no |
+| Cũ | it was "Đạt" or "Không đạt", and since then the content, the command or the approval changed, or the content cannot be measured (`stale`, 10.7) | no |
 
 A repo with no approved check has no state: nothing runs and nothing is blocked. A result never moves a Việc (G0).
 
@@ -124,11 +125,11 @@ Defaults proposed by the analyst; the PM has not rejected them (đề xuất c�
 - **AC16.** A check can be stopped; it and its children are gone and it reads "Đã dừng".
 - **AC17.** The result keeps: command, approval, time, duration, exit code, a fingerprint of the content, a fingerprint of the output and its last 8 KiB through the secret filter of the run record (`docs/v3-home-operations-spec.md` 4F). Check: a canary key printed by the command is absent from every file the host writes.
 - **AC18.** No word of the output is in the event log or in a task push. The events of a check carry the Việc (`corr`) and the lần chạy it checked (`cause`).
-- **AC19.** "Cũ" is about the folder's content alone, compared with the content when the check started: a tracked file that changes, or a file git does not ignore that appears or goes, makes the result "Cũ". A commit of the same content, the push gate's too, does not. Ignored files do not count.
+- **AC19.** "Cũ" is about the folder's content alone, compared with the content when the check started: a tracked file that changes, or a file git does not ignore that appears or goes, makes the result "Cũ". A commit of the same content, the push gate's too, does not (one rare exception, on the safe side: 10.5). Ignored files do not count.
 - **AC20.** A check whose command changed such files reads "Cũ" at once, with "Lệnh kiểm tra đã sửa tệp".
 - **AC21.** A check does not start while a lần chạy goes in its folder: it reads "Chờ chạy". A lần chạy that starts during a check makes the result "Cũ".
 - **AC22.** The preparing command runs before the first check of a folder where it has not yet succeeded; when it fails, the checks read "Không chạy: chuẩn bị không đạt".
-- **AC23.** Measuring "Cũ" runs no program named by the repo's own git settings.
+- **AC23.** Measuring "Cũ" runs no program named by the repo's own git settings. Git LFS with its standard filter values is accepted: `git-lfs` is the owner's own program (10.5).
 - **AC24.** When the work changed a file that decides what a check runs (`package.json`, `Cargo.toml`, `Makefile`, `go.mod`, `pyproject.toml`), the result shows "Tác tử đã sửa {file}: nó quyết định kiểm tra chạy gì."
 
 ### V4-3: on the screen
@@ -138,6 +139,20 @@ Defaults proposed by the analyst; the PM has not rejected them (đề xuất c�
 - **AC27.** "Cũ" is measured when the screen opens, when it is told a lần chạy or a check ended, and on "Làm mới"; not every few seconds. Check: Playwright, the mocked host counts the reads.
 - **AC28.** A repo with no approved check reads "Repo này chưa có lệnh kiểm tra" with a way to Cài đặt. Check: Playwright.
 - **AC29.** Every control works with the keyboard alone, and every new text is English when the app is in English. Check: Playwright.
+
+Draft: `docs/ui-sandbox/2026-12-26-checks-on-the-viec.html`. Decided (advisor, on the PM's delegation, 2026-12-26): the three points below, the word "Chưa chạy" for a check that never ran (section 4), and the additions to the contract that this screen needs (10.7).
+
+- **Place (A).** On the Việc page the part stands under "Lượt giao" and above "Lần chạy"; on the Task view above "Các chạy".
+- **English** words reuse the entries `src/lib/en.ts` already has.
+- **The header keeps its badges** (how many "bắt buộc" are not "Đạt", "Bắt buộc đã đạt", "Đang kiểm tra"), and "Chạy kiểm tra" is off while a check of this folder waits or runs.
+
+From the contract (10.7), for this screen:
+
+- **Reasons.** The page shows the host's `message` as plain text and writes no sentence from `reason`. Its own sentences are those for `stale`, `waitsFor`, "Mất liên lạc", "Không rào" and AC24.
+- **Why a check waits** is `waitsFor`, never a guess: the page does not see the checks of other folders, nor every lần chạy. `run`: "Chờ lần chạy trong thư mục kết thúc". `check`: "Chờ host rảnh: mỗi lúc một kiểm tra". `port`: "Chờ cổng đã khai được trả lại". Absent, or a word the page does not know: only "Chờ chạy".
+- **"Dừng"** on each waiting or running row, the preparing command's too, is `check.stop` with the row's `id`.
+- **"Chạy lại" and "Chạy kiểm tra" are off** by `list.state` `void` and by `folderGone`, not by the `reason` of the last row: after a new approval that row still says `approval`, and running again is right.
+- **Three states of the draft change:** `gone` keeps its "Chạy lại", since such a row is shown only while the list has a check of that name; under a list to be approved again, and in a folder that is gone, a result reads "Cũ" ("lần trước: Đạt"), not "Đạt", because it does not count.
 
 ### V4-4: by itself
 
@@ -321,39 +336,50 @@ What follows from a failure:
 
 ### 10.5 "Cũ": the content stamp
 
-**The stamp** is a SHA-256 over the sorted list of (path, mode, git blob) of what a commit of the folder as it is now would hold:
+**The stamp** is a SHA-256 over the sorted list of (path, mode, git blob) of what a commit of the folder as it is now would hold (one addition: `absent`, step 3):
 
-1. `ls-files -s -v -z` gives every tracked file with its blob from the index. No file is read.
+1. `ls-files -s -z` gives every tracked file with its blob from the index, and `ls-files -v` the marks (with `-z` too, for a name with a line break). No file is read.
 2. `status --porcelain=v2 -uall -z` names what differs from the index and what is new. Ignored files are not in it.
-3. For those files, and for each one marked by `-v`, the blob is the one `git add` would write, computed in a temporary index (`GIT_INDEX_FILE`): `ls-files -s -z` of those paths goes into `update-index -z --index-info`, the paths go into `update-index --add --remove --info-only -z --stdin`, and `ls-files -s -z` reads the result. Both `update-index` calls use `-c core.ignoreStat=false`. No object is written. A marked file that is not on disk is not fed: it counts as its index blob. `hash-object` is not used.
+3. For those files, and for each one marked by `-v`, the blob is the one `git add` would write, computed in a temporary index (`GIT_INDEX_FILE`): `ls-files -s -z` of those paths goes into `update-index -z --index-info`, the paths go into `update-index --add --remove --info-only -z --stdin`, and `ls-files -s -z` reads the result. Both `update-index` calls use `-c core.ignoreStat=false`. No object is written. A marked file that is not on disk is not fed: it is measured with the fixed word `absent` in the place of its mode. `hash-object` is not used.
 4. A submodule counts as its commit. A link needs no rule: `update-index` hashes the text it holds and does not follow it.
 
 A commit moves a blob from step 3 to step 1 and changes nothing, so AC19 holds.
+
+**Two rules from the code review of R3** (advisor, on the PM's delegation, 2026-12-26):
+
+- **`absent`.** git does not report that a marked file was deleted, and a commit would still hold it. Counted as its index blob, a file deleted after a "Đạt" would leave the "Đạt" standing. With `absent` the stamp moves, and the result reads "Cũ", the safe side. `git add` and a commit still change nothing. Changing which files a sparse checkout has on disk also reads "Cũ".
+- **A path git refuses.** `update-index --stdin` leaves out some names, says "Ignoring path …" and still ends with 0 (`x/git~1/f`, `.git./x`, a link named `.gitmodules`), while `status` names them. The stamp would not see such a file. So each new path is looked for in the result: one that is missing there and still on disk makes the content "cannot be measured", and the sentence names it.
 
 **Why a temporary index** (the Rust engineer's probe, 2026-12-26, git 2.54: 60 of 60 cases gave the blob of `git add` and wrote no object, with `core.autocrlf` true, input and false, ten attribute settings with a clean filter and `ident` among them, and CRLF or LF in the index):
 
 - `hash-object` gives another blob than `git add` when the index already holds CRLF and git decides the line ends by itself (`core.autocrlf` true or input, or `text=auto`): it converts them, `git add` keeps them. `--no-filters` and `-c core.autocrlf=false` both fail with a clean filter. `hash-object --stdin-paths` also stops at a skip-worktree file that is not on disk (a sparse checkout).
 - A copy of the real index does not do: it keeps the marks, and an edited "assume unchanged" file was missed. Rows fed by `--index-info` carry no marks, but the mode, which Windows cannot read from the file; the mode in the stamp is the one of the result too.
 
-**How it is fed.** The rows for `--index-info` are those of step 1 without their tag (`<tag> <mode> <id> <stage>\t<path>`; the tags H, S, h and s were seen), so no path is ever an argument: 5000 of them do not fit a command line on Windows, and git would read some names as patterns. The paths for `--stdin` go in the order `status` gives them, tracked before new, so that a file that became a folder, or a folder that became a file, is taken out before the new one comes in.
+**How it is fed.** The rows for `--index-info` are those `ls-files -s -z` gave in step 1 (`<mode> <id> <stage>\t<path>`; `-v` puts a tag in front, H, S, h and s were seen), so no path is ever an argument: 5000 of them do not fit a command line on Windows, and git would read some names as patterns. The paths for `--stdin` go in the order `status` gives them, tracked before new, so that a file that became a folder, or a folder that became a file, is taken out before the new one comes in.
 
 **The temporary index** has an absolute path in a new folder of its own for each measurement, in the host's data folder, where a fenced check cannot write; it is removed afterwards, also after a failure. It holds paths and ids, no content. The real index is never written. `-c core.splitIndex=false` goes on both `update-index` calls too: with that setting on, git would put a shared part of the index into the repo's own `.git`. (This and the order above come from reading, not from the probe: R3 tests them.)
 
 **Oldest git: 2.15**, for `--no-optional-locks`; `status --porcelain=v2` needs 2.11, and the options of `ls-files` and `update-index` used here are older than both. The app's sidebar uses the first two already, so the stamp asks for nothing newer. These numbers are from knowledge of git and **not tested on an older git**: only 2.54 was run. A git that refuses an option gives "cannot be measured", never a stamp.
 
-**Not tested yet:** unmerged paths, `core.safecrlf`, Windows.
+**A marked file is looked at only after its path.** The host walks the path from the top of the repo and asks of each folder whether it is a link, before it looks at the file itself. The first link stops the walk: what lies behind it is not in the folder, so it is not looked at, and the file counts as not on disk: `absent`.
 
-Every command goes through `guard::at(.., Who::Auto)`; the host sets `GIT_INDEX_FILE` on the command it gets back. Where the guard refuses a folder, no command is started (AC23).
+**Git LFS is accepted.** The guard lets the LFS filter pass only with the exact values `git lfs install` writes, and `git-lfs` is then the owner's own program, found on the PATH below. So it may run while the stamp is taken (AC23). When it is missing, the content "cannot be measured". Two things hold for a repo **without** LFS only: that nothing is written into `.git`, and that no program but git runs. In a repo with LFS, `git-lfs clean` probably keeps a copy of a changed file under `.git/lfs`, as at a `git add`; git's own objects and the index stay as they are there too.
 
-**When it cannot be measured** (the guard refuses, more than 5000 changed files, a list over 64 MiB, another repo inside the folder that git does not ignore, more than 30 s), a check does not start: "Không chạy", with the guard's or the host's sentence. An existing result then reads "Cũ", never "Đạt".
+**Not tested yet:** `core.safecrlf`, Windows, a real `git-lfs`.
 
-**Cost.** Two git commands whose cost grows with the number of tracked files, `status` being the one the app already runs for the sidebar, plus the three of step 3, which see only the changed and marked files (none of them runs when there are none). It is taken before a check, after it, and when a screen asks (AC27). Not on a timer. The two around a check, and the one a stage or "Xong" decides by, always start fresh and never take an answer that is there or under way: a short check that rewrote a file would else read "Đạt". Only a screen's read may take an answer under 5 s old. It is to be measured once on a repo of about 100 000 files; over 2 s there, the screen shows the last answer while it waits.
+**The commands that run:** `rev-parse --show-toplevel`, `status`, `ls-files -s -z`, `ls-files -v`, `update-index` twice, and for AC24 `diff`, `merge-base` and `symbolic-ref`. All of them go through `guard::at(.., Who::Auto)`, with the PATH of `hardened::clean_path` (absolute entries only, none inside the folder); the host sets `GIT_INDEX_FILE` on the command it gets back. Where the guard refuses a repo for its settings, no command that reads the files is started (AC23). `rev-parse` and `ls-files -s` still run there: they read only what git stored.
+
+**When it cannot be measured** (the guard refuses, more than 5000 changed files, a list over 64 MiB, another repo inside the folder that git does not ignore, a new file whose name git refuses, more than 30 s), a check does not start: "Không chạy", with the guard's or the host's sentence. An existing result then reads "Cũ", never "Đạt".
+
+**Cost.** Three git commands whose cost grows with the number of tracked files, `status` being the one the app already runs for the sidebar, plus the three of step 3, which see only the changed and marked files (none of them runs when there are none). It is taken before a check, after it, and when a screen asks (AC27). Not on a timer. The two around a check, and the one a stage or "Xong" decides by, always start fresh and never take an answer that is there or under way: a short check that rewrote a file would else read "Đạt". Only a screen's read may take an answer under 5 s old. It is to be measured once on a repo of about 100 000 files; over 2 s there, the screen shows the last answer while it waits.
 
 **What the check itself writes.** Ignored files (`target/`, `node_modules/`, `dist/`) do not count. If the stamp after differs from the one before, the result is stored as changed by itself and reads "Cũ" at once (AC20). It stays so even when the files are put back.
 
 **A result counts** only when its stamp is the folder's now, its command is the approved one, and no lần chạy without a person at it started in the folder while it ran (AC21).
 
 **Known limits.** A changed file inside a submodule is not seen until its commit moves. An ignored file (`.env`) can change a result and is not seen: AC19 says so. A program with the owner's rights can deceive the stamp; a fenced check or run cannot write git's settings.
+
+**One known limit reads "Cũ" too early** (R3's finding, accepted 2026-12-26). Where the disk does not tell case apart (macOS), a folder renamed outside git only in its case (`sub` to `Sub`) and then given a new file: the temporary index names that file `Sub/new`, `git add -A` names it `sub/new`. So the stamp moves at `git add`, although the content is the same: the one exception to AC19. It never goes the other way: another name gives another stamp, so no "Đạt" stands that should not. Running the check once more after the `git add` ends it. A fix would copy git's own folding of folder names into the host, for a rare case that is safe as it is.
 
 **AC24** uses the same reading: changed and new paths, plus `diff --name-only` from where the branch left origin's default branch (HEAD when there is none), compared by file name in any subfolder. At most five are kept.
 
@@ -381,7 +407,20 @@ INSERT INTO store_floor VALUES (42, 42);
 - "Cũ" is not a stored state: it is computed when asked.
 - The unique index makes a second press give the row that is there.
 - At each end, rows past the tenth of a check in a folder and rows over 30 days old go; a waiting or running one never does.
-- `reason` is one word: `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `port`, `gone`. The sentence is made when it is shown; the guard's own is asked again, not stored. For `port`, with the ports of the list: "Một trong các cổng đã khai ({ports}) đang có chương trình khác dùng. Đóng chương trình đó rồi chạy lại."
+- `reason` is one word: `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `port`, `gone`. The host makes the sentence when it answers `check.results`, in its Desktop's language (`lang::tr`), and sends it as `message`; the guard's own is asked again, not stored. The words and sentences:
+
+| `reason` | State | When | `message` |
+| -------- | ----- | ---- | --------- |
+| `approval` | refused | the list is `void` | Duyệt không còn hiệu lực. Duyệt lại trong Cài đặt. |
+| `gone` | refused | the list was removed or saved anew while the check waited, and has no check of this name with the command the row was asked with | Danh sách kiểm tra đã đổi từ lúc bấm chạy. Chạy lại để dùng lệnh đang có. |
+| `fence` | refused | the start mark did not come, the fence could not be looked at, or `sandbox::refusal` refuses | the sentence of `sandbox::refusal`; else: Không dựng được hàng rào, nên lệnh không được chạy. |
+| `folder` | refused | the folder is gone, is another one (`folder_made`), or is no worktree of the repo any more | Thư mục không còn. / Thư mục này không còn là worktree của repo đã duyệt. |
+| `unmeasured` | refused | the stamp could not be taken (10.5) | the guard's or the host's sentence, asked again (for a name git refuses: Git không nhận tệp {path}, nên không đo được nội dung thư mục. Control characters in the path are made visible); when it can be measured by now: Lúc đó không đo được nội dung thư mục. Chạy lại. |
+| `prepare` | refused | the preparing command did not end with 0 | Chuẩn bị không đạt ({command}, mã thoát {code}). Past its limit or stopped: Chuẩn bị quá giờ. / Chuẩn bị đã bị dừng. When its row is there no more: Chuẩn bị không đạt. |
+| `port` | refused | a typed port stayed taken (10.2) | Một trong các cổng đã khai ({ports}) đang có chương trình khác dùng. Đóng chương trình đó rồi chạy lại. |
+| `program` | **failed**, with no `exitCode` | the program was not found or could not be started, or an argument was refused (10.4) | Không khởi động được {program}. Xem nó đã được cài trên máy của host chưa. On Windows also: Tham số có dấu như & hoặc % cũng có thể bị từ chối. |
+
+`message` is there for every `refused` row and for `program`, and nowhere else. It can hold a command or a path, so like the rest of the answer it is in no event and no log.
 
 ### 10.7 The contract
 
@@ -397,17 +436,29 @@ Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusa
 type CheckState = "waiting" | "running" | "passed" | "failed" | "timeout" | "stopped" | "lost" | "refused";
 type CheckRun = {
   id: string; name: string; command: string; state: CheckState; reason?: string; message?: string; fenced?: boolean;
+  waitsFor?: "run" | "check" | "port"; // only with waiting; absent until the worker has looked at the row
   askedAt: string; startedAt?: string; endedAt?: string; exitCode?: number;
-  stale?: "content" | "self" | "run" | "command" | "unmeasured"; // only with passed and failed
+  stale?: "approval" | "command" | "self" | "run" | "unmeasured" | "content"; // only with passed and failed; the first that holds, in this order
   passedAfterFail?: true; flagged?: string[];
   output?: string; outputBytes?: number; outputHash?: string; outputKept?: false; // false: could not be filtered
 };
 // one entry per check of the list, in its order, with its newest row; `prepare` is the preparing command's newest row
-type CheckResults = { repo: string | null; list: CheckList | null; checks: { name: string; required: boolean; run: CheckRun | null }[]; prepare: CheckRun | null };
+type CheckResults = {
+  repo: string | null; list: CheckList | null; checks: { name: string; required: boolean; run: CheckRun | null }[]; prepare: CheckRun | null;
+  folderGone?: true;    // the folder is not there
+  unmeasured?: string;  // why the content cannot be measured now, for every row with that `stale`
+};
 ```
 
+Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-26): `waitsFor`, `stale: "approval"`, `folderGone`, `unmeasured`, the push `Event::Checks` also when `waitsFor` changes, and the rules below. `check.stop` was there already.
+
+- **`waitsFor`** is what held the row when the worker last looked: `run`, a headless lần chạy in the folder; `port`, the 40 s of 10.2; `check`, another check or preparing command on this host, in any folder. It is kept in memory, not in the store. V4-4 adds a word for the run limit.
+- **`stale: "approval"`**: the list is `void`, so no command is the approved one and no result counts (10.5).
+- **A folder that is gone** still answers with its last results: the repo is then the one its newest row names, `folderGone` is set, and `passed` and `failed` rows are `unmeasured`. With no row, `repo` is null. Rows of an earlier folder at the same path (`folder_made`) are never shown.
+- **`check.stop`** takes the `id` of any row, the preparing command's too. A waiting row becomes `stopped` at once. For a running one it answers at once, and the row becomes `stopped` when its processes are gone; the push tells. A row that has ended is left as it is, and an id nobody has is `not_found`. When the preparing command is stopped, the checks that waited for it read `refused`, `prepare`.
+
 - **`check.run`** without `names` takes every check. `names: [""]` runs the preparing command again. It answers at once with the waiting rows. `folder` must be the approved repo, or a worktree that repo itself lists under a workspaces folder (the default ones or `worktreeRoot` of that host's settings), told by file reads (`recorded_git`). `item` and `execution` must exist, and the execution's folder must be this one.
-- **Push.** `Event::Checks { folder }` goes only to a connection that has asked `check.results`, so an old client never gets it. It holds no state and no text.
+- **Push.** `Event::Checks { folder }` goes only to a connection that has asked `check.results`, so an old client never gets it. It is sent when a row is made, changes its state or changes its `waitsFor`. It holds no state and no text.
 - **Events** (log): `check.asked`, `check.started`, `check.ended`. They hold ids, the state, the exit code and `fenced`; never a command, a path or output. `corr` is the Việc, `cause` the lần chạy.
 
 **The worker.** One thread, woken by a press, by the end of a run and by the start of the host; no timer. For the oldest row that can go it takes in order: `fence_look_checked`, the approval (all of 11.4, read again), `sandbox::refusal` (with "Chỉ chạy khi có hàng rào" on, the check reads "Không chạy", as a run by hand is refused there), the folder, no headless run going in it, the preparing command when needed, the stamp; then it runs. The state of the list is read again right before each command starts, not only at the press. A row whose folder is busy waits and does not hold the others. While a check runs it counts in `Host::run_started`, so the host stays up. At the start of a host, `running` rows become `lost`; waiting ones go through the same steps.
@@ -453,18 +504,21 @@ What each Rust task takes from 10.2 to 10.4:
 
 No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 
-R2 and R3 touch no file of V4-1 and can start beside it. R2 declares the modules of R4 and R6 in `host/mod.rs`, so those do not touch it. A new `Command` needs its arm in `host/server.rs` to compile, so R5 and R7 are one commit by one engineer, in that order. `ls-files` takes `-s`, `-v` and `-z` together on git 2.54 (probe of 2026-12-26), so it is one command. R3 first confirms that a `GIT_INDEX_FILE` set on the command of `guard::at` reaches git: `git::command` removes only the inherited one, by reading; a test holds it, with the real index unchanged byte for byte.
+R2 and R3 touch no file of V4-1 and can start beside it. R2 declares the modules of R4 and R6 in `host/mod.rs`, so those do not touch it. A new `Command` needs its arm in `host/server.rs` to compile, so R5 and R7 are one commit by one engineer, in that order. R3 reads the index with `ls-files -s -z` and the marks with `ls-files -v`, two commands (git 2.54 also takes them as one). R3 first confirms that a `GIT_INDEX_FILE` set on the command of `guard::at` reaches git: `git::command` removes only the inherited one, by reading; a test holds it, with the real index unchanged byte for byte.
 
 Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <module>`, and clippy for the app and for `iketerm-host`. CI runs the Rust tests on three systems: AC15 and the `.cmd` test prove nothing on macOS alone. The CRLF test does reproduce there, as written below.
 
 Tests that must exist beside one for each criterion:
 
 - The stamp of a folder is the same before and after `git add` and `git commit`: a CRLF file, an executable file, a link (one that points nowhere too), a new file, a deleted one, a file that became a folder and the reverse, a name with a line break, an unmerged path once it is resolved. The CRLF file is committed with `core.autocrlf` off, which is then turned on, and the file edited: only so does the index hold CRLF, on every system.
-- Taking the stamp writes no object, leaves the real index as it was and adds no file to `.git`, also with `core.splitIndex` on. A sparse checkout, whose marked files are not on disk, is measured.
+- Taking the stamp writes no object, leaves the real index as it was and adds no file to `.git`, also with `core.splitIndex` on (a repo without LFS). A marked file behind a folder that is now a link is not looked at and counts as `absent`. A sparse checkout, whose marked files are not on disk, is measured; its stamp is the same after `git add` and a commit, and another after the sparse set changes.
+- A marked file ("assume unchanged", and "skip worktree") that is deleted changes the stamp.
+- A new file whose name git refuses (`x/git~1/f`, `.git./x`, a link named `.gitmodules`; each where the system can make it) gives "cannot be measured" with its path, and no stamp. A new file that is gone before it is read does not.
 - A check that ends in under a second and rewrites a tracked file reads "Cũ".
 - A file marked "assume unchanged" and then edited changes the stamp.
 - A canary that the 8 KiB cut falls on leaves no part of itself in any file of the data folder.
 - A `check_lists` row changed in the database runs nothing.
+- R7, the answer to a screen: each `reason` gives its sentence in both languages; a check that waits behind one in **another** folder says `check`, and `run` behind a lần chạy; a list saved with another command while a check waits gives `gone` and runs neither command; a void list gives `stale: "approval"`; a removed folder gives its last results with `folderGone`, none of them without `stale`; a stop of a waiting row, a running one, an ended one and an unknown id.
 
 ### 10.11 For `security-reviewer`
 

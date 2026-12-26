@@ -600,3 +600,5 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Checks the host runs (2026-12-25)
 
 `2026-12-25-v4-quality-gates.html`: draft of V4 (IKE-408, `docs/v4-quality-gates-spec.md`). The check list of a repo in Settings and its approval, the "Kiểm tra" part on a Việc and a Task in every state, "Xong" while a required check has not passed, a workflow stage with checks, and the Home row; each frame wide and at 240 px.
+
+`2026-12-26-checks-on-the-viec.html`: V4-3 (IKE-408, `docs/v4-quality-gates-spec.md`, section V4-3). The part "Kiểm tra" on the Việc page and the Task view, with every state a row can have (including "Cũ", "Không chạy", "Không rào", "Chưa chạy"), a result opened to its command and kept output as plain text, no check command, a removed folder, an old host, and keyboard use; one placement, A. Layout draft only. Status: Draft; no wait for layout approval, the design system is the gate.
