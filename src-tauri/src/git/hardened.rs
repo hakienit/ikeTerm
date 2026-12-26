@@ -200,7 +200,7 @@ pub(crate) fn clean_path(folder: &Path) -> Vec<PathBuf> {
     path_without(&raw, folder)
 }
 
-fn path_without(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn path_without(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
     let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let inside = |d: &Path| d.starts_with(folder) || std::fs::canonicalize(d).is_ok_and(|c| c.starts_with(&real));
     std::env::split_paths(raw).filter(|d| d.is_absolute() && !inside(d)).collect()

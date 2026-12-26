@@ -258,7 +258,7 @@ fn refused(text: String) -> No {
 }
 
 /// A key or a file name as a sentence shows it: never a value.
-fn shown(s: &str) -> String {
+pub(super) fn shown(s: &str) -> String {
     redact(&crate::host::runtime::cut_text(&s.replace(|c: char| c.is_control(), " "), 200))
 }
 
