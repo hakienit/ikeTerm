@@ -177,7 +177,11 @@ pub(crate) fn start_app() {
 fn guard() -> Result<&'static Guard, No> {
     // a unit test calls git with no process start before it; that each process calls `start` is a test of its own (`guard_scan_tests.rs`)
     #[cfg(test)]
-    GUARD.get_or_init(|| Guard::new(test_data(), cfg!(windows)));
+    GUARD.get_or_init(|| {
+        #[cfg(unix)]
+        shut_test_hooks();
+        Guard::new(test_data(), cfg!(windows))
+    });
     GUARD.get().ok_or_else(|| refused(tr("ikeTerm chưa sẵn sàng để chạy git.", "ikeTerm is not ready to run git.")))
 }
 
@@ -251,6 +255,18 @@ fn has_local_remotes(top: &Path) -> bool {
 #[cfg(test)]
 pub(crate) fn test_data() -> PathBuf {
     std::env::temp_dir().join(format!("iketerm-guard-data-{}", std::process::id()))
+}
+
+/// The hooks folder that every test of the process shares cannot be written. A program a test's git runs may write where `core.hooksPath`
+/// says (git-lfs puts its hooks there), and a folder that is not empty refuses every command after it.
+#[cfg(all(test, unix))]
+fn shut_test_hooks() {
+    use std::os::unix::fs::PermissionsExt;
+    let hooks = test_data().join(NO_HOOKS);
+    // what a run of an earlier process with this id left
+    let _ = std::fs::remove_dir_all(&hooks);
+    std::fs::create_dir_all(&hooks).expect("the tests' hooks folder");
+    std::fs::set_permissions(&hooks, std::fs::Permissions::from_mode(0o555)).expect("the tests' hooks folder");
 }
 
 fn refused(text: String) -> No {

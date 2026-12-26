@@ -284,16 +284,27 @@ fn a_name_git_leaves_out_gives_no_stamp() {
 fn a_program_in_the_folder_is_not_taken_for_git_lfs() {
     use std::os::unix::fs::PermissionsExt;
     let repo = Repo::new("path", &[(".gitattributes", "*.bin filter=lfs\n")]);
-    let canary = repo.root.join("ran");
-    for program in ["git-lfs", "tools/git-lfs"] {
-        write(&repo.work, program, &format!("#!/bin/sh\necho ran >> '{}'\ncat\n", canary.display()));
-        fs::set_permissions(repo.work.join(program), fs::Permissions::from_mode(0o755)).unwrap();
+    let (canary, used) = (repo.root.join("ran"), repo.root.join("used"));
+    let program = |path: PathBuf, script: String| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("#!/bin/sh\n{script}cat\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for path in ["git-lfs", "tools/git-lfs"] {
+        program(repo.work.join(path), format!("echo ran >> '{}'\n", canary.display()));
     }
+    // a stand-in outside the folder, ahead of any git-lfs of this machine. Like git-lfs, it leaves a hook where `core.hooksPath` says
+    program(repo.root.join("bin/git-lfs"), format!("echo used >> '{}'\n(d=$(git config core.hooksPath) && : > \"$d/post-merge\") 2>/dev/null\n", used.display()));
     git(&repo.work, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
     write(&repo.work, "new.bin", "x");
-    let raw = format!(".:tools:{}:{}", repo.work.join("tools").display(), std::env::var("PATH").unwrap());
-    let _ = read_with(&repo.data, repo.work.to_str().unwrap(), &[("PATH", Path::new(&raw))]);
-    assert!(!canary.exists(), "the folder's own git-lfs ran");
+    let raw = format!(".:tools:{}:{}:{}", repo.work.join("tools").display(), repo.root.join("bin").display(), std::env::var("PATH").unwrap());
+    // without this machine's own config: where git-lfs is installed, it names a `process` filter, which the stand-in does not speak
+    let env = [("PATH", Path::new(&raw)), ("GIT_CONFIG_NOSYSTEM", Path::new("1")), ("GIT_CONFIG_GLOBAL", Path::new("/dev/null"))];
+    read_with(&repo.data, repo.work.to_str().unwrap(), &env).unwrap();
+    assert!(used.exists() && !canary.exists(), "the stand-in ran, and not the folder's own git-lfs");
+    // every test of the process shares this folder
+    let shared = crate::git::hardened::hooks_dir(&crate::git::guard::test_data());
+    assert!(shared.is_ok(), "{shared:?}");
 }
 
 #[test]
