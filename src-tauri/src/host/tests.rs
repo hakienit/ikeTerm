@@ -4719,7 +4719,8 @@ mod service {
         // a closed tab sends `kill` and then `detach`: here the host forgets the session before the detach
         spawn(&c, "gone", ["sh", "-c", "sleep 10"].map(String::from).to_vec());
         attach_window(&c, "gone");
-        assert_eq!(waiting(), 1);
+        // the host answers an attach before it lists what waits for it
+        wait_until(10, "the attach to be listed", || waiting() == 1);
         let kept = host.sessions.lock().unwrap().remove("gone");
         assert_eq!(code_of(c.call::<Empty>(Command::Detach(SessionRef { session: "gone".into() }))), ErrorCode::NotFound);
         assert_eq!(waiting(), 0);
