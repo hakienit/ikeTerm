@@ -118,10 +118,10 @@ fn command(dir: &std::path::Path, args: &[&str]) -> Command {
     cmd
 }
 
-/// The `-c` settings of a command a timer runs: hooks come from the host's empty folder, no submodule is gone into and no automatic
-/// maintenance starts. `Err` when that folder cannot be had: the command is then not run.
+/// The `-c` settings of a command a timer runs: `core.hooksPath` names a file of the host's own, so it has no hooks, no submodule is gone into and no automatic
+/// maintenance starts. `Err` when that file cannot be had: the command is then not run.
 pub(crate) fn timed_pin(data: &std::path::Path) -> Result<Vec<String>, String> {
-    let hooks = format!("core.hooksPath={}", hardened::hooks_dir(data)?.display());
+    let hooks = format!("core.hooksPath={}", hardened::no_hooks_file(data)?.display());
     Ok([&hooks, "submodule.recurse=false", "gc.auto=0", "maintenance.auto=false"].into_iter().flat_map(|c| ["-c".to_string(), c.to_string()]).collect())
 }
 

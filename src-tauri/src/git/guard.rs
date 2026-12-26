@@ -126,7 +126,7 @@ const NO_TRANSPORT: &str = "iketerm-allows-no-transport";
 
 /// The check, with what it keeps.
 pub(crate) struct Guard {
-    /// The host's data folder: git reads settings and takes hooks from its empty folder.
+    /// The host's data folder: git is asked things from its empty folder, and a timed command's `core.hooksPath` names a file in it.
     data: PathBuf,
     /// The home of a test's own git.
     #[cfg(test)]
@@ -177,11 +177,7 @@ pub(crate) fn start_app() {
 fn guard() -> Result<&'static Guard, No> {
     // a unit test calls git with no process start before it; that each process calls `start` is a test of its own (`guard_scan_tests.rs`)
     #[cfg(test)]
-    GUARD.get_or_init(|| {
-        #[cfg(unix)]
-        shut_test_hooks();
-        Guard::new(test_data(), cfg!(windows))
-    });
+    GUARD.get_or_init(|| Guard::new(test_data(), cfg!(windows)));
     GUARD.get().ok_or_else(|| refused(tr("ikeTerm chưa sẵn sàng để chạy git.", "ikeTerm is not ready to run git.")))
 }
 
@@ -255,18 +251,6 @@ fn has_local_remotes(top: &Path) -> bool {
 #[cfg(test)]
 pub(crate) fn test_data() -> PathBuf {
     std::env::temp_dir().join(format!("iketerm-guard-data-{}", std::process::id()))
-}
-
-/// The hooks folder that every test of the process shares cannot be written. A program a test's git runs may write where `core.hooksPath`
-/// says (git-lfs puts its hooks there), and a folder that is not empty refuses every command after it.
-#[cfg(all(test, unix))]
-fn shut_test_hooks() {
-    use std::os::unix::fs::PermissionsExt;
-    let hooks = test_data().join(NO_HOOKS);
-    // what a run of an earlier process with this id left
-    let _ = std::fs::remove_dir_all(&hooks);
-    std::fs::create_dir_all(&hooks).expect("the tests' hooks folder");
-    std::fs::set_permissions(&hooks, std::fs::Permissions::from_mode(0o555)).expect("the tests' hooks folder");
 }
 
 fn refused(text: String) -> No {
@@ -1477,7 +1461,7 @@ impl Guard {
     }
 
     /// git in the empty folder, for what is asked of git itself and not of a repo. What else lies in that folder plays no part: no hook runs
-    /// for these, and `timed_pin` is what holds the command of a timer to an empty folder.
+    /// for these.
     fn git(&self, args: &[&str]) -> Command {
         let empty = self.data.join(NO_HOOKS);
         let _ = std::fs::create_dir_all(&empty);
@@ -1553,6 +1537,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
+    use crate::git::hardened::NO_HOOKS_FILE;
 
     /// A temporary folder with the data folder of a guard in it, gone when dropped.
     struct Rig {
@@ -1829,12 +1814,13 @@ mod tests {
         }
         g.data = r.root.join("data");
         assert!(g.at(&repo, &["status"], Who::Auto).is_ok(), "nothing was kept of the failure");
-        // something in the folder the hooks come from: the sentence names it, and only what a timer runs waits for it
-        let stray = r.root.join("data").join(NO_HOOKS).join("stray-file");
-        fs::write(&stray, "x").unwrap();
+        // a folder where the file for `core.hooksPath` is kept: the sentence names it, and only what a timer runs waits for it
+        let stray = r.root.join("data").join(NO_HOOKS_FILE);
+        fs::remove_file(&stray).unwrap();
+        fs::create_dir(&stray).unwrap();
         fs::write(repo.join(".git/config"), fs::read_to_string(repo.join(".git/config")).unwrap() + "[user]\n\tname = y\n").unwrap();
         let why = r.says(&repo, "status").expect("a sentence");
-        assert!(why.contains("stray-file"), "{why}");
+        assert!(why.contains(NO_HOOKS_FILE), "{why}");
         assert!(r.guard.at(&repo, &["status"], Who::Press).is_ok());
     }
 
@@ -1878,7 +1864,7 @@ mod tests {
         let auto = r.auto(&repo, &["fetch", "-q"]).unwrap();
         let press = r.guard.at(&repo, &["fetch", "-q"], Who::Press).unwrap();
         let (a, p) = (args(&auto), args(&press));
-        let hooks = format!("core.hooksPath={}", r.root.join("data").join("no-hooks").display());
+        let hooks = format!("core.hooksPath={}", r.root.join("data").join("no-hooks-file").display());
         for fixed in ["core.fsmonitor=false", "diff.submodule=short", "log.showSignature=false", "safe.bareRepository=explicit"] {
             assert!(a.contains(fixed) && p.contains(fixed), "{fixed}: {a} / {p}");
         }
@@ -2157,7 +2143,7 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_git_entry_in_the_empty_folder_stops_no_pressed_command() {
+    fn a_broken_git_entry_in_the_empty_folder_stops_no_command_on_a_repo() {
         let r = rig("stray-git");
         let repo = r.repo("repo");
         let empty = r.root.join("data").join(NO_HOOKS);
@@ -2167,8 +2153,8 @@ mod tests {
         assert!(r.strict().at(&repo, &["status"], Who::Press).is_ok(), "the list of the index takes no hooks from there");
         // the questions asked of git itself
         assert!(r.guard.gits("sendemail") && !r.guard.gits("gitflow"));
-        // a timer's command takes its hooks from that folder: it waits, and the sentence names the entry
-        assert!(r.says(&repo, "status").is_some_and(|w| w.contains(".git")));
+        // nor a timer's command: nothing of that folder is its own
+        assert_eq!(r.says(&repo, "status"), None);
     }
 
     #[test]

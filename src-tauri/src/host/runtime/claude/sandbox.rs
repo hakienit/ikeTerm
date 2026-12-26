@@ -33,7 +33,7 @@ const PROFILES: &str = "claude-profiles";
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
     "framework.json", "session.json", "state.json", "state.json.tmp", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::keychain::STAMP, crate::keychain::STAMP_TMP, crate::host::transcript::DIR, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
-    "skills", "extensions-src", crate::git::hardened::NO_HOOKS, "bot", "phonebot", "no-git-dir", "content",
+    "skills", "extensions-src", crate::git::hardened::NO_HOOKS, crate::git::hardened::NO_HOOKS_FILE, "bot", "phonebot", "no-git-dir", "content",
 ];
 /// Every name with a dot in an ikeTerm folder, also one that is not there yet. `PROFILES` has none, so the run's own account stays reachable.
 const DOTTED: &str = "*.*";
@@ -1813,7 +1813,7 @@ mod tests {
         let deny = list(&v["permissions"]["deny"]);
         for root in [std::fs::canonicalize(&data).unwrap(), std::fs::canonicalize(home.join(".iketerm-old")).unwrap()] {
             let rule = rule_path(&root);
-            for name in ["*.*", "skills", "extensions-src", "no-hooks", "bot", "phonebot", "no-git-dir"] {
+            for name in ["*.*", "skills", "extensions-src", "no-hooks", "no-hooks-file", "bot", "phonebot", "no-git-dir"] {
                 for wanted in [format!("Read({rule}/{name})"), format!("Read({rule}/{name}/**)"), format!("Edit({rule}/{name})"), format!("Edit({rule}/{name}/**)")] {
                     assert!(deny.contains(&wanted), "{wanted}: {deny:?}");
                 }
@@ -1871,7 +1871,7 @@ mod tests {
     fn every_name_with_no_dot_that_the_app_joins_to_its_data_folder_is_listed() {
         let found = joined_to_the_data_folder();
         // the scan still sees the ways the code writes it
-        for name in ["skills", "bot", "extensions-src", "no-hooks", "no-git-dir", "phonebot", "paste", "runs", "voice", "events", "desktop-keys", "transcripts", PROFILES] {
+        for name in ["skills", "bot", "extensions-src", "no-hooks", "no-hooks-file", "no-git-dir", "phonebot", "paste", "runs", "voice", "events", "desktop-keys", "transcripts", PROFILES] {
             assert!(found.iter().any(|(n, _)| n == name), "the scan no longer finds {name}: {found:?}");
         }
         for (name, file) in &found {

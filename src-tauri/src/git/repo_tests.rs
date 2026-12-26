@@ -873,7 +873,7 @@ fn timed_commands_hand_git_the_empty_hooks_folder_and_pressed_ones_do_not() {
         run(&base, &["clone", "-q", "up", to]);
         base.join(to).to_string_lossy().into_owned()
     };
-    let hooks = format!("-c core.hooksPath={}", super::guard::test_data().join("no-hooks").display());
+    let hooks = format!("-c core.hooksPath={}", super::guard::test_data().join("no-hooks-file").display());
     super::guard::local_remotes(&base);
     let (synced, branches, fetched, pressed) = (clone("synced"), clone("branches"), clone("fetched"), clone("pressed"));
     run(&up, &["commit", "-q", "--allow-empty", "-m", "b"]);

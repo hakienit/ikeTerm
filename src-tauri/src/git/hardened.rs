@@ -5,7 +5,7 @@
 //!   config with its includes as it starts, so an include of a pipe would hold any git run inside it), and must set only the keys of
 //!   `ALLOWED`. Then git runs there.
 //! - And (IKE-398) the folder is refused when its git files or index lead outside this machine or the worktree.
-//! - Every git command has hooks off (an empty folder of the host's own), a fixed `-c` set and a time limit; `git`, `gh` and `glab` are run by
+//! - Every git command has hooks off (`core.hooksPath` names a file of the host's own), a fixed `-c` set and a time limit; `git`, `gh` and `glab` are run by
 //!   absolute path from a PATH with no relative entry and none inside the folder, in an environment cleaned of what steers git.
 //! - What comes back is redacted (`redact`): a remote's `user:token@` and a token in a query never reach a gate, an event or the log.
 
@@ -36,8 +36,11 @@ pub const CI_PATHS: &[&str] = &[
     ".buildkite/", ".drone.yml", ".travis.yml", "bitbucket-pipelines.yml",
 ];
 
-/// Where the host keeps its empty hooks folder, in its data folder (a fenced run cannot write there).
+/// The folder the host runs `git`, `gh` and `glab` in, in its data folder (a fenced run cannot write there): empty, so that no tool
+/// finds anything to read or to start there.
 pub const NO_HOOKS: &str = "no-hooks";
+/// What `core.hooksPath` names, for the timed commands and the host's own: a regular file in the same data folder.
+pub const NO_HOOKS_FILE: &str = "no-hooks-file";
 
 /// Each git read has this long; a commit, a push and `gh` have their own.
 pub const READ_SECS: u64 = 30;
@@ -637,7 +640,10 @@ pub struct Git {
     top: PathBuf,
     gitdir: PathBuf,
     common: PathBuf,
+    /// Where its programs are run (`NO_HOOKS`).
     hooks: PathBuf,
+    /// What `core.hooksPath` names (`NO_HOOKS_FILE`).
+    no_hooks: PathBuf,
     path: Vec<PathBuf>,
     extra: Vec<String>,
     /// Whether the user names their own ssh command (any scope, or the environment): then no `BatchMode` override. Asked once per folder.
@@ -743,10 +749,10 @@ fn alternates_refusal(objects: PathBuf, what: &str) -> Option<String> {
     object_lists(objects, read, |dir, entry| pointed_to(dir, entry).ok_or(()), |_| ()).err().map(|()| refused_file(what))
 }
 
-/// What a system leaves in any folder. git runs only files with a hook's name.
-const LEFTOVERS: [&str; 3] = [".DS_Store", "desktop.ini", "Thumbs.db"];
+/// What may lie in `NO_HOOKS`: what a system leaves in any folder, and four hook names. git takes no hook from there (`NO_HOOKS_FILE`).
+const LEFTOVERS: [&str; 7] = [".DS_Store", "desktop.ini", "Thumbs.db", "pre-push", "post-checkout", "post-commit", "post-merge"];
 
-/// The empty hooks folder in the host's data folder: made when missing, and refused when it is not a real folder or holds more than
+/// The empty folder `NO_HOOKS`: made when missing, and refused when it is not a real folder or holds more than
 /// `LEFTOVERS`.
 pub(crate) fn hooks_dir(data: &Path) -> Result<PathBuf, String> {
     let dir = data.join(NO_HOOKS);
@@ -766,16 +772,29 @@ pub(crate) fn hooks_dir(data: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// The file `NO_HOOKS_FILE`: made when missing. git finds no hook under a file, and nothing can be put under one. Anything else at
+/// that name is refused: a folder there would hold hooks.
+pub(crate) fn no_hooks_file(data: &Path) -> Result<PathBuf, String> {
+    let file = data.join(NO_HOOKS_FILE);
+    let _ = std::fs::create_dir_all(data);
+    let _ = std::fs::OpenOptions::new().write(true).create_new(true).open(&file);
+    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+        return Ok(file);
+    }
+    Err(tr(format!("{} phải là một tệp thường. Hãy xóa nó.", file.display()), format!("{} must be a regular file. Delete it.", file.display())))
+}
+
 /// Checks the folder's own config, then gives its git. `Err`: the check could not be made (no repo, no git on this host).
 pub fn open(data: &Path, folder: &str) -> Result<Opened, String> {
     let hooks = hooks_dir(data)?;
+    let no_hooks = no_hooks_file(data)?;
     let (top, gitdir, common) = git_dirs(Path::new(folder))?;
     let path = clean_path(&top);
     #[cfg(test)]
     let extra = seam(&top).map(|s| s.1).unwrap_or_default();
     #[cfg(not(test))]
     let extra = vec![];
-    let g = Git { top, gitdir, common, hooks, path, extra, own_ssh: std::sync::OnceLock::new() };
+    let g = Git { top, gitdir, common, hooks, no_hooks, path, extra, own_ssh: std::sync::OnceLock::new() };
     Ok(match g.config_refusal()? {
         Some(why) => Opened::Refused(why),
         None => Opened::Ready(g),
@@ -942,7 +961,7 @@ impl Git {
 
     /// `git -C dir` with the hardened set; the exit code is the caller's to read.
     pub fn run(&self, dir: &str, args: &[&str], stdin: Option<&str>, secs: u64) -> Result<ExecOutput, String> {
-        let hooks = format!("core.hooksPath={}", self.hooks.display());
+        let hooks = format!("core.hooksPath={}", self.no_hooks.display());
         let mut all: Vec<&str> = vec!["-C", dir, "-c", &hooks, "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"];
         // no replace refs: what the gate shows is what the objects are, and what is pushed
         all.extend(["-c", "protocol.ssh.allow=always", "-c", "push.recurseSubmodules=no", "-c", "commit.gpgSign=false", "--no-optional-locks", "--no-replace-objects"]);

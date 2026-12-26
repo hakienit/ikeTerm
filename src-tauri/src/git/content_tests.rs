@@ -293,7 +293,7 @@ fn a_program_in_the_folder_is_not_taken_for_git_lfs() {
     for path in ["git-lfs", "tools/git-lfs"] {
         program(repo.work.join(path), format!("echo ran >> '{}'\n", canary.display()));
     }
-    // a stand-in outside the folder, ahead of any git-lfs of this machine. Like git-lfs, it leaves a hook where `core.hooksPath` says
+    // a stand-in outside the folder, ahead of any git-lfs of this machine
     program(repo.root.join("bin/git-lfs"), format!("echo used >> '{}'\n(d=$(git config core.hooksPath) && : > \"$d/post-merge\") 2>/dev/null\n", used.display()));
     git(&repo.work, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
     write(&repo.work, "new.bin", "x");

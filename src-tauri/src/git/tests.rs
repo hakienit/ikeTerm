@@ -200,26 +200,38 @@ fn a_command_of_the_app_starts_with_the_fixed_settings() {
     assert_eq!(args, ["-C", "/r", "-c", "core.fsmonitor=false", "-c", "diff.submodule=short", "-c", "log.showSignature=false", "status", "--ignore-submodules=dirty"]);
 }
 
-/// IKE-401: a timed command gets the empty hooks folder, starts no maintenance and its `fetch` goes into no submodule; a pressed one is
+/// IKE-401: a timed command has no hooks, starts no maintenance and its `fetch` goes into no submodule; a pressed one is
 /// handed over unchanged.
 #[test]
 fn only_a_timers_command_is_pinned() {
     let data = std::env::temp_dir().join(format!("iketerm-pin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let pin = timed_pin(&data).unwrap();
-    let hooks = format!("core.hooksPath={}", data.join("no-hooks").display());
+    let hooks = format!("core.hooksPath={}", data.join("no-hooks-file").display());
     assert_eq!(pinned(&pin, &["fetch", "-q"]), ["-c", &hooks, "-c", "submodule.recurse=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--no-recurse-submodules", "-q"]);
     assert_eq!(pinned(&pin, &["merge", "--ff-only"]), ["-c", &hooks, "-c", "submodule.recurse=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "merge", "--ff-only"]);
     assert_eq!(pinned(&[], &["fetch", "-q", "--prune"]), ["fetch", "-q", "--prune"]);
     assert_eq!(pinned(&pin, &["branch", "-m", "--", "a", "fetch"])[pin.len()..], ["branch", "-m", "--", "a", "fetch"]);
-    // what a system leaves in any folder is no hook
+    // anything but a regular file at that name is no pin: nothing is run with it
+    std::fs::remove_file(data.join("no-hooks-file")).unwrap();
+    std::fs::create_dir(data.join("no-hooks-file")).unwrap();
+    assert!(timed_pin(&data).is_err());
+    // the folder the host's git runs in: what a system leaves in any folder is nothing, anything else is refused
+    super::hardened::hooks_dir(&data).unwrap();
     for left in [".DS_Store", "desktop.ini", "Thumbs.db"] {
         std::fs::write(data.join("no-hooks").join(left), "").unwrap();
     }
-    assert!(timed_pin(&data).is_ok());
-    // a hooks folder that holds anything else is not one: nothing is run with it
-    std::fs::write(data.join("no-hooks/x"), "").unwrap();
-    assert!(timed_pin(&data).is_err());
+    assert!(super::hardened::hooks_dir(&data).is_ok());
+    // four hook names pass too
+    for left in ["pre-push", "post-checkout", "post-commit", "post-merge"] {
+        std::fs::write(data.join("no-hooks").join(left), "").unwrap();
+    }
+    assert!(super::hardened::hooks_dir(&data).is_ok());
+    for other in ["pre-commit", ".git", "HEAD", "config", "x"] {
+        std::fs::write(data.join("no-hooks").join(other), "").unwrap();
+        assert!(super::hardened::hooks_dir(&data).is_err(), "{other}");
+        std::fs::remove_file(data.join("no-hooks").join(other)).unwrap();
+    }
     std::fs::remove_dir_all(&data).unwrap();
 }
 
@@ -228,5 +240,67 @@ fn a_remote_branch_name_that_is_not_plain_is_refused() {
     assert_eq!(super::rebase::split_remote("origin/feat/x"), Some(("origin", "feat/x")));
     for bad in ["origin/-x", "-x/main", "origin/HEAD", "origin/", "origin"] {
         assert_eq!(super::rebase::split_remote(bad), None, "{bad}");
+    }
+}
+
+/// A repository with one file a filter is named for, and a stand-in for a program git runs for a filter.
+fn filtered(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    let root = std::env::temp_dir().join(format!("iketerm-filtered-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&repo).args(args).status().unwrap().success(), "{args:?}");
+    run(&["init", "-q"]);
+    fs::write(repo.join(".gitattributes"), "*.bin filter=ikt\n").unwrap();
+    fs::write(repo.join("a.bin"), "0000").unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "commit", "-qm", "a"]);
+    // forward slashes: git runs a filter through `sh`, on Windows too
+    let shell = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let script = format!("echo used >> '{}'\n(d=$(git config core.hooksPath) && : > \"$d/post-merge\") 2>/dev/null\ncat\n", shell(&root.join("used")));
+    fs::write(root.join("filter.sh"), script).unwrap();
+    let filter = format!("sh '{}'", shell(&root.join("filter.sh")));
+    (root, repo, filter)
+}
+
+#[test]
+fn a_timed_command_runs_twice_over_a_filtered_file() {
+    let (root, repo, filter) = filtered("timed");
+    let data = root.join("data");
+    let guard = super::guard::Guard::new(data, false).at_home(root.join("home"));
+    for content in ["1111", "2222"] {
+        fs::write(repo.join("a.bin"), content).unwrap();
+        let mut cmd = guard.at(&repo, &["status", "--porcelain"], Who::Auto).unwrap_or_else(|no| panic!("{}", no.text));
+        cmd.env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_KEY_0", "filter.ikt.clean").env("GIT_CONFIG_VALUE_0", &filter);
+        let out = cmd.output().unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("a.bin"), "{out:?}");
+    }
+    assert!(root.join("used").exists(), "the filter ran");
+    both_are_still_empty(&root.join("data"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_hosts_git_runs_twice_over_a_filtered_file() {
+    let (root, repo, filter) = filtered("hosts");
+    let data = root.join("data");
+    let clean = format!("filter.ikt.clean={filter}");
+    for content in ["1111", "2222"] {
+        fs::write(repo.join("a.bin"), content).unwrap();
+        let super::hardened::Opened::Ready(git) = super::hardened::open(&data, repo.to_str().unwrap()).unwrap() else { panic!("refused") };
+        let out = git.git(repo.to_str().unwrap(), &["-c", &clean, "status", "--porcelain"], 60).unwrap();
+        assert!(out.contains("a.bin"), "{out}");
+    }
+    assert!(root.join("used").exists(), "the filter ran");
+    both_are_still_empty(&data);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// What `core.hooksPath` names is still an empty regular file, and the folder the host's git runs in is still empty.
+fn both_are_still_empty(data: &Path) {
+    let file = fs::symlink_metadata(data.join("no-hooks-file")).expect("the file");
+    assert!(file.is_file() && file.len() == 0);
+    if let Ok(entries) = fs::read_dir(data.join("no-hooks")) {
+        assert_eq!(entries.count(), 0);
     }
 }
