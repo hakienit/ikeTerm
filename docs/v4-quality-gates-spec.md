@@ -248,7 +248,7 @@ What there is:
 | System | Tool | State |
 | ------ | ---- | ----- |
 | macOS | `/usr/bin/sandbox-exec` | part of the system; what Claude Code's sandbox uses |
-| Linux | `bubblewrap` and `socat` | installed by the owner; the host already looks for both (`find_missing`) |
+| Linux | `bubblewrap`, and `socat` for the way to the network | installed by the owner; the host already looks for both (`find_missing`). A run needs both and a nested user namespace; a check is fenced without `socat` and without that namespace ("No `socat`" below) |
 | Windows | none | "Không rào" |
 
 `host/runtime/claude/sandbox.rs` does not fence anything. It writes settings, and Claude Code applies them to its own Bash. No way is known to have the CLI run one plain command without a model call.
@@ -259,14 +259,14 @@ Options:
 - **(b) The `sandbox-runtime` npm package** that CI uses. Cost: the owner must install it (it needs Node), it is a second engine with its own probe, so "this host can fence" would have two answers and AC9 two baselines; and it let a run read other processes' environments (M16 of `docs/h2c-read-fence-spec.md`).
 - **(c) A model run whose only job is the command.** Cost: tokens, and the result is an agent's word again.
 
-**Chosen: (a).** The deciding reason: `sandbox::fences()` stays the one answer to "can this host fence", for runs, monitors, column rules and checks.
+**Chosen: (a).** The deciding reason: `sandbox::fences()` stays the one answer to "can this host fence", for runs, monitors, column rules and checks. One exception, for checks only: a missing `socat` or a failed `userns` probe ("No `socat`" below).
 
 What the fence gives:
 
 - **On macOS, nothing is open that is not named, but for reading files outside home (see Read).** The macOS profile starts with `(deny default)`. Mach services, sysctls and process rights are allowed by name; no unix socket outside the check's own folders; signals only to its own sandbox; no Apple events, clipboard or DNS service. A name is added only when a tool of the trial's real work fails without it, with that tool named beside it.
 - **Paths are data, never profile text.** Each path is its real path, passed with `sandbox-exec -D` and read in the profile with `(param …)`; the profile text holds only names the host numbered. For `bwrap` a path is an argument of its own. A path that is not UTF-8 refuses the fence.
 - **Read.** Home is denied; the check's folder, its git folder and the toolchain list are open. The most specific path decides, so a named secret inside an open folder stays closed. On Linux only named system folders (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) are there at all: `/run`, where the sockets of Docker and the desktop session lie, is not. On macOS what lies outside home stays readable, as for a run: system folders, other disks, and the shared temporary folders, where other programs may have left something private. Of `/dev` only `null`, `zero`, `random`, `urandom` and `fd` are read.
-- **Write.** The check's folder, a temporary folder of its own (made for each check, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. A mount point bubblewrap leaves behind is removed before the folder is measured again, only when the host noted the name as absent before the start, and it is now an empty regular file reached without a link. Anything else stays, and the stamp sees it.
+- **Write.** The check's folder, a temporary folder of its own (made new for each check with the mode 0700, never used again, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. A mount point bubblewrap leaves behind is removed before the folder is measured again, only when the host noted the name as absent before the start, and it is now an empty regular file reached without a link. Anything else stays, and the stamp sees it.
 - **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and ends with the check. An IP literal is refused. A name is resolved once, and the proxy connects to the very address it checked: private, unique local, loopback, link-local and shared (100.64/10) addresses are refused, all of `0.0.0.0/8`, and all from `224.0.0.0` up (multicast, reserved, broadcast). An IPv6 address that carries an IPv4 one (mapped, NAT64 `64:ff9b::/96`) is judged by that one; of the others only those in `2000::/3` pass, without 6to4 (`2002::/16`) and Teredo (`2001::/32`). Limits: a request of 8 KiB, 10 s to send it and 10 s to connect, 64 connections at once, 5 minutes without data, 2 GiB for the check. On macOS it listens on 127.0.0.1 only and the profile opens that one port. On Linux it listens on no port at all, only on a unix socket in the check's own temporary folder. The socket's full path is under 108 bytes, else the check does not start (reason `fence`). **What carries a port inside the Linux fence to that socket is designed below and not built: until it is, a check on Linux has no network at all.**
   - **What R4 fixed where this text was silent** (the engineer's choices, read and kept by the architect, 2026-12-26):
     - `*.x` covers every name under `x`, not `x` itself, as the engine of a run's sandbox reads the list (sandbox-runtime 0.0.83, which CI pins).
@@ -287,33 +287,60 @@ What the fence gives:
   - On Linux the ports open nothing and are not bound by the host: the check has a network of its own. Without a fence they have no effect either.
 - **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile). On macOS process information is shut by a rule of its own, `(deny process-info*)`, before the allowance for the check's own processes. So the list, the paths, the folders and the environment of other processes are not read either. Three sysctl names are allowed beside the fourteen: `kern.version`, `kern.hostname`, `hw.machine`, for Node's `os` module and `uname`; the cost is that a check can read the computer's name.
 
-**The way to the proxy on Linux** (R4b; the engineer's proposal, reviewed and completed by the architect, 2026-12-26). **Not built, not tested, and for `security-reviewer` before its first run.** What is said here of `bwrap`, `socat` and the kernel is from knowledge.
+**The way to the proxy on Linux** (R4b; the engineer's proposal, reviewed and completed by the architect, 2026-12-26; the design read by security, 2026-12-27, whose conditions are in it). **Not built, not tested; `security-reviewer` reads the text and its tests before their first run.** What is said here of `bwrap`, `socat` and the kernel is from knowledge.
 
 | | Option | Verdict |
 | - | ------ | ------- |
-| **a** | **A second fixed shell text around the start mark's; inside the fence it starts `socat`, which carries a port to the proxy's socket** | **Chosen.** `socat` is already required on Linux, and nothing of ours has to be visible inside the fence |
+| **a** | **A second fixed shell text around the start mark's; inside the fence it starts `socat`, which carries a port to the proxy's socket** | **Chosen.** A host that fences runs has `socat` already, and nothing of ours has to be visible inside the fence |
 | b | A helper program of ours in place of `socat` | Not taken: the host's own file would have to be mounted into the fence |
 | c | The host makes the port itself, from outside, in the check's network | Not taken: it has to enter the check's user and network namespaces, much more than one text |
 | d | The host's network for the check (`--share-net`) | Never: every address is then open |
-| e | No network on Linux | The state until (a) is built. The preparing command works only from filled caches (AC22) |
+| e | No network on Linux | The state in development until (a) is built, and afterwards on a host whose `socat` is missing or not seen in the fence. The preparing command works only from filled caches (AC22). Not released as a step of its own (10.10, R4b) |
 
 - **A fixed port clashes with nothing outside.** `bwrap` gets `--unshare-net`, so each check has a network of its own with its own `127.0.0.1`, which nobody outside reaches. Two checks, two hosts or a program of the owner on the same number do not meet. Inside, the port is taken before the check's program starts. It is `47821`, or the next number that is not typed; a test that needs `47821` itself has its port typed.
-- **What carries the traffic in:** the socket is a file in the check's temporary folder, and that folder is mounted into the fence. A unix socket with a path is found by its file and not by its network, so it is the one thing that crosses. No port is opened on the machine.
-- **The text**, fixed as the start mark's is. Its arguments are the real path of the temporary folder, the full path of `socat` and the port, then the start mark's own command line, which does not change:
-  1. In that folder it starts `socat`, from the port on `127.0.0.1` only to `UNIX-CONNECT:proxy.sock`. The folder is used for a `cd` and is never part of an address: `socat` reads `,` and `:` there as its own signs. The program's own folder stays as it is.
+- **What carries the traffic in:** the socket is a file in the check's temporary folder, and that folder is mounted into the fence. A unix socket with a path is found by its file and not by its network, so it crosses, and it is the only way to the network the host puts there. No port is opened on the machine.
+- **The text** is a constant, as the start mark's is. Its arguments are the real path of the temporary folder, the real path of `socat` and the port, then the start mark's own command line, which does not change. Each is used only in quotes:
+  1. In that folder it starts `socat`, from the port on `127.0.0.1` only, without `reuseport`, to `UNIX-CONNECT:proxy.sock`. The folder is used for a `cd` and is never part of an address: `socat` reads `,` and `:` there as its own signs. The program's own folder stays as it is.
   2. `socat` holds none of the check's streams **and not the descriptor of the start mark**: with it, the host would wait for a mark that never comes, and with the output it would keep the pipe open.
   3. `socat` is started so that it is no child of the check's program (a second fork; the first process of the fence takes it over). A program that waits for all its children would else never end.
   4. `socat` waits as long as the proxy, 5 minutes, after one direction has ended. Its own default, half a second, would cut an answer that is still coming.
-  5. It goes on only when a connection to the port was taken, within 5 s. `/bin/sh` may be `dash`, which cannot connect by itself, so `socat` is asked once more, as a client that tries again. Then it `exec`s the start mark's text.
-- **No answer in 5 s:** the text ends, no mark comes, the check reads "Không chạy", reason `fence`, and nothing ran. A `socat` that lies where the fence shows nothing (in home) ends the same way. The host finds `socat` as it finds `bwrap`. When it finds none, `reach_proxy` gives its error before anything starts, and the check runs with no network.
-- **The end.** When the program ends, `bwrap` ends, and `--die-with-parent` with the process namespace takes `socat` along.
+  5. **It goes on only when the proxy itself has answered.** Through the port it sends a request the proxy must refuse (a `CONNECT` to an IP address) and waits, for 5 s, until it reads the proxy's `403`. A bare connection proves nothing: `socat` takes it also when nobody is behind the socket. `/bin/sh` may be `dash`, which cannot connect by itself, so `socat` is asked once more, as a client that tries again; point 2 holds for this one too. Then the text `exec`s the start mark's.
+- **The wait has a limit outside too.** A `socat` that hangs can outlast the 5 s inside. So R6 puts the wait for the start mark under the check's time limit and under "Dừng". When the time is over before the mark, nothing ran: "Không chạy", reason `fence`, not "Quá giờ".
+- **What `reach_proxy` does and does not.** It finds `socat` as the host finds `bwrap`, and never starts it: in R4b `socat` runs only inside the fence. It adds no mount and no other `bwrap` argument. It refuses a socket that is not in this fence's own temporary folder. It compares the real path of `socat` with what the fence mounts and hides, by the rule the arguments are made with (the last mount decides).
+- **No `socat`** (advisor, on the PM's delegation, 2026-12-27). A check needs `bwrap` for its fence and `socat` only for its network, so the two never count as one:
+
+  | `socat` | Where it shows | The check |
+  | ------- | -------------- | --------- |
+  | not on the host | error of `reach_proxy`, before anything starts | runs fenced, with no network, and says so |
+  | found, but not in a folder the fence shows | the same | the same |
+  | found and shown, but no `403` comes | no start mark | "Không chạy", reason `fence`; nothing ran |
+
+  - **One rule for every reader.** A check asks with the state of a run in which neither a missing `socat` nor a failed `userns` probe counts as missing: one function in `sandbox.rs`, `check_state`, beside `run_state`. `userns` is the nested user namespace that Claude Code's own filter starts in; the fence of a check does not use it (security, 2026-12-27).
+  - **Its condition:** the first probe of `find_missing()` gets `--proc /proc`, since the fence mounts it and today only the nested probe tries it. Whether a run is fenced does not change by this; where `/proc` cannot be mounted, only the reason shown moves from `userns` to `bubblewrap`.
+  - **Who reads it.** All that is said of a check comes from it: `Lists::check`, `canFence` in `check.list` and `check.save`, rule 4 of 11.4, `sandbox::refusal` and the rule for work nobody started by hand, and `fenced` of the result. Runs, monitors and column rules keep `run_state`: they need both.
+  - **The check says so** by `noNetwork` (10.6, 10.7).
+  - **`socat` installed later:** the lists are voided (`fence_void`) only when the fence for **runs** comes on by it, on a host that had recorded its runs as not fenced. Otherwise, as when `userns` still fails or a `socat` is only moved to where the fence shows it, the listed domains open for the lists already approved **without a new approval** (accepted by security, 2026-12-27).
+- **The end.** When the program ends, `bwrap` ends, and `--die-with-parent` with the process namespace takes `socat` along. `--die-with-parent` looks at the thread that started `bwrap`, not only at the host: that thread lives until the check has ended.
 - **What a check can do to it:** stop `socat`, take the socket away or speak to the socket itself. It harms only its own way out: every request is still judged by the proxy, outside the fence.
-- **One call for R6 on both systems:** `Fence::reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String>`, in place of today's `reach_proxy(port)`. It gives the port the check sees, for `env`. **Its error is not a fence failure** (security, 2026-12-27): the fence stands and the check has no network. The caller drops the proxy, sets none of the eight variables and starts the check. It tells this error from one of `fence()` by the call that gave it, never by the text.
-- **Tests, on Linux with the real `bwrap`:** the port answers inside and not on the machine; two checks at once; a folder name with a space, a comma, a colon and a quote; `47821` typed; a `socat` that the fence does not show, and one that ends at once, give no mark, and the host does not hang; no `socat` at all gives an error of `reach_proxy`; afterwards no `socat` is left and the output pipe closes at once; a program that waits for all its children ends; the program's folder, input and descriptors are those it has without this text; a long answer after the client has closed its sending side arrives whole. Then trial 3 (10.3).
+- **One call for R6 on both systems:** `Fence::reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String>`, in place of today's `reach_proxy(port)`. It gives the port the check sees, for `env`. **Its error is not a fence failure** (security, 2026-12-27): the fence stands and the check has no network. The caller sets the eight variables only after an `Ok`. On an error it drops the proxy first, sets none of them, and only then starts the check. It tells this error from one of `fence()` by the call that gave it, never by the text.
+- **Tests, on Linux with the real `bwrap`** (a machine without it reports them as skipped, never as passed):
+  - *The way.* The port answers inside and not on the machine. `47821` typed: the next number is taken. A folder name with a space, a comma, a colon and a quote. A long answer after the client has closed its sending side arrives whole.
+  - *The rules hold on both ways in.* Through the port, and again directly on the socket: a domain that is not listed, port 80, an IP address and a plain `GET` are refused; a listed domain gets through.
+  - *Nothing else is reached.* Of two checks at once, neither reaches the other's socket. A listener on the machine's own `127.0.0.1` is not reached. A listener at a socket place outside the mounted set is not reached (IKE-434).
+  - *`socat`, the three rows of the table above.* None on the host: the check runs fenced to its own exit code, has no network and none of the eight variables, and its result holds `noNetwork`. One the fence does not show: the same, by the error of `reach_proxy`. Silent: stand-ins for `socat`, one that ends at once, one that hangs, one that accepts and stays silent, one that tries to write the start mark. None gives a mark, the check's program does not run, the reason is `fence`, and the host does not hang: its time limit and "Dừng" end the wait.
+  - *The readers of the one rule.* With only `socat` missing, `canFence` is true, "Chỉ chạy khi có hàng rào" does not refuse a check, and it still refuses a run. A list approved with `canFence: false` there reads `void`, `fence`. When `socat` comes, the fence for runs comes on and the host had recorded "not fenced", the lists are voided. `socat` missing and `userns` failing, then `socat` installed: checks stay fenced throughout, runs stay unfenced, and no list is voided. Only the code of checks calls `check_state`.
+  - *`reach_proxy`.* The `bwrap` arguments with and without it differ only after `--`. A socket outside this fence's temporary folder is an error.
+  - *A clean start.* The program has the folder, the input, the descriptors, the signal handling and the umask it has without this text, and no child left over from it. A program that waits for all its children ends.
+  - *The end.* No `socat` is left, the output pipe closes at once, and nothing from inside is alive when the folder is measured again.
+
+  Then trial 3 (10.3).
 
 What it does **not** protect:
 
-- The proxy itself, on macOS: its port asks for no password, so any program on the machine can use it while a check runs, for the listed domains only. A password would stand in the check's environment, and such a program has a network of its own anyway.
+- The proxy itself, on macOS: its port asks for no password, so any program on the machine can use it while a check runs, for the listed domains only. A password would stand in the check's environment, and such a program has a network of its own anyway. On Linux the same holds for programs of the same user: while a check runs they can use the proxy's socket, for the listed domains.
+- On Linux, `--unshare-net` may not cover every type of socket. This is not measured.
+- On Linux, a socket in a folder the check may read can be reached.
+- An approval given without a network, when the network comes with a later release: on Linux, if V4-2 came out before R4b, lists already approved would gain the listed domains without a new approval. So both are released together (10.10).
 - Lookups: with `*.x` on the list a check can make the host look up any name under `x`, and so tell something to whoever answers for `x`. It may send to `x` in any case.
 - The folder itself. A check can change or delete any file in it that is not in `.git` or `.claude`, committed or not.
 - What a domain on the list accepts: a check can send the folder's content to a package registry, as a run can.
@@ -323,7 +350,7 @@ What it does **not** protect:
 - A build daemon on macOS (AC15): it can outlive the stop, still inside the fence.
 - A secret file that had a hard link inside the folder before the check: both systems judge the path, not the file. Making such a link from inside is refused.
 - A fault of the kernel or of `sandbox-exec`, which Apple marks as deprecated.
-- Anything on Windows, on a Linux without the two tools, or with the sandbox off.
+- Anything on Windows, on a Linux where `bwrap` is missing or does not start, or with the sandbox off.
 
 What breaks for real tests, and what is done:
 
@@ -335,7 +362,7 @@ What breaks for real tests, and what is done:
 | A test server on a random port (port 0), on macOS | known limit: it does not pass fenced. On Linux it does |
 | A test server that listens on every address (`0.0.0.0`, `::`, the default of some tools), on macOS | the trial of 2026-12-26 measured binding the typed port on every IPv4 and every IPv6 address: it works fenced (as without the fence). If a tool needs more than that, it is a known limit: the rule is not widened to other addresses without `security-reviewer`, since the port would be open to the network |
 | A test that needs a database or server the owner already runs | known limit: it does not pass fenced, on either system. On macOS its port is taken, so typing it gives the reason `port` |
-| Anything that needs the network, on Linux, until R4b is built | no network: an install works only from filled caches (AC22) |
+| Anything that needs the network, on Linux, until R4b is built, and later on a host whose `socat` is missing or not shown in the fence | no network: an install works only from filled caches (AC22); the result says so |
 | A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
 | A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
 | `/tmp` written by name on macOS | known limit; `TMPDIR` works |
@@ -373,7 +400,7 @@ What follows from a failure:
 - **1, a smaller gap** (another process's environment, say): it is written here as a limit, and the PM decides whether checks on macOS go on with it or count as "Không rào". Option (b) does not help with the process environments: it fails there too.
 - **1 on Linux, any gap:** the arguments are corrected and 1 is run again; a gap that stays goes the same two ways.
 - **2:** what a tool needs is added by name, security reads it, and 1 is run again. Nothing on the list of the first line is ever added for a tool. If it still fails, the PM decides.
-- **3:** V4-2 goes on with no network. The preparing command then works only from filled caches, which weakens AC22: the PM is told.
+- **3:** V4-2 goes on with no network. The preparing command then works only from filled caches, which weakens AC22: the PM is told. On Linux this is a decision of the PM, not a default: V4-2 and R4b are released together, and a network that came there later would need a new approval of the lists.
 
 ### 10.4 Running a command
 
@@ -452,7 +479,8 @@ CREATE TABLE check_runs (
   by TEXT NOT NULL,                 -- who started the work it checks: 'desktop' in V4-2
   item_id TEXT, execution_id TEXT,
   state TEXT NOT NULL CHECK (state IN ('waiting','running','passed','failed','timeout','stopped','lost','refused')),
-  reason TEXT, fenced INTEGER, asked_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, exit_code INTEGER,
+  reason TEXT, fenced INTEGER, no_network INTEGER,   -- no_network 1: fenced, with no way to the proxy (10.2)
+  asked_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, exit_code INTEGER,
   stamp TEXT, changed TEXT CHECK (changed IN ('self','run')), flagged TEXT,
   out_hash TEXT, out_bytes INTEGER, out_tail TEXT);
 CREATE UNIQUE INDEX check_runs_open ON check_runs (folder, name) WHERE state IN ('waiting','running');
@@ -482,6 +510,8 @@ INSERT INTO store_floor VALUES (42, 42);
 
 Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusals are V4-1's (11.3). `CheckDef` gets one more field, `localPorts?: number[]` ("Mở cổng trên máy này"), left out when empty, so lists approved before keep their approval; the app sends it only to a host with `checks.run`. The host refuses more than 20, one outside 1024 to 65535 and one named twice (`invalid_args`), and stores them sorted. The field is shown for every host, with one line under it: "Chỉ cần khi host là macOS và kiểm tra tự mở máy chủ ở cổng cố định. Trên Linux, kiểm tra luôn có mạng riêng." The question names the ports of each check.
 
+**OPEN, for the PM: the question of "Lưu và duyệt" says what a fenced check may reach** (security, 2026-12-27). Today it says nothing about the network on a host that can fence. Proposed line, shown where `canFence` is true and the list is not being removed: "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt." The wording waits for the PM; that the question says it does not.
+
 **The flag.** `HostStatus` gets **`checksRun: boolean | null`** (Rust `checks_run`), from the cap `checks.run` of this machine's host. It is not `checks`: hosts have sent that cap since V4-1 and run nothing. The page offers "Kiểm tra" by it:
 
 | `checksRun` | "Kiểm tra" on the Việc and the Task |
@@ -505,6 +535,7 @@ Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusa
 type CheckState = "waiting" | "running" | "passed" | "failed" | "timeout" | "stopped" | "lost" | "refused";
 type CheckRun = {
   id: string; name: string; command: string; state: CheckState; reason?: string; message?: string; fenced?: boolean;
+  noNetwork?: true; // it ran fenced and `reach_proxy` gave an error (10.2); never with fenced: false
   waitsFor?: "run" | "check" | "port"; // only with waiting; absent until the worker has looked at the row
   askedAt: string; startedAt?: string; endedAt?: string; exitCode?: number;
   stale?: "approval" | "command" | "self" | "run" | "unmeasured" | "content"; // only with passed and failed; the first that holds, in this order
@@ -522,6 +553,7 @@ type CheckResults = {
 Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-26): `waitsFor`, `stale: "approval"`, `folderGone`, `unmeasured`, the push `Event::Checks` also when `waitsFor` changes, and the rules below. `check.stop` was there already.
 
 - **`waitsFor`** is what held the row when the worker last looked: `run`, a headless lần chạy in the folder; `port`, the 40 s of 10.2; `check`, another check or preparing command on this host, in any folder. It is kept in memory, not in the store. V4-4 adds a word for the run limit.
+- **`noNetwork`** is set on the row of a check or of the preparing command, on every system. The page writes its own words from it, as for `fenced`: "Không có mạng" on the row, and under it "Host không mở được đường ra mạng cho lệnh này. Trên Linux, cài `socat` bằng trình quản lý gói của hệ thống rồi chạy lại." It changes no state: a "Đạt" stays a "Đạt".
 - **`stale: "approval"`**: the list is `void`, so no command is the approved one and no result counts (10.5).
 - **A folder that is gone** still answers with its last results: the repo is then the one its newest row names, `folderGone` is set, and `passed` and `failed` rows are `unmeasured`. With no row, `repo` is null. Rows of an earlier folder at the same path (`folder_made`) are never shown.
 - **`check.stop`** takes the `id` of any row, the preparing command's too. A waiting row becomes `stopped` at once. For a running one it answers at once, and the row becomes `stopped` when its processes are gone; the push tells. A row that has ended is left as it is, and an id nobody has is `not_found`. When the preparing command is stopped, the checks that waited for it read `refused`, `prepare`.
@@ -557,7 +589,7 @@ Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-2
 | **R2** The profile and the `bwrap` arguments, the start mark, trial 1 and 2 | rust | M to L, **critical** | `host/command_fence.rs` with its tests (new), `host/mod.rs`, `host/runtime/claude/sandbox.rs` (only if a private function must be opened to the crate) | AC11 (all but the domains) | |
 | **R3** Stamp | rust | S to M, critical | `git/content.rs` with its tests (new), `git/mod.rs` | AC19, AC23, AC24 | |
 | **R4** Proxy, trial 3 | rust | S to M, **critical** | `host/command_proxy.rs` with its tests (new), `host/command_fence.rs` | AC11 (the domains) | R2 |
-| **R4b** The way to the proxy on Linux, trial 3 there | rust | S to M, **critical** | `host/command_fence.rs`, `host/command_fence_tests.rs`, the Linux leg of trial 3 | AC11 (the domains), AC22 on Linux | R4 |
+| **R4b** The way to the proxy on Linux, trial 3 there | rust | S to M, **critical** | `host/command_fence.rs`, `host/command_fence_tests.rs`, `host/runtime/claude/sandbox.rs` (`check_state` and the first probe, only), the Linux leg of trial 3 | AC11 (the domains), AC22 on Linux | R4 |
 | **R5** Wire, store, forwards | rust | M, standard | `host_proto/{check,mod,msg,tests}.rs`, `host/roles.rs`, `host/store.rs` (step 42), `host/store/checks.rs`, `pty_host.rs`, `lib.rs` | | V4-1 |
 | **R6** Runner | rust | M, **critical** | `host/command_run.rs` with its tests (new), `host/runtime/claude/envallow.rs` | AC12, AC14, AC15, AC16 | R2 holds |
 | **R7** Worker and results | rust | M, critical | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/tasks.rs`, `host/server.rs`, `host/redact.rs` (`tail`) | AC8 (worktrees), AC13, AC17, AC18, AC20, AC21, AC22 | R3, R4, R5, R6 |
@@ -570,9 +602,9 @@ What each Rust task takes from 10.2 to 10.4:
 
 - **R2:** `(deny default)` and the names; paths by `-D`; the start mark; session and descriptors, as one function R6 calls too; the typed ports in the profile and the function that binds them before a start; the list of mount names that were absent; the probes and the real work.
 - **R4:** the proxy, its addresses and limits, the values of the variables; trial 3 on macOS. It does not touch `host/tasks/reactions.rs` (10.13).
-- **R4b:** the second text and its tests; `reach_proxy` for both systems. V4-2 can go on without it, but is not done on Linux.
-- **R6:** the proxy started before the fence and dropped with the check; `reach_proxy`, then `env` set last (when `reach_proxy` fails: no proxy, no variables, and the check still runs; the runner's answer keeps this apart from an error of `fence()`, see R7); the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark or when a typed port is taken; removing the leftover mount files; the hash and the raw window.
-- **R7:** the worker applies the switch "only fenced runs" itself through `sandbox::refusal`, before a check starts (the fence's own list no longer refuses for it); a test holds it; the filter, then the cut counted in the raw window; the reasons `fence` and `port`. **It tells an error of `fence()` from one of `reach_proxy()` by the call, not by the text:** the first is the reason `fence` and nothing runs; after the second it drops the proxy, sets no proxy variable and runs the check inside the fence with no network. A test holds each: with the second, the check ends with its own exit code, none of the eight variables is in its environment, and nothing listens for it any more. `localPorts` in `check.save`; no second start; the cap `checks.run` in `hello` (10.7), and V4-1's test that the caps do not hold it, turned over.
+- **R4b:** the second text and its tests; `reach_proxy` for both systems; `check_state` and `--proc /proc` in the first probe, in `sandbox.rs`. The other tasks can be built without the second text, but **V4-2 is not released on Linux before R4b** (10.2, what it does not protect). No release is made with R7 in and R4b out, or `hello` leaves out `checks.run` on Linux until R4b is in.
+- **R6:** the temporary folder, new, 0700, never used again; the proxy started before the fence and dropped with the check; `reach_proxy`, then `env` set last (when `reach_proxy` fails: the proxy dropped before the start, no variables, and the check still runs; the runner's answer keeps this apart from an error of `fence()`, see R7); the wait for the start mark under the time limit and "Dừng"; the thread that starts `bwrap` lives until the check has ended; the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark or when a typed port is taken; removing the leftover mount files; the hash and the raw window.
+- **R7:** the worker applies the switch "only fenced runs" itself through `sandbox::refusal`, before a check starts (the fence's own list no longer refuses for it); a test holds it; the filter, then the cut counted in the raw window; the reasons `fence` and `port`. **It tells an error of `fence()` from one of `reach_proxy()` by the call, not by the text:** the first is the reason `fence` and nothing runs; after the second it drops the proxy, sets no proxy variable, runs the check inside the fence with no network and stores `no_network`. `canFence`, `sandbox::refusal` and `fenced` ask with the state of a check (10.2, "No `socat`"). A test holds each: with the second, the check ends with its own exit code, none of the eight variables is in its environment, and nothing listens for it any more. `localPorts` in `check.save`; no second start; the cap `checks.run` in `hello` (10.7), and V4-1's test that the caps do not hold it, turned over.
 
 No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 
@@ -596,7 +628,7 @@ Tests that must exist beside one for each criterion:
 
 ### 10.11 For `security-reviewer`
 
-The fence and proxy (10.2) with the trial's report; **the way to the proxy on Linux (R4b), its text and tests before the first run**: the arguments, the descriptors, that no mark comes without a way, that nothing outside reaches the port; the proxy variables set last; a folder name with a quote, a bracket or a line break, which reaches the `sandbox-exec` profile only as a parameter (tested); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
+The fence and proxy (10.2) with the trial's report; **the way to the proxy on Linux (R4b), its text and tests before the first run**: the arguments, the descriptors, that no mark comes without the proxy's `403`, that nothing outside reaches the port, that a missing or unseen `socat` takes the network and never the fence; the proxy variables set last; a folder name with a quote, a bracket or a line break, which reaches the `sandbox-exec` profile only as a parameter (tested); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
 
 ### 10.12 Left out
 
