@@ -64,6 +64,12 @@ async function flood(page: Page, id: string, f: Flood) {
 
 const screen = (page: Page, id: string) =>
   rowsOf(page, id).evaluate((el) => Array.from(el.children, (row) => (row.textContent ?? "").replace(/\s+$/, "")).filter(Boolean));
+/** The rows once `text` is among them. xterm answers a query as it parses and draws a frame later, so a reply does not say the screen is drawn. */
+async function drawn(page: Page, id: string, text: string) {
+  let rows: string[] = [];
+  await expect.poll(async () => (rows = await screen(page, id)), { timeout: READY }).toContain(text);
+  return rows;
+}
 /** The exit line is on screen only after all that came before it was parsed. */
 const exited = (page: Page, id: string) => expect.poll(async () => (await screen(page, id)).at(-1), { timeout: READY }).toBe(EXIT);
 /** The words as a tile of the pane, not as text in the terminal. */
@@ -300,7 +306,8 @@ for (const resizing of [false, true]) {
     } else await page.evaluate(`(${send.toString()})(${JSON.stringify(id)})`);
 
     await expect.poll(() => pasteReplies(page, id), { timeout: READY }).toEqual(["\u001b[?2004;2$y", "\u001b[?2004;1$y"]);
-    const rows = await screen(page, id);
+    // the last text written: what was written before it, the line too, is drawn with it
+    const rows = await drawn(page, id, "AFTER-SKIP");
     const at = rows.findIndex((r) => GAP.test(r));
     expect(skippedMb(rows[at])).toBe(Math.round(BYTES / (1024 * 1024)));
     expect(rows).toContain("BEFORE-SKIP");
