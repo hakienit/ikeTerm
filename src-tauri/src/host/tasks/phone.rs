@@ -1500,8 +1500,9 @@ mod tests {
         r.t.phone_pair(STRANGER, CLIENT_DESKTOP).unwrap();
         r.fake.lock().unwrap().shut = true;
         r.t.phone.pairing.lock().unwrap().as_mut().unwrap().expires = Instant::now();
+        // waited for: a look that was out before the second pairing hears the paired chat, and the look after it drops the pairing
+        r.wait("dropped", |r| r.t.phone.pairing.lock().unwrap().is_none());
         nothing_but_the_next_message_is_asked(&r);
-        assert!(r.t.phone.pairing.lock().unwrap().is_none());
     }
 
     /// What a pairing says stays, also when the look before the one that says it had failed.
