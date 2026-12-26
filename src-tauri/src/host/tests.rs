@@ -1124,7 +1124,7 @@ mod service {
     }
 
     fn attach(c: &HostClient, session: &str, since: u64) -> AttachOk {
-        c.call(Command::Attach(Attach { session: session.into(), since_seq: since, answers_queries: false })).unwrap()
+        c.call(Command::Attach(Attach { session: session.into(), since_seq: since, answers_queries: false, window: false })).unwrap()
     }
 
     /// IKE-367: a program that does not read its input holds its own terminal's input, not the connection.
@@ -2586,6 +2586,7 @@ mod service {
             ("resize", serde_json::json!({ "session": "r1", "cols": 90, "rows": 30 })),
             ("attach", serde_json::json!({ "session": "r1", "sinceSeq": 0, "answersQueries": false })),
             ("kill", serde_json::json!({ "session": "r1" })),
+            ("seen", serde_json::json!({ "session": "r1", "n": 1 })),
             ("events.tail", serde_json::json!({ "sinceSeq": 0, "limit": 10 })),
             ("events.page", serde_json::json!({ "limit": 10 })),
             ("shutdown", serde_json::json!({ "mode": "kill" })),
@@ -4586,6 +4587,277 @@ mod service {
         assert!(started.elapsed() >= Duration::from_millis(2500), "the key store did hang for the approval");
         assert_eq!(refusal(&decided).0, ErrorCode::Forbidden);
         let _ = raw.send_json(serde_json::json!({ "cmd": "kill", "args": { "session": "hang-1" } }));
+        rig.end();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- a terminal that is behind (IKE-419, docs/terminal-output-spec.md 10). `yes` and `head` are what make the flood: unix only
+
+    #[cfg(unix)]
+    const WINDOW: usize = crate::host::backlog::WINDOW as usize;
+
+    #[cfg(unix)]
+    fn attach_window(c: &HostClient, session: &str) {
+        let _: AttachOk = c.call(Command::Attach(Attach { session: session.into(), since_seq: 0, answers_queries: false, window: true })).unwrap();
+    }
+
+    /// The text of `session` that arrives until nothing has come for a second; its marks are confirmed when `confirm`.
+    #[cfg(unix)]
+    fn taken(c: &HostClient, session: &str, confirm: bool) -> String {
+        let mut text = String::new();
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut quiet = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < quiet.min(end) {
+            match c.recv_event(Duration::from_millis(50)) {
+                Ok(Event::Output { session: s, text: t, .. }) if s == session => text.push_str(&t),
+                Ok(Event::Mark { session: s, n }) if s == session && confirm => {
+                    let _: Empty = c.call(Command::Seen(Seen { session: s, n })).unwrap();
+                }
+                Ok(Event::Output { session: s, .. } | Event::Mark { session: s, .. }) if s == session => {}
+                _ => continue,
+            }
+            quiet = Instant::now() + Duration::from_secs(1);
+        }
+        text
+    }
+
+    /// Prints `n` lines of one `y`, and then what `then` does.
+    #[cfg(unix)]
+    fn lines(n: u32, then: &str) -> Vec<String> {
+        ["sh", "-c", &format!("sleep 0.5; yes | head -n {n}; {then}")].map(String::from).to_vec()
+    }
+
+    #[cfg(unix)]
+    fn count(text: &str) -> usize {
+        text.matches('y').count()
+    }
+
+    /// AC16 and AC19.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_that_confirms_nothing_is_sent_one_window_and_holds_up_nothing_else() {
+        let d = dir("behind-flood");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        spawn(&c, "flood", ["sh", "-c", "sleep 0.5; exec yes"].map(String::from).to_vec());
+        spawn(&c, "other", ticker());
+        attach_window(&c, "flood");
+        attach(&c, "other", 0);
+        let mut flood = 0;
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut settled = end;
+        while Instant::now() < settled.min(end) {
+            if let Ok(Event::Output { session, text, .. }) = c.recv_event(Duration::from_millis(50))
+                && session == "flood"
+            {
+                flood += text.len();
+                if flood >= WINDOW && settled == end {
+                    settled = Instant::now() + Duration::from_secs(1);
+                }
+            }
+        }
+        assert!((WINDOW..=WINDOW + OUTPUT_CHUNK).contains(&flood), "{flood}");
+        let asked = Instant::now();
+        c.call_within::<Empty>(Command::Resize(Resize { session: "flood".into(), cols: 100, rows: 30 }), Duration::from_secs(1)).expect("answered during the flood");
+        output_until(&c, "other", "tick");
+        assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+        let _: Empty = c.call(Command::Kill(SessionRef { session: "flood".into() })).unwrap();
+        let _: Empty = c.call(Command::Kill(SessionRef { session: "other".into() })).unwrap();
+        open_until_down(&d, rt);
+    }
+
+    /// AC23c, and AC20: the client without a window gets every byte.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_attach_opens_the_window_and_a_client_without_one_gets_everything() {
+        let d = dir("behind-again");
+        let rt = running(&d, 60_000);
+        let (page, other) = (HostClient::connect(&d).unwrap(), HostClient::connect(&d).unwrap());
+        spawn(&page, "big", lines(600_000, "echo END; sleep 30"));
+        attach_window(&page, "big");
+        attach(&other, "big", 0);
+        let all = taken(&other, "big", false);
+        assert!(all.contains("END") && count(&all) == 600_000, "{}", count(&all));
+        let first = taken(&page, "big", false);
+        assert!(first.len() <= WINDOW + OUTPUT_CHUNK, "{}", first.len());
+        attach_window(&page, "big");
+        let again = taken(&page, "big", true);
+        assert!(again.contains("END") && count(&again) == 600_000, "{}", count(&again));
+        let _: Empty = page.call(Command::Kill(SessionRef { session: "big".into() })).unwrap();
+        open_until_down(&d, rt);
+    }
+
+    /// AC22, and the list of a connection is left: by a session that was sent whole, by a `detach` the host cannot do, and with the key.
+    #[cfg(unix)]
+    #[test]
+    fn what_waits_goes_with_the_key_and_with_a_detach_the_host_no_longer_knows() {
+        use crate::host_proto::proof::DesktopKey;
+        let d = dir("behind-list");
+        let log = Arc::new(Log::default());
+        let host = Arc::new(Host::new(log.clone(), RING_BYTES));
+        let rig = rig_over(d.clone(), host.clone(), Arc::new(Terms::default()), Launcher { program: "claude".into(), lead: vec![] });
+        let waiting = || rig.server.backlogs_seen.lock().unwrap().iter().map(crate::host::backlog::Backlogs::count).sum::<usize>();
+        let detached = |session: &str| log.0.lock().unwrap().iter().any(|(s, k)| s == session && k == "client.detached");
+        let c = rig.desktop();
+
+        // Linux: the shell ends at once, and the child it left prints on. macOS takes the terminal away with the shell (nothing printed
+        // after it arrives), so there the shell prints all of it itself; `Backlog` alone holds output after an exit on every system.
+        let left = if cfg!(target_os = "linux") {
+            "trap '' HUP; (sleep 4; yes | head -n 600000; echo END) & sleep 0.3"
+        } else {
+            "sleep 0.5; yes | head -n 600000; echo END"
+        };
+        spawn(&c, "left", ["sh", "-c", left].map(String::from).to_vec());
+        attach_window(&c, "left");
+        wait_until(20, "the shell to end", || host.list().iter().any(|s| s.session == "left" && s.observed == Observed::Exited));
+        let text = taken(&c, "left", true);
+        assert!(text.contains("END") && count(&text) == 600_000, "{}", count(&text));
+        assert_eq!(waiting(), 1, "it stays until the detach");
+        let _: Empty = c.call(Command::Detach(SessionRef { session: "left".into() })).unwrap();
+        assert_eq!(waiting(), 0);
+
+        // a closed tab sends `kill` and then `detach`: here the host forgets the session before the detach
+        spawn(&c, "gone", ["sh", "-c", "sleep 10"].map(String::from).to_vec());
+        attach_window(&c, "gone");
+        assert_eq!(waiting(), 1);
+        let kept = host.sessions.lock().unwrap().remove("gone");
+        assert_eq!(code_of(c.call::<Empty>(Command::Detach(SessionRef { session: "gone".into() }))), ErrorCode::NotFound);
+        assert_eq!(waiting(), 0);
+        drop(kept);
+
+        let other_dir = dir("behind-list2");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let key = d.join("desktop-keys/local.key");
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let mut second = HostClient::connect(&d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        second.prove(&other);
+        let _: DesktopKeysOk = c.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+        let go = d.join("go");
+        spawn(&c, "quiet", lines(600_000, "sleep 30"));
+        spawn(&c, "late", lines(600_000, &format!("while [ ! -e '{}' ]; do sleep 0.1; done; echo late; sleep 30", go.display())));
+        attach_window(&second, "quiet");
+        attach_window(&second, "late");
+        let mut got = HashMap::<String, usize>::new();
+        let end = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < end && ["quiet", "late"].iter().any(|s| got.get(*s).copied().unwrap_or(0) < WINDOW) {
+            if let Ok(Event::Output { session, text, .. }) = second.recv_event(Duration::from_millis(50)) {
+                *got.entry(session).or_default() += text.len();
+            }
+        }
+        // read from the terminal, and taken by the attach's thread
+        wait_until(60, "all of both to wait in the backlogs", || ["quiet", "late"].iter().all(|s| host.list().iter().any(|x| x.session == *s && x.next_seq >= 1_800_000) && counts(&host, s) == [0]));
+        while second.recv_event(Duration::from_millis(100)).is_ok() {}
+        assert_eq!(waiting(), 2);
+        let _: DesktopKeysOk = c.call(Command::DesktopKeyRemove(DesktopKeyRef { public_key: other.public() })).unwrap();
+        // new output, with no command of the connection
+        std::fs::write(&go, "").unwrap();
+        wait_until(10, "the output to drop what waited", || waiting() == 1 && detached("late"));
+        assert!(!detached("quiet"));
+        // a command of the connection, with no output
+        let _: ListOk = second.call(Command::List(Empty {})).unwrap();
+        wait_until(10, "the command to drop what waited", || waiting() == 0 && detached("quiet"));
+        assert_eq!(code_of(second.call::<Empty>(Command::Seen(Seen { session: "quiet".into(), n: 1 }))), ErrorCode::Forbidden);
+        while let Ok(event) = second.recv_event(Duration::from_millis(500)) {
+            assert!(!matches!(event, Event::Output { .. } | Event::Mark { .. } | Event::Skipped { .. }), "{event:?}");
+        }
+        host.stop_all(Duration::from_secs(5));
+        rig.end();
+        let _ = std::fs::remove_dir_all(&other_dir);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- the brake with a real host (IKE-419, AC24)
+
+    /// Coloured lines without end.
+    #[cfg(unix)]
+    const COLOURED: &str = r#"yes "$(printf '\033[31mxxxxxxxxxxxxxxxxxxxx\033[32mxxxxxxxxxxxxxxxxxxxx\033[0m')""#;
+
+    #[cfg(unix)]
+    fn counts(host: &Host, session: &str) -> Vec<usize> {
+        host.sessions.lock().unwrap().get(session).map(|s| s.behind()).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_flood_nobody_confirms_stays_near_the_limit_and_holds_up_no_kill_detach_or_removed_key() {
+        use crate::host_proto::proof::DesktopKey;
+        let d = dir("brake");
+        let log = Arc::new(Log::default());
+        let host = Arc::new(Host::new(log.clone(), RING_BYTES));
+        let rig = rig_over(d.clone(), host.clone(), Arc::new(Terms::default()), Launcher { program: "claude".into(), lead: vec![] });
+        let c = rig.desktop();
+        let other_dir = dir("brake2");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let key = d.join("desktop-keys/local.key");
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let mut second = HostClient::connect(&d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        second.prove(&other);
+        let _: DesktopKeysOk = c.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+
+        let flood = ["sh", "-c", &format!("sleep 0.5; exec {COLOURED}")].map(String::from).to_vec();
+        for session in ["killed", "detached", "cut"] {
+            spawn(&c, session, flood.clone());
+        }
+        attach_window(&c, "killed");
+        attach_window(&c, "detached");
+        attach_window(&second, "cut");
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut most = 0;
+        while Instant::now() < end {
+            most = ["killed", "detached", "cut"].iter().flat_map(|s| counts(&host, s)).fold(most, usize::max);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(most > 0 && most <= crate::host::session::BRAKE_AT + 3 * 8192 + 512, "{most}");
+
+        let soon = |what: &str, cmd: Command, c: &HostClient| {
+            let asked = Instant::now();
+            c.call_within::<serde_json::Value>(cmd, Duration::from_secs(1)).unwrap_or_else(|e| panic!("{what}: {e:?} after {:?}", asked.elapsed()));
+        };
+        soon("kill", Command::Kill(SessionRef { session: "killed".into() }), &c);
+        soon("detach", Command::Detach(SessionRef { session: "detached".into() }), &c);
+        assert!(counts(&host, "detached").is_empty());
+        soon("key removal", Command::DesktopKeyRemove(DesktopKeyRef { public_key: other.public() }), &c);
+        // at the next output its thread takes, with no command of that connection. Not within 1 s here: the thread may be reading a skip,
+        // which takes a debug build some seconds (an optimised one, a fraction of one)
+        wait_until(10, "the removed key to let the program go", || counts(&host, "cut").is_empty());
+        let read = |s: &str| host.list().into_iter().find(|x| x.session == s).map_or(0, |x| x.next_seq);
+        let at = read("cut");
+        wait_until(10, "the program to run on", || read("cut") > at);
+        host.stop_all(Duration::from_secs(10));
+        rig.end();
+        let _ = std::fs::remove_dir_all(&other_dir);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC24c and d.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_that_confirms_nothing_and_a_client_that_reads_nothing_never_stop_the_program() {
+        let d = dir("brake-run");
+        let log = Arc::new(Log::default());
+        let host = Arc::new(Host::new(log.clone(), RING_BYTES));
+        let rig = rig_over(d.clone(), host.clone(), Arc::new(Terms::default()), Launcher { program: "claude".into(), lead: vec![] });
+        let c = rig.desktop();
+        let token = read_host_info(&d).unwrap().token;
+        let ended = |s: &str| host.list().iter().any(|x| x.session == s && x.observed == Observed::Exited);
+
+        // more than all the limits together
+        spawn(&c, "big", ["sh", "-c", &format!("sleep 0.5; {COLOURED} | head -c 67108864")].map(String::from).to_vec());
+        attach_window(&c, "big");
+        wait_until(120, "a program nobody confirms to run to its end", || ended("big"));
+        wait_until(60, "what was counted to be taken off", || counts(&host, "big") == [0]);
+
+        spawn(&c, "deaf", ["sh", "-c", &format!("sleep 0.5; {COLOURED} | head -c 12582912")].map(String::from).to_vec());
+        // proves itself by hand, as the app does, and then never reads again
+        let (mut raw, hello) = Raw::open(&d, CLIENT_DESKTOP, &token);
+        let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        assert!(raw.send(Command::DesktopProve(DesktopProve { public_key: key.public(), signature: key.sign(&nonce), label: "test".into() })).ok);
+        assert!(raw.send(Command::Attach(Attach { session: "deaf".into(), since_seq: 0, answers_queries: false, window: false })).ok);
+        wait_until(60, "a program whose client reads nothing to run to its end", || ended("deaf"));
+        host.stop_all(Duration::from_secs(10));
         rig.end();
         let _ = std::fs::remove_dir_all(&d);
     }

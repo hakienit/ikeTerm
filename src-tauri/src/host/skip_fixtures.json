@@ -1,0 +1,14 @@
+[
+  {"name": "colours with resets", "input": "a\u001b[31mred\u001b[1mbold\u001b[0mplain\u001b[32mgreen\u001b[38;5;208m\u001b[32mx", "state": "\u001b[0m\u001b[38;5;208m\u001b[32m"},
+  {"name": "both screens with regions on each", "input": "\u001b[2;20rone\u001b[?1049h\u001b[3;10rtwo\u001b[?1049l\u001b[4;18r\u001b[4;18r\u001b[9;3rthree\u001b[?1049h", "state": "\u001b[2;20r\u001b[?1049h\u001b[3;10r\u001b[?1049l\u001b[4;18r\u001b[?1049h"},
+  {"name": "a mode set and unset", "input": "\u001b[?2004htext\u001b[?25l\u001b[?2004l\u001b[?1h\u001b=\u001b[?25l", "state": "\u001b[?2004h\u001b[?2004l\u001b[?1h\u001b=\u001b[?25l"},
+  {"name": "full and soft reset, character sets", "input": "\u001b[31m\u001b[?2004h\u001bcx\u001b[!p\u001b(0q\u001b)B", "state": "\u001b[31m\u001b[?2004h\u001bc\u001b[!p\u001b(0\u001b)B"},
+  {"name": "titles", "input": "\u001b]0;one\u0007x\u001b]2;two\u001b\\\u001b]0;ba\u0007\u001b]0;three\u0007\u001b]7;file://host/x\u0007", "state": "\u001b]2;two\u0007\u001b]0;three\u0007"},
+  {"name": "links", "input": "\u001b]8;;http://a.example/\u0007A\u001b]8;;\u0007 \u001b]8;id=2;http://b.example/\u001b\\B\u001b]8;;\u001b\\", "state": "\u001b]8;;\u0007"},
+  {"name": "a query twice", "input": "\u001b[6nx\u001b[cy\u001b[6n\u001b]10;?\u0007\u001bP$qm\u001b\\", "state": "\u001b[c\u001b[6n\u001b]10;?\u0007\u001bP$qm\u001b\\"},
+  {"name": "pictures", "input": "before\u001b[1m\u001bPq#0;2;0;0;0#0~~@@vv\u001b\\\u001b_Ga=T,f=100;iVBORw0KGgo=\u001b\\\u001b]1337;File=inline=1:aGVsbG8=\u0007after\u001b[?2004h", "state": "\u001b[1m\u001b[?2004h"},
+  {"name": "controls inside sequences", "input": "\u001b[?25\u0018l\u001b[?2004\rh\u001b]0;cut\u001alater\u0007", "state": "\u001b[?2004h"},
+  {"name": "plain text", "input": "hello\r\nworld, xin chào\n", "state": ""},
+  {"name": "a sequence left open", "input": "\u001b[?1h\u001b]0;unfinished", "state": "\u001b[?1h"},
+  {"name": "letters beyond ASCII inside sequences", "input": "\u001b]0;đường ăn ệ\u0007\u001b]2;cut off\u0007\u001b[?đ25l\u001b[?7h", "state": "\u001b]0;đường ăn ệ\u0007\u001b[?7h"}
+]

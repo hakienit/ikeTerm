@@ -57,6 +57,9 @@ pub enum Command {
     Attach(Attach),
     #[serde(rename = "detach")]
     Detach(SessionRef),
+    /// A client attached with `window` has everything sent before mark `n` (IKE-419).
+    #[serde(rename = "seen")]
+    Seen(Seen),
     #[serde(rename = "kill")]
     Kill(SessionRef),
     #[serde(rename = "list")]
@@ -679,6 +682,17 @@ pub struct Attach {
     /// While no attached client does, the host answers the one question ConPTY always asks; a client that only watches says false.
     #[serde(default = "yes")]
     pub answers_queries: bool,
+    /// This client confirms the marks it is sent (`seen`): it is sent a limited amount it has not confirmed (IKE-419). A host that does
+    /// not know the field sends everything.
+    #[serde(default)]
+    pub window: bool,
+}
+
+/// `seen`: the number of the mark that arrived; it confirms every mark before it too.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Seen {
+    pub session: String,
+    pub n: u64,
 }
 
 fn yes() -> bool {
@@ -1276,6 +1290,11 @@ pub enum Event {
     Output { session: String, seq: u64, end: u64, text: String },
     Exit { session: String, code: Option<i32>, signal: Option<String> },
     State { session: String, desired: Desired, observed: Observed },
+    /// To an attach with `window`: confirm with `seen` once everything before this has arrived.
+    Mark { session: String, n: u64 },
+    /// To an attach with `window` that was too far behind: in place of output from `seq` to `end` (`bytes` of text it would have been
+    /// sent), the sequences of it that set how a terminal behaves or ask it something.
+    Skipped { session: String, seq: u64, end: u64, bytes: u64, state: String },
     Host { state: HostState },
     /// A Task or an Execution changed; sent to a client that asked `task.watch`. `kind` is the event log's word, for example
     /// `task.created` or `execution.exited`. `execution` is set for the `execution.*` kinds.

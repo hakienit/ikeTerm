@@ -207,6 +207,34 @@ export function skippedState() {
  */
 export const afterParse = (chars: number, settle: () => void) => (chars > VISIBLE_CHUNK ? () => queueMicrotask(settle) : settle);
 
+/**
+ * Says each mark of the host back (`pty_seen`, 10.6). After a refusal the number that came last is said again, every
+ * `delay`, until it is taken or `stopResending`: it means the text arrived here, so it waits for nothing else.
+ */
+export function markAnswer(seen: (n: number) => Promise<unknown>, delay = 1000) {
+  let last = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let resend = true;
+  const say = (n: number) =>
+    void seen(n).catch(() => {
+      if (!resend || n !== last) return;
+      clearTimeout(timer);
+      timer = setTimeout(say, delay, n);
+    });
+  return {
+    mark(n: number) {
+      last = n;
+      clearTimeout(timer);
+      say(n);
+    },
+    /** The view, the program or the host is gone. A mark that still comes is said, once: unanswered it would hold text back. */
+    stopResending() {
+      resend = false;
+      clearTimeout(timer);
+    },
+  };
+}
+
 export type FeedOut<N> = {
   /**
    * Hands xterm one chunk; `done` is called once it is parsed, possibly before this returns. `mayTell`, asked once it
@@ -222,7 +250,14 @@ export type FeedOut<N> = {
 };
 
 /** `alone`: written as a chunk of its own (the exit line, so that the notices of what waits come before it). */
-export type Piece<N> = { text: string; notices: N[]; clean: boolean; alone?: boolean };
+export type Piece<N> = {
+  text: string;
+  notices: N[];
+  clean: boolean;
+  alone?: boolean;
+  /** Output the host skipped (section 10): how much of it; `text` is then the state the host reduced it to. */
+  skipped?: number;
+};
 /** Skipped output waiting to be told. Not `clean` while the pieces that arrive still belong to it. */
 type Gap<N> = { chars: number; notices: N[]; clean: boolean; state: ReturnType<typeof skippedState> };
 
@@ -258,19 +293,16 @@ export function termFeed<N>(out: FeedOut<N>) {
     q.splice(from, to - from + 1, gap);
   }
 
-  /** Skips from the first clean end (or the waiting gap) to the last clean end that still leaves KEEP. */
+  /** Skips from the first place with no sequence open to the last clean end that still leaves KEEP; gaps in between join. */
   function skip() {
-    let from = q.findIndex((e) => "state" in e);
-    const held = from >= 0;
-    if (!held) {
-      from = atClean ? 0 : q.findIndex((e) => e.clean) + 1;
-      if (!atClean && from === 0) return;
-    }
+    // the front, when nothing is open there or a gap waits there (its CAN ends what is); else after the first clean piece
+    const from = atClean || "state" in q[0] ? 0 : q.findIndex((e) => e.clean) + 1 || -1;
+    if (from < 0) return;
     let after = 0;
     for (let to = q.length - 1; to >= from; to--) {
       const e = q[to];
       if (after >= KEEP && e.clean) {
-        if (!(held && to === from)) cut(from, to);
+        if (to > from || !("state" in q[from])) cut(from, to); // a gap alone is left as it is
         return;
       }
       if (!("state" in e)) after += e.text.length;
@@ -329,9 +361,19 @@ export function termFeed<N>(out: FeedOut<N>) {
     );
   }
 
-  function add({ text, notices, clean }: Piece<N>) {
+  function add({ text, notices, clean, skipped }: Piece<N>) {
     const last = q[q.length - 1];
-    if (last && "state" in last && !last.clean) absorb(last, text.length, notices, text, clean);
+    if (skipped !== undefined) {
+      // a gap of the host's, not waiting text; it joins a gap that ends the queue
+      const gap: Gap<N> = last && "state" in last ? last : { chars: 0, notices: [], clean, state: skippedState() };
+      if (gap !== last) q.push(gap);
+      // A reader of its own: the host's state never reaches xterm as it came, and a sequence it leaves open stays
+      // in that reader instead of swallowing the text skipped next to it.
+      const told = skippedState();
+      told.scan(text);
+      absorb(gap, skipped, notices, "", clean);
+      gap.state.merge(told);
+    } else if (last && "state" in last && !last.clean) absorb(last, text.length, notices, text, clean);
     else {
       q.push({ text, notices, clean });
       waiting += text.length;

@@ -10,12 +10,32 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 fn ended() -> ErrorBody {
     ErrorBody { code: ErrorCode::InvalidArgs, message: tr("Phiên đã kết thúc", "the session has ended"), host_proto: None }
+}
+
+/// The brake (IKE-419, docs/terminal-output-spec.md 10.5): a program is read no faster than the host itself takes its output in. Each
+/// attach with `window` counts what was sent to its thread and not yet taken there; while one is over this, nothing more is read. It
+/// waits for the host alone, never for a client.
+pub const BRAKE_AT: usize = 8 << 20;
+/// What an event costs in memory beside its text, about: else pieces of a few bytes would add up to gigabytes.
+const EVENT_COST: usize = 256;
+const BRAKE_LOOK: Duration = Duration::from_millis(5);
+
+/// The count of one attach, shared with its thread.
+pub type Behind = Arc<AtomicUsize>;
+
+/// What `event` adds to the count. Its thread takes the same off once it has taken the event.
+pub fn cost(event: &Event) -> usize {
+    match event {
+        Event::Output { text, .. } => text.len() + EVENT_COST,
+        _ => 0,
+    }
 }
 
 struct Sub {
@@ -26,6 +46,19 @@ struct Sub {
     /// It attached while the picture filter held something the ring does not (inside a picture): until the filter is clear it is sent
     /// what was kept, not what the program printed, or it would get the tail of a sequence whose head it never saw.
     catching_up: bool,
+    /// Of an attach with `window`.
+    behind: Option<Behind>,
+}
+
+impl Sub {
+    /// False when its thread is gone.
+    fn send(&self, event: Event) -> bool {
+        // added first: the thread may take the event off before `send` returns
+        if let Some(behind) = &self.behind {
+            behind.fetch_add(cost(&event), Ordering::SeqCst);
+        }
+        self.tx.send(event).is_ok()
+    }
 }
 
 struct Inner {
@@ -47,6 +80,14 @@ struct Inner {
     master: Option<Box<dyn MasterPty + Send>>,
     reader_done: bool,
     killing: bool,
+    /// The child has ended. Until its exit is recorded the brake is off, so that no wait puts its last output behind the exit.
+    child_ended: bool,
+}
+
+/// Whether the program's output is to be left unread for now. It asks the attaches there are now, so whatever takes one away ends its wait.
+fn braked(i: &Inner) -> bool {
+    let ending = i.child_ended && i.observed != Observed::Exited;
+    !ending && i.subs.iter().any(|s| s.behind.as_ref().is_some_and(|b| b.load(Ordering::SeqCst) > BRAKE_AT))
 }
 
 /// Input is refused while more than this already waits for the program. An empty queue takes any one write.
@@ -269,6 +310,7 @@ impl Session {
                 master: Some(pair.master),
                 reader_done: false,
                 killing: false,
+                child_ended: false,
             }),
             cv: Condvar::new(),
             input: input.clone(),
@@ -315,6 +357,10 @@ impl Session {
     fn read_loop(self: Arc<Self>, mut reader: Box<dyn Read + Send>) {
         let (mut buf, mut pending, mut carry) = ([0u8; 8192], Vec::new(), Vec::new());
         loop {
+            // the lock is let go before the sleep: a detach, a kill and a removed key need it
+            while braked(&self.inner.lock().unwrap()) {
+                std::thread::sleep(BRAKE_LOOK);
+            }
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
@@ -362,7 +408,8 @@ impl Session {
         // Unix ends the reader by itself once the child's side of the PTY closes. ConPTY keeps its pipe open: closing our end does it.
         // ponytail: a program the child left running with the terminal still open keeps the reader alive; the exit is recorded
         // after this wait anyway, and the reader thread ends when that program does.
-        let i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap();
+        i.child_ended = true;
         let (mut i, _) = self.cv.wait_timeout_while(i, Duration::from_millis(500), |i| !i.reader_done).unwrap();
         let master = i.master.take();
         drop(i);
@@ -469,8 +516,14 @@ impl Session {
     /// replay: its terminal would answer them again and type the answers into the program. A replay that lost a picture ends with one
     /// mark (see `replay`).
     /// ponytail: a query cut exactly at a 128 KiB replay boundary is not recognised and stays.
-    pub fn attach(&self, sub: u64, since: u64, answers: bool, tx: Sender<Event>) -> AttachOk {
-        subscribe(&mut self.inner.lock().unwrap(), &self.id, sub, since, answers, tx)
+    pub fn attach(&self, sub: u64, since: u64, answers: bool, tx: Sender<Event>, behind: Option<Behind>) -> AttachOk {
+        subscribe(&mut self.inner.lock().unwrap(), &self.id, sub, since, answers, tx, behind)
+    }
+
+    /// The counts of the attaches with `window`.
+    #[cfg(all(test, unix))]
+    pub fn behind(&self) -> Vec<usize> {
+        self.inner.lock().unwrap().subs.iter().filter_map(|s| s.behind.as_ref().map(|b| b.load(Ordering::SeqCst))).collect()
     }
 
     pub fn detach(&self, sub: u64) {
@@ -541,25 +594,30 @@ fn deliver_all(catching_up: &mut bool, piece: &Piece, session: &str) -> Vec<Even
 /// answers queries.
 fn push(i: &mut Inner, session: &str, text: &str) -> bool {
     for piece in store(&mut i.ring, &mut i.pictures, &mut i.picture, text, OUTPUT_CHUNK) {
-        i.subs.retain_mut(|s| deliver_all(&mut s.catching_up, &piece, session).into_iter().all(|event| s.tx.send(event).is_ok()));
+        i.subs.retain_mut(|s| {
+            let events = deliver_all(&mut s.catching_up, &piece, session);
+            events.into_iter().all(|event| s.send(event))
+        });
     }
     i.subs.iter().any(|s| s.answers)
 }
 
 /// What a client that attaches at `since` is sent first, and then every new event (`Sub`). The one place that decides whether it
 /// is still catching up.
-fn subscribe(i: &mut Inner, session: &str, sub: u64, since: u64, answers: bool, tx: Sender<Event>) -> AttachOk {
+fn subscribe(i: &mut Inner, session: &str, sub: u64, since: u64, answers: bool, tx: Sender<Event>, behind: Option<Behind>) -> AttachOk {
     i.subs.retain(|s| s.id != sub);
     let holding = i.pictures.holding();
     let (events, ok) = replay(&i.ring, i.picture, since, holding, session);
+    let new = Sub { id: sub, tx, answers, catching_up: holding, behind };
     for event in events {
-        let _ = tx.send(event);
+        // the replay counts too
+        let _ = new.send(event);
     }
     if i.observed == Observed::Exited {
-        let _ = tx.send(Event::Exit { session: session.to_string(), code: i.exit_code, signal: i.exit_signal.clone() });
-        let _ = tx.send(Event::State { session: session.to_string(), desired: i.desired, observed: Observed::Exited });
+        let _ = new.send(Event::Exit { session: session.to_string(), code: i.exit_code, signal: i.exit_signal.clone() });
+        let _ = new.send(Event::State { session: session.to_string(), desired: i.desired, observed: Observed::Exited });
     } else {
-        i.subs.push(Sub { id: sub, tx, answers, catching_up: holding });
+        i.subs.push(new);
     }
     ok
 }
@@ -815,6 +873,7 @@ mod tests {
             master: None,
             reader_done: false,
             killing: false,
+            child_ended: false,
         }
     }
 
@@ -827,7 +886,7 @@ mod tests {
         let mut i = inner(RING_BYTES);
         push(&mut i, "s", "before\x1b_Ga=T,f=100;AAAA");
         let (tx, rx) = std::sync::mpsc::channel();
-        subscribe(&mut i, "s", 1, 0, false, tx);
+        subscribe(&mut i, "s", 1, 0, false, tx, None);
         assert!(i.subs[0].catching_up, "the filter holds a picture: the client catches up");
         assert_eq!(drain(&rx), ["\x18", "before", REPLAY_MARK], "a CAN first, then the replay, then the mark");
         // what the program prints next reaches it without the tail of the picture it never saw the head of
@@ -838,13 +897,13 @@ mod tests {
         assert_eq!(drain(&rx), ["\x1b_Ga=T;ZZ\x1b\\!"], "whole again once the picture ended");
         // a client that attaches when nothing is held is not caught up and is sent no CAN
         let (tx, rx) = std::sync::mpsc::channel();
-        subscribe(&mut i, "s", 2, 0, false, tx);
+        subscribe(&mut i, "s", 2, 0, false, tx, None);
         assert!(!i.subs[1].catching_up);
         assert!(!drain(&rx).iter().any(|t| t == "\x18"));
         // an exited session is told, and keeps no subscriber
         i.observed = Observed::Exited;
         let (tx, rx) = std::sync::mpsc::channel();
-        subscribe(&mut i, "s", 3, 0, false, tx);
+        subscribe(&mut i, "s", 3, 0, false, tx, None);
         assert_eq!(i.subs.len(), 2);
         assert!(rx.try_iter().any(|e| matches!(e, Event::Exit { .. })));
     }
@@ -854,7 +913,7 @@ mod tests {
         let mut i = inner(RING_BYTES);
         push(&mut i, "s", "x\x1b]13");
         let (tx, rx) = std::sync::mpsc::channel();
-        subscribe(&mut i, "s", 1, 0, false, tx);
+        subscribe(&mut i, "s", 1, 0, false, tx, None);
         assert!(i.subs[0].catching_up, "the head is undecided: the client catches up");
         assert_eq!(drain(&rx), ["\x18", "x"], "the replay has no picture and no mark yet");
         // the next piece decides it: nothing is kept, so the client gets the mark alone, where the stream ends
@@ -865,7 +924,7 @@ mod tests {
         assert_eq!(i.ring.next_seq(), 1);
         // a client that was not catching up is sent the live text whole and no mark of its own
         let (tx, rx) = std::sync::mpsc::channel();
-        subscribe(&mut i, "s", 2, 0, false, tx);
+        subscribe(&mut i, "s", 2, 0, false, tx, None);
         assert!(!i.subs[1].catching_up);
         let _ = drain(&rx);
         push(&mut i, "s", "\x1b]1337;File=inline=1:BBBB\x07z");
@@ -874,7 +933,7 @@ mod tests {
         let mut j = inner(RING_BYTES);
         push(&mut j, "s", "\x1b]13");
         let (tx, rx) = std::sync::mpsc::channel();
-        subscribe(&mut j, "s", 1, 0, false, tx);
+        subscribe(&mut j, "s", 1, 0, false, tx, None);
         let _ = drain(&rx);
         push(&mut j, "s", "370;x\x07");
         assert!(!drain(&rx).iter().any(|t| t == REPLAY_MARK));
@@ -1045,6 +1104,142 @@ mod tests {
                 let e = crate::lang::as_if(lang, refused).unwrap_err();
                 assert_eq!((e.code, e.message.as_str()), (code, says), "{lang}");
             }
+        }
+    }
+
+    // ---- the brake (IKE-419, docs/terminal-output-spec.md 10.5)
+
+    #[cfg(unix)]
+    use crate::host::{Host, NoObserver};
+    use std::sync::atomic::Ordering::SeqCst;
+    #[cfg(unix)]
+    use std::time::Instant;
+
+    #[test]
+    fn only_a_counted_attach_far_behind_brakes_and_not_while_the_program_is_ending() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (mut i, behind) = (inner(64), Behind::default());
+        subscribe(&mut i, "s", 1, 0, false, tx.clone(), None);
+        assert!(!braked(&i), "no count, no brake");
+        subscribe(&mut i, "s", 2, 0, false, tx, Some(behind.clone()));
+        behind.store(BRAKE_AT, SeqCst);
+        assert!(!braked(&i));
+        behind.store(BRAKE_AT + 1, SeqCst);
+        assert!(braked(&i));
+        i.child_ended = true;
+        assert!(!braked(&i), "the child ended and its exit is not recorded yet");
+        i.observed = Observed::Exited;
+        assert!(braked(&i), "what a child left running prints");
+        i.subs.retain(|s| s.id != 2);
+        assert!(!braked(&i));
+    }
+
+    #[test]
+    fn the_replay_is_counted_with_256_bytes_beside_the_text_of_each_event() {
+        let mut i = inner(RING_BYTES);
+        push(&mut i, "s", &"x".repeat(3 * OUTPUT_CHUNK));
+        let ((tx, rx), behind) = (std::sync::mpsc::channel(), Behind::default());
+        subscribe(&mut i, "s", 1, 0, false, tx, Some(behind.clone()));
+        push(&mut i, "s", "live");
+        let got: Vec<Event> = rx.try_iter().collect();
+        let want: usize = texts(&got).iter().map(|t| t.len() + 256).sum();
+        assert!(want > 3 * OUTPUT_CHUNK + 4 * 256, "{want}");
+        assert_eq!(behind.load(SeqCst), want);
+        assert_eq!(behind.fetch_sub(got.iter().map(cost).sum(), SeqCst), want);
+        assert_eq!(behind.load(SeqCst), 0);
+    }
+
+    #[cfg(unix)]
+    fn shell(host: &Host, session: &str, script: &str) {
+        let argv = ["sh", "-c", script].map(String::from).to_vec();
+        host.spawn(&Spawn { session: session.into(), cols: 80, rows: 24, argv, cwd: None, env: Default::default(), env_remove: vec![], allow_env: None }).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn within(secs: u64, what: &str, mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while !f() {
+            assert!(Instant::now() < end, "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// AC24a and b. Nobody empties the receiver, so the brake is on for certain.
+    #[cfg(unix)]
+    #[test]
+    fn a_flood_nobody_takes_is_read_to_the_limit_and_stops_until_that_attach_is_gone() {
+        let host = Host::new(Arc::new(NoObserver), RING_BYTES);
+        shell(&host, "flood", r#"sleep 0.3; exec yes "$(printf '\033[31my\033[32my\033[0m')""#);
+        let read = || host.list()[0].next_seq;
+        let attach = || {
+            let ((tx, rx), behind) = (std::sync::mpsc::channel(), Behind::default());
+            host.attach_behind("flood", 1, 0, false, tx, Some(behind.clone())).unwrap();
+            within(60, "the limit", || behind.load(SeqCst) > BRAKE_AT);
+            (rx, behind)
+        };
+        let stopped = |behind: &Behind| {
+            std::thread::sleep(Duration::from_millis(100));
+            let at = read();
+            std::thread::sleep(Duration::from_millis(500));
+            assert_eq!(read(), at, "nothing more is read");
+            // one read, at most three bytes of text for a byte
+            assert!(behind.load(SeqCst) <= BRAKE_AT + 3 * 8192 + 2 * EVENT_COST, "{}", behind.load(SeqCst));
+            at
+        };
+        let (_first, behind) = attach();
+        let at = stopped(&behind);
+        let asked = Instant::now();
+        host.detach("flood", 1).unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        within(30, "the program to print on after the detach", || read() > at + (1 << 20));
+        let (_second, behind) = attach();
+        let at = stopped(&behind);
+        // a new attach in the same place starts its own count
+        let ((tx, _third), fresh) = (std::sync::mpsc::channel(), Behind::default());
+        host.attach_behind("flood", 1, at, false, tx, Some(fresh.clone())).unwrap();
+        within(30, "the program to print on after a new attach", || read() > at);
+        within(60, "the new count to reach the limit", || fresh.load(SeqCst) > BRAKE_AT);
+        let asked = Instant::now();
+        host.kill("flood").unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        host.detach("flood", 1).unwrap();
+        assert!(host.stop_all(Duration::from_secs(10)));
+    }
+
+    /// AC18: what a program left in the terminal as it ended, or was killed, comes before its exit though the brake was on.
+    #[cfg(unix)]
+    #[test]
+    fn the_exit_comes_after_all_output_though_the_brake_was_on() {
+        for (killed, then) in [(false, ""), (true, "; sleep 60")] {
+            let host = Host::new(Arc::new(NoObserver), RING_BYTES);
+            shell(&host, "s", &format!("sleep 0.5; echo ONE; sleep 0.5; echo LAST{then}"));
+            let ((tx, rx), behind) = (std::sync::mpsc::channel(), Behind::default());
+            host.attach_behind("s", 1, 0, false, tx, Some(behind.clone())).unwrap();
+            // far behind: the reader takes what it waits for, ONE, and no more
+            behind.store(2 * BRAKE_AT, SeqCst);
+            if killed {
+                std::thread::sleep(Duration::from_millis(1500));
+                host.kill("s").unwrap();
+            }
+            // a slow thread: under the limit only well after the exit would have been recorded
+            let relief = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                behind.store(0, SeqCst);
+            });
+            let mut text = String::new();
+            loop {
+                match rx.recv_timeout(Duration::from_secs(20)).expect("an exit") {
+                    Event::Output { text: t, .. } => text.push_str(&t),
+                    Event::Exit { .. } => break,
+                    _ => {}
+                }
+            }
+            assert!(text.contains("LAST"), "killed {killed}: {text:?}");
+            // macOS holds a program at its end until its terminal is read, so the order above cannot show a missing mark there
+            assert!(host.sessions.lock().unwrap()["s"].inner.lock().unwrap().child_ended);
+            relief.join().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(!rx.try_iter().any(|e| matches!(e, Event::Output { .. })), "killed {killed}");
         }
     }
 }

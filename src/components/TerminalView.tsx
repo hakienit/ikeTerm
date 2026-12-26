@@ -19,7 +19,7 @@ import { saveClipboardImage } from "@/lib/paste";
 import type { Notice } from "@/lib/termImages";
 import { PictureOverlay } from "@/components/PictureOverlay";
 import { TerminalPictureView } from "@/components/PictureView";
-import { termFeed, type Piece } from "@/lib/termFeed";
+import { markAnswer, termFeed, type Piece } from "@/lib/termFeed";
 import { TerminalImages, type Strip, type ViewItem } from "@/components/terminalPictures";
 
 const isMac = navigator.platform.startsWith("Mac");
@@ -283,8 +283,8 @@ export function TerminalView({
       alt: () => term.buffer.active.type === "alternate",
       skipped: (chars, notices, mayTell) => pics.skipped(chars, notices, command.length === 0, mayTell),
     });
-    const give = (text: string, notices: Notice[] = []) => {
-      const piece = { text, notices, clean: pics.clean };
+    const give = (text: string, notices: Notice[] = [], skipped?: number) => {
+      const piece = { text, notices, clean: pics.clean, skipped };
       if (held) held.push(piece);
       else feed.push([piece]);
     };
@@ -293,8 +293,20 @@ export function TerminalView({
       const { out, notices } = pics.filter(e.payload);
       give(out, notices);
     });
+    // The host sends only so much before the page says a mark back: at once, also while a resize holds the output.
+    const marks = markAnswer((n) => invoke("pty_seen", { id, n }));
+    const listeningMark = listen<number>(`pty-mark:${id}`, (e) => marks.mark(e.payload));
+    // What the host skipped goes the way of the output. It may have cut inside a sequence: CAN ends that one first.
+    const listeningSkipped = listen<{ bytes: number; state: string }>(`pty-skipped:${id}`, (e) => {
+      if (!pics.clean) {
+        const { out, notices } = pics.filter("\u0018");
+        give(out, notices);
+      }
+      give(e.payload.state, [], e.payload.bytes);
+    });
     const listeningExit = listen(`pty-exit:${id}`, () => {
       ended = true;
+      marks.stopResending(); // the exit comes after all output
       const rest = pics.flush();
       if (rest) give(rest);
       const line = `\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`;
@@ -304,11 +316,12 @@ export function TerminalView({
     });
     const listeningLost = listen("host-lost", () => {
       ended = true;
+      marks.stopResending();
     });
     const listeningState = listen<{ desired: string; observed: string }>(`pty-state:${id}`, (e) =>
       onStopping?.(e.payload.desired === "stopped" && e.payload.observed !== "exited"),
     );
-    Promise.all([listening, listeningExit])
+    Promise.all([listening, listeningExit, listeningMark, listeningSkipped])
       .then(() => {
         if (disposed) return;
         // A terminal the host already runs (or ran): its output so far is replayed, no process is started. Its size is the page's now.
@@ -440,6 +453,7 @@ export function TerminalView({
       clearTimeout(fitTimer);
       clearTimeout(holdTimer);
       clearTimeout(refusalTimer);
+      marks.stopResending();
       if (refusalToast !== undefined) toast.dismiss(refusalToast);
       written?.dispose();
       titled?.dispose();
@@ -455,12 +469,19 @@ export function TerminalView({
       input.dispose();
       listening.then((unlisten) => unlisten());
       listeningExit.then((unlisten) => unlisten());
+      listeningMark.then((unlisten) => unlisten());
+      listeningSkipped.then((unlisten) => unlisten());
       listeningState.then((unlisten) => unlisten());
       listeningLost.then((unlisten) => unlisten());
       // A view with a session of its own ends it, when its tab closes and before it is made anew. One whose spawn or attach failed,
       // or still runs, has none: the id may hold a living session (a host that answered late, IKE-366), which the next spawn joins.
       // It ends the id only when the tab is gone: once React has run its effects, no new view has taken the id.
-      const end = () => void invoke("pty_kill", { id }).catch(() => {});
+      // Then detached: the host drops what it still holds for this view, which would wait for a mark for good. The kill
+      // goes first: with a host that knows no marks the detach's answer comes after all the unsent output.
+      const end = () => {
+        void invoke("pty_kill", { id }).catch(() => {});
+        void invoke("pty_detach", { id }).catch(() => {});
+      };
       if (own) end();
       else queueMicrotask(() => terminals.has(id) || end());
       terminals.delete(id);

@@ -5,6 +5,7 @@
 pub mod agentwatch;
 pub mod audit;
 pub mod autostart;
+pub mod backlog;
 pub mod botread;
 pub mod ceiling;
 pub mod client;
@@ -129,7 +130,12 @@ impl Host {
 
     /// `client` names the connection; it is how `detach` finds the one to remove.
     pub fn attach(&self, session: &str, client: u64, since_seq: u64, answers_queries: bool, tx: Sender<Event>) -> Result<AttachOk, ErrorBody> {
-        let ok = self.get(session)?.attach(client, since_seq, answers_queries, tx);
+        self.attach_behind(session, client, since_seq, answers_queries, tx, None)
+    }
+
+    /// `attach` of a client with `window`: what is sent to it is counted in `behind`, and brakes the program while too much waits there.
+    pub fn attach_behind(&self, session: &str, client: u64, since_seq: u64, answers_queries: bool, tx: Sender<Event>, behind: Option<session::Behind>) -> Result<AttachOk, ErrorBody> {
+        let ok = self.get(session)?.attach(client, since_seq, answers_queries, tx, behind);
         self.observer.lifecycle(session, "client.attached", serde_json::json!({ "client": client, "sinceSeq": since_seq, "fromSeq": ok.from_seq, "truncated": ok.truncated }));
         Ok(ok)
     }

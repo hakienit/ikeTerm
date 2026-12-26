@@ -59,7 +59,7 @@ Host (`iketerm-host`) giữ phiên sống khi app đóng. Desktop gọi các l�
 
 ### FR-TH3. Output nhiều (IKE-415)
 
-Spec: `docs/terminal-output-spec.md`, mục 3 (AC1 đến AC15) và phần "As built" của mục 5. Áp dụng cho terminal của máy này; host, giao thức và sự kiện `pty-data` không đổi, nên Desktop mới chạy được với host cũ. Cỡ tính theo độ dài chuỗi ở trang.
+Spec: `docs/terminal-output-spec.md`, mục 3 (AC1 đến AC15) và phần "As built" của mục 5. Áp dụng cho terminal của máy này; sự kiện `pty-data` không đổi. Phần 3 (IKE-419) thêm vào giao thức: `attach` nhận `window`, lệnh `seen`, sự kiện `mark` và `skipped`; app cũ với host mới và host cũ với app mới vẫn chạy như trước (không có `window` thì không có giới hạn mới), nên Desktop mới chạy được với host cũ. Cỡ tính theo độ dài chuỗi ở trang.
 
 - **Gom output trên đường tới trang.** Mẩu đầu tiên sau 8 ms im lặng của một phiên đi ngay; mẩu bị giữ đi muộn nhất 8 ms sau mẩu giữ đầu tiên (Windows có thể thêm vài ms). Một sự kiện không quá 256 KiB, trừ khi riêng một mẩu từ host đã lớn hơn. Chữ đang giữ đi trước sự kiện thoát, sự kiện trạng thái và `host-lost`. Phiên này không làm phiên khác phải chờ.
 - **Trang đưa cho terminal từng khối một**, không quá 128 KiB khi cửa sổ hiện và 4 MiB khi ẩn. Chữ chờ từ 16 MB trở xuống thì không mất ký tự nào.
@@ -369,7 +369,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **I7. Chương trình in nhanh hơn terminal đọc**
 
 - Khi: Hơn 16 MB đầu ra chờ hiển thị (ví dụ khi cửa sổ ẩn)
-- Kết quả: Bỏ phần cũ nhất, giữ ít nhất 4 MB mới nhất, nói đã bỏ bao nhiêu MB: một dòng trong tab Shell, một thẻ trên terminal khi chương trình chạy toàn màn hình hoặc trong tab Claude. Chương trình không phải chờ.
+- Kết quả: Bỏ phần cũ nhất, giữ ít nhất 4 MB mới nhất, nói đã bỏ bao nhiêu MB: một dòng trong tab Shell, một thẻ trên terminal khi chương trình chạy toàn màn hình hoặc trong tab Claude. Chương trình không phải chờ trang.
 - Test e2e: `AC9, AC10, AC12: past the limit a shell says in a line what was skipped, keeps the modes and colour, answers the query once`
 
 ### FR-J. Ảnh trong terminal
@@ -416,6 +416,6 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Phiên không tự khôi phục khi host khởi động lại (không lưu vào SQLite).
 - Ring buffer giữ 4 MB cuối cùng; nếu output lớn hơn thì mất phần đầu.
-- Chương trình in nhanh hơn terminal đọc, quá 16 MB đang chờ, thì phần cũ nhất bị bỏ qua và app nói bỏ bao nhiêu (FR-TH3). Chương trình không bị bắt chờ.
+- Chương trình in nhanh hơn terminal đọc, quá 16 MB đang chờ, thì phần cũ nhất bị bỏ qua và app nói bỏ bao nhiêu (FR-TH3). Chương trình không bị bắt chờ trang: cửa sổ ẩn, chậm hay treo không làm nó chậm lại. Khi nó in nhanh hơn chính host nhận kịp (thường là output nhiều màu), nó chạy theo tốc độ của host (FR-TH3).
 - Windows ConPTY có hành vi khác (ống giữ mở sau exit), cần thăm dò.
 - Khôi phục phiên Claude chỉ hoạt động với `--resume <sessionId>`, không tự làm.

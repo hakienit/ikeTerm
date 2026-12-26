@@ -42,10 +42,11 @@ fn every_command_has_the_wire_shape_of_the_spec_and_comes_back_equal() {
         ),
         (req(3, Command::Write(Write { session: "tab-1".into(), data: "ls\r".into() })), json!({ "t": "req", "id": 3, "cmd": "write", "args": { "session": "tab-1", "data": "ls\r" } })),
         (req(4, Command::Resize(Resize { session: "tab-1".into(), cols: 120, rows: 40 })), json!({ "t": "req", "id": 4, "cmd": "resize", "args": { "session": "tab-1", "cols": 120, "rows": 40 } })),
-        (req(5, Command::Attach(Attach { session: "tab-1".into(), since_seq: 4096, answers_queries: true })), json!({ "t": "req", "id": 5, "cmd": "attach", "args": { "session": "tab-1", "sinceSeq": 4096, "answersQueries": true } })),
+        (req(5, Command::Attach(Attach { session: "tab-1".into(), since_seq: 4096, answers_queries: true, window: true })), json!({ "t": "req", "id": 5, "cmd": "attach", "args": { "session": "tab-1", "sinceSeq": 4096, "answersQueries": true, "window": true } })),
         (req(6, Command::Detach(SessionRef { session: "tab-1".into() })), json!({ "t": "req", "id": 6, "cmd": "detach", "args": { "session": "tab-1" } })),
         (req(7, Command::Kill(SessionRef { session: "tab-1".into() })), json!({ "t": "req", "id": 7, "cmd": "kill", "args": { "session": "tab-1" } })),
         (req(8, Command::List(Empty {})), json!({ "t": "req", "id": 8, "cmd": "list", "args": {} })),
+        (req(11, Command::Seen(Seen { session: "tab-1".into(), n: 7 })), json!({ "t": "req", "id": 11, "cmd": "seen", "args": { "session": "tab-1", "n": 7 } })),
         (req(9, Command::EventsTail(EventsTail { since_seq: 10, limit: 50 })), json!({ "t": "req", "id": 9, "cmd": "events.tail", "args": { "sinceSeq": 10, "limit": 50 } })),
         (req(10, Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })), json!({ "t": "req", "id": 10, "cmd": "shutdown", "args": { "mode": "graceful" } })),
     ];
@@ -53,6 +54,17 @@ fn every_command_has_the_wire_shape_of_the_spec_and_comes_back_equal() {
         assert_eq!(wire(&frame), want);
         roundtrip(frame);
     }
+}
+
+/// IKE-419: a host reads an `attach` of a newer app, and an app that says nothing of a window is sent everything.
+#[test]
+fn an_attach_with_a_field_nobody_knows_is_read_and_one_without_a_window_has_none() {
+    let cmd: Command = serde_json::from_value(json!({ "cmd": "attach", "args": { "session": "s", "sinceSeq": 0, "somethingNew": true } })).unwrap();
+    assert!(matches!(cmd, Command::Attach(a) if !a.window && a.answers_queries));
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "seen", "args": { "session": "s" } })).is_err(), "a `seen` names its mark");
+    // a push too large for a frame is dropped without a word: the largest skip is not, however its state is escaped
+    let state = "\u{1b}".repeat(OUTPUT_CHUNK);
+    assert!(encode(&Frame::Evt(Event::Skipped { session: "x".repeat(64), seq: u64::MAX, end: u64::MAX, bytes: u64::MAX, state })).is_ok());
 }
 
 #[test]
@@ -71,7 +83,11 @@ fn responses_and_events_have_the_wire_shape_of_the_spec() {
     assert_eq!(wire(&state), json!({ "t": "evt", "type": "state", "session": "tab-1", "desired": "stopped", "observed": "running" }));
     let host = Frame::Evt(Event::Host { state: HostState::Stopping });
     assert_eq!(wire(&host), json!({ "t": "evt", "type": "host", "state": "stopping" }));
-    for f in [ok, err, attach, output, exit, state, host] {
+    let mark = Frame::Evt(Event::Mark { session: "tab-1".into(), n: 7 });
+    assert_eq!(wire(&mark), json!({ "t": "evt", "type": "mark", "session": "tab-1", "n": 7 }));
+    let skipped = Frame::Evt(Event::Skipped { session: "tab-1".into(), seq: 4103, end: 9000, bytes: 4897, state: "\u{1b}[?2004h".into() });
+    assert_eq!(wire(&skipped), json!({ "t": "evt", "type": "skipped", "session": "tab-1", "seq": 4103, "end": 9000, "bytes": 4897, "state": "\u{1b}[?2004h" }));
+    for f in [ok, err, attach, output, exit, state, host, mark, skipped] {
         roundtrip(f);
     }
 }

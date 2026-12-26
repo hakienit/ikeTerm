@@ -267,7 +267,7 @@ What breaks for real tests, and what is done:
 | A tool with a cache elsewhere in home (pnpm's store, pip, Gradle) | fails with the tool's own message; a folder to read is added under "Sandbox" in Cài đặt, as today |
 | A test server on a fixed port, on macOS | its port is typed in "Mở cổng trên máy này" |
 | A test server on a random port (port 0), on macOS | known limit: it does not pass fenced. On Linux it does |
-| A test server that listens on every address (`0.0.0.0`, `::`, the default of some tools), on macOS | not known: the trial tells whether the rule for `localhost` and the number is enough. If not, it is a known limit: the rule is not widened to other addresses without `security-reviewer`, since the port would be open to the network |
+| A test server that listens on every address (`0.0.0.0`, `::`, the default of some tools), on macOS | the trial of 2026-12-26 measured binding the typed port on every IPv4 and every IPv6 address: it works fenced (as without the fence). If a tool needs more than that, it is a known limit: the rule is not widened to other addresses without `security-reviewer`, since the port would be open to the network |
 | A test that needs a database or server the owner already runs | known limit: it does not pass fenced, on either system. On macOS its port is taken, so typing it gives the reason `port` |
 | A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
 | A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
@@ -429,7 +429,7 @@ type CheckResults = { repo: string | null; list: CheckList | null; checks: { nam
 | **F2** "Mở cổng trên máy này"; the "chưa chạy" line of 11.6 goes | frontend | S, standard | `src/components/settings/ChecksCard.tsx`, `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/en.ts` | (10.2, Localhost) | R5 |
 | **Q2** Tests | qa | S | `e2e-real/checks.spec.ts` (new), `e2e/checks.spec.ts` | AC11, AC13, AC15 on the real app; F2's choice | R7, F2 |
 | **S2, S3** | security | | read only | S2: R2's profile and test together, **before the first run** and after any change to either; then the trial's report, and R4. S3: R6, R7 | |
-| **E1** | EM | S | `.github/workflows/ci.yml` (the trial's test beside the two of the fence leg), `HANDOFF.md` | | R2 |
+| **E1** | EM | S | `.github/workflows/ci.yml` (the trial's test beside the two of the fence leg; the trial file is kept outside the public repository for now, so this waits), `HANDOFF.md` | | R2 |
 
 What each Rust task takes from 10.2 to 10.4:
 

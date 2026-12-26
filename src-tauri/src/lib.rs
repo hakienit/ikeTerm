@@ -335,6 +335,7 @@ pub fn run() {
             pty_host::host_disconnect,
             pty_host::pty_attach,
             pty_host::pty_detach,
+            pty_host::pty_seen,
             pty_host::quit_app,
             pty_host::quit_request,
             pty_host::host_recover,

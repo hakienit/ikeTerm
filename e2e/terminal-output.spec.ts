@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import * as fx from "./fixtures/terminal-images";
 import { SEQUENCE_LIMIT } from "../src/lib/termImages";
-import { emit } from "./mock";
+import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
 import { READY, boot, feed, grid, heldCount, mod, rowsOf, small, spawnedId, writes } from "./terminal-images-helpers";
 
 // IKE-415 / T3: heavy output (docs/terminal-output-spec.md AC9 to AC12, sections 5.3 and 5.4), with the real xterm.
@@ -246,3 +246,191 @@ test("a notice does not split a line whose rest still waits in the feed", async 
   await expect.poll(async () => (await screen(page, id)).join("\n"), { timeout: READY }).toContain(fx.LINE.tooBig);
   expect(await screen(page, id)).toContain("HELLO-WORLD");
 });
+
+// IKE-419 / T6: the host skips, the page says so and confirms (docs/terminal-output-spec.md AC21 and the page's part of AC23, section 10).
+
+const PASTE_MODE = "\u001b[?2004$p";
+const BYTES = 12 * 1024 * 1024;
+const pasteReplies = async (page: Page, id: string) => (await writes(page, id)).filter((d) => d.startsWith("\u001b[?2004;"));
+const seen = async (page: Page) => (await callsTo(page, "pty_seen")).map((c) => c.args);
+
+/** Makes `send` run inside the next resize of `id`, where the view holds output back, then resizes the window. */
+async function duringResize(page: Page, id: string, send: (id: string) => void) {
+  await page.evaluate(
+    ({ id, send }) => {
+      const w = window as any;
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any, options: any) => {
+        const answer = invoke(cmd, args, options);
+        if (cmd === "pty_resize" && args.id === id && !w.__sentInHold) {
+          w.__sentInHold = true;
+          new Function(`return (${send})`)()(id);
+          // the hold's own timer is set after this call, so this one runs before the hold ends
+          setTimeout(() => (w.__seenInHold = w.__fake.calls.filter((c: any) => c.cmd === "pty_seen").map((c: any) => c.args)), 0);
+        }
+        return answer;
+      };
+    },
+    { id, send: send.toString() },
+  );
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width - 200, height: size.height - 120 });
+  await expect.poll(() => page.evaluate(() => !!(window as any).__sentInHold), { timeout: READY }).toBe(true);
+}
+
+for (const resizing of [false, true]) {
+  test(`AC21: output the host skipped gives the line in its place and leaves its mode${resizing ? ", also during a resize, which holds no mark back" : ""}`, async ({
+    page,
+  }) => {
+    await boot(page);
+    const id = await spawnedId(page);
+    // a few rows down, so that it is still on screen after the line has scrolled the terminal
+    await feed(page, id, `1\r\n2\r\n3\r\n4\r\nBEFORE-SKIP\r\n${PASTE_MODE}`);
+    await expect.poll(() => pasteReplies(page, id), { timeout: READY }).toEqual(["\u001b[?2004;2$y"]);
+    // the state also asks for the cursor, and holds plain text, which the page must not take from it
+    const send = (id: string) => {
+      const fake = (window as any).__fake;
+      fake.emit(`pty-skipped:${id}`, { bytes: 12 * 1024 * 1024, state: "\u001b[?2004hNOT-SHOWN\u001b[6n" });
+      fake.emit(`pty-data:${id}`, "AFTER-SKIP\r\n\u001b[?2004$p");
+      fake.emit(`pty-mark:${id}`, 7);
+    };
+    if (resizing) {
+      await duringResize(page, id, send);
+      await expect.poll(() => page.evaluate(() => (window as any).__seenInHold), { timeout: READY }).toEqual([{ id, n: 7 }]);
+    } else await page.evaluate(`(${send.toString()})(${JSON.stringify(id)})`);
+
+    await expect.poll(() => pasteReplies(page, id), { timeout: READY }).toEqual(["\u001b[?2004;2$y", "\u001b[?2004;1$y"]);
+    const rows = await screen(page, id);
+    const at = rows.findIndex((r) => GAP.test(r));
+    expect(skippedMb(rows[at])).toBe(Math.round(BYTES / (1024 * 1024)));
+    expect(rows).toContain("BEFORE-SKIP");
+    expect(at).toBeGreaterThan(rows.indexOf("BEFORE-SKIP"));
+    expect(rows.indexOf("AFTER-SKIP")).toBeGreaterThan(at);
+    expect(rows.join("\n")).not.toContain("NOT-SHOWN");
+    expect(await cursorReplies(page, id)).toHaveLength(1);
+    await expect(tile(page, id)).toHaveCount(0);
+    expect(await seen(page)).toEqual([{ id, n: 7 }]);
+  });
+}
+
+test("AC21: a skip into a full screen gives a tile, and a sequence left open before it swallows nothing", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  // the text before the skip ends inside a title: what follows the skip must not become part of it
+  await feed(page, id, "BEFORE-SKIP\r\n\u001b]0;half");
+  await emit(page, `pty-skipped:${id}`, { bytes: BYTES, state: "\u001b[?1049h" });
+  await feed(page, id, "AFTER-SKIP\r\n");
+  await expect(rowsOf(page, id)).toContainText("AFTER-SKIP", { timeout: READY });
+  await expect(tile(page, id)).toBeVisible();
+  const all = (await screen(page, id)).join("\n");
+  expect(all).not.toMatch(TILE);
+  expect(all).not.toContain("BEFORE-SKIP");
+});
+
+test("AC21: each mark is confirmed once, with its number", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  for (const n of [3, 4, 5]) await emit(page, `pty-mark:${id}`, n);
+  await feed(page, id, "LAST\r\n");
+  await expect(rowsOf(page, id)).toContainText("LAST", { timeout: READY });
+  expect(await seen(page)).toEqual([3, 4, 5].map((n) => ({ id, n })));
+});
+
+test("10.6: a closed tab ends its terminal, then detaches it", async ({ page }) => {
+  await boot(page);
+  const id = await spawnedId(page);
+  await page.keyboard.press(`${await mod(page)}+w`);
+  // the calls of this tab in the order made: the kill must not wait behind the detach
+  const ends = () =>
+    page.evaluate(
+      (id) => (window as any).__fake.calls.filter((c: any) => (c.cmd === "pty_kill" || c.cmd === "pty_detach") && c.args.id === id).map((c: any) => c.cmd),
+      id,
+    );
+  await expect.poll(ends, { timeout: READY }).toEqual(["pty_kill", "pty_detach"]);
+});
+
+/** A shell tab with the page's clock stopped: a retry comes only when the test moves the clock, so none is counted by chance. */
+async function bootStopped(page: Page) {
+  await page.clock.install();
+  await boot(page);
+  const id = await spawnedId(page);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  return id;
+}
+const marks = (id: string, ...numbers: number[]) => numbers.map((n) => ({ id, n }));
+
+test("AC23b: a refused confirmation is sent again with the newest number until it is taken, and then no more", async ({ page }) => {
+  const id = await bootStopped(page);
+  await setFake(page, { seenRefusals: 2 });
+  await emit(page, `pty-mark:${id}`, 1);
+  await emit(page, `pty-mark:${id}`, 2);
+  expect(await seen(page)).toEqual(marks(id, 1, 2));
+  await page.clock.runFor(999);
+  expect(await seen(page)).toEqual(marks(id, 1, 2));
+  await page.clock.runFor(1);
+  // once: the retry for mark 1 was given up with the newer mark
+  expect(await seen(page)).toEqual(marks(id, 1, 2, 2));
+  await page.clock.runFor(5000);
+  expect(await seen(page)).toEqual(marks(id, 1, 2, 2));
+});
+
+const GONE = [
+  { what: "the tab is closed", end: async (page: Page, _id: string) => page.keyboard.press(`${await mod(page)}+w`) },
+  { what: "the program has ended", end: (page: Page, id: string) => emit(page, `pty-exit:${id}`) },
+  { what: "the host is lost", end: (page: Page, id: string) => emit(page, "host-lost", { sessions: [id] }) },
+];
+for (const { what, end } of GONE) {
+  test(`AC23b: a refused confirmation is sent again once a second, and no longer once ${what}`, async ({ page }) => {
+    const id = await bootStopped(page);
+    await setFake(page, { seenRefusals: 1000 });
+    await emit(page, `pty-mark:${id}`, 1);
+    expect(await seen(page)).toEqual(marks(id, 1));
+    for (const times of [2, 3]) {
+      await page.clock.runFor(1000);
+      expect(await seen(page)).toHaveLength(times);
+    }
+    await end(page, id);
+    if (what === "the tab is closed") await expect.poll(async () => (await callsTo(page, "pty_kill")).length, { timeout: READY }).toBeGreaterThan(0);
+    await page.clock.runFor(5000);
+    expect(await seen(page)).toEqual(marks(id, 1, 1, 1));
+  });
+}
+
+/** The answer of the listen for `event` waits until `__release` is called: the listener is not registered before. */
+const holdListen = (page: Page, event: string) =>
+  page.addInitScript((event) => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    w.__release = release;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any, options: any) => {
+      const answer = invoke(cmd, args, options);
+      if (cmd !== "plugin:event|listen" || !String(args.event).startsWith(`${event}:`)) return answer;
+      w.__held = true;
+      return gate.then(() => answer);
+    };
+  }, event);
+
+const SAVED = {
+  session: JSON.stringify({ tabs: [{ id: "tab-live", title: "Claude", command: ["claude"], repo: null, cwd: null, sessionId: "claude-s1" }], active: 0 }),
+  hostSessions: [{ session: "tab-live", pid: 777, desired: "running", observed: "running", argv: ["claude"], cwd: "/r/app" }],
+};
+for (const [call, fake] of [
+  ["pty_spawn", {}],
+  ["pty_attach", SAVED],
+] as const) {
+  for (const event of ["pty-data", "pty-exit", "pty-mark", "pty-skipped"]) {
+    test(`AC23d: ${call} waits until the listener for ${event} is registered`, async ({ page }) => {
+      await installTauri(page, fake as unknown as Fake);
+      await holdListen(page, event);
+      await page.goto("/");
+      await expect.poll(() => page.evaluate(() => !!(window as any).__held), { timeout: READY }).toBe(true);
+      // two frames: every other listener has answered and whatever followed them has run
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await callsTo(page, call)).toHaveLength(0);
+      await page.evaluate(() => (window as any).__release());
+      await expect.poll(async () => (await callsTo(page, call)).length, { timeout: READY }).toBeGreaterThan(0);
+    });
+  }
+}

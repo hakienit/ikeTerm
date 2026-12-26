@@ -235,6 +235,8 @@ export type Fake = {
   hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
   /** What `pty_attach` says of the replay. */
   hostTruncated?: boolean;
+  /** IKE-419: how many of the next `pty_seen` calls are refused. */
+  seenRefusals?: number;
   /** IKE-343: the Settings switch "Hiện ảnh trong terminal" (`load_config` answers `true` when absent). */
   terminalImages?: boolean;
   /** IKE-343: `load_config` does not answer until `releaseConfig(page)` is called (the app starts before its config is known). */
@@ -3040,6 +3042,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 };
       },
       pty_detach: () => null,
+      pty_seen: () => {
+        if ((state.seenRefusals ?? 0) > 0) {
+          state.seenRefusals--;
+          throw "no answer from the host";
+        }
+        return null;
+      },
       quit_app: () => null,
       host_recover: () => {
         if (state.recoverError) throw { reason: state.recoverError, retry: state.recoverRetry ?? true };

@@ -1,5 +1,6 @@
 //! The host's side of a connection: the `hello`, then one command after another, with events pushed back as they happen.
 //! A connection owns what it attached to: when it ends, the sessions are detached and keep running.
+use super::backlog::{Backlog, Backlogs, Fate};
 use super::eventlog::EventLog;
 use super::store::Decider;
 use super::roles::{self, Role};
@@ -13,7 +14,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Server {
     pub host: Arc<Host>,
@@ -35,6 +36,9 @@ pub struct Server {
     /// Counts the changes of that list (a key accepted or removed): a connection that proved a key looks again at the list when it moved, so a
     /// Desktop removed loses its rights at its next command (IKE-277).
     keys_gen: AtomicU64,
+    /// The backlogs of each connection, for the tests to count.
+    #[cfg(test)]
+    pub backlogs_seen: Mutex<Vec<Backlogs>>,
 }
 
 /// What the host keeps of an open connection, so a change of the Desktops' list reaches it at once (IKE-277).
@@ -145,6 +149,8 @@ impl Server {
             dir,
             desktops: Mutex::new(()),
             keys_gen: AtomicU64::new(0),
+            #[cfg(test)]
+            backlogs_seen: Mutex::default(),
         })
     }
 
@@ -394,6 +400,10 @@ impl Server {
         self.conns.lock().unwrap().push(Conn { id: client, tx: out.clone(), proven: st.proven.clone(), key: st.proven_key.clone() });
         self.connected.fetch_add(1, Ordering::Relaxed);
         let mut attached: HashSet<String> = HashSet::new();
+        // what waits for the terminals of the attaches with `window` (IKE-419)
+        let backlogs = Backlogs::default();
+        #[cfg(test)]
+        self.backlogs_seen.lock().unwrap().push(backlogs.clone());
         // Set when this connection ends, so what it started (the Task watcher) ends with it.
         let closed = Arc::new(AtomicBool::new(false));
         // ponytail: a connection that never sends its hello holds a thread until the other side closes; the pipe is the user's own.
@@ -401,6 +411,13 @@ impl Server {
             match frame {
                 Frame::Req(Request { id, cmd }) => {
                     self.refresh(&mut st);
+                    // a connection that is the Desktop no more: what waited for its terminals goes at once, with no output to wait for
+                    if !st.proven.load(Ordering::SeqCst) {
+                        for session in backlogs.end_all() {
+                            attached.remove(&session);
+                            let _ = self.host.detach(&session, client);
+                        }
+                    }
                     // the one gate: before every answer and every early return of `dispatch` (IKE-277)
                     let role = st.role();
                     let mut why = roles::refusal(&role, &cmd);
@@ -444,13 +461,14 @@ impl Server {
                             };
                             let _ = out.send(Frame::Res(answer(id, r.map(|accepted| DesktopProveOk { accepted }))));
                         }
-                        cmd => self.dispatch((client, &st.name, &st.proven, &st.proven_key, &st.events), &out, &mut attached, &closed, id, cmd),
+                        cmd => self.dispatch((client, &st.name, &st.proven, &st.proven_key, &st.events), &out, (&mut attached, &backlogs), &closed, id, cmd),
                     }
                 }
                 _ => break,
             }
         }
         closed.store(true, Ordering::Relaxed);
+        backlogs.end_all();
         for session in attached {
             let _ = self.host.detach(&session, client);
         }
@@ -460,8 +478,9 @@ impl Server {
 
     /// `who` is the connection: its number, its name (`desktop` only once proven), and whether it is the Desktop now, a flag the watch thread
     /// reads for every push.
-    fn dispatch(&self, who: Who, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
+    fn dispatch(&self, who: Who, out: &mpsc::Sender<Frame>, held: (&mut HashSet<String>, &Backlogs), closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
         let (client, name, proven, key, events) = who;
+        let (attached, backlogs) = held;
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             // what starts an agent's work is the proven Desktop's, and the Task records it (IKE-223)
@@ -882,22 +901,58 @@ impl Server {
             }
             Command::Detach(a) => {
                 attached.remove(&a.session);
+                // before the host is asked: also when it does not know the session any more
+                backlogs.end(&a.session);
                 answer(id, self.host.detach(&a.session, client).map(|_| Empty {}))
             }
             Command::Shutdown(a) => {
                 *self.shutdown.lock().unwrap() = Some(a.mode);
                 answer(id, Ok::<_, ErrorBody>(Empty {}))
             }
+            Command::Seen(a) => {
+                if let Some(backlog) = backlogs.get(&a.session) {
+                    // the lock ends with the statement: the list's is never taken inside it
+                    let fate = backlog.lock().unwrap().seen(a.n, Instant::now());
+                    if fate != Fate::Live {
+                        backlogs.leave(&a.session, &backlog);
+                    }
+                    if fate == Fate::Refused {
+                        attached.remove(&a.session);
+                        let _ = self.host.detach(&a.session, client);
+                    }
+                }
+                answer(id, Ok::<_, ErrorBody>(Empty {}))
+            }
             Command::Attach(a) => {
+                // a new attach takes the place of the one before: what waited for that one is dropped
+                backlogs.end(&a.session);
                 let (tx, rx) = mpsc::channel();
-                match self.host.attach(&a.session, client, a.since_seq, a.answers_queries, tx) {
+                // counts what waits for the attach's thread, the replay too
+                let behind = a.window.then(super::session::Behind::default);
+                match self.host.attach_behind(&a.session, client, a.since_seq, a.answers_queries, tx, behind.clone()) {
                     Ok(ok) => {
                         attached.insert(a.session.clone());
                         // The answer goes first, then the replay and what follows: the events already wait in `rx`.
                         let _ = out.send(Frame::Res(Response::ok(id, &ok)));
-                        let (out, proven, host, session) = (out.clone(), proven.clone(), self.host.clone(), a.session.clone());
+                        let backlog = behind.map(|behind| (backlogs.open(&a.session, out.clone(), proven.clone()), behind));
+                        let (out, proven, host, session, backlogs) = (out.clone(), proven.clone(), self.host.clone(), a.session.clone(), backlogs.clone());
                         std::thread::spawn(move || {
                             for event in rx {
+                                if let Some((backlog, behind)) = &backlog {
+                                    let cost = super::session::cost(&event);
+                                    let fate = Backlog::feed(backlog, event, Instant::now());
+                                    // taken only now: while a skip is read, the text still counts
+                                    behind.fetch_sub(cost, Ordering::SeqCst);
+                                    // after an exit its state still comes: the loop goes on
+                                    if fate != Fate::Live {
+                                        backlogs.leave(&session, backlog);
+                                    }
+                                    if fate == Fate::Refused {
+                                        let _ = host.detach(&session, client);
+                                        break;
+                                    }
+                                    continue;
+                                }
                                 // terminal output is the Desktop's: once this connection is not (its key was removed), the session is let go at the
                                 // next event and nothing more is sent (IKE-277)
                                 if !proven.load(Ordering::SeqCst) {
@@ -998,10 +1053,41 @@ mod tests {
     fn ask(server: &Server, cmd: Command) -> serde_json::Value {
         let (tx, rx) = mpsc::channel();
         let (proven, closed) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
-        server.dispatch((1, CLIENT_DESKTOP, &proven, &Arc::default(), &Arc::default()), &tx, &mut HashSet::new(), &closed, 1, cmd);
+        server.dispatch((1, CLIENT_DESKTOP, &proven, &Arc::default(), &Arc::default()), &tx, (&mut HashSet::new(), &Backlogs::default()), &closed, 1, cmd);
         let Ok(Frame::Res(r)) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("no answer") };
         assert!(r.ok, "{:?}", r.error);
         r.data.unwrap()
+    }
+
+    /// IKE-419, with no program: `seen` opens the window of its backlog, and `detach` ends it though the host knows no such session.
+    #[test]
+    fn seen_opens_the_window_and_detach_ends_the_backlog() {
+        let (server, d) = over_old_log("backlog");
+        let ((tx, rx), backlogs, closed) = (mpsc::channel(), Backlogs::default(), Arc::new(AtomicBool::new(false)));
+        let proven = Arc::new(AtomicBool::new(true));
+        let backlog = backlogs.open("s", tx.clone(), proven.clone());
+        let piece = "x".repeat(OUTPUT_CHUNK);
+        for i in 0..16u64 {
+            let seq = i * OUTPUT_CHUNK as u64;
+            Backlog::feed(&backlog, Event::Output { session: "s".into(), seq, end: seq + OUTPUT_CHUNK as u64, text: piece.clone() }, Instant::now());
+        }
+        // (bytes of text, the newest mark)
+        let taken = || {
+            rx.try_iter().fold((0, None), |(text, mark), f| match f {
+                Frame::Evt(Event::Output { text: t, .. }) => (text + t.len(), mark),
+                Frame::Evt(Event::Mark { n, .. }) => (text, Some(n)),
+                _ => (text, mark),
+            })
+        };
+        let dispatch = |cmd| server.dispatch((1, CLIENT_DESKTOP, &proven, &Arc::default(), &Arc::default()), &tx, (&mut HashSet::new(), &backlogs), &closed, 1, cmd);
+        let (first, mark) = taken();
+        assert_eq!(first as u64, super::super::backlog::WINDOW);
+        dispatch(Command::Seen(Seen { session: "s".into(), n: mark.expect("a mark") }));
+        assert_eq!(taken().0, 16 * OUTPUT_CHUNK - first);
+        dispatch(Command::Detach(SessionRef { session: "s".into() }));
+        assert_eq!(backlogs.count(), 0);
+        assert!(rx.try_iter().any(|f| matches!(f, Frame::Res(r) if !r.ok)), "the host has no such session");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn page(after: Option<u64>, before: Option<u64>, limit: u32, kinds: &[&str], search: &str) -> Command {

@@ -224,7 +224,10 @@ impl Grouper {
 
     /// What has been held for `GROUP_FOR`.
     fn due(&mut self, now: Instant) -> Vec<Event> {
-        self.0.iter_mut().filter(|(_, g)| g.since.is_some_and(|at| now.duration_since(at) >= GROUP_FOR)).filter_map(|(s, g)| g.release(s, now)).collect()
+        let out = self.0.iter_mut().filter(|(_, g)| g.since.is_some_and(|at| now.duration_since(at) >= GROUP_FOR)).filter_map(|(s, g)| g.release(s, now)).collect();
+        // a session with nothing held and nothing just sent is as one never seen: its record goes, so a closed tab leaves none
+        self.0.retain(|_, g| g.since.is_some() || g.sent.is_some_and(|at| now.duration_since(at) < GROUP_FOR));
+        out
     }
 
     fn flush(&mut self, now: Instant) -> Vec<Event> {
@@ -306,7 +309,7 @@ impl LinkCore {
     /// What this host pushes, to the page: output and exits and state of a terminal, and every change to a Task.
     pub fn handle(&self, event: Event) {
         // A remote host runs no terminals: what it pushes about one is dropped, so a hostile host cannot make this side keep a record per name.
-        if self.remote() && matches!(event, Event::Output { .. } | Event::Exit { .. } | Event::State { .. }) {
+        if self.remote() && matches!(event, Event::Output { .. } | Event::Exit { .. } | Event::State { .. } | Event::Mark { .. } | Event::Skipped { .. }) {
             return;
         }
         match event {
@@ -315,6 +318,11 @@ impl LinkCore {
                 self.emit.emit(&format!("pty-data:{session}"), Value::String(text));
             }
             Event::Exit { session, .. } => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
+            Event::Mark { session, n } => self.emit.emit(&format!("pty-mark:{session}"), json!(n)),
+            Event::Skipped { session, end, bytes, state, .. } => {
+                self.seq.lock().unwrap().insert(session.clone(), end);
+                self.emit.emit(&format!("pty-skipped:{session}"), json!({ "bytes": bytes, "state": state }));
+            }
             Event::State { session, desired, observed } => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
             // A remote host that stops is told by the connection ending (`host-state`).
             Event::Host { .. } if !self.remote() => self.emit.emit("host-stopping", Value::Null),
@@ -1009,7 +1017,14 @@ impl LinkCore {
 
     pub fn attach(&self, id: &str, since_seq: u64) -> Result<AttachOk, String> {
         self.check()?;
-        self.client.call(Command::Attach(Attach { session: id.to_string(), since_seq, answers_queries: self.answers_queries })).map_err(|e| self.terminal_failed(e))
+        // a page with a real terminal confirms the marks it is sent
+        self.client.call(Command::Attach(Attach { session: id.to_string(), since_seq, answers_queries: self.answers_queries, window: self.answers_queries })).map_err(|e| self.terminal_failed(e))
+    }
+
+    /// The page has everything sent before mark `n` of this terminal.
+    pub fn seen(&self, id: &str, n: u64) -> Result<(), String> {
+        self.check()?;
+        self.client.call::<Empty>(Command::Seen(Seen { session: id.to_string(), n })).map(|_| ()).map_err(|e| self.terminal_failed(e))
     }
 
     pub fn detach(&self, id: &str) -> Result<(), String> {
@@ -2411,6 +2426,12 @@ pub fn execution_cancel(link: State<HostLink>, host_id: Option<String>, id: Stri
 #[tauri::command]
 pub fn pty_attach(link: State<HostLink>, id: String, since_seq: Option<u64>) -> Result<AttachOk, String> {
     link.connected()?.attach(&id, since_seq.unwrap_or(0))
+}
+
+/// Not in `LINE`, since the order of these does not matter, and not on the main thread.
+#[tauri::command(async)]
+pub fn pty_seen(link: State<HostLink>, id: String, n: u64) -> Result<(), String> {
+    link.connected()?.seen(&id, n)
 }
 
 #[tauri::command]
@@ -4418,6 +4439,39 @@ mod tests {
         assert!(!g.0.contains_key("a"), "an exit drops the record");
         g.take(piece("b", 5, "last"), t);
         assert_eq!(outputs(g.flush(t)), [out("b", 5, "last")], "as at a lost connection");
+        // a tab that was closed sends no exit: its record goes once it has been quiet
+        assert!(g.due(t + GROUP_FOR).is_empty() && g.0.is_empty());
+    }
+
+    /// IKE-419: a mark and a skip reach the page after the text held before them, and a remote host's are dropped.
+    #[test]
+    fn a_mark_and_a_skip_reach_the_page_after_the_held_text_and_a_remote_hosts_are_dropped() {
+        let (mut g, t) = (Grouper::default(), Instant::now());
+        g.take(piece("a", 0, "a"), t);
+        g.take(piece("a", 1, "held"), t);
+        let mark = Event::Mark { session: "a".into(), n: 7 };
+        let skipped = Event::Skipped { session: "a".into(), seq: 5, end: 900, bytes: 895, state: "\x1b[?2004h".into() };
+        assert_eq!(outputs(g.take(mark.clone(), t)), [out("a", 1, "held"), (String::new(), 0, 0, "other".into())]);
+
+        let (d, heard) = fake_host("marks", &[], |_, _| Ok(json!({ "fromSeq": 0, "truncated": false, "nextSeq": 0 })));
+        let page = Arc::new(Page::default());
+        let core = LinkCore::start(HostClient::connect(&d).unwrap(), page.clone(), true);
+        core.attach("a", 0).unwrap();
+        assert_eq!(heard.lock().unwrap().last().unwrap()["args"]["window"], true, "a page with a terminal confirms");
+        core.handle(mark.clone());
+        core.handle(skipped.clone());
+        assert_eq!(*page.0.lock().unwrap(), [("pty-mark:a".to_string(), json!(7)), ("pty-skipped:a".to_string(), json!({ "bytes": 895, "state": "\x1b[?2004h" }))]);
+        assert_eq!(core.seq.lock().unwrap().get("a"), Some(&900), "the next attach resumes after what was skipped");
+
+        // a fake host takes one connection
+        let (far, _) = fake_host("marks-far", &[], |_, _| Ok(json!({})));
+        let page = Arc::new(Page::default());
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&far).unwrap()), "host-2", page.clone());
+        remote.handle(mark);
+        remote.handle(skipped);
+        assert!(page.0.lock().unwrap().is_empty() && remote.seq.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&far);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// AC4: what is held when the connection ends reaches the page before it hears that the host is gone.

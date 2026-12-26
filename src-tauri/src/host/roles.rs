@@ -41,6 +41,7 @@ pub fn need(cmd: &Command) -> Need {
         | Command::Write(_)
         | Command::Resize(_)
         | Command::Attach(_)
+        | Command::Seen(_)
         | Command::Kill(_)
         | Command::EventsTail(_)
         | Command::EventsPage(_)

@@ -9,6 +9,7 @@ import {
   WAIT_MAX,
   afterParse,
   gapLines,
+  markAnswer,
   ownLines,
   setsRegion,
   skippedMb,
@@ -16,6 +17,8 @@ import {
   termFeed,
   type Piece,
 } from "./termFeed.ts";
+// @ts-expect-error The project has no @types/node. Node runs this file.
+import { readFileSync } from "node:fs";
 import { noticeQueue, PictureGuard, type Notice } from "./termImages.ts";
 
 let count = 0;
@@ -520,6 +523,193 @@ const reduce = (text: string, step = text.length) => {
     for (let i = 0; i < text.length; i += step) state.scan(text.slice(i, i + step));
     eq(model(state.text(alt), start), model(text, start), `run ${run} alt ${alt} ${JSON.stringify(text)}`);
   }
+}
+
+// ---- output the host skipped (section 10) ----
+const told = (state: string, skipped: number): Piece<string> => ({ text: state, notices: [], clean: true, skipped });
+
+{
+  // alone: the reduced state in its place, the words with the host's size; it is no waiting text
+  const t = fake();
+  t.feed.push([piece("a")]);
+  t.feed.push([told(`${ESC}[?2004h not text ${ESC}]52;c;aGk=\u0007${ESC}[2J`, 100 * MB)]);
+  t.feed.push([piece("b".repeat(SKIP_AT - 1))]);
+  t.drain();
+  eq(
+    t.chunks.map((c) => [c.gap, c.text.length > 100 ? c.text.length : c.text]),
+    [
+      [false, "a"],
+      [true, `${ESC}[?2004h`],
+      [false, SKIP_AT - 1],
+    ],
+    "only whole sequences the reducer keeps, in its place",
+  );
+  eq([t.gaps.length, t.gaps[0].chars], [1, 100 * MB], "nothing skipped here: the host's size is not waiting text");
+}
+
+{
+  // With a skip of the page: a state that stopped inside a sequence swallows nothing. Before it they are one gap; after
+  // it, with the kept text in between, two.
+  for (const first of [true, false]) {
+    const t = fake();
+    t.feed.push([piece("a")]);
+    const host = told(`${ESC}[?1h${ESC}]0;cut`, 1000);
+    const flood = [piece(`${ESC}[?2004h`), ...Array.from({ length: 17 }, () => piece("q".repeat(MB))), piece(`${ESC}[?25l`)];
+    if (first) t.feed.push([host, ...flood]);
+    else {
+      for (const p of flood) t.feed.push([p]);
+      t.feed.push([host]);
+    }
+    t.drain();
+    const came = flood.reduce((n, p) => n + p.text.length, 0);
+    eq([t.gaps.length, skippedChars(t) + handed(t).length - 1], [first ? 1 : 2, came + 1000], `sizes added (${first})`);
+    const state = t.chunks
+      .filter((c) => c.gap)
+      .map((c) => c.text)
+      .join("");
+    for (const mode of ["[?1h", "[?2004h"]) ok(state.includes(`${ESC}${mode}`), `${mode} is kept (${first})`);
+    ok(!state.includes("cut"), "the unfinished title is not");
+  }
+}
+
+{
+  // two told skips in a row are one gap, and what the first one left unfinished is not finished by the second
+  const t = fake();
+  t.feed.push([piece("a")]);
+  t.feed.push([told(`${ESC}[?1h${ESC}]0;cut`, 10), told(`${ESC}[?2004h`, 5)]);
+  t.drain();
+  eq([t.gaps.length, t.gaps[0].chars, t.chunks[1].text], [1, 15, `${ESC}[?1h${ESC}[?2004h`], "one gap of whole sequences");
+}
+
+{
+  // a told skip between waiting texts: what is skipped is still the oldest, and the two sizes make one gap
+  const t = fake();
+  t.feed.push([piece("a")]);
+  const sent = Array.from({ length: 17 }, (_, i) => numbered(i, MB));
+  for (let i = 0; i < 10; i++) t.feed.push([piece(sent[i])]);
+  t.feed.push([told("", 1000)]);
+  for (let i = 10; i < 17; i++) t.feed.push([piece(sent[i])]);
+  t.drain();
+  ok(handed(t) === "a" + sent.slice(-KEEP / MB).join(""), "the newest KEEP stays, the oldest goes");
+  eq([t.gaps.length, t.gaps[0].chars], [1, 13 * MB + 1000], "one gap");
+}
+
+{
+  // a told skip while a gap still takes pieces: the view's CAN ends it first, and both are told as one
+  const t = fake();
+  t.feed.push([piece("open", false)]);
+  for (let i = 0; i < 40; i++) t.feed.push([piece("q".repeat(MB), false)]);
+  const guard = new PictureGuard();
+  guard.feed(`${ESC}]0;t`);
+  ok(!guard.clean, "open");
+  t.feed.push([piece(guard.feed("\u0018").out, guard.clean)]);
+  t.feed.push([told(`${ESC}[?25l`, 5)]);
+  t.drain();
+  eq([t.gaps.length, t.gaps[0].chars], [1, 40 * MB + 1 + 5], "one gap");
+  eq(t.chunks[1].text, `\u0018${ESC}[?25l`, "written after a CAN, as xterm has a sequence open");
+}
+
+{
+  // a gap left waiting where a sequence is open takes a later skip in: it starts there, and does not become a second one
+  const t = fake();
+  t.feed.push([piece("open", false)]);
+  for (let i = 0; i < 40; i++) t.feed.push([piece("q".repeat(MB), false)]);
+  t.feed.push([piece("end")]);
+  for (let i = 0; i < 17; i++) t.feed.push([piece("r".repeat(MB))]);
+  t.drain();
+  eq([t.gaps.length, t.gaps[0].chars + handed(t).length], [1, 4 + 40 * MB + 3 + 17 * MB], "one gap");
+}
+
+{
+  // CAN leaves the guard clean from any state
+  for (const open of ["\u001b", "\u001b(", "\u001b[3", "\u001b]0;t", "\u001bP1", "\u001b_x", "\u001b_iketerm;pic"]) {
+    const guard = new PictureGuard();
+    guard.feed(open);
+    guard.feed("\u0018");
+    ok(guard.clean, `clean after CAN on ${JSON.stringify(open)}`);
+  }
+}
+
+{
+  // the host's reduced text leaves the page in the state the whole skipped text leaves it in (AC17), from either screen
+  // the cases the host's own tests hold its reducer to
+  const cases: { name: string; input: string; state: string }[] = JSON.parse(
+    readFileSync(new URL("../../src-tauri/src/host/skip_fixtures.json", import.meta.url), "utf8"),
+  );
+  ok(cases.length > 0, "the fixture file has its rows");
+  for (const { name, input, state } of cases)
+    for (const alt of [false, true]) {
+      const page = (text: string) => {
+        const read = skippedState();
+        read.scan(text);
+        return read.text(alt);
+      };
+      eq(page(state), page(input), `${name} (alt ${alt})`);
+    }
+}
+
+{
+  // marks: said at once; after a refusal the last number again until it is taken, or nothing is to be resent
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 40));
+  const said: number[] = [];
+  /** A slow machine's timers are late: waits for the count, not for a time. */
+  const until = async (times: number) => {
+    for (let i = 0; i < 400 && said.length < times; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  let refuse = 0;
+  const marks = markAnswer((n) => {
+    said.push(n);
+    return refuse-- > 0 ? Promise.reject(new Error("no")) : Promise.resolve();
+  }, 5);
+  marks.mark(7);
+  eq(said, [7], "at once");
+  await wait();
+  eq(said, [7], "taken: once");
+  said.length = 0;
+  refuse = 2;
+  marks.mark(8);
+  await until(3);
+  await wait();
+  eq(said, [8, 8, 8], "until it is taken");
+  said.length = 0;
+  refuse = 2;
+  marks.mark(9);
+  marks.mark(3); // a new host counts from the start: the last one that came, not the largest
+  await until(3);
+  await wait();
+  eq(said, [9, 3, 3], "the newer mark takes over");
+  said.length = 0;
+  refuse = 2;
+  marks.mark(5);
+  marks.mark(5); // the host says a mark again with the same number
+  await until(3);
+  await wait();
+  eq(said, [5, 5, 5], "one resend for each delay, not one for each refusal");
+  said.length = 0;
+  refuse = 1000;
+  marks.mark(10);
+  await until(3);
+  ok(said.length >= 3, "again and again");
+  marks.stopResending();
+  const count = said.length;
+  await wait();
+  eq(said.length, count, "nothing is resent");
+  marks.mark(11); // still said, once, though refused
+  eq(said.slice(count), [11], "a mark after that is said");
+  await wait();
+  eq(said.slice(count), [11], "and not again");
+  // a refusal that comes late, after a newer number was taken, sends nothing again
+  const late: number[] = [];
+  let refuseOld = () => {};
+  const slow = markAnswer((n) => {
+    late.push(n);
+    return n === 1 ? new Promise<void>((_, reject) => (refuseOld = () => reject(new Error("no")))) : Promise.resolve();
+  }, 5);
+  slow.mark(1);
+  slow.mark(2);
+  refuseOld();
+  await wait();
+  eq(late, [1, 2], "the old number is not said again");
 }
 
 eq([skippedMb(1), skippedMb(1.4 * MB), skippedMb(12 * MB)], [1, 1, 12], "whole MB");
