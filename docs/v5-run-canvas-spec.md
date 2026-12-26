@@ -1,0 +1,394 @@
+# V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
+
+Status: written 2026-12-27 (analyst). Nothing is built. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. **Q8 is open** and blocks V5-6 and V5-7. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. The design (commands, types, store steps) comes after V4-5 and is not in this file.
+
+## Decided already, not asked again
+
+- **D7 (PM, 2026-12-10, against the recommendation):** a new graph engine for workflows (`docs/product-goal-v3-plan.md:122`). V4 and V5 grow; the architecture proposal re-estimated V5 as XL (`docs/v3-architecture-proposal.md:506`).
+- **D-V05-4 (PM, 2026-12-11):** V4 is built first on the stage model; the graph engine takes a stage chain as a special graph, so V4 is not redone (`PLAN.md` section 6).
+- **Architect's choice, approved with the proposal:** a graph-only workflow lives in its own record under a new cap; `Workflow` and `Stage` stay as they are, because both refuse unknown fields and a run's snapshot is read back on resume (`v3-architecture-proposal.md:327`, `:483`).
+- **Retry rules** (`v3-architecture-proposal.md:212`, `:215`, `:306`): a hard cap; only after `failed` or `lost`; never after `cancelled` or `limit_reached`; never for an effect node without an idempotency key; each retry is a new lần chạy and a decision row in the audit record; a host start never resumes a lost lần chạy.
+- **EM default O6 (a), 2026-12-11, not asked of the PM:** V5 is two parts, V5a (the engine, no behaviour change) and V5b (canvas, condition, retry, compare), each with its own QA round. Say so if the PM wants one release.
+- **Conversion** of a stage chain to a graph: `v3-architecture-proposal.md:326` (steps in sequence or fork and join; a loop node for `fixLoop`; an approval node for a gate label; a push approval node for `push`; a wait node for a manual stage; stage k joins stage k+1).
+- **V4 first:** V4-5 (a stage requires checks) comes before V5-2. The conversion has a check node only when V4-5 exists.
+
+## 1. Goal
+
+The owner opens a workflow run and sees it as a canvas: the nodes it ran, in order, with their state, what went in, what came out, how long each took and how many attempts it needed. The state and the order come from what the host recorded, not from an animation. The owner can compare two runs, give a node a retry policy and give a stage a condition. All of it runs on one graph engine; today's stage chain is a graph of a known shape and behaves as before.
+
+Plan row V5: "The run drawn from real events; node input, output, duration; compare; retry policy; stage condition" (`product-goal-v3-plan.md:65`). Goal text 8.4 and 8.5: "Runtime visualization must be based on actual execution events, not simulated UI animation" and "Replay must not repeat real-world side effects unless explicitly authorized" (`product-goal-v3.0.md:756`, `:770`). Size XL (V5a L, V5b L).
+
+## 2. Today and after
+
+| What the owner sees | Today | After V5 |
+| ------------------- | ----- | -------- |
+| A run | A list of stages and steps with state words, in "Quy trình" (`src/components/WorkflowRunsView.tsx`) | The list, and a "Sơ đồ" of the same run: nodes, edges, state, attempts, duration |
+| What a step got and gave | In the step's Task, one click away on another screen | In a panel on the node |
+| A step that fails | The stage and the run fail; "Chạy tiếp" by hand (`wfrun.resume`) | Same, unless the node has a retry policy |
+| Running a stage only in some cases | Not possible | A condition on the stage |
+| Two runs of one workflow | Read one, then the other | Side by side, numbers and states |
+| Engine | Stage by stage (`host/tasks/engine.rs`, "Nothing is retried", line 13) | One graph engine; a stage chain converted at start |
+
+Read in code and docs:
+
+- A stage has steps, `arrangement` (sequence or parallel), `mode` (auto or manual), `fixLoop`, `gate`, `push`; `Stage` and `Workflow` refuse unknown fields (`src-tauri/src/host_proto/workflow.rs:60-121`).
+- The engine runs one idempotent pass over a run, one Task for each step and each round, the fixer as step `.fix`; "Nothing is retried" (`host/tasks/engine.rs:1-20`).
+- A run carries stages with `round`, `manual`, steps (`task`, `state`, `note`) and `loopTasks` for earlier rounds (`host_proto/workflow.rs:356-395`); a Task carries `RunLink {run, stage, step, round}` (`host_proto/task.rs:334`).
+- Step states: pending, running, succeeded, failed, skipped, cancelled, defects_left, with the Vietnamese words "Chưa tới", "Đang chạy", "Xong", "Hỏng", "Bỏ qua", "Đã hủy", "Còn lỗi chặn" (`WorkflowRunsView.tsx:66-74`); a gate or a manual stage reads "Chờ bạn" (`:225`).
+- **The event line of a run holds ids and states only:** `task`, `run`, `state`, `stage`, `step`, `at`, plus the envelope's `ts`, `corr` and `cause` (`engine.rs:1428-1438`). Kinds seen: `wfrun.started`, `.step`, `.round`, `.gate`, `.resumed`, `.cancelled`, `.deleted`, `.pruned`, `.skills_missing`. A push carries the run without stages and trace (`:1441`).
+- **Text is private and is not in events.** `Task.prompt` is "kept in the database only, never in the event log" (`host_proto/task.rs:115`); `Execution.result` is at most 16 KiB, "in `task.get` only; never in the log, a list or a push" (`:393`). An Execution has `started_at`, `ended_at`, `attempt`, `cost_usd`, `turns`, `outcome`, `failure`.
+- **Events can be gone before the run is.** Events are kept 30 days or 200 MB (`host/eventlog.rs:27`); finished runs are kept as the 200 newest, with no age limit (IKE-154, `p4-workflow-spec.md`).
+- `wfrun.resume` (cap `wfrun.resume`, Desktop only) sets a failed or cancelled run back to running from the first stage that did not succeed; buttons "Chạy tiếp từ bước hỏng" and "Chạy lại từ đầu" (`p9-spec.md:258-285`; V0-4 rows W5, RE4).
+- At host start a `running` run fails: its running steps fail, its pending steps are skipped, note "the host restarted"; nothing is started (`v0-4-state-machines-spec.md:368`).
+- The designer draws stages with React Flow and cannot connect nodes (`src/components/settings/WorkflowCanvas.tsx:184-201`); `@xyflow/react` is already a dependency.
+- No retry, condition, compare or per-node timing exists (discovery 3.8: `product-goal-v3-discovery.md:397`, `:415`).
+
+## 3. Stories
+
+- As the owner, I open a run and see its shape and the state of every node, so that I know where it is without reading a list.
+- As the owner, I click a node and read what it was given and what it answered, so that I do not hunt through Tasks.
+- As the owner, I see how long each node took, how many attempts and what each cost, so that I find what is slow or expensive.
+- As the owner, I compare two runs of one workflow, so that I see what changed between a good run and a bad one.
+- As the owner, I give a node a retry policy with a hard cap, so that a transient failure does not need me, and never loops.
+- As the owner, I give a stage a condition, so that it runs only when it is needed.
+- As the owner of old workflows, nothing I have changes behaviour.
+
+## 4. Words and states
+
+A node of a graph has the states of a step today, with two additions (new words are ikeTerm's own):
+
+| State | Word | When |
+| ----- | ---- | ---- |
+| pending | Chưa tới | not reached |
+| running | Đang chạy | its lần chạy goes |
+| succeeded | Xong | |
+| failed | Hỏng | attempts used up, or no policy |
+| skipped | Bỏ qua | earlier failure, rejected gate, host restart, or a false condition (the reason is shown) |
+| cancelled | Đã hủy | |
+| defects_left | Còn lỗi chặn | fix loop ended with findings |
+| waiting for a person | Chờ bạn | gate, push approval, manual stage |
+| **waiting to retry** (new) | Chờ thử lại | an attempt failed or was lost, another is allowed, the wait runs |
+
+"Mất liên lạc" is not a state. A node whose lần chạy ended `lost` (the host restarted while it ran) is `failed`, or "Chờ thử lại" when a retry is allowed, and its panel and canvas show "Mất liên lạc" as the reason (as V4 section 4 names it). "Chờ thử lại" is the only new state, and a client without the new cap reads it as "Đang chạy" (AC62).
+
+**What the canvas shows, and where each part comes from** (the PM asked for "real events"; events hold ids, states and a time, never text):
+
+| Shown | Source |
+| ----- | ------ |
+| Shape: nodes, edges, kinds, roles, condition, policy | the graph the host answers with, made from the run's snapshot (for a run from before V5 too: the host converts it, never the page) |
+| State of a node, its reason, attempts, note | the host's store (`wfrun.get` and its Executions) |
+| Start, end, duration, cost, turns, outcome of each attempt | the host's store (the Execution rows) |
+| The order and the time of each transition of a node | the event lines of the run (`ts`) |
+| A change while the screen is open | the pushed events |
+| Input and output of one node | the host's read of one node, filtered (AC66), on asking |
+| A check node's command, state, exit code and kept output | V4's results (the command as the owner approved it) |
+
+A **node** is a step, a fork or join, a fix loop, an approval, a push approval, a wait for a person, or (after V4-5) a check. Kinds beyond these are not in V5 (Q6 a). A "gate" is a person's approval; a "check" is what the host runs (V4 section 4).
+
+## 5. Defaults the analyst took (not asked; the PM has not rejected them)
+
+- A run made before V5 has no graph. The canvas draws it from its stage list converted the same way as at a start, and resume keeps working by stage.
+- A workflow that uses a condition or a retry policy is a graph record, however the owner edits it, and it is no longer in the old list: an old Desktop does not see it (`v3-architecture-proposal.md:484`). A stage chain with neither stays `Workflow` and an old Desktop works with it as today. The editor says so before it saves a first condition or policy, and a workflow stays a graph record after the last one is removed. The runs of a graph record are listed to an old Desktop in the stage form it knows (AC62).
+- Every graph of V5 has the shape of a stage chain (Q1 a, Q6 a), so every run keeps its `stages` in `wfrun.get` and "Danh sách" works for it.
+- A graph workflow keeps the id it had as a stage chain, and starts by the paths a stage chain starts by (the Desktop, a rule's approval, an extension's reaction, a workflow use), with the same approvals. V5 adds no way to start. A rule's approval is bound to the workflow's content, so a changed condition or policy voids it (AC65). A workflow use binds no content: it names the workflow and its folders, and only a Desktop that proved its key starts from one.
+- V5 stores no second copy of any input or output. The text of a node lives in its Task and Execution, so its retention is the run's: the 200 newest finished runs (AC61).
+- A node holds no command text, URL or secret. It names a role, a check by name (V4), a condition, a policy.
+- A false condition **passes over** the node: it ends `skipped` with the reason "điều kiện không đúng" and the next node starts. A node skipped by an earlier failure does not pass the run on, as today.
+- A condition is evaluated once, when the node's incoming edges have ended; the result is stored and not evaluated again on resume.
+- `{{prev}}` of a node is the nearest earlier node that ran; when none did, the first-stage text of today.
+- A retry follows an Execution outcome `failed` or `lost` only. An answer that does not fit the schema (V0-4 S9) is a failed step with a succeeded Execution and is not retried: the same prompt gives the same kind of answer and costs again.
+- A retry counts for the run limit and waits as any start. While it waits it holds no place.
+- A retry is a start nobody pressed (Q4 a, with security's conditions). Three rules decide whether it may start:
+  1. **Never less fenced than before.** When the failed attempt ran fenced, the retry runs fenced or not at all, whoever started the run. An attempt of which the host does not know it counts as fenced.
+  2. **While the host has not restarted, the starter of the run decides,** as V4 split it (V4 AC34, AC36). A run started by hand, or a step of an approved Plan, is not refused by "Dừng mọi việc tự động", nor by a host that cannot fence. A run started by a rule, an extension, the phone or a bot is. "Chạy tiếp" does not change the starter.
+  3. **After a host restart every retry counts as not started by hand.** The kill switch and the host's allow switch then hold for all of them: work that goes on by itself after a restart is new in V5.
+- "Chạy tiếp" by hand starts the node's attempts again from 1: a person decided it.
+- A graph has at most 200 nodes and 400 edges. A node has at most 3 extra attempts, a run at most 10 automatic retries, and a wait is 0 to 600 s (Q4 a).
+- The canvas reads on open, on a pushed event and on "Làm mới", never on a timer (V4 AC27).
+- Node input and output are shown to the Desktop only. The phone page, the bot and the local API never get them.
+- A run on a remote host is read through the same commands; compare is within one host.
+- A waiting retry that meets a failing run (a parallel sibling with no policy failed) is not started: its node ends `failed` and the run fails, so a failing run spends nothing more.
+- A node's attempts are counted within one fix round; a new round starts the node at attempt 1. The run-wide cap bounds the total.
+
+## 6. Steps
+
+| Step | Part | What | Size | Needs |
+| ---- | ---- | ---- | ---- | ----- |
+| V5-1 | a | The graph record, validation, and the conversion of a stage chain (host) | M | D7, D-V05-4, **V4-5** (the check node) |
+| V5-2 | a | The engine runs every stage chain as a graph, no behaviour change | L, **high risk** | V5-1, **V4-5 and the fixes of V4-7** |
+| V5-3 | a | Node id in events; the host's read of a node's facts and text | M | V5-2 |
+| V5-4 | a | QA round of V5a | S | V5-1 to V5-3 |
+| V5-5 | b | The canvas of a run (Desktop) | M to L | V5-3 |
+| V5-6 | b | Stage condition (host, editor, canvas) | M | V5-2, V5-5, **Q8** |
+| V5-7 | b | Retry policy (host, editor, canvas) | L, **high risk** | **Q8**, V5-6 (same engine and editor files), V3-4 (queue, built) |
+| V5-8 | b | Compare two runs | M | V5-5 |
+| V5-9 | b | QA round of V5b | S | V5-5 to V5-8 |
+
+The node editor comes after V5 (Q1 a).
+
+`security-reviewer`: V5-1 (what an approval is bound to), V5-2 (resume and restart), V5-3 (the read of text), V5-6 (what a condition reads and where it may stand), V5-7 (its design, then its code); section 11.4 has the rules of the first read. `code-reviewer` on every step. Each criterion is checked by a Rust test on the three systems unless it names another check. Playwright tests use the mocked host.
+
+### V5-1: the graph record and the conversion
+
+- **AC1.** A stage chain converts to a graph as in the proposal: per stage, its steps (a sequence as a chain, parallel as fork and join), a loop node when `fixLoop` is set, an approval node when `gate` is not empty, a push approval node when `push` is on, a wait node when `mode` is manual; the last node of stage k has one edge to the first node of stage k+1. With V4-5, a stage that requires checks has a check node after its steps (and loop) and before its approval. Check: a Rust test over a table of workflows (each arrangement with and without each of the four options) against the expected nodes and edges.
+- **AC2.** The graph made at a start is the run's snapshot. Editing or deleting the workflow afterwards changes nothing in a running or finished run. Check: a Rust test.
+- **AC3.** A graph workflow is a record of its own. `workflow.list`, `workflow.get` and `workflow.export` return exactly what they return today and never a graph workflow; graphs have their own list under a new cap. A client without that cap never sees one. Check: a protocol test with an old client's types, with one stage chain and one graph stored.
+- **AC4.** Saving a graph is refused for: a cycle outside a loop node, a node with no path from the start, no end reachable, an edge to a node that does not exist, an unknown kind or field, more than 200 nodes or 400 edges (the sentence names the limit). Check: a Rust test, a table.
+- **AC5.** No node holds a command, a URL or a secret: its fields are a role, a task text (as a step has today), a check name, a condition, a policy. A field outside that set is refused. Check: a Rust test with an unknown field and with a `command` and a `url` field.
+- **AC6.** An older host binary on a store that has graphs refuses to open it. Check: a Rust test, a host that knows one store step fewer.
+- **AC67.** The upgrade voids no approval: a monitor rule and a column rule approved for a stage chain before V5 still hold after it, with the same stored hash. Check: a Rust test with a hash recorded before the change.
+- **AC68.** A workflow is one thing under one id, a stage chain or a graph, never both. A name or an id that a graph has is refused to a stage chain and the reverse, both count in the one limit of workflows, and a host whose only own workflow is a graph does not take the Desktop's Framework again. Check: a Rust test for each.
+
+### V5-2: the engine, no behaviour change
+
+- **AC7.** Every engine test that exists before V5-2 passes unchanged (`cargo test --manifest-path src-tauri/Cargo.toml --lib engine`, `--lib workflow`, `--lib orchestrator`), and the four scenarios of `e2e-real/workflows.spec.ts` pass against the fake adapter (that file is the QA engineer's). A test is not changed to make it pass; a change to a test is listed in the ticket. Check: those commands.
+- **AC8.** For a fixed fake-adapter run (sequence, parallel, fix loop with two rounds, a stage gate, a manual stage, a push stage), `wfrun.get`, `wfrun.list`, every push and every `wfrun.*` event have the same fields and values as before V5-2, apart from fields this spec adds. Check: a protocol test against a JSON recorded before the change.
+- **AC9.** A run that was `failed` or `cancelled` before the upgrade (no graph snapshot) resumes with "Chạy tiếp" and ends as it would have. Check: a Rust test on a store of the step before.
+- **AC10.** At host start a run with no retry policy behaves as in V0-4 section 8: running steps and stages fail, pending ones are skipped, note "the host restarted", the run fails, its pending stage gates are rejected by `host`; nothing is started. Check: a Rust test.
+
+### V5-3: node events and the host's read
+
+- **AC11.** Every `wfrun.*` event and push that concerns a node carries the node id; the `stage` and `step` keys stay with the same values. An older reader that ignores the new key reads the same events. Check: a Rust test.
+- **AC12.** No prompt, task text, instruction, answer, finding, note, trace text or output is in any event line or any push. Check: a Rust test with the fake adapter, a canary string in the role instructions, the task text and the fake answer; the canary is in no file of `events/` and in no pushed frame (as the W2 test for `wfrun.done`).
+- **AC13.** The host can answer, for a run, for each node: kind, state, attempt count, and for each attempt its start, end, duration, outcome, cost and turns. Check: a Rust test.
+- **AC14.** The input and the output of a node come from a read for one node at a time, in the level of `host/roles.rs` that `task.get` and `wfrun.get` have: `Need::Desktop`, a Desktop that proved its key. A connection with the host token only, or one that only says it is a Desktop, gets `forbidden`. The phone page, the bot and the local API have no command that returns them. Check: the role table test.
+- **AC15.** A duration is the Execution's `ended_at` minus `started_at`. A node still running has a start and no duration. A node whose lần chạy was lost at a restart has a start, no end and no duration. Check: a Rust test.
+- **AC16.** For a finished run whose event lines are gone (pruned), the host's answer of AC13 is the same as before the prune. Check: a Rust test that prunes the log.
+- **AC66.** Every text of a node that the canvas shows (input, output, the reason of a failure, a note) has passed the secret filter of the run record (`docs/v3-home-operations-spec.md` 4F) in the host, before the answer leaves it: the values the host knows and what has the shape of a secret read `***`. When the host cannot read the values to filter with, it sends no text, and the panel says "Không hiện được chữ của nút này: chưa đọc được kho khóa để lọc." The canvas asks for these texts by the read of this step only, never by `task.get`. A text that was cut at its cap loses its last unbroken word before the cut mark, since that word can be half a key, which no filter knows. The filter can wait for the key store, up to about 45 s: the read holds no lock of the host and no other command waits behind it, and the panel says "Đang đọc…". **Known limit:** a key that was replaced after the run is no longer among the values the host knows, so it is found by its shape only. Check: a Rust test with a key that the cap cuts in two, which leaves no part of it; one that answers another command while a filter waits; a Rust test with a canary saved as a key and one with the shape of a token, in the prompt, the answer and the failure, on a run made before V5 too; one with the values unreadable; Playwright for the sentence and for the commands sent.
+
+### V5-5: the canvas
+
+Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, the design system is.
+
+- **AC17.** The page of a run in "Quy trình" offers "Danh sách" and "Sơ đồ" (Q7 a); "Danh sách" is as today. Check: Playwright.
+- **AC18.** "Sơ đồ" draws the run's graph: nodes and edges as the snapshot has them, each node with its name, role, state word of section 4, "Lần n/m" when it had more than one attempt, and its duration when it ended. A mocked run with one node in every state shows each word. Check: Playwright.
+- **AC19.** A pushed `wfrun.step`, `wfrun.round` or `wfrun.gate` changes the node on screen without a reload. The page reads on open, on a pushed event and on "Làm mới", not on a timer. Check: Playwright; the mocked host counts the reads.
+- **AC20.** A node opens a panel with: state and its reason (for "Bỏ qua": earlier failure, gate rejected, host restarted or condition), start, end, duration, each attempt, cost, turns, the input and the output. Input and output are plain text: no link, no markup, and a control character the filter of AC66 left in is visible as its code. Check: Playwright with a tag and an address in the output.
+- **AC21.** Input and output of a node are read when its panel opens, for that node only. Check: Playwright; the mocked host counts the reads.
+- **AC22.** Zoom, pan, select a node and open and close its panel work with the keyboard alone. Check: Playwright.
+- **AC23.** With a run of 200 nodes, Tab reaches the 200th node, and its panel shows its state word. Check: Playwright.
+- **AC24.** The canvas adds no command of its own: "Chạy tiếp", "Hủy lần chạy", "Duyệt", "Từ chối", "Đã xong" and "Không xong" are the same commands with the same confirmations as in "Danh sách", and no other command is sent from "Sơ đồ". Check: Playwright; the mocked host records the commands.
+- **AC25.** It shows loading, empty, error and "host not ready". With a host that does not know node events: "Host này chưa vẽ được sơ đồ của lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." and "Danh sách" still works. Check: Playwright.
+- **AC26.** Every new text is English when the app is in English, reusing `src/lib/en.ts` entries where they exist. Check: Playwright.
+- **AC27.** A run from before V5 draws, with the same shape a start would have made. The host makes the graph; the page has no conversion of its own. Check: a Rust test on a store of the step before; Playwright draws what the host answers.
+- **AC28.** When the event lines of a run are gone (Q5 a), the canvas still draws shape, states, durations and the panel's facts; the panel's "Lịch sử" (AC59) says "Nhật ký sự kiện của lần chạy này đã bị xóa; sơ đồ đọc từ trạng thái đã lưu." Check: Playwright, with a mocked host that has the run and no event lines.
+- **AC59.** The panel of a node has "Lịch sử": the transitions of that node (state, and the time the host wrote on the event line) in the order of the lines, read from the event lines of the run, in the local time of the Desktop. A transition pushed while the panel is open is added. Check: Playwright, with mocked event lines out of the order of arrival and a known `ts`.
+- **AC60.** The panel of a check node (V4-5) shows the check's name, its command exactly as the owner approved it, its state word, exit code, duration and kept output as V4 AC25 and AC26 show them, and nothing an agent wrote. Check: Playwright.
+
+### V5-6: a stage condition
+
+- **AC29.** A stage (a node, in a graph) can have a condition; none is as today. A stage where AC35 allows none shows no field for it and says why: "Chặng có duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc thì luôn chạy." The condition is set in the stage editor of Cài đặt (Q1 a) and reaches the host as Q8 decides. Before the first condition or policy of a workflow is saved, the editor says "Quy trình này sẽ không hiện trên bản ikeTerm cũ, và quy tắc đã duyệt cho nó phải duyệt lại." and asks to confirm. Check: Playwright.
+- **AC30.** A condition reads only facts the host knows: the state of a named earlier node, the number of findings of a severity from a named earlier node, the state of a named check. It never reads an agent's text (Q2 a). The number and the severity of findings are the agent's own report, as in the fix loop today; the screen calls them so. Check: a Rust test per fact.
+- **AC31.** It is evaluated once, when the node's incoming edges have ended. The result and the numbers and state words it read are stored with the node and shown in its panel. Check: a Rust test.
+- **AC32.** A false condition ends the node `skipped` with the reason "điều kiện không đúng", and the next node starts. A failure earlier still skips what follows, as today. Check: a Rust test, a table.
+- **AC33.** Saving is refused for a condition that names a node that does not exist or is not before it. Check: a Rust test.
+- **AC34.** Two runs that differ only in the text of findings give the same result. Check: a Rust test with a canary phrase in one run's findings.
+- **AC35.** A stage that has an approval, a push, a manual wait or required checks takes no condition at all. The host refuses it when the workflow is saved, also when the approval or the check is added to a stage that has a condition, and again when a run starts. So no condition, whatever it reads, takes away a decision of the owner or a check. Check: a Rust test of the refusal, a table of the four kinds, at the save and at the start (the stored record changed under the host).
+- **AC69.** An approval names each stage that a condition passed over since the approval before it: "Đã bỏ qua: {chặng} (điều kiện không đúng)". It stands on the approval itself, wherever it can be decided, so the owner sees that a review was skipped before he approves. Check: a Rust test of the gate's answer; Playwright.
+- **AC36.** `{{prev}}` after a skipped node is the nearest earlier node that ran. Check: a Rust test.
+- **AC37.** A resume does not evaluate a stored condition again. Check: a Rust test.
+- **AC38.** A workflow that gains a condition leaves the old list: an old Desktop does not see it, and every stage-chain workflow without one works there as today. Check: a protocol test with an old client's types, before and after a condition is saved.
+
+### V5-7: a retry policy
+
+A retry starts a run nobody pressed. The criteria hold the conditions of security's read of 2026-12-27; section 5 has the three rules they come from.
+
+- **AC39.** An agent node can have a retry policy: extra attempts (1 to 3) and a wait (0 to 600 s, 30 offered). No policy is today's behaviour. A value outside is refused when saved, with the limit in the sentence. Check: a Rust test; Playwright for the editor.
+- **AC40.** The outcomes that retry and those that do not: `failed` and `lost` retry; `cancelled`, `limit_reached`, a rejected gate, `defects_left` and an answer that does not fit do not. Check: a Rust test, a table of outcomes.
+- **AC41.** A retry is a new lần chạy with attempt n+1; the earlier one stays as it ended. Check: a Rust test.
+- **AC42.** With extra attempts 2 and a fake adapter that always fails, the node runs 3 times, then reads "Hỏng", and the run fails. Check: a Rust test.
+- **AC43.** While it waits the node reads "Chờ thử lại" with the time left; the run stays running; it holds no place of the run limit (with a limit of 1, another run starts). Check: a Rust test; Playwright for the words.
+- **AC44.** With "Dừng mọi việc tự động" on, a run **not started by hand** has every waiting retry cancelled and gets none started, and the run ends as stopped, as the kill switch ends such runs today. A run the Desktop started by hand keeps its waiting retries and they start, **but only while the host has not restarted since: after a restart the switch stops the retries of every run** (AC48). Check: Rust tests, one for each starter, before and after a restart.
+- **AC45.** A retry is never less fenced than the attempt before it. When that attempt ran fenced, or the host does not know whether it did, the retry must run fenced: with no fence it does not start, whoever started the run and whatever the allow switch says, and the node reads "Hỏng" with "Lần trước chạy có rào mà giờ không rào được: không tự thử lại." When that attempt ran unfenced, a retry of a run **not started by hand**, and after a restart of any run, starts only while the host's allow switch is on, else "Hỏng" with "Máy này không rào được: không tự thử lại."; a retry of a run started by hand starts, as the run's own steps did. Check: Rust tests with the fence faked, a table: fenced before or not or unknown, fence there now or not, each starter, the switch, before and after a restart.
+- **AC46.** A retry waits like any start when a run limit is set, and counts as started by whoever started the run (`decided_by` of its Execution). "Chạy tiếp" does not change that: a retry in a run a rule started, which the owner let go on, is still the rule's. Check: a Rust test, with a "Chạy tiếp" too.
+- **AC47.** Each retry writes one audit row: run, node, attempt, outcome of the one before, and the decider. No prompt, answer or note. Check: a Rust test; the canary of AC12 is not in the row.
+- **AC48.** After a host restart a node that was `lost` and has attempts left gets one new lần chạy, in a new session; the lost one is not resumed. The run stays running meanwhile. It starts only when all of these hold, else nothing starts, the node reads "Hỏng" with the reason and the run fails:
+  - **The old process is gone, and the host has confirmed it** (AC70).
+  - **As a start not by hand**, whoever started the run: the kill switch is off, and AC45 holds.
+  - **Every check of "Chạy tiếp" (`wfrun.resume`) passes again:** the state of the Việc, the agent definitions as the run began with them, the extension as it was approved, and a run started with variables or an account does not go on, since the host never kept them. The policy, from the run's snapshot, still has an attempt left.
+
+  A crash between writing the lần chạy and starting it leaves it `lost` and counts as an attempt. Check: a Rust test for each.
+- **AC70.** An attempt and its retry never run at the same time. The host ends what an earlier host left and then looks again; when the process may still live, or its record cannot be read, there is no retry and the node reads "Hỏng" with "Không chắc lần trước đã dừng hẳn: không tự thử lại." Check: a Rust test with a process that does not end, one whose number another program has taken, and one with a record that cannot be read.
+- **AC71.** For a wait that a restart can meet, the host stores the run, the node, the attempt, the last outcome and the earliest time, and nothing else: no prompt, no variable, no account. After a restart the time left is never more than the wait of the policy, so a clock that was moved cannot hold a node. Check: a Rust test of the row, and one with the clock an hour back and an hour ahead.
+- **AC72.** A retry works in the folder as the attempt before left it. The checks a start makes of the folder's git and of its settings are made again. The agent is told, by a fixed sentence of the host beside the prompt, that an earlier attempt may have changed files. The host never resets, cleans or stashes the folder. Check: a Rust test: a file the first attempt wrote is there for the second, the sentence is sent, and a folder whose settings changed for the worse is refused as at a start.
+- **AC63.** A node that was "Chờ thử lại" when the host restarted is treated as AC48 treats a `lost` node, with every condition there: its retry counts as not started by hand and starts once, when the time left (AC71) is over. Check: a Rust test, with a run started by hand and the kill switch on: nothing starts.
+- **AC64.** When a node with no policy fails while a parallel sibling is "Chờ thử lại", the sibling's retry is not started: it ends `failed` and the run fails. Check: a Rust test.
+- **AC49.** A retry is not a fix round. A node's attempts are counted within one round: a new round starts the node at attempt 1. At most 10 automatic retries in one run; past that the node fails. "Chạy tiếp" does not give a run new ones. Both numbers are counted from the stored lần chạy, never from memory. Check: a Rust test with two rounds, and one that restarts the host between two attempts.
+- **AC50.** "Chạy tiếp" by hand starts the node's attempts again from 1. Check: a Rust test.
+- **AC65.** (Built with V5-6, the first change that needs it.) An approval of a monitor rule or a column rule that names a workflow is bound to the workflow's content, a graph record included. The hash of a graph holds the kind of the record too, so a graph and a stage chain with the same stages never have the same hash; that of a stage chain stays as it is (AC67). Changing a condition or a retry policy voids it, as a change of the rule does today. Check: a Rust test, as the void tests of monitor rules.
+- **AC51.** A check node (V4) and any other effect node refuse a policy: "Kiểm tra không tự thử lại: bấm \"Chạy lại\"." Check: a Rust test.
+- **AC52.** The canvas shows "Lần n/m", the wait and the cost of each attempt and of the node. Check: Playwright.
+
+### Across steps
+
+- **AC61.** After a run is deleted or pruned, no read of a node returns its input or output, and the host holds no other copy. Check: a Rust test that deletes a run, then reads each of its Tasks and searches the store files for a canary of its prompt.
+- **AC62.** A client without the new cap receives the runs of graph workflows in the stage form it knows (`stages`, `steps`, `round`, `loopTasks`), with "Chờ thử lại" read as running and a node skipped by a condition read as skipped. Check: a protocol test with an old client's types.
+
+### V5-8: compare two runs
+
+- **AC53.** A run's page offers "So sánh với…" and lists finished runs of the same workflow on the same host (Q3 a). The owner picks one and sees the two side by side: per node its state, attempts, duration, cost and turns; per run its end state, duration, cost, findings by severity and the trace's branch and commit. No text of an input or output is compared. Check: Playwright.
+- **AC54.** Nodes are matched by node id. A node only one run has reads "Chỉ có ở lần chạy này". When the two snapshots differ, the page says "Quy trình đã sửa giữa hai lần chạy". Check: Playwright.
+- **AC55.** Compare starts nothing and writes nothing: only read commands are sent. Check: Playwright; the mocked host records the commands.
+- **AC56.** The list of runs to compare holds only runs of the run's own host. Check: Playwright.
+- **AC57.** The numbers equal those of a fixture, and compare works for runs whose events are gone. Check: Playwright.
+
+### V5-4 and V5-9: QA rounds
+
+- **AC58.** Check: manual, on macOS, Windows and Linux with a scratch repo and `--model claude-haiku-5-5`. After V5-4: a real run of a stage chain with a fix loop and a gate behaves as before the upgrade, and a run left failed before the upgrade resumes. After V5-9: open the canvas of a real run and read a node's input and output; give a node a retry policy, force a failure, see "Chờ thử lại", "Lần 2/3" and the audit row; turn on "Dừng mọi việc tự động" while a retry waits; restart the host during a wait; set a condition false and see "Bỏ qua"; compare two runs. Repeat once on a remote host.
+
+## 7. Out of scope
+
+- The visual node editor (drag, connect, new kinds): after V5 (Q1 a). Import of a graph as JSON.
+- Replay or stepping through a run's events (Q6 a). Compare shows numbers, never re-executes. No node of V5 has a side effect that a replay could repeat.
+- New node kinds: switch, timer wait, sub-workflow, git, code, build, deploy, API request, webhook, notification (Q6 a). The check node is V4's.
+- Retry of anything that is not an agent node; compensation; per-node budgets (V9).
+- A text diff of two outputs; compare across hosts; compare of runs of two workflows.
+- Re-running a node by itself inside a finished run; changing a running run's graph.
+- A workflow that starts on a schedule or on an event (monitor rules start workflows today).
+- Showing node input or output on the phone page, the bot or the local API.
+- CPU, memory or log streaming per node: what a node used is its cost and turns.
+- Policies and department rules for retry (V9).
+
+## 8. Risks
+
+| Risk | Control |
+| ---- | ------- |
+| A new engine changes what a stage run does | V5a changes no behaviour: AC7, AC8, AC9, AC10 and its own QA round; V5-2 is the one high-risk step of V5a |
+| A retry is an unattended start | cap, outcomes, never less fenced than before, the kill switch by who started the run and for every run after a restart, run limit, audit row (AC39 to AC49, AC63, AC64) |
+| Two attempts of one node run in one folder | the old process is confirmed gone, or no retry (AC70) |
+| A condition takes a person's decision away | no condition on such a stage (AC35); a skipped stage is named on the approval (AC69) |
+| A retry loops or multiplies cost (steps x rounds x attempts) | per-node cap, run-wide cap, a cap on the value itself, cost shown per attempt (AC49, AC52) |
+| A retry after a restart sends a prompt twice | the lost lần chạy is never resumed; the row is written before the adapter starts (AC48) |
+| Node text leaks through an event, a push or a second client | AC12, AC14; text is read per node, by a proven Desktop |
+| A key stands in the text of a node | the filter of the run record, in the host, or no text (AC66) |
+| A condition or a policy set in the editor never reaches the host that runs it | Q8, settled with V4-5 |
+| Agent text steers a condition or injects markup | conditions read counts and states only (AC30, AC34); text is plain (AC20) |
+| An old Desktop breaks on a new record, or a workflow vanishes from it | graph record apart, never in the old list, the editor says so before it moves a workflow (AC3, AC29, AC38, AC62) |
+| An approval given to a rule no longer covers what runs | a changed condition or policy voids it (AC65) |
+| An older host reads a store it cannot resume | the floor rises (AC6) |
+| A canvas of a large graph is slow | limit of 200 nodes (AC4), tested at the limit (AC23); not measured |
+| The canvas becomes a second place to decide | same commands only (AC24) |
+| Events are gone while the run is kept | the canvas reads the store; the lost order is said (AC16, AC28) |
+
+## 9. Not established
+
+The analyst's open points were answered from the code (section 11). What is left:
+
+- How a canvas of 200 nodes behaves in the web view of each system: not measured. V5-5 measures it before AC23 is called done.
+- What reading the event lines of one run costs on a full log of 200 MB (AC59): not measured.
+- That no path of the phone page, the bot or the local API answers with a node's text (AC14): the role table and the local API's start and list code were read, the phone's code was not.
+- Nothing was run, by the analyst or by the architect.
+
+## 10. Questions and decisions
+
+**Decided (advisor, on the PM's delegation, 2026-12-27; the PM can overrule any of them):**
+
+| Question | Answer |
+| -------- | ------ |
+| Q1 | (a) fields in the stage editor; the node editor comes after V5 |
+| Q2 | (a) a condition reads only facts the host knows |
+| Q3 | (a) two runs of one workflow on one host, numbers and states only |
+| Q4 | (a) with the conditions of security's design read (2026-12-27): never less fenced than the attempt before, every retry after a host restart counts as not started by hand, the old process confirmed gone. The caps stay: 3 for a node, 10 for a run, 0 to 600 s |
+| Q5 | (a) drawn from the stored state, and the page says that the order is lost |
+| Q6 | (a) the kinds of the plan, with condition and retry |
+| Q7 | (a) a "Sơ đồ" mode beside "Danh sách" |
+
+**Open:** Q8, the architect's, new on 2026-12-27; the advisor rules on it later.
+
+The questions stay as they were asked, with the options that were not taken. Each says which criteria it changes; the recommendations are the analyst's, and in Q8 the architect's.
+
+**Q1. Chỉnh điều kiện và chính sách thử lại ở đâu? (đổi AC29, AC39; thêm V5-E nếu chọn c)**
+- (a) Thêm ô vào trình sửa chặng hiện có trong Cài đặt; trình dựng sơ đồ kéo thả để sau. **Khuyến nghị:** đủ để dùng cả hai thứ, ít việc nhất. Quy trình có điều kiện hoặc thử lại thành bản ghi đồ thị riêng: nó biến mất khỏi danh sách của bản ikeTerm cũ (các quy trình khác vẫn như cũ), và trình sửa báo trước khi lưu.
+- (b) Chỉ nhập bằng JSON, chưa có ô nào trên màn hình. Rẻ hơn, nhưng khó dùng.
+- (c) Làm luôn trình dựng sơ đồ kéo thả (thêm bước V5-E, cỡ L). Đầy đủ nhất, kéo dài V5b nhiều.
+
+**Q2. Điều kiện của chặng được đọc gì? (đổi AC30, AC34)**
+- (a) Chỉ điều host tự biết: trạng thái của chặng trước, số lỗi theo mức (chặn, cao...), kết quả của một kiểm tra (V4). **Khuyến nghị:** chữ do agent viết không bao giờ lái được điều kiện.
+- (b) Như (a), thêm so khớp chữ trong tóm tắt của agent. Linh hoạt hơn, nhưng agent hoặc nội dung ticket có thể cố ý đổi kết quả.
+- (c) Chỉ trạng thái của chặng trước. Đơn giản nhất, ít dùng được.
+
+**Q3. So sánh hai lần chạy thế nào? (đổi AC53, AC54, AC56)**
+- (a) Hai lần chạy của cùng một quy trình trên cùng một host; so số liệu và trạng thái từng nút, không so chữ. **Khuyến nghị:** chữ ra khác nhau mỗi lần nên diff chữ ít giá trị, lại đưa văn bản riêng tư lên một màn hình nữa.
+- (b) Hai lần chạy bất kỳ, kể cả hai quy trình khác nhau. Khớp nút theo id sẽ rỗng phần lớn.
+- (c) Như (a), thêm hai ô chữ đầu vào và đầu ra của một nút đặt cạnh nhau. Hữu ích khi gỡ lỗi, thêm việc.
+
+**Q4. Mặc định của thử lại. (đổi AC39, AC44, AC45, AC49)** *Câu (a) dưới đây là câu gốc; bảng trên và AC44, AC45, AC48, AC63 thêm các điều kiện của rà soát bảo mật và là bản có hiệu lực.*
+- (a) Mặc định không thử lại; tối đa 3 lần thêm cho một nút, chờ 0 đến 600 giây (gợi ý 30); tối đa 10 lần thử lại tự động trong một lần chạy; chỉ sau `failed` hoặc `lost`. Luật tự chạy theo người bắt đầu lần chạy, giống V4 Q3 (a): lần chạy do bạn bấm tay thì thử lại cả khi "Dừng mọi việc tự động" bật và cả trên host không rào được; lần chạy do quy tắc, tiện ích, điện thoại hay bot bắt đầu thì bị dừng bởi công tắc, và trên host không rào được chỉ thử lại khi công tắc cho phép của host bật. **Khuyến nghị:** nhất quán với điều bạn đã chọn cho kiểm tra, và một bước đã chạy không rào thì lần thử lại không thêm rủi ro mới.
+- (b) Chặt hơn: mọi lần thử lại (kể cả của lần chạy do bạn bấm) đều dừng khi "Dừng mọi việc tự động" bật, và trên host không rào được chỉ chạy khi công tắc cho phép bật. An toàn hơn, nhưng một lần chạy bạn đang xem có thể tự dừng giữa chừng.
+- (c) Tối đa 1 lần thêm, không chờ, không trần cả lần chạy. Gọn nhất, ít bảo vệ chi phí.
+
+**Q5. Lần chạy còn nhưng nhật ký sự kiện đã bị xóa (30 ngày hoặc 200 MB). (đổi AC16, AC28)**
+- (a) Sơ đồ vẽ từ trạng thái đã lưu (hình dạng, trạng thái, thời gian từng lần chạy của nút) và ghi rõ thứ tự sự kiện đã mất. **Khuyến nghị:** không thêm bảng nào, mọi thứ cần đã có trong store.
+- (b) Lưu thêm một dòng thời gian nút gọn cho mỗi lần chạy, giữ bao lâu lần chạy còn. Thứ tự đầy đủ mãi mãi; thêm store step và dữ liệu.
+- (c) Giữ nhật ký sự kiện của lần chạy lâu hơn 30 ngày. Đổi chính sách giữ nhật ký (D11), tốn đĩa.
+
+**Q6. V5 có những loại nút nào? (đổi section 7, có thể thêm bước)**
+- (a) Chỉ: bước agent, chia nhánh và gộp, vòng sửa, chờ duyệt, chờ duyệt đẩy, chờ người, kiểm tra (V4), cộng điều kiện và thử lại. Không switch, không chờ hẹn giờ, không quy trình con, không phát lại. **Khuyến nghị:** đủ cho kế hoạch V5; mỗi loại thêm là một loại tác động mới cần duyệt bảo mật.
+- (b) Thêm switch và chờ hẹn giờ (mỗi thứ cỡ S).
+- (c) Thêm quy trình con (cỡ M) và phát lại chỉ-đọc của sự kiện.
+
+**Q7. Sơ đồ nằm ở đâu? (đổi AC17)**
+- (a) Một chế độ "Sơ đồ" cạnh "Danh sách" ngay trong trang của lần chạy ở "Quy trình". **Khuyến nghị:** mọi nút đã có sẵn, không thêm lối đi.
+- (b) Thay hẳn danh sách bằng sơ đồ.
+- (c) Một màn hình riêng trong Agents.
+
+**Q8. Sửa quy trình trong Cài đặt rồi thì host nhận bằng cách nào? CHƯA QUYẾT. (đổi AC29, AC39; V4-5 cần câu này trước, cho AC38 của V4)** Hiện nay trình sửa chỉ lưu bản của app; host nhận bản đó một lần, khi host chưa có quy trình nào, nên sửa sau đó không tới host.
+- (a) Trong trình sửa có nút "Lưu lên host": chọn host, xem khác gì với bản trên host đó, rồi xác nhận. Trình sửa ghi rõ bản trên host đang giống hay khác. **Khuyến nghị:** bạn bấm mới ghi, dùng được cho cả host từ xa, và giống cách định nghĩa agent đang được đẩy lên host.
+- (b) Trình sửa đọc và sửa thẳng quy trình trên host, bản của app thôi không dùng. Chỉ còn một nơi giữ quy trình, nhưng phải làm lại phần Quy trình của Cài đặt và không sửa được khi host chưa sẵn sàng.
+- (c) Tự đẩy lên host của máy này mỗi lần lưu. Ít bấm nhất, nhưng một lần lưu có thể làm mất hiệu lực các quy tắc đã duyệt mà bạn không thấy, và host từ xa vẫn không nhận được.
+
+Not asked, and listed in section 5 so the PM can overrule: the split into V5a and V5b with two QA rounds; a false condition passes over the node; `{{prev}}` after a skipped node; an unfit answer is not retried; "Chạy tiếp" resets attempts; a graph limit of 200 nodes; a workflow that gains a condition or policy leaves the old list; attempts count within a fix round; a failing run does not start a waiting retry; node text gets no new copy.
+
+## 11. Design review (architect, 2026-12-27)
+
+Read from the code of that day; nothing was run.
+
+### 11.1 The order
+
+1. **V4 to its end:** V4-2 (R4, R4b, R5, R6, R7), V4-3, V4-4, V4-5, V4-6, V4-7. Built today: V4-1, the content stamp and the fence's text, both unused; the proxy and the runner are empty files. V4-3's screen is being built. `Stage` has no field for checks yet.
+2. **Q8** is settled in V4-5, which needs it first.
+3. **V5-1**, then **V5-2**. V4-5 fixes the check node and changes the same files as V5-2 (`host/tasks/engine.rs`, `host_proto/workflow.rs`, the store steps), so they never go side by side. The recording of AC8 is made after the fixes of V4-7 and committed before V5-2 changes a line.
+4. **V5-3**, **V5-4** (QA of V5a), **V5-5**, **V5-6**, **V5-7**, **V5-8**, **V5-9**. V5-8 needs only V5-5, so it can go before V5-7.
+
+The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the new engine. If V5-2 is late, V5-3 and V5-5 can be built on today's engine; the EM decides that then.
+
+### 11.2 What the code says
+
+- **The designer's canvas is not the run's canvas.** `WorkflowCanvas.tsx` edits: it drags to reorder, opens the stage editor beside it and has fixed end nodes. One node there is a whole stage, and `workflowLayout.ts` puts stages in one column by guessed height. Reuse the library, its style, `Card`, `Badge` and the readable first zoom. Write a small pure `src/lib/runGraph.ts` that places nodes by their depth, with a check; no layout library. Turn off drag, connect and delete. Every node must stay in the page (no drawing of the visible ones only), or Tab cannot reach the 200th.
+- **`useWorkflowRuns.ts` already does what AC19 asks:** it listens to `wfrun.*`, reads the picked run again and has no timer. "Sơ đồ" takes its `detail` and adds one read, of the nodes; it opens no second listener. Reads that come in a burst are joined, as `reader` in `src/lib/checks.ts` does.
+- **"Lịch sử" (AC59) needs no new command:** `events.page` takes a start of the kind (`wfrun.`) and a word to search (the run's id). It is read when the panel opens it.
+- **The level of AC14 is a proven Desktop.** The host decides the role from the key a connection proved, never from the name it says (`host/roles.rs`).
+- **A remote host** answers `task.get` and `wfrun.get` to this Desktop through the same forwards, once the key is accepted there. The read of V5-3 goes the same way, and AC66 is done by the host that holds the text.
+- **What an approval is bound to.** One function (`start_read`) hashes the workflow, its roles and the limits of their definitions, for a monitor rule and a column rule alike, at the approval, at the look and at the start; a hash that cannot be made equals no approval. It finds the workflow in the table of stage chains only. So V5 must make it find a graph too, and leave the hash of a stage chain byte for byte (AC65, AC67).
+- **Resume** reads `{ workflow, roles, agents }` from the run's snapshot, and the figures of `host/evals.rs` read the same keys. Both keep them. A stage chain's snapshot does not change: the graph is made from it, at the start and again at a resume, so AC9 needs no second path. A graph record's snapshot adds its condition and policy. An older host cannot resume it, and does not open the store (AC6).
+- **The words** "Còn lỗi chặn" (`WorkflowRunsView.tsx`, `HostTasksView.tsx`) and "Mất liên lạc" are the app's. The Việc page says "Còn lỗi" for the same state; the canvas uses "Còn lỗi chặn". "Danh sách", "Sơ đồ", "So sánh với…" and "Lần {n}" have English already.
+
+### 11.3 Decisions of this review
+
+- **The host converts, the page draws** (AC27). A second conversion in the page would show a shape the engine did not run. Not taken: converting in the page for old runs only.
+- **The filter of AC66 works at the read of a node**, with the holder of values that the run record and the check lists already use (`records_run`). What a step hands to the next one does not change (AC7, AC8). Not taken: keeping a filtered copy, because of AC61.
+- **A retry goes through the start every step goes through**, so the kill switch, the fence, the Grant, the agent definition and the run limit are asked again in one place. The test in `host/tasks/switch.rs` that lists every caller of a start must not gain one.
+- **What a retry reuses.** The stored `fenced` of the attempt before it, and `must_fence` of the start, which a waiting start uses already (AC45). The rebuild that `wfrun.resume` makes of how the steps run, with all its checks (AC48). `append_system_prompt` for the host's sentence, so the prompt stays as it is (AC72).
+- **After a restart the starter shown does not change.** `decided_by` stays the run's; only the checks are asked as for a start not by hand, and the audit row says that a restart came before.
+- **The end of an old process is confirmed for each lần chạy** by its number and its start time, after the host asked it to end, on macOS and Linux. On Windows the job object ends it with the host. The answer has to reach the engine before the first pass over the runs (AC70).
+
+### 11.4 The rules of security's design read (2026-12-27)
+
+| Point | Rule | Where |
+| ----- | ---- | ----- |
+| Fence of a retry | never less than the attempt before | AC45 |
+| After a restart | not started by hand, for every run; every check of "Chạy tiếp" again | AC44, AC48, AC63 |
+| The old process | confirmed gone, or no retry | AC70 |
+| Caps | kept, counted from stored rows | AC39, AC49 |
+| The starter after "Chạy tiếp" | the original one | AC46 |
+| A changed folder | checked again, told to the agent, never cleaned | AC72 |
+| What a wait stores | five facts, no prompt, variable or account; the time left is capped | AC71 |
+| Text of a node | filter at the read, no half key at a cut, no lock while it waits; one limit written down | AC14, AC66 |
+| Conditions | none where a person or a check decides; a skipped stage is named on the approval | AC35, AC69 |
+| Approval of a graph | the kind of the record is in the hash | AC65, AC67, AC68 |
+
+`security-reviewer` still reads the design of V5-7 (the row of AC71, the confirmation of AC70) and the code of each step named in section 6.
+
+### 11.5 The three systems
+
+Two things of V5-7 differ by system. Windows never can fence, so there AC45 is an everyday case: a retry of a run started by hand works until the host restarts, and after that, or for a run not started by hand, only with the allow switch on. The end of an old process (AC70) is confirmed by the process on macOS and Linux and by the job object on Windows; AC70 has a test on each. Rust tests run on the three in CI.

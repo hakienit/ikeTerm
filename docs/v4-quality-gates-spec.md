@@ -128,23 +128,38 @@ Defaults proposed by the analyst; the PM has not rejected them (đề xuất c�
 - **AC19.** "Cũ" is about the folder's content alone, compared with the content when the check started: a tracked file that changes, or a file git does not ignore that appears or goes, makes the result "Cũ". A commit of the same content, the push gate's too, does not (two rare exceptions, on the safe side: 10.5). Ignored files do not count.
 - **AC20.** A check whose command changed such files reads "Cũ" at once, with "Lệnh kiểm tra đã sửa tệp".
 - **AC21.** A check does not start while a lần chạy goes in its folder: it reads "Chờ chạy". A lần chạy that starts during a check makes the result "Cũ".
-- **AC22.** The preparing command runs before the first check of a folder where it has not yet succeeded; when it fails, the checks read "Không chạy: chuẩn bị không đạt".
+- **AC22.** The preparing command runs before the first check of a folder where it has not yet succeeded; when it fails, the checks read "Không chạy: chuẩn bị không đạt". **On Linux, not met yet** for a command that needs the network: a fenced check there has none until R4b (10.2) is built and trial 3 passes there.
 - **AC23.** Measuring "Cũ" runs no program named by the repo's own git settings. Git LFS with its standard filter values is accepted: `git-lfs` is the owner's own program (10.5).
 - **AC24.** When the work changed a file that decides what a check runs (`package.json`, `Cargo.toml`, `Makefile`, `go.mod`, `pyproject.toml`), the result shows "Tác tử đã sửa {file}: nó quyết định kiểm tra chạy gì."
 
 ### V4-3: on the screen
 
 - **AC25.** The Việc page and the Task view show "Kiểm tra": each check of the repo with its state word of section 4, how long ago, "Chạy kiểm tra" (all) and "Chạy lại" (one). Check: Playwright.
-- **AC26.** A result opens to the command, exit code, duration and the kept output as plain text: no link, no markup, control characters visible. Check: Playwright with a tag and an address in the output.
-- **AC27.** "Cũ" is measured when the screen opens, when it is told a lần chạy or a check ended, and on "Làm mới"; not every few seconds. Check: Playwright, the mocked host counts the reads.
+- **AC26.** A result opens to the command, the folder, exit code, duration and the kept output as plain text: no link, no markup, control characters visible. Check: Playwright with a tag and an address in the output.
+- **AC27.** The screen reads the results, and "Cũ" is measured, when it opens, on each push of its folder (10.7), when a lần chạy in the folder ended, when the host is ready again and on "Làm mới"; never as time passes. One push is one read; what is told while a read is out gives one more read after it, however much it was. Check: Playwright, the mocked host counts the reads.
 - **AC28.** A repo with no approved check reads "Repo này chưa có lệnh kiểm tra" with a way to Cài đặt. Check: Playwright.
-- **AC29.** Every control works with the keyboard alone, and every new text is English when the app is in English. Check: Playwright.
+- **AC29.** Every control works with the keyboard alone, and every new text is English when the app is in English. Tab goes to "Chạy kiểm tra", "Làm mới", then for each row its button, "Lệnh và đầu ra" and the open output, which the arrow keys scroll. The button of a row is read with the name of its check. "Chạy lại" turns into "Dừng" and back in place and keeps the focus. A button that goes off while it has the focus keeps the focus too. A status region reads each change of a state word once, with the name of the check; it is silent on the first read and never reads the output. Check: Playwright.
 
 Draft: `docs/ui-sandbox/2026-12-26-checks-on-the-viec.html`. Decided (advisor, on the PM's delegation, 2026-12-26): the three points below, the word "Chưa chạy" for a check that never ran (section 4), and the additions to the contract that this screen needs (10.7).
 
-- **Place (A).** On the Việc page the part stands under "Lượt giao" and above "Lần chạy"; on the Task view above "Các chạy".
+- **Place (A).** On the Việc page the part stands under "Lượt giao" and above "Lần chạy"; on the Task view above "Các lần chạy".
 - **English** words reuse the entries `src/lib/en.ts` already has.
 - **The header keeps its badges** (how many "bắt buộc" are not "Đạt", "Bắt buộc đã đạt", "Đang kiểm tra"), and "Chạy kiểm tra" is off while a check of this folder waits or runs.
+
+Settled after the e2e tests were written (architect, 2026-12-27). Where this and the draft differ, this holds:
+
+- **"Đạt" with "Không rào" counts**, in the badge "Bắt buộc đã đạt" as everywhere: section 4 counts "Đạt", and Q3 (a) accepted the unfenced run. "Không rào" stays on the row.
+- **The focus stays on a button that goes off** (`aria-disabled`, not `disabled`). The draft moved it from "Chạy kiểm tra" to "Làm mới"; a focus that jumps by itself is worse, and the rows do not do it.
+- **A stopped row** reads "chạy được {time}" ("ran for {time}") before how long ago, when its command had started; one stopped while it waited has only how long ago.
+- **A list to approve again** reads "Cần duyệt lại." and then a sentence of 11.6, with the way to Cài đặt:
+
+  | `void` | Vietnamese | English |
+  | ------ | ---------- | ------- |
+  | `changed` | Cần duyệt lại. Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại. | Needs approval again. The list or the repo folder changed since the approval. Read it again, then approve it again. |
+  | `fence` | Cần duyệt lại. Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại. | Needs approval again. This host can fence check commands now. Read the list again, then approve it again. |
+
+- **The line above the output** has two forms. The whole output was at most 8 KiB (`outputBytes`): "Toàn bộ đầu ra, đã lọc khóa bí mật." ("The whole output, secrets filtered out."). Longer: "{kept} cuối trong {size} đầu ra, đã lọc khóa bí mật. Mở ra ở dòng cuối." A command that printed nothing has neither line nor box.
+- **The card in Cài đặt** still says "Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.", in the saved line and in the question. Both go once checks run: 11.6 has the rule, F2 the change, and Q2 the old `e2e/checks.spec.ts`, which asserts the sentence.
 
 From the contract (10.7), for this screen:
 
@@ -208,6 +223,7 @@ Guessing typecheck, lint or build commands; checks as graph nodes, conditions an
 - What measuring "Cũ" costs in a large repo (10.5): not measured.
 - What "digest of the output" means in the architecture proposal; section 5 gives the reading taken.
 - "Chạy tiếp" was read for failed steps. Running a stage's checks again with no failed step is new behaviour, and the button reads "Chạy tiếp từ bước hỏng" today.
+- **How a check required in the workflow editor reaches the host (V4-5, AC38).** The editor in Cài đặt saves the Desktop's own copy, and the host takes that copy once, when it has no workflow. After that no screen sends a changed workflow to a host. V4-5's design must settle this first; V5 needs the same (`v5-run-canvas-spec.md`, Q8).
 - Nothing was run, by the analyst or by the architect.
 
 ## 10. Design of V4-2 (IKE-412)
@@ -251,7 +267,16 @@ What the fence gives:
 - **Paths are data, never profile text.** Each path is its real path, passed with `sandbox-exec -D` and read in the profile with `(param …)`; the profile text holds only names the host numbered. For `bwrap` a path is an argument of its own. A path that is not UTF-8 refuses the fence.
 - **Read.** Home is denied; the check's folder, its git folder and the toolchain list are open. The most specific path decides, so a named secret inside an open folder stays closed. On Linux only named system folders (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) are there at all: `/run`, where the sockets of Docker and the desktop session lie, is not. On macOS what lies outside home stays readable, as for a run: system folders, other disks, and the shared temporary folders, where other programs may have left something private. Of `/dev` only `null`, `zero`, `random`, `urandom` and `fd` are read.
 - **Write.** The check's folder, a temporary folder of its own (made for each check, set as `TMPDIR`, removed after), its own `GOCACHE`, and npm's and Bun's caches. **Stricter than a run:** the whole `.git` is read only. `.claude` and `.mcp.json` are not writable, as for a run. A mount point bubblewrap leaves behind is removed before the folder is measured again, only when the host noted the name as absent before the start, and it is now an empty regular file reached without a link. Anything else stays, and the stamp sees it.
-- **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and ends with the check. An IP literal is refused. A name is resolved once, and the proxy connects to the very address it checked: private, unique local, loopback, unspecified, link-local, shared (100.64/10) and multicast addresses are refused, and an IPv6 address that carries an IPv4 one (mapped, NAT64) is judged by that one; 6to4 (`2002::/16`), Teredo (`2001::/32`) and `64:ff9b:1::/48` are refused. Limits: a request of 8 KiB, 10 s to send it and 10 s to connect, 64 connections at once, 5 minutes without data, 2 GiB for the check. On macOS it listens on 127.0.0.1 only and the profile opens that one port. On Linux it listens on no port at all: the check has a network of its own, and `socat` inside it carries one port to a unix socket in the check's own temporary folder. The socket's full path is under 108 bytes, else the check does not start (reason `fence`).
+- **Network.** No direct way out. The host opens a small proxy for each check that accepts only `CONNECT` to port 443 of a domain a run may reach, and ends with the check. An IP literal is refused. A name is resolved once, and the proxy connects to the very address it checked: private, unique local, loopback, link-local and shared (100.64/10) addresses are refused, all of `0.0.0.0/8`, and all from `224.0.0.0` up (multicast, reserved, broadcast). An IPv6 address that carries an IPv4 one (mapped, NAT64 `64:ff9b::/96`) is judged by that one; of the others only those in `2000::/3` pass, without 6to4 (`2002::/16`) and Teredo (`2001::/32`). Limits: a request of 8 KiB, 10 s to send it and 10 s to connect, 64 connections at once, 5 minutes without data, 2 GiB for the check. On macOS it listens on 127.0.0.1 only and the profile opens that one port. On Linux it listens on no port at all, only on a unix socket in the check's own temporary folder. The socket's full path is under 108 bytes, else the check does not start (reason `fence`). **What carries a port inside the Linux fence to that socket is designed below and not built: until it is, a check on Linux has no network at all.**
+  - **What R4 fixed where this text was silent** (the engineer's choices, read and kept by the architect, 2026-12-26):
+    - `*.x` covers every name under `x`, not `x` itself, as the engine of a run's sandbox reads the list (sandbox-runtime 0.0.83, which CI pins).
+    - The 2 GiB count both directions together.
+    - Of several addresses of a name, only those that pass the rule are dialed, in their order. None passes: refused.
+    - On macOS the same port of `[::1]` is held too, and answers nothing: the profile's `localhost:port` means both, and another program could else serve there.
+    - The lookup of a name counts against the 10 s, but it cannot be cancelled: one that hangs keeps its connection's place until the system gives up. After it nothing is dialed when the time is over or the proxy is gone.
+    - A dial under way when the check ends can still complete; it is closed at once and carries nothing.
+    - A refused domain is recorded nowhere: the owner sees what the tool prints of the proxy's `403` (10.12).
+  - **The variables.** R4 makes them (`command_proxy::env(port)`), **R6 sets them**, after everything else in the environment (10.4): `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case spellings point at the proxy, `NO_PROXY` and `no_proxy` are `localhost,127.0.0.1,::1`. The owner's own values of these eight never reach a fenced check, also when there is no way to the proxy: then none of them is set.
 - **Localhost.** On Linux a check has its own, always. On macOS there is one localhost for the whole machine, so it is closed but for the ports the owner typed.
 - **Mở cổng trên máy này:** the owner types the ports, at most 20, each 1024 to 65535; the approval shows them. The profile allows each by its number, for connecting and for binding, and never `localhost:*` with exceptions: on macOS 27.3 a deny after a wildcard allow held for fewer than half of the ports. Right before each command the host binds each typed port on `0.0.0.0` and on `::` (V6ONLY), without `SO_REUSEADDR` or `SO_REUSEPORT`, never listens, and closes it. If any bind fails, the check does not start (reason `port`). Known limit: on macOS a test that takes a random port (port 0) does not pass fenced.
   - The bind uses `libc`, not Rust's `TcpListener::bind`, which sets `SO_REUSEADDR` and listens.
@@ -262,8 +287,34 @@ What the fence gives:
   - On Linux the ports open nothing and are not bound by the host: the check has a network of its own. Without a fence they have no effect either.
 - **Processes.** No keychain, no `launchd` or "open" to start something outside, no reading of another process's environment (runs in other folders go on meanwhile). On macOS process information is shut by a rule of its own, `(deny process-info*)`, before the allowance for the check's own processes. So the list, the paths, the folders and the environment of other processes are not read either. Three sysctl names are allowed beside the fourteen: `kern.version`, `kern.hostname`, `hw.machine`, for Node's `os` module and `uname`; the cost is that a check can read the computer's name.
 
+**The way to the proxy on Linux** (R4b; the engineer's proposal, reviewed and completed by the architect, 2026-12-26). **Not built, not tested, and for `security-reviewer` before its first run.** What is said here of `bwrap`, `socat` and the kernel is from knowledge.
+
+| | Option | Verdict |
+| - | ------ | ------- |
+| **a** | **A second fixed shell text around the start mark's; inside the fence it starts `socat`, which carries a port to the proxy's socket** | **Chosen.** `socat` is already required on Linux, and nothing of ours has to be visible inside the fence |
+| b | A helper program of ours in place of `socat` | Not taken: the host's own file would have to be mounted into the fence |
+| c | The host makes the port itself, from outside, in the check's network | Not taken: it has to enter the check's user and network namespaces, much more than one text |
+| d | The host's network for the check (`--share-net`) | Never: every address is then open |
+| e | No network on Linux | The state until (a) is built. The preparing command works only from filled caches (AC22) |
+
+- **A fixed port clashes with nothing outside.** `bwrap` gets `--unshare-net`, so each check has a network of its own with its own `127.0.0.1`, which nobody outside reaches. Two checks, two hosts or a program of the owner on the same number do not meet. Inside, the port is taken before the check's program starts. It is `47821`, or the next number that is not typed; a test that needs `47821` itself has its port typed.
+- **What carries the traffic in:** the socket is a file in the check's temporary folder, and that folder is mounted into the fence. A unix socket with a path is found by its file and not by its network, so it is the one thing that crosses. No port is opened on the machine.
+- **The text**, fixed as the start mark's is. Its arguments are the real path of the temporary folder, the full path of `socat` and the port, then the start mark's own command line, which does not change:
+  1. In that folder it starts `socat`, from the port on `127.0.0.1` only to `UNIX-CONNECT:proxy.sock`. The folder is used for a `cd` and is never part of an address: `socat` reads `,` and `:` there as its own signs. The program's own folder stays as it is.
+  2. `socat` holds none of the check's streams **and not the descriptor of the start mark**: with it, the host would wait for a mark that never comes, and with the output it would keep the pipe open.
+  3. `socat` is started so that it is no child of the check's program (a second fork; the first process of the fence takes it over). A program that waits for all its children would else never end.
+  4. `socat` waits as long as the proxy, 5 minutes, after one direction has ended. Its own default, half a second, would cut an answer that is still coming.
+  5. It goes on only when a connection to the port was taken, within 5 s. `/bin/sh` may be `dash`, which cannot connect by itself, so `socat` is asked once more, as a client that tries again. Then it `exec`s the start mark's text.
+- **No answer in 5 s:** the text ends, no mark comes, the check reads "Không chạy", reason `fence`, and nothing ran. A `socat` that lies where the fence shows nothing (in home) ends the same way. The host finds `socat` as it finds `bwrap`. When it finds none, `reach_proxy` gives its error before anything starts, and the check runs with no network.
+- **The end.** When the program ends, `bwrap` ends, and `--die-with-parent` with the process namespace takes `socat` along.
+- **What a check can do to it:** stop `socat`, take the socket away or speak to the socket itself. It harms only its own way out: every request is still judged by the proxy, outside the fence.
+- **One call for R6 on both systems:** `Fence::reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String>`, in place of today's `reach_proxy(port)`. It gives the port the check sees, for `env`. **Its error is not a fence failure** (security, 2026-12-27): the fence stands and the check has no network. The caller drops the proxy, sets none of the eight variables and starts the check. It tells this error from one of `fence()` by the call that gave it, never by the text.
+- **Tests, on Linux with the real `bwrap`:** the port answers inside and not on the machine; two checks at once; a folder name with a space, a comma, a colon and a quote; `47821` typed; a `socat` that the fence does not show, and one that ends at once, give no mark, and the host does not hang; no `socat` at all gives an error of `reach_proxy`; afterwards no `socat` is left and the output pipe closes at once; a program that waits for all its children ends; the program's folder, input and descriptors are those it has without this text; a long answer after the client has closed its sending side arrives whole. Then trial 3 (10.3).
+
 What it does **not** protect:
 
+- The proxy itself, on macOS: its port asks for no password, so any program on the machine can use it while a check runs, for the listed domains only. A password would stand in the check's environment, and such a program has a network of its own anyway.
+- Lookups: with `*.x` on the list a check can make the host look up any name under `x`, and so tell something to whoever answers for `x`. It may send to `x` in any case.
 - The folder itself. A check can change or delete any file in it that is not in `.git` or `.claude`, committed or not.
 - What a domain on the list accepts: a check can send the folder's content to a package registry, as a run can.
 - npm's and Bun's caches, as for a run.
@@ -284,6 +335,7 @@ What breaks for real tests, and what is done:
 | A test server on a random port (port 0), on macOS | known limit: it does not pass fenced. On Linux it does |
 | A test server that listens on every address (`0.0.0.0`, `::`, the default of some tools), on macOS | the trial of 2026-12-26 measured binding the typed port on every IPv4 and every IPv6 address: it works fenced (as without the fence). If a tool needs more than that, it is a known limit: the rule is not widened to other addresses without `security-reviewer`, since the port would be open to the network |
 | A test that needs a database or server the owner already runs | known limit: it does not pass fenced, on either system. On macOS its port is taken, so typing it gives the reason `port` |
+| Anything that needs the network, on Linux, until R4b is built | no network: an install works only from filled caches (AC22) |
 | A program that ignores `HTTPS_PROXY`; a machine that reaches the network only through a company proxy | no network; known limit |
 | A browser test (Chromium did not start under the sandbox, h2c section 13) and a test that starts a sandbox itself, as some of ikeTerm's do | known limit: they do not pass fenced, so on a host that can fence they cannot be "bắt buộc". There is no "unfenced" choice for one check |
 | `/tmp` written by name on macOS | known limit; `TMPDIR` works |
@@ -313,7 +365,7 @@ First with no network at all:
 
 Then with the proxy:
 
-3. **Network.** `npm ci` of a small package works; `example.com` is still not reached.
+3. **Network.** `npm ci` of a small package works; `example.com` is still not reached. On macOS and, once R4b is built, in the Linux leg.
 
 What follows from a failure:
 
@@ -329,7 +381,7 @@ What follows from a failure:
 - **Start mark.** Fenced, the first thing inside is a fixed `/bin/sh` text that writes one byte to a descriptor of its own, closes it, and `exec`s the program from its arguments; the owner's command is never part of that text. No byte: the fence did not start, and the check reads "Không chạy", reason `fence`. **It is never run again without the fence.**
 - **Session and descriptors.** On macOS and Linux a check has a session of its own (`setsid`); `bwrap` gets `--new-session --die-with-parent --unshare-pid --unshare-ipc` beside its network. It holds its three standard descriptors and the start mark, and no other of the host: before the program starts, every other one is set to close on `exec` (set, not closed: Rust's own error pipe is among them).
 - **Windows** has no program file for `npm`, `pnpm` or `yarn`: they are `.cmd` files, which only `cmd.exe` runs. `platform::program` finds the file, and Rust's standard library starts it through `cmd.exe` with its own quoting and refuses an argument it cannot quote safely. This is the one exception to "no shell". A refused argument gives "Không đạt" with the reason `program`. Test on Windows: an argument with a quoted `&`, `%PATH%` or `"` arrives as written or is refused, and starts nothing.
-- **Environment.** `envallow::apply` with the owner's extra names, then without `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_GIT_BASH_PATH`, which only Claude needs. Then `git_env`, `pin_home`, `TMPDIR`, `GOCACHE`. Fenced, the proxy names are replaced by the check's own. The host token, the keychain and the credential of a run's hook are never in it. Standard input is empty.
+- **Environment.** `envallow::apply` with the owner's extra names, then without `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_GIT_BASH_PATH`, which only Claude needs. Then `git_env`, `pin_home`, `TMPDIR`, `GOCACHE`. Fenced, the proxy names are taken out and the check's own set last (10.2, "The variables"). The host token, the keychain and the credential of a run's hook are never in it. Standard input is empty.
 - **Stop.** One path for the time limit, "Dừng", the kill switch (V4-4) and the end of the host. macOS and Linux: the check leads its own group. Before the kill its descendants are read by parent pid (`ps`, `platform::descendants_of`) with their start times; then the group is killed, and each descendant still there with the same start time. Fenced on Linux, the process namespace ends all of them. When the command ends **by itself**, only the group is killed: a child's parent is then process 1 and it is not found by parent pid any more. What can remain is what AC15 names; the output pipe it may hold is not waited for more than 3 s. Windows: a job object **for each check**, closed on stop and at the end; the host-wide one in `claude.rs` ends only with the host. The process is created suspended, joins its job, and only then runs, so no child is made outside the job. Rust's standard library gives no thread to resume on stable, so the host finds it with the thread list of ToolHelp; `windows-sys` has the features already.
 - **After a crash of the host** a check left behind is ended at the next start by its note (pid and start time), as `reap_orphans` does for runs.
 - **Output.** Both streams go into one pipe. The host hashes all of it (SHA-256) and holds the last 64 KiB in memory. At the end the whole window passes the filter of the run record **first**, and what stands for its last 8 KiB is kept **after**. The 8 KiB are counted in the raw window, not in the filtered text: a filtered text can be much shorter, and its last 8 KiB could reach back to the start of the window, where a secret may be cut in two and not be known. A hit that lies across the cut is kept as `***` whole. This needs one new function in `redact.rs` (`tail`), since `text` keeps the first and last half. The raw window is never written. When the values to filter with cannot be read, the output is not kept and the result says so; the state stands. The hash is stored, and is in no event.
@@ -430,6 +482,19 @@ INSERT INTO store_floor VALUES (42, 42);
 
 Capability: **`checks.run`**, beside V4-1's `checks`. Roles, forwards and refusals are V4-1's (11.3). `CheckDef` gets one more field, `localPorts?: number[]` ("Mở cổng trên máy này"), left out when empty, so lists approved before keep their approval; the app sends it only to a host with `checks.run`. The host refuses more than 20, one outside 1024 to 65535 and one named twice (`invalid_args`), and stores them sorted. The field is shown for every host, with one line under it: "Chỉ cần khi host là macOS và kiểm tra tự mở máy chủ ở cổng cố định. Trên Linux, kiểm tra luôn có mạng riêng." The question names the ports of each check.
 
+**The flag.** `HostStatus` gets **`checksRun: boolean | null`** (Rust `checks_run`), from the cap `checks.run` of this machine's host. It is not `checks`: hosts have sent that cap since V4-1 and run nothing. The page offers "Kiểm tra" by it:
+
+| `checksRun` | "Kiểm tra" on the Việc and the Task |
+| ----------- | ----------------------------------- |
+| `true` | works |
+| `false`, said by the host: it lists no `checks.run` | AC10's sentence, no row and no run button |
+| `null`: no host, or not known yet | "host not ready"; the last read stays, nothing is sent |
+| absent: the app under the page does not know the flag | nothing is drawn |
+
+- Only an explicit `false` is an older host. Absent never shows AC10's sentence.
+- **R7 puts `checks.run` in the host's `hello`**, when the runner can really run: R5, R6 and R7 are all in. R5 makes the constant (`CAP_CHECKS_RUN`) and the field, and sends no cap. The field and the cap reach `main` in one commit (10.10): with the field alone, a new host would read as an old one.
+- **A remote host.** The flag speaks of this machine's host only. For another host the run commands answer `host_too_old` without sending a frame, and the page then shows the row `false`. The card in Cài đặt sends no run command, so the answer of `host_check_list` gets `canRun: boolean`. The forward fills it from the caps of the host it asked, this machine's too; it is not on the wire.
+
 | Wire | Tauri | Args | Answer |
 | ---- | ----- | ---- | ------ |
 | `check.run` | `host_check_run` | `{ folder, names?: string[], item?: string, execution?: string }` | `{ runs: CheckRun[] }` |
@@ -462,7 +527,8 @@ Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-2
 - **`check.stop`** takes the `id` of any row, the preparing command's too. A waiting row becomes `stopped` at once. For a running one it answers at once, and the row becomes `stopped` when its processes are gone; the push tells. A row that has ended is left as it is, and an id nobody has is `not_found`. When the preparing command is stopped, the checks that waited for it read `refused`, `prepare`.
 
 - **`check.run`** without `names` takes every check. `names: [""]` runs the preparing command again. It answers at once with the waiting rows. `folder` must be the approved repo, or a worktree that repo itself lists under a workspaces folder (the default ones or `worktreeRoot` of that host's settings), told by file reads (`recorded_git`). `item` and `execution` must exist, and the execution's folder must be this one.
-- **Push.** `Event::Checks { folder }` goes only to a connection that has asked `check.results`, so an old client never gets it. It is sent when a row is made, changes its state or changes its `waitsFor`. It holds no state and no text.
+- **Push.** `Event::Checks { folder }` goes only to a connection that has asked `check.results` of that folder, so an old client never gets it. It is sent when a row is made, changes its state or changes its `waitsFor`. It holds no state and no text.
+- **`folder` in the push is the text the page asked with**, byte for byte, never a resolved path (`/private/tmp/x` for `/tmp/x`, another case on Windows). The page compares it as text with the `cwd` of the Task, and nothing polls, so another spelling is a change nobody sees. The host keeps, for each connection, the spellings it asked `check.results` with (the 200 newest), beside the folder each leads to, and sends one push for each spelling of the folder that changed. The forward passes the text on as it came.
 - **Events** (log): `check.asked`, `check.started`, `check.ended`. They hold ids, the state, the exit code and `fenced`; never a command, a path or output. `corr` is the Việc, `cause` the lần chạy.
 
 **The worker.** One thread, woken by a press, by the end of a run and by the start of the host; no timer. For the oldest row that can go it takes in order: `fence_look_checked`, the approval (all of 11.4, read again), `sandbox::refusal` (with "Chỉ chạy khi có hàng rào" on, the check reads "Không chạy", as a run by hand is refused there), the folder, no headless run going in it, the preparing command when needed, the stamp; then it runs. The state of the list is read again right before each command starts, not only at the press. A row whose folder is busy waits and does not hold the others. While a check runs it counts in `Host::run_started`, so the host stays up. At the start of a host, `running` rows become `lost`; waiting ones go through the same steps.
@@ -474,7 +540,7 @@ Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-2
 | Desktop | Host | What happens |
 | ------- | ---- | ------------ |
 | of V4-1 or older | new | nothing new is asked or sent |
-| new | of V4-1 | `checks` without `checks.run`: the list works, "Chạy kiểm tra" is off with AC10's sentence, `localPorts` is not offered |
+| new | of V4-1 | `checks` without `checks.run` (`checksRun` is `false`): the list works, "Kiểm tra" shows AC10's sentence and no run button, `localPorts` is not offered |
 | new | older | as in 11.5 |
 | any | an older host binary on this store | refuses to open it |
 
@@ -491,20 +557,22 @@ Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-2
 | **R2** The profile and the `bwrap` arguments, the start mark, trial 1 and 2 | rust | M to L, **critical** | `host/command_fence.rs` with its tests (new), `host/mod.rs`, `host/runtime/claude/sandbox.rs` (only if a private function must be opened to the crate) | AC11 (all but the domains) | |
 | **R3** Stamp | rust | S to M, critical | `git/content.rs` with its tests (new), `git/mod.rs` | AC19, AC23, AC24 | |
 | **R4** Proxy, trial 3 | rust | S to M, **critical** | `host/command_proxy.rs` with its tests (new), `host/command_fence.rs` | AC11 (the domains) | R2 |
+| **R4b** The way to the proxy on Linux, trial 3 there | rust | S to M, **critical** | `host/command_fence.rs`, `host/command_fence_tests.rs`, the Linux leg of trial 3 | AC11 (the domains), AC22 on Linux | R4 |
 | **R5** Wire, store, forwards | rust | M, standard | `host_proto/{check,mod,msg,tests}.rs`, `host/roles.rs`, `host/store.rs` (step 42), `host/store/checks.rs`, `pty_host.rs`, `lib.rs` | | V4-1 |
 | **R6** Runner | rust | M, **critical** | `host/command_run.rs` with its tests (new), `host/runtime/claude/envallow.rs` | AC12, AC14, AC15, AC16 | R2 holds |
 | **R7** Worker and results | rust | M, critical | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/tasks.rs`, `host/server.rs`, `host/redact.rs` (`tail`) | AC8 (worktrees), AC13, AC17, AC18, AC20, AC21, AC22 | R3, R4, R5, R6 |
-| **F2** "Mở cổng trên máy này"; the "chưa chạy" line of 11.6 goes | frontend | S, standard | `src/components/settings/ChecksCard.tsx`, `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/en.ts` | (10.2, Localhost) | R5 |
+| **F2** "Mở cổng trên máy này"; the "chưa chạy" sentences of 11.6 go, the card reads `canRun` | frontend | S, standard | `src/components/settings/ChecksCard.tsx`, `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/en.ts`, `src/types.ts` | (10.2, Localhost), AC10 | R7 |
 | **Q2** Tests | qa | S | `e2e-real/checks.spec.ts` (new), `e2e/checks.spec.ts` | AC11, AC13, AC15 on the real app; F2's choice | R7, F2 |
-| **S2, S3** | security | | read only | S2: R2's profile and test together, **before the first run** and after any change to either; then the trial's report, and R4. S3: R6, R7 | |
+| **S2, S3** | security | | read only | S2: R2's profile and test together, **before the first run** and after any change to either; then the trial's report, and R4; R4b's text and tests before their first run. S3: R6, R7 | |
 | **E1** | EM | S | `.github/workflows/ci.yml` (the trial's test beside the two of the fence leg; the trial file is kept outside the public repository for now, so this waits), `HANDOFF.md` | | R2 |
 
 What each Rust task takes from 10.2 to 10.4:
 
 - **R2:** `(deny default)` and the names; paths by `-D`; the start mark; session and descriptors, as one function R6 calls too; the typed ports in the profile and the function that binds them before a start; the list of mount names that were absent; the probes and the real work.
-- **R4:** the proxy, its addresses and limits; trial 3.
-- **R6:** the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark or when a typed port is taken; removing the leftover mount files; the hash and the raw window.
-- **R7:** the worker applies the switch "only fenced runs" itself through `sandbox::refusal`, before a check starts (the fence's own list no longer refuses for it); a test holds it; the filter, then the cut counted in the raw window; the reasons `fence` and `port`; `localPorts` in `check.save`; no second start.
+- **R4:** the proxy, its addresses and limits, the values of the variables; trial 3 on macOS. It does not touch `host/tasks/reactions.rs` (10.13).
+- **R4b:** the second text and its tests; `reach_proxy` for both systems. V4-2 can go on without it, but is not done on Linux.
+- **R6:** the proxy started before the fence and dropped with the check; `reach_proxy`, then `env` set last (when `reach_proxy` fails: no proxy, no variables, and the check still runs; the runner's answer keeps this apart from an error of `fence()`, see R7); the program and `PATH`; the stop with descendants; the Windows job and the suspended start; "Không chạy" without a start mark or when a typed port is taken; removing the leftover mount files; the hash and the raw window.
+- **R7:** the worker applies the switch "only fenced runs" itself through `sandbox::refusal`, before a check starts (the fence's own list no longer refuses for it); a test holds it; the filter, then the cut counted in the raw window; the reasons `fence` and `port`. **It tells an error of `fence()` from one of `reach_proxy()` by the call, not by the text:** the first is the reason `fence` and nothing runs; after the second it drops the proxy, sets no proxy variable and runs the check inside the fence with no network. A test holds each: with the second, the check ends with its own exit code, none of the eight variables is in its environment, and nothing listens for it any more. `localPorts` in `check.save`; no second start; the cap `checks.run` in `hello` (10.7), and V4-1's test that the caps do not hold it, turned over.
 
 No new crate. `bootstrap_look_up` and `bootstrap_port` are in the system library every macOS program is linked with, so the test declares them in an `extern "C"` block, in the test only, as `keychain/security.rs` does for its two functions. The rest is in `libc` and `windows-sys`.
 
@@ -523,14 +591,20 @@ Tests that must exist beside one for each criterion:
 - A canary that the 8 KiB cut falls on leaves no part of itself in any file of the data folder.
 - A `check_lists` row changed in the database runs nothing.
 - R7, the answer to a screen: each `reason` gives its sentence in both languages; a check that waits behind one in **another** folder says `check`, and `run` behind a lần chạy; a list saved with another command while a check waits gives `gone` and runs neither command; a void list gives `stale: "approval"`; a removed folder gives its last results with `folderGone`, none of them without `stale`; a stop of a waiting row, a running one, an ended one and an unknown id.
+- R5, the flag: `checksRun` is `null` with no host, `false` for a host that lists `checks` only, `true` for one that lists `checks.run`; `canRun` says the same of a remote host; the forward gives the page the `folder` of a push unchanged.
+- R7, the flag and the push: `hello` lists `checks.run`. A folder asked through a link (macOS, Linux) and in another case (Windows) is pushed with the text it was asked with. Two spellings of one folder give two pushes, and a connection that did not ask gets none.
 
 ### 10.11 For `security-reviewer`
 
-The fence and proxy (10.2) with the trial's report; a folder name with a quote, a bracket or a line break, which reaches the `sandbox-exec` profile only as a parameter (tested); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
+The fence and proxy (10.2) with the trial's report; **the way to the proxy on Linux (R4b), its text and tests before the first run**: the arguments, the descriptors, that no mark comes without a way, that nothing outside reaches the port; the proxy variables set last; a folder name with a quote, a bracket or a line break, which reaches the `sandbox-exec` profile only as a parameter (tested); the stop on three systems, `.cmd` files and the environment (10.4); filter first, cut after; the folder rule (10.7); "Mở cổng trên máy này" on macOS; that no event, log line or push holds a command, a path or output.
 
 ### 10.12 Left out
 
-A choice to run one check without the fence, on a host that can fence (advisor, 2026-12-25, in `PLAN.md` section 6). A memory limit; variables for one check; a preparing command that runs again when a lock file changes; older results on a screen (kept, only used for "đạt sau khi hỏng"); the unused compare command of `git/checks.rs`, which stays as it is; a search for processes that left the group.
+A choice to run one check without the fence, on a host that can fence (advisor, 2026-12-25, in `PLAN.md` section 6). A memory limit; variables for one check; a preparing command that runs again when a lock file changes; older results on a screen (kept, only used for "đạt sau khi hỏng"); the unused compare command of `git/checks.rs`, which stays as it is; a search for processes that left the group; a list of the domains the proxy refused a check.
+
+### 10.13 Extension HTTP address rule (proposal, not part of V4-2)
+
+An extension's HTTP request (`host/tasks/reactions.rs`) has an address rule of its own, older than the proxy's. Proposal: both use the one rule of the proxy (`command_proxy::public`), so there is one place to keep right. It changes what is refused to an extension the owner has approved, so it is a step of its own with its own ticket, test and security read, and R4 leaves the file as it is. Until then there are two rules.
 
 ## 11. Design of V4-1 (IKE-411)
 
@@ -669,7 +743,7 @@ A card "Kiểm tra" under the worktree part of Cài đặt, for the repo chosen 
 
 A void list reads, for `fence`: "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại." For `changed`: "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại."
 
-**While nothing runs yet, the card is shown and says so.** A saved list reads "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau." V4-2's app takes this line out (F2). On a host with `checks` and no `checks.run` it then shows AC10's sentence, since a newer host is there to start.
+**While nothing runs yet, the card is shown and says so.** A saved list reads "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau." V4-2's app takes this line out (F2), and the same sentence in the question of "Lưu và duyệt". The line then reads "Đã duyệt." On a host with `checks` and no `checks.run` (`canRun` is `false`, 10.7) AC10's sentence follows it, since a newer host is there to start. F2 goes out with R7 or after it, never before.
 
 The other way, hiding the card until `checks.run` is there, was not chosen. An older host must show AC10's sentence, so the owner would restart the host as told and see the card disappear. The PM could also not accept V4-1 in the app. Its cost was weighed: a release between the two steps has a list that does nothing yet, and says it.
 
