@@ -1655,7 +1655,8 @@ fn sandbox_key(cfg: &SandboxSet, deny_read: Vec<String>, allow_read: Vec<String>
         "autoAllowBashIfSandboxed": false,
         // macOS: lets Go programs (`gh`) reach the system's TLS trust service; without it their HTTPS fails certificate checks
         "enableWeakerNetworkIsolation": true,
-        "filesystem": { "denyRead": deny_read, "allowRead": allow_read, "denyWrite": deny_write, "allowWrite": allow_write },
+        // the host states the file rules outright
+        "filesystem": { "disabled": false, "denyRead": deny_read, "allowRead": allow_read, "denyWrite": deny_write, "allowWrite": allow_write },
         "network": { "allowedDomains": cfg.domains, "strictAllowlist": true },
     })
 }
@@ -1892,6 +1893,20 @@ mod tests {
         let deny = list(&v["permissions"]["deny"]);
         let folder = rule_path(&data.join(crate::host::transcript::DIR));
         assert!(deny.contains(&format!("Read({folder}/**)")) && !deny.iter().any(|r| r.contains("ex-3e7")), "the folder is named, no record");
+    }
+
+    #[test]
+    fn the_host_states_the_file_rules_outright() {
+        let cfg = SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None };
+        let [a, b, c, d] = ["/a", "/b", "/c", "/d"].map(|p| vec![p.to_string()]);
+        let guard = json!({ "sandbox": sandbox_key(&cfg, a, b, c, d), "permissions": { "deny": [] } });
+        let want = json!({ "disabled": false, "denyRead": ["/a"], "allowRead": ["/b"], "denyWrite": ["/c"], "allowWrite": ["/d"] });
+        assert_eq!(guard["sandbox"]["filesystem"], want);
+        // the settings of an interactive run: what its own `filesystem` says does not stay
+        let mut argv: Vec<String> = ["claude", "--settings", r#"{"sandbox":{"filesystem":{"disabled":true}}}"#].map(String::from).to_vec();
+        into_argv(&mut argv, &guard).unwrap();
+        let written: Value = serde_json::from_str(&argv[2]).unwrap();
+        assert_eq!(written["sandbox"]["filesystem"], want);
     }
 
     #[test]
