@@ -304,3 +304,98 @@ fn both_are_still_empty(data: &Path) {
         assert_eq!(entries.count(), 0);
     }
 }
+
+/// git starts a filter by its name, from the folder it reads: no PATH entry that is relative or lies in that folder is searched.
+#[cfg(unix)]
+#[test]
+fn the_apps_git_searches_no_path_entry_that_leads_into_the_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("iketerm-apppath-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join("tools")).unwrap();
+    fs::create_dir_all(root.join("bin")).unwrap();
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&repo).args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgSign=false"]).args(args).status().unwrap().success(), "{args:?}");
+    run(&["init", "-q"]);
+    fs::write(repo.join(".gitattributes"), "*.bin filter=ikt\n").unwrap();
+    fs::write(repo.join("a.bin"), "one").unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-q", "-m", "a"]);
+    // the filter the test names itself, so no config of this machine plays a part: in the folder, and the stand-in outside it
+    let (used, canary) = (root.join("used"), root.join("canary"));
+    for (path, mark) in [(repo.join("ikt-filter"), &canary), (repo.join("tools/ikt-filter"), &canary), (root.join("bin/ikt-filter"), &used)] {
+        fs::write(&path, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", mark.display())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // of the same length, so git has to read it
+    fs::write(repo.join("a.bin"), "two").unwrap();
+    let path = repo.to_str().unwrap();
+    let login = format!(".:tools:{}:{}:{}", repo.join("tools").display(), root.join("bin").display(), std::env::var("PATH").unwrap());
+    let filtered = ["-c", "filter.ikt.clean=ikt-filter"];
+    let (status, diff) = crate::pty::test_login::with(login, || (git(path, &[&filtered[..], &["status", "--porcelain"]].concat()), git(path, &[&filtered[..], &["diff"]].concat())));
+    assert!(status.unwrap().contains("a.bin"));
+    assert!(diff.unwrap().contains("a.bin"));
+    assert!(used.exists() && !canary.exists(), "the stand-in ran, and no program of the folder");
+    // asked from a folder below the top: an entry elsewhere in the repo is not searched either
+    fs::create_dir_all(repo.join("sub")).unwrap();
+    let login = format!("{}:{}:{}", repo.join("tools").display(), root.join("bin").display(), std::env::var("PATH").unwrap());
+    let below = repo.join("sub");
+    let status = crate::pty::test_login::with(login, || git(below.to_str().unwrap(), &[&filtered[..], &["status", "--porcelain"]].concat()));
+    assert!(status.unwrap().contains("a.bin"));
+    assert!(!canary.exists(), "a program of the repo ran");
+    // the repo's top is the home folder: what is in the folder worked in still goes
+    fs::create_dir_all(below.join("bin")).unwrap();
+    fs::copy(repo.join("tools/ikt-filter"), below.join("bin/ikt-filter")).unwrap();
+    super::hardened::TEST_HOME.set(Some(fs::canonicalize(&repo).unwrap()));
+    let login = format!("{}:{}:{}", below.join("bin").display(), root.join("bin").display(), std::env::var("PATH").unwrap());
+    let status = crate::pty::test_login::with(login, || git(below.to_str().unwrap(), &[&filtered[..], &["status", "--porcelain"]].concat()));
+    super::hardened::TEST_HOME.set(None);
+    assert!(status.unwrap().contains("a.bin"));
+    assert!(!canary.exists(), "a program of the folder ran");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_cleaned_path_is_never_empty() {
+    let dir = std::env::temp_dir();
+    for raw in ["", "."] {
+        let kept = super::hardened::path_without(raw.as_ref(), &dir);
+        assert!(!kept.is_empty() && kept.iter().all(|d| d.is_absolute()), "{raw:?}: {kept:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn at_home_and_above_only_relative_entries_are_dropped() {
+    use std::path::PathBuf;
+    let home = crate::host::runtime::claude::sandbox::host_home().expect("a home folder");
+    let own = [home.join(".local/bin"), PathBuf::from("/usr/bin")];
+    let raw = format!(".:{}:/usr/bin", own[0].display());
+    for folder in [home.as_path(), Path::new("/")] {
+        assert_eq!(super::hardened::path_without(raw.as_ref(), folder), own, "{folder:?}");
+    }
+    // a repository below home still loses its own entries (nothing is made there)
+    let repo = home.join("iketerm-not-made-repo");
+    let raw = format!(".:{}/tools:{}:/usr/bin", repo.display(), own[0].display());
+    assert_eq!(super::hardened::path_without(raw.as_ref(), &repo), own);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_folder_is_cleaned_first_and_then_the_top_of_its_repository() {
+    use std::path::PathBuf;
+    let root = std::env::temp_dir().join(format!("iketerm-homerepo-{}", std::process::id()));
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(root.join("proj/x")).unwrap();
+    let root = fs::canonicalize(&root).unwrap();
+    let (folder, own) = (root.join("proj/x"), [root.join(".local/bin"), PathBuf::from("/usr/bin")]);
+    let raw = format!("{}/bin:{}/tools:{}:/usr/bin", folder.display(), root.display(), own[0].display());
+    // the top holds home: its own entries stay, the folder's go
+    super::hardened::TEST_HOME.set(Some(root.clone()));
+    assert_eq!(super::hardened::path_for(raw.as_ref(), &folder), [root.join("tools"), own[0].clone(), own[1].clone()]);
+    // any other repository: everything inside its top goes
+    super::hardened::TEST_HOME.set(Some(PathBuf::from("/no/such/home")));
+    assert_eq!(super::hardened::path_for(raw.as_ref(), &folder), [PathBuf::from("/usr/bin")]);
+    super::hardened::TEST_HOME.set(None);
+    fs::remove_dir_all(&root).unwrap();
+}

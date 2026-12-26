@@ -300,9 +300,10 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
     };
     // the host starts its own `claude`, with the checked arguments
     let (args, own) = claude_args(&spawn.argv).map_err(RuntimeError::Invalid)?;
+    let cwd = spawn.cwd.clone().unwrap_or_else(|| req.cwd.clone());
     let launcher = match &adapter.launcher {
         Some(l) => l.clone(),
-        None => Launcher { program: find_claude().ok_or_else(|| RuntimeError::Unavailable("claude is not installed, or not on the PATH of the user's login shell".into()))?, lead: vec![] },
+        None => Launcher { program: find_claude(Path::new(&cwd)).ok_or_else(|| RuntimeError::Unavailable("claude is not installed, or not on the PATH of the user's login shell".into()))?, lead: vec![] },
     };
     let settings = ["--settings".to_string(), own.unwrap_or_else(|| "{}".into())];
     let command: Vec<String> = std::iter::once(launcher.program.to_string_lossy().into_owned()).chain(launcher.lead).chain(args).chain(settings).collect();
@@ -317,6 +318,13 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
     }
     // a request never chooses the hook's variables (IKE-277): they are set below, last, or the session has none
     strip_own_env(&mut spawn.env);
+    // the run's `PATH`, the request's or the user's, as a headless run's. Here and not in the session, which the user's own tabs share
+    if !spawn.env.keys().any(|name| super::is_path(name))
+        && let Some(path) = super::users_path()
+    {
+        spawn.env.insert("PATH".into(), path);
+    }
+    super::clean_run_path(&mut spawn.env, Path::new(&cwd));
     let mut go: Option<PathBuf> = None;
     let mut credential = None;
     if let (Some(dir), Some(st)) = (&adapter.data_dir, fence) {
@@ -327,7 +335,6 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
         spawn.env.insert(HOOK_CREDENTIAL_ENV.into(), token.clone());
         credential = Some(token);
         // as a headless run (IKE-274): git without the global config, the host's identity, the Desktop's own values first
-        let cwd = spawn.cwd.clone().unwrap_or_else(|| req.cwd.clone());
         for (k, v) in super::sandbox::git_env(super::sandbox::fences(st), Path::new(&cwd), req.git_common.as_deref().map(Path::new)) {
             spawn.env.entry(k).or_insert(v);
         }
@@ -572,6 +579,21 @@ mod tests {
 
     fn hook(event: &str, notification: Option<&str>) -> HookEvent {
         HookEvent { event: event.into(), session_id: Some("sid-1".into()), notification_type: notification.map(String::from) }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_interactive_run_gets_no_path_entry_that_leads_into_its_folder() {
+        let repo = std::env::temp_dir().join(format!("iketerm-tabpath-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join("tools")).unwrap();
+        let t = Arc::new(Terminals::default());
+        let mut req = request("tab-path");
+        req.cwd = repo.to_string_lossy().into_owned();
+        req.interactive.as_mut().unwrap().cwd = Some(req.cwd.clone());
+        let raw = format!(".:tools:{}:/usr/bin", repo.join("tools").display());
+        crate::pty::test_login::with(raw, || adapter(&t).start(req, Arc::new(Collect::default()))).unwrap();
+        assert_eq!(t.spawned.lock().unwrap()[0].env.get("PATH").map(String::as_str), Some("/usr/bin"));
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 
     #[test]

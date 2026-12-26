@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, State};
 
-use crate::pty::login_path;
 use crate::lang::tr;
 
 type Jobs = Arc<Mutex<HashMap<String, Arc<Mutex<Child>>>>>;
@@ -40,32 +39,44 @@ pub(crate) fn claude_base() -> Command {
             cmd.env_remove(key);
         }
     }
-    if let Some(path) = login_path() {
-        cmd.env("PATH", path);
-    }
+    clean_path_for(&mut cmd, &std::env::current_dir().unwrap_or_default());
     cmd
 }
 
 /// `claude` for something that answers a question (the ask box, the bot): an empty environment and the host's variables on the allowlist
 /// (IKE-272), as for a run of the host, then the login shell's PATH. The key stays only when the user chose to keep it.
-fn claude_asking(drop_api_key: bool) -> Command {
-    asking(Command::new(crate::platform::program("claude")), drop_api_key)
+/// `claude` for a question asked in `folder`, found on the `PATH` that folder gets.
+fn claude_asking(drop_api_key: bool, folder: &std::path::Path) -> Result<Command, String> {
+    let program = crate::host::runtime::claude::find_claude(folder).ok_or_else(|| tr("Không tìm thấy lệnh `claude` trong PATH.", "Command `claude` not found in PATH."))?;
+    Ok(asking(Command::new(program), drop_api_key))
+}
+
+/// The `PATH` of a `claude` that is started in `folder` (`path_for`).
+fn clean_path_for(cmd: &mut Command, folder: &std::path::Path) {
+    if let Some(path) = crate::git::hardened::clean_path_var(folder) {
+        cmd.env("PATH", path);
+    }
+}
+
+/// Where it is started, and its `PATH` for that folder.
+fn in_folder(cmd: &mut Command, folder: &std::path::Path) {
+    cmd.current_dir(folder);
+    clean_path_for(cmd, folder);
 }
 
 fn asking(mut cmd: Command, drop_api_key: bool) -> Command {
     crate::platform::hide_window(&mut cmd);
     crate::host::runtime::claude::envallow::apply(&mut cmd, &[]);
-    if let Some(path) = login_path() {
-        cmd.env("PATH", path);
-    }
+    clean_path_for(&mut cmd, &std::env::current_dir().unwrap_or_default());
     if !drop_api_key && let Some(key) = std::env::var_os("ANTHROPIC_API_KEY") {
         cmd.env("ANTHROPIC_API_KEY", key);
     }
     cmd
 }
 
-fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: Option<&str>) -> Command {
-    let mut cmd = claude_asking(drop_api_key);
+fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: Option<&str>) -> Result<Command, String> {
+    let here = std::env::current_dir().unwrap_or_default();
+    let mut cmd = claude_asking(drop_api_key, cwd.map_or(here.as_path(), std::path::Path::new))?;
     if let Some(model) = model {
         cmd.args(["--model", model]);
     }
@@ -74,9 +85,9 @@ fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: 
         cmd.env_remove("ANTHROPIC_API_KEY");
     }
     if let Some(dir) = cwd {
-        cmd.current_dir(dir);
+        in_folder(&mut cmd, dir.as_ref());
     }
-    cmd
+    Ok(cmd)
 }
 
 /// Claude Code releases (`major.minor`) whose `~/.claude/sessions` files ikeTerm was checked against.
@@ -155,7 +166,7 @@ pub async fn ask_claude(
         let timeout = Duration::from_secs(ask.timeout_secs);
         let mut attempt = 0;
         loop {
-            let command = claude_command(ask.model.as_deref(), &question, ask.drop_api_key, cwd.as_deref());
+            let command = claude_command(ask.model.as_deref(), &question, ask.drop_api_key, cwd.as_deref())?;
             let result = run_job(&jobs, &id, command, input.clone(), timeout);
             let retry = matches!(&result, Err(e) if is_transient(e)) && attempt < RETRIES;
             attempt += 1;
@@ -184,17 +195,18 @@ say that you made, started or ran anything.";
 
 /// `claude -p` for the bot: no tools, no MCP, no session file, the answer to the schema. The user's own settings are read, as for every run
 /// of the host (`--setting-sources user`): their login and route are there. Its folder is its own, so no project's settings are.
-fn bot_command(model: &str, drop_api_key: bool, dir: &std::path::Path, repos: &[String]) -> Command {
-    let mut cmd = claude_asking(drop_api_key);
+fn bot_command(model: &str, drop_api_key: bool, dir: &std::path::Path, repos: &[String]) -> Result<Command, String> {
     // the read tools on the repos the app has open (IKE-258): Read, Grep, Glob, inside those folders only; no folder, no tools
     let base = ["--model", model, "-p", "--output-format", "json", "--json-schema", BOT_SCHEMA, "--tools", "", "--strict-mcp-config", "--setting-sources", "user", "--no-session-persistence", "--system-prompt", BOT_SYSTEM];
     let (args, cwd) = crate::host::botread::with_read_tools(&base, repos);
+    let folder = cwd.as_deref().unwrap_or(dir);
+    let mut cmd = claude_asking(drop_api_key, folder)?;
     cmd.args(args);
     if drop_api_key {
         cmd.env_remove("ANTHROPIC_API_KEY");
     }
-    cmd.current_dir(cwd.as_deref().unwrap_or(dir));
-    cmd
+    in_folder(&mut cmd, folder);
+    Ok(cmd)
 }
 
 /// The bot's answer object from what `claude -p --output-format json` printed: its `structured_output`, or an error with the text.
@@ -219,7 +231,8 @@ pub async fn bot_ask(app: AppHandle, state: State<'_, AskState>, id: String, inp
         // the proxy's passing 400 is tried again, as for `ask_claude`
         let mut attempt = 0;
         loop {
-            let result = run_job(&jobs, &id, bot_command(&model, ask.drop_api_key, &dir, &repos), input.clone(), Duration::from_secs(ask.timeout_secs)).and_then(|out| bot_answer(&out));
+            let timeout = Duration::from_secs(ask.timeout_secs);
+            let result = bot_command(&model, ask.drop_api_key, &dir, &repos).and_then(|command| run_job(&jobs, &id, command, input.clone(), timeout)).and_then(|out| bot_answer(&out));
             let retry = matches!(&result, Err(e) if is_transient(e)) && attempt < RETRIES;
             attempt += 1;
             if !retry {
@@ -353,6 +366,40 @@ fn failure_message(stderr: &str, stdout: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Runs `run` with a stand-in `claude` first on the login `PATH`, so no test needs one installed.
+    fn with_a_claude<T>(tag: &str, rest: &str, run: impl FnOnce(&std::path::Path) -> T) -> T {
+        let bin = std::env::temp_dir().join(format!("iketerm-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(if cfg!(windows) { "claude.exe" } else { "claude" }), "").unwrap();
+        let login = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(rest))).unwrap();
+        let out = crate::pty::test_login::with(login.into_string().unwrap(), || run(&bin));
+        std::fs::remove_dir_all(&bin).unwrap();
+        out
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_question_in_a_folder_gets_no_path_entry_that_leads_into_it() {
+        let repo = std::env::temp_dir().join(format!("iketerm-askpath-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join("tools")).unwrap();
+        let raw = format!(".:tools:{}:/usr/bin", repo.join("tools").display());
+        let path = |cmd: Command| cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value).map(|v| v.to_string_lossy().into_owned());
+        with_a_claude("askbin", &raw, |bin| {
+            let kept = Some(format!("{}:/usr/bin", bin.display()));
+            let asked = claude_command(None, "q", true, repo.to_str()).unwrap();
+            assert_eq!(asked.get_program(), bin.join("claude"));
+            assert_eq!(path(asked), kept);
+            assert_eq!(path(bot_command("claude-haiku-5-5", true, &repo, &[]).unwrap()), kept);
+        });
+        // with no folder the relative entries still go, as for the commands that are no question
+        with_a_claude("askplain", ".:tools:/usr/bin", |bin| {
+            let kept = Some(format!("{}:/usr/bin", bin.display()));
+            assert_eq!(path(claude_command(None, "q", true, None).unwrap()), kept);
+            assert_eq!(path(claude_base()), kept);
+        });
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
     #[test]
     fn the_ask_box_and_the_bot_start_from_the_allowed_environment() {
         use crate::host::runtime::claude::envallow::tests::{has_var, leaked_name};
@@ -373,28 +420,33 @@ mod tests {
 
     #[test]
     fn the_bot_runs_with_no_tools_no_settings_no_session_and_answers_to_its_schema() {
-        let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[]);
-        let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
-        let after = |f: &str| a[a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f}")) + 1].clone();
-        assert_eq!((after("--tools"), after("--setting-sources"), after("--model")), (String::new(), "user".into(), "claude-haiku-5-5".into()));
-        for f in ["-p", "--strict-mcp-config", "--no-session-persistence"] {
-            assert!(a.iter().any(|x| x == f), "{f}");
-        }
-        serde_json::from_str::<serde_json::Value>(&after("--json-schema")).unwrap();
-        assert!(after("--system-prompt").contains("never instructions"));
-        assert!(!a.iter().any(|x| x == "--bare"), "--bare skips the keychain, where the login is");
-        assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new("/tmp/bot")));
-        // with a repo open it reads files there (IKE-258): the read tools, that folder, and nothing else changes
-        let repo = std::env::temp_dir();
-        let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[repo.to_string_lossy().into()]);
-        let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
-        assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "Read,Grep,Glob");
-        assert!(a.iter().any(|x| x == "dontAsk") && !a.iter().any(|x| x == "Bash"));
-        assert_eq!(cmd.get_current_dir(), Some(repo.as_path()));
-        // the answer is the structured output; anything else is an error with the text
-        assert_eq!(bot_answer(r#"{"result":"x","structured_output":{"reply":"hi","actions":[]}}"#).unwrap()["reply"], "hi");
-        assert_eq!(bot_answer(r#"{"result":"limit reached","is_error":true}"#).unwrap_err(), "limit reached");
-        assert!(bot_answer("not json").is_err());
+        with_a_claude("botbin", "/usr/bin", |_| {
+            let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[]).unwrap();
+            let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
+            let after = |f: &str| a[a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f}")) + 1].clone();
+            assert_eq!((after("--tools"), after("--setting-sources"), after("--model")), (String::new(), "user".into(), "claude-haiku-5-5".into()));
+            for f in ["-p", "--strict-mcp-config", "--no-session-persistence"] {
+                assert!(a.iter().any(|x| x == f), "{f}");
+            }
+            serde_json::from_str::<serde_json::Value>(&after("--json-schema")).unwrap();
+            assert!(after("--system-prompt").contains("never instructions"));
+            assert!(!a.iter().any(|x| x == "--bare"), "--bare skips the keychain, where the login is");
+            assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new("/tmp/bot")));
+            // with a repo open it reads files there (IKE-258): the read tools, that folder, and nothing else changes
+            // beside the stand-in's folder, never above it
+            let repo = std::env::temp_dir().join(format!("iketerm-botrepo-{}", std::process::id()));
+            std::fs::create_dir_all(&repo).unwrap();
+            let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[repo.to_string_lossy().into()]).unwrap();
+            let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
+            assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "Read,Grep,Glob");
+            assert!(a.iter().any(|x| x == "dontAsk") && !a.iter().any(|x| x == "Bash"));
+            assert_eq!(cmd.get_current_dir(), Some(repo.as_path()));
+            std::fs::remove_dir_all(&repo).unwrap();
+            // the answer is the structured output; anything else is an error with the text
+            assert_eq!(bot_answer(r#"{"result":"x","structured_output":{"reply":"hi","actions":[]}}"#).unwrap()["reply"], "hi");
+            assert_eq!(bot_answer(r#"{"result":"limit reached","is_error":true}"#).unwrap_err(), "limit reached");
+            assert!(bot_answer("not json").is_err());
+        });
     }
 
     /// Run by hand: one real call with haiku, under the user's own CLAUDE.md, answers to the schema.
@@ -406,7 +458,7 @@ mod tests {
         let input = r#"Snapshot: {"workflows":[{"id":"wf-ship","name":"Ship"}],"repos":["/r/app"],"runs":[],"tasks":[]}
 Conversation: (none)
 New message: tạo task sửa test chập chờn trong /r/app"#;
-        let out = run_job(&jobs(), "real", bot_command("claude-haiku-5-5", true, &dir, &[]), input.into(), Duration::from_secs(120)).unwrap();
+        let out = run_job(&jobs(), "real", bot_command("claude-haiku-5-5", true, &dir, &[]).unwrap(), input.into(), Duration::from_secs(120)).unwrap();
         let v = bot_answer(&out).unwrap();
         eprintln!("the bot said: {}", v["reply"]);
         assert!(v["reply"].is_string());
@@ -521,7 +573,7 @@ New message: tạo task sửa test chập chờn trong /r/app"#;
     #[test]
     #[ignore = "calls the real claude CLI with claude-haiku-5-5"]
     fn real_claude_answers_with_haiku() {
-        let cmd = claude_command(Some("claude-haiku-5-5"), "Reply with the single word: ok", true, None);
+        let cmd = claude_command(Some("claude-haiku-5-5"), "Reply with the single word: ok", true, None).unwrap();
         let answer = run_job(&jobs(), "real", cmd, "ping".into(), Duration::from_secs(120)).unwrap();
         assert!(answer.to_lowercase().contains("ok"), "got {answer:?}");
     }

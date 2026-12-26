@@ -342,19 +342,21 @@ const ARGS: &[&str] = &[
 fn claude_once(dir: &std::path::Path, repos: &[String], input: &str) -> Result<Value, String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
-    let program = crate::host::runtime::claude::find_claude().ok_or_else(|| tr("Không tìm thấy `claude`.", "`claude` not found."))?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // the folders the app allowed the phone: the bot reads files in them, and in nothing else (IKE-258)
     let (args, cwd) = crate::host::botread::with_read_tools(ARGS, repos);
+    let folder = cwd.as_deref().unwrap_or(dir);
+    let program = crate::host::runtime::claude::find_claude(folder).ok_or_else(|| tr("Không tìm thấy `claude`.", "`claude` not found."))?;
     let mut cmd = Command::new(program);
     cmd.args(args);
-    cmd.current_dir(cwd.as_deref().unwrap_or(dir)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // the host's own variables are not inherited (IKE-272): the built-in list, nothing from the host's credentials. The bot reads files and runs
     // nothing, so the extra names of the Settings are not given to it. No session inside a session, the system account's ~/.claude, no key
     // that would bypass the login: none of those is on the list.
     crate::host::runtime::claude::envallow::apply(&mut cmd, &[]);
-    if let Some(p) = crate::pty::login_path() {
-        cmd.env("PATH", p);
+    // no relative entry and none inside the folder the bot runs in
+    if let Some(path) = crate::git::hardened::clean_path_var(folder) {
+        cmd.env("PATH", path);
     }
     #[cfg(windows)]
     {
@@ -1023,6 +1025,27 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
+
+    /// The bot runs in a folder the app allowed: its `PATH` leads nowhere into it.
+    #[cfg(unix)]
+    #[test]
+    fn the_bot_is_given_no_path_entry_that_leads_into_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("iketerm-botpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (repo, bin, seen) = (root.join("repo"), root.join("bin"), root.join("seen"));
+        std::fs::create_dir_all(repo.join("tools")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude"), format!("#!/bin/sh\nprintf %s \"$PATH\" > '{}'\n", seen.display())).unwrap();
+        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let login = format!("{}:.:{}:{}", bin.display(), repo.join("tools").display(), std::env::var("PATH").unwrap());
+        // the stand-in gives no answer: only what it was started with is looked at
+        let _ = crate::pty::test_login::with(login, || super::claude_once(&root.join("own"), &[repo.to_string_lossy().into_owned()], "{}"));
+        let got = std::fs::read_to_string(&seen).expect("the stand-in ran");
+        assert!(got.split(':').all(|entry| entry.starts_with('/') && !std::path::Path::new(entry).starts_with(&repo)), "{got}");
+        assert!(got.split(':').any(|entry| std::path::Path::new(entry) == bin), "{got}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// IKE-276: the bot starts with the token as the store has it now. Settings' polling left the old answer in this process's 30 seconds, and
     /// the app (the other process) removed the token: the bot says so and does not start with the stale one. Only macOS keeps tokens in the

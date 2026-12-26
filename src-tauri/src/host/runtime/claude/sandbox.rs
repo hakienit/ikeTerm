@@ -1011,9 +1011,10 @@ fn git_config(file: Option<&Path>, key: &str) -> Option<String> {
         Some(f) => c.arg("--file").arg(f).arg("--no-includes"),
         None => c.arg("--global"),
     };
-    c.args(["--get", key]).current_dir(std::env::temp_dir()).env("GIT_CONFIG_NOSYSTEM", "1");
-    if let Some(p) = crate::pty::login_path() {
-        c.env("PATH", p);
+    let temp = std::env::temp_dir();
+    c.args(["--get", key]).current_dir(&temp).env("GIT_CONFIG_NOSYSTEM", "1");
+    if let Some(path) = crate::git::hardened::clean_path_var(&temp) {
+        c.env("PATH", path);
     }
     crate::platform::hide_window(&mut c);
     let out = crate::fetch::run_capped(c, None, std::time::Duration::from_secs(5)).ok()?;
@@ -1748,6 +1749,21 @@ pub fn into_argv(argv: &mut [String], guard: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hosts_config_question_searches_no_path_entry_in_the_folder_it_runs_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("iketerm-cfgpath-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/git"), "#!/bin/sh\necho other\n").unwrap();
+        std::fs::set_permissions(root.join("bin/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(root.join("config"), "[user]\n\tname = kept\n").unwrap();
+        let login = format!(".:{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
+        let got = crate::pty::test_login::with(login, || git_config(Some(&root.join("config")), "user.name"));
+        assert_eq!(got.as_deref(), Some("kept"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// A new, empty folder for one test, as a real path.
     fn tmp(name: &str) -> PathBuf {
@@ -4397,7 +4413,7 @@ mod tests {
     #[cfg(unix)]
     fn product_run(req: &crate::host::runtime::RunRequest, extra: &[String], guard: &Value, work: &Path, tmp: &Path, n: usize) -> read_probe::Run {
         use super::super::{build as build_argv, find_claude, Launcher};
-        let Some(program) = find_claude() else { return read_probe::Run { ev: vec![], timed_out: false } };
+        let Some(program) = find_claude(work) else { return read_probe::Run { ev: vec![], timed_out: false } };
         let spec = build_argv(&Launcher { program, lead: vec![] }, req).unwrap();
         let mut cmd = std::process::Command::new(&spec.program);
         cmd.args(&spec.args).args(extra).arg("--settings").arg(guard.to_string()).current_dir(work);

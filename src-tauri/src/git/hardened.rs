@@ -197,16 +197,52 @@ pub fn clean_env(host: impl IntoIterator<Item = (OsString, OsString)>) -> Vec<(O
     env
 }
 
-/// The PATH the host's programs are found on and get: the login one, less a relative entry and any entry inside `folder`.
+/// The PATH the host's programs are found on and get: the login one, less a relative entry and any entry inside `folder`. Never empty
+/// (`path_for`).
 pub(crate) fn clean_path(folder: &Path) -> Vec<PathBuf> {
     let raw = crate::pty::login_path().map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_default();
-    path_without(&raw, folder)
+    path_for(&raw, folder)
 }
 
-pub(crate) fn path_without(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
+/// `clean_path` as the value of a `PATH`. `None` only where an entry cannot be joined, which splitting gives none of.
+pub(crate) fn clean_path_var(folder: &Path) -> Option<OsString> {
+    std::env::join_paths(clean_path(folder)).ok()
+}
+
+/// The rule for what is started in `folder`: `path_without` for the folder, then for the top of its repository.
+pub(crate) fn path_for(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
+    let kept = path_without(raw, folder);
+    let Ok((top, ..)) = git_dirs(folder) else { return kept };
+    std::env::join_paths(&kept).map_or(kept, |of_folder| path_without(&of_folder, &top))
+}
+
+#[cfg(test)]
+thread_local!(pub(crate) static TEST_HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
+
+/// The home folder, or what a test of this thread says it is.
+fn home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.with_borrow(Clone::clone) {
+        return Some(home);
+    }
+    crate::host::runtime::claude::sandbox::host_home()
+}
+
+/// What a `PATH` with nothing left of it is.
+pub(crate) const SYSTEM_PATH: &str = if cfg!(windows) { r"C:\Windows\System32" } else { "/usr/bin:/bin" };
+
+/// `raw` less its relative entries and those that lead into `folder`. Where `folder` is the home folder or holds it, only the relative
+/// ones go: the user's own tools live under it. Only `folder` is looked at.
+pub(super) fn path_without(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
     let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let inside = |d: &Path| d.starts_with(folder) || std::fs::canonicalize(d).is_ok_and(|c| c.starts_with(&real));
-    std::env::split_paths(raw).filter(|d| d.is_absolute() && !inside(d)).collect()
+    let holds_home = home().is_some_and(|home| home.starts_with(&real));
+    let inside = |d: &Path| !holds_home && (d.starts_with(folder) || std::fs::canonicalize(d).is_ok_and(|c| c.starts_with(&real)));
+    let mut kept: Vec<PathBuf> = std::env::split_paths(raw).filter(|d| d.is_absolute() && !inside(d)).collect();
+    // never empty: an empty `PATH` means the folder a program is started in
+    if kept.is_empty() {
+        kept = std::env::split_paths(SYSTEM_PATH).collect();
+    }
+    kept
 }
 
 /// `name` by absolute path on `path`, or why not (the host has no git, or no `gh` login to make a pull request with).
@@ -789,7 +825,7 @@ pub fn open(data: &Path, folder: &str) -> Result<Opened, String> {
     let hooks = hooks_dir(data)?;
     let no_hooks = no_hooks_file(data)?;
     let (top, gitdir, common) = git_dirs(Path::new(folder))?;
-    let path = clean_path(&top);
+    let path = clean_path(Path::new(folder));
     #[cfg(test)]
     let extra = seam(&top).map(|s| s.1).unwrap_or_default();
     #[cfg(not(test))]
@@ -1239,6 +1275,24 @@ mod tests {
         let found = find_program("tool", &kept, &root.join("repo")).unwrap();
         assert!(found.to_string_lossy().eq_ignore_ascii_case(&outside.join(name).to_string_lossy()), "{found:?}");
         assert!(find_program("nope-not-here", &kept, &root.join("repo")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hosts_git_is_given_the_path_of_the_folder_asked_where_the_top_is_home() {
+        let root = scratch("home");
+        std::fs::create_dir_all(root.join("repo/sub")).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(root.join("repo")).status().unwrap().success());
+        let repo = std::fs::canonicalize(root.join("repo")).unwrap();
+        let folder = repo.join("sub");
+        let own = folder.join("bin");
+        let raw = format!("{}:{}", own.display(), std::env::var("PATH").unwrap());
+        TEST_HOME.set(Some(repo));
+        let opened = crate::pty::test_login::with(raw, || open(&root.join("data"), folder.to_str().unwrap()));
+        TEST_HOME.set(None);
+        let Ok(Opened::Ready(git)) = opened else { panic!("not opened") };
+        assert!(!git.path.contains(&own), "{:?}", git.path);
         let _ = std::fs::remove_dir_all(&root);
     }
 

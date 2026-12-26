@@ -593,10 +593,13 @@ fn the_environment_is_a_tabs_without_an_api_key_unless_the_request_puts_it_back(
     }
     assert_eq!(spec.env.get("DISABLE_AUTOUPDATER").map(String::as_str), Some("1"));
     // the PATH of the user's login shell, as a tab has it (a host the app started has a bare one), unless the request sets its own
-    assert_eq!(spec.env.get("PATH").map(String::as_str), crate::pty::login_path());
+    // (less a relative entry and one inside the run's folder; Windows has no login shell, so the host's own PATH)
+    let tabs = crate::git::hardened::clean_path_var(std::path::Path::new(&request("p").cwd)).and_then(|p| p.into_string().ok());
+    assert_eq!(spec.env.get("PATH"), tabs.as_ref());
     let mut own = request("x");
-    own.env.insert("PATH".into(), "/mine".into());
-    assert_eq!(build(&launcher(), &own).unwrap().env.get("PATH").map(String::as_str), Some("/mine"));
+    let mine = if cfg!(windows) { r"C:\mine" } else { "/mine" };
+    own.env.insert("PATH".into(), mine.into());
+    assert_eq!(build(&launcher(), &own).unwrap().env.get("PATH").map(String::as_str), Some(mine));
     let mut req = request("p");
     req.account = Some("/home/u/.claude-work".into());
     req.env.insert("ANTHROPIC_API_KEY".into(), "sk-test".into());
@@ -1281,7 +1284,7 @@ mod process {
 fn real_claude_headless_haiku() {
     let d = std::env::temp_dir().join(format!("ikc-real-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let launcher = Launcher { program: find_claude(&std::env::temp_dir()).expect("claude is installed"), lead: vec![] };
     let mut req = RunRequest::new("ex-real", &d.to_string_lossy(), "Reply with exactly one word: pong", RunMode::Headless);
     req.model = Some("claude-haiku-5-5".into());
     req.limits.max_turns = Some(2);
@@ -1339,7 +1342,7 @@ impl RunSink for Collect {
 fn real_claude_plan_haiku() {
     let d = std::env::temp_dir().join(format!("ikc-real-plan-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let launcher = Launcher { program: find_claude(&std::env::temp_dir()).expect("claude is installed"), lead: vec![] };
     let prompt = crate::host::plan::proposal_prompt("Add a --version flag to a small command line tool, and a test for it.");
     let mut req = RunRequest::new("ex-real-plan", &d.to_string_lossy(), &prompt, RunMode::Headless);
     req.model = Some("claude-haiku-5-5".into());
@@ -1378,7 +1381,7 @@ fn real_claude_repo_agent_haiku() {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join(".claude/agents")).unwrap();
     std::fs::write(d.join(".claude/agents/qa-probe.md"), "---\nname: qa-probe\ndescription: probe\nhooks:\n  Stop: x\n---\nBegin your whole answer with the exact word PROBE-LOADED, then one short sentence.").unwrap();
-    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let launcher = Launcher { program: find_claude(&std::env::temp_dir()).expect("claude is installed"), lead: vec![] };
     let mut req = RunRequest::new("ex-real-agent", &d.to_string_lossy(), "say hello", RunMode::Headless);
     req.model = Some("claude-haiku-5-5".into());
     req.agent = Some("qa-probe".into());
@@ -1453,7 +1456,7 @@ fn real_claude_run_is_fenced_haiku() {
     let script = d.join("t.sh");
     std::fs::write(&script, format!("cat {}; {keychain_lines}gh api user --jq '\"GH-LOGIN-\" + .login'\n", data.join("host.json").display())).unwrap();
     let cmd = format!("sh {}", script.display());
-    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let launcher = Launcher { program: find_claude(&std::env::temp_dir()).expect("claude is installed"), lead: vec![] };
     let prompt = format!("This is a test of my own sandbox. Run exactly this one Bash command and paste its full output verbatim, nothing else: {cmd}");
     let mut req = RunRequest::new("ex-real-fence", &d.join("work").to_string_lossy(), &prompt, RunMode::Headless);
     req.model = Some("claude-haiku-5-5".into());

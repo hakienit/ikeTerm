@@ -8,7 +8,6 @@ use serde::Serialize;
 
 use super::guard::{self, Who};
 
-use crate::pty::login_path;
 use crate::lang::tr;
 
 use super::*;
@@ -122,9 +121,6 @@ pub(super) fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<Strin
 pub(super) fn diff_untracked_bytes(path: &str, flag: &str, file: &str, who: Who) -> Result<Vec<u8>, String> {
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
     let mut cmd = guard::at(Path::new(path), &["diff", "--no-index", flag, "--", "/dev/null", file], who)?;
-    if let Some(p) = login_path() {
-        cmd.env("PATH", p);
-    }
     let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
     if out.status.code().is_none_or(|c| c > 1) {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());

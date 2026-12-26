@@ -13,9 +13,32 @@ pub(crate) fn default_shell() -> String {
     }
 }
 
+/// What a test makes the login PATH, on its own thread.
+#[cfg(test)]
+pub(crate) mod test_login {
+    use std::cell::Cell;
+    thread_local!(static PATH: Cell<Option<&'static str>> = const { Cell::new(None) });
+
+    pub(crate) fn get() -> Option<&'static str> {
+        PATH.get()
+    }
+
+    /// `run` with `path` as the login PATH.
+    pub(crate) fn with<T>(path: String, run: impl FnOnce() -> T) -> T {
+        PATH.set(Some(Box::leak(path.into_boxed_str())));
+        let out = run();
+        PATH.set(None);
+        out
+    }
+}
+
 /// PATH from the user's login shell. A GUI app started from Finder gets a bare PATH,
 /// so tools installed through nvm, such as `claude`, are missing without this.
 pub fn login_path() -> Option<&'static str> {
+    #[cfg(test)]
+    if let Some(path) = test_login::get() {
+        return Some(path);
+    }
     static LOGIN_PATH: OnceLock<Option<String>> = OnceLock::new();
     LOGIN_PATH
         .get_or_init(|| {

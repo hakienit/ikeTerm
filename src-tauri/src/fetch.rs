@@ -92,9 +92,13 @@ fn exec_checked(refused: fn(&std::path::Path) -> Option<String>, cwd: Option<Str
         if let Some(why) = refused(std::path::Path::new(&dir)) {
             return Err(why);
         }
+        // no relative entry and none inside the folder, or the repo it is in: what runs here starts other programs by their names
+        let folder = std::path::Path::new(&dir);
+        if let Some(path) = crate::git::hardened::clean_path_var(folder) {
+            cmd.env("PATH", path);
+        }
         cmd.current_dir(dir);
-    }
-    if let Some(path) = crate::pty::login_path() {
+    } else if let Some(path) = crate::pty::login_path() {
         cmd.env("PATH", path);
     }
     crate::platform::hide_window(&mut cmd);
@@ -168,6 +172,34 @@ mod tests {
         };
         let got = run_capped(cmd, Some(text), Duration::from_secs(20)).unwrap();
         assert_eq!((got.code, got.stdout.matches('x').count()), (Some(0), 990_000));
+    }
+
+    /// `gh` and `glab` start git, and git its filters, from the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_started_in_a_folder_is_searched_for_by_no_path_entry_that_leads_into_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("iketerm-execpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("iketerm-folder-tool");
+        std::fs::write(&tool, "#!/bin/sh\n: > used\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let login = format!(".:{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let here = || Some(dir.to_string_lossy().into_owned());
+        let run = |argv: &[&str]| exec_checked(|_| None, here(), argv.iter().map(|a| a.to_string()).collect(), None, None, Some(20));
+        let (named, seen) = crate::pty::test_login::with(login, || (run(&["iketerm-folder-tool"]), run(&["sh", "-c", "printf %s \"$PATH\""])));
+        assert!(named.is_err() && !dir.join("used").exists(), "a program of the folder ran");
+        let seen = seen.unwrap().stdout;
+        assert!(seen.split(':').all(|entry| entry.starts_with('/') && std::path::Path::new(entry) != dir), "{seen}");
+        // from a folder below a repo's top, the whole repo is left out
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let login = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let below = Some(dir.join("sub").to_string_lossy().into_owned());
+        let named = crate::pty::test_login::with(login, || exec_checked(|_| None, below, vec!["iketerm-folder-tool".into()], None, None, Some(20)));
+        assert!(named.is_err(), "a program of the repo ran");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -249,5 +281,24 @@ mod tests {
         assert_eq!(run(|_| None).map(|o| o.code).ok(), Some(Some(0)));
         assert!(dir.join("made").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod path_tests {
+    #[test]
+    fn a_command_of_the_app_gets_the_path_of_its_folder_where_the_top_is_home() {
+        let root = std::env::temp_dir().join(format!("iketerm-exechome-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        let folder = root.join("sub");
+        let raw = format!("{}/bin:/usr/bin:/bin", folder.display());
+        let argv = ["/bin/sh", "-c", "printf %s \"$PATH\""].map(String::from).to_vec();
+        crate::git::hardened::TEST_HOME.set(Some(root.clone()));
+        let out = crate::pty::test_login::with(raw, || super::exec_checked(|_| None, Some(folder.to_string_lossy().into_owned()), argv, None, None, Some(20)));
+        crate::git::hardened::TEST_HOME.set(None);
+        assert_eq!(out.unwrap().stdout, "/usr/bin:/bin");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

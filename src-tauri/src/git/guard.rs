@@ -878,9 +878,6 @@ impl Guard {
         }
         let mut cmd = self.belted(dir, &seen.repo, &args)?;
         timed_env(&mut cmd, true);
-        if let Some(path) = crate::pty::login_path() {
-            cmd.env("PATH", path);
-        }
         let out = crate::fetch::run_capped(cmd, None, LIMIT).map_err(|e| broken(&e))?;
         let line = out.stdout.trim_end_matches(['\r', '\n']);
         if out.code.is_some_and(|code| code != 0) && line.is_empty() {
@@ -897,6 +894,11 @@ impl Guard {
         }
         all.extend(args);
         let mut cmd = crate::git::command(dir, &all);
+        // of the whole repo, not only of the folder git is asked in
+        // then the checked top: a bare repository has no `.git` it is found by
+        if let Some(path) = hardened::clean_path_var(dir).and_then(|p| std::env::join_paths(hardened::path_without(&p, &repo.top)).ok()) {
+            cmd.env("PATH", path);
+        }
         let separator = if cfg!(windows) { ';' } else { ':' };
         match repo.top.parent() {
             Some(above) if !above.to_string_lossy().contains(separator) => cmd.env("GIT_CEILING_DIRECTORIES", above),
@@ -926,14 +928,12 @@ impl Guard {
     /// condition may say another thing for the new worktree counts as one that sets it, and so does a git that does not say.
     fn owner_lfs(&self, dir: &Path, seen: &Seen) -> bool {
         // built as what nobody pressed is: it reads config and nothing else
+        #[cfg_attr(not(test), allow(unused_mut))]
         let Ok(mut cmd) = self.build(dir, seen, &["config", "--name-only", "--get-regexp", r"^(filter\.lfs|includeif)\."], Who::Auto) else { return true };
         // a test has a home of its own, and no config of this machine
         #[cfg(test)]
         if let Some(home) = &self.home {
             cmd.env("HOME", home).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("XDG_CONFIG_HOME");
-        }
-        if let Some(path) = crate::pty::login_path() {
-            cmd.env("PATH", path);
         }
         let Ok(out) = crate::fetch::run_capped(cmd, None, LIMIT) else { return true };
         match out.code {
@@ -1239,9 +1239,6 @@ impl Guard {
         // without a timer's settings, and held back as a timer is
         let mut cmd = self.belted(&seen.repo.top, &seen.repo, &["--no-optional-locks", "ls-files", "-s", "-z"])?;
         seen.hold_back(&mut cmd);
-        if let Some(path) = crate::pty::login_path() {
-            cmd.env("PATH", path);
-        }
         // a test has a repo of another owner, and no config of this machine
         #[cfg(test)]
         if self.other_owner.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1468,9 +1465,6 @@ impl Guard {
         let mut cmd = crate::git::command(&empty, args);
         // a repo that is not there: whatever lies in the folder, git looks for none
         cmd.env("GIT_DIR", self.data.join("no-git-dir"));
-        if let Some(path) = crate::pty::login_path() {
-            cmd.env("PATH", path);
-        }
         cmd
     }
 

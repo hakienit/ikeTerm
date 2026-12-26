@@ -113,9 +113,28 @@ fn find_in(path: &str, name: &str) -> Option<PathBuf> {
     None
 }
 
+/// The login shell's `PATH`, else the host's own.
+fn users_path() -> Option<String> {
+    crate::pty::login_path().map(String::from).or_else(|| std::env::var("PATH").ok())
+}
+
+/// Windows takes a variable's name in any case.
+fn is_path(name: &str) -> bool {
+    name == "PATH" || (cfg!(windows) && name.eq_ignore_ascii_case("PATH"))
+}
+
+/// Cleans the `PATH` of a run's environment for the folder the run works in (`path_for`): the run finds programs by their names there.
+fn clean_run_path(env: &mut BTreeMap<String, String>, folder: &Path) {
+    for (_, value) in env.iter_mut().filter(|(name, _)| is_path(name)) {
+        let kept = std::env::join_paths(crate::git::hardened::path_for(value.as_ref(), folder));
+        *value = kept.ok().and_then(|p| p.into_string().ok()).unwrap_or_else(|| crate::git::hardened::SYSTEM_PATH.into());
+    }
+}
+
 /// `claude` on the user's PATH: the one their login shell has (a host started by the app has a bare PATH), then the host's own, then the
 /// places Claude Code installs itself.
-pub(crate) fn find_claude() -> Option<PathBuf> {
+/// Never in `folder`, where it is about to be started (`path_for`).
+pub(crate) fn find_claude(folder: &Path) -> Option<PathBuf> {
     let mut candidates: Vec<String> = vec![];
     if let Some(p) = crate::pty::login_path() {
         candidates.push(p.to_string());
@@ -127,7 +146,10 @@ pub(crate) fn find_claude() -> Option<PathBuf> {
         let extra = [home.join(".local").join("bin"), home.join(".claude").join("local"), home.join(".npm-global").join("bin")];
         candidates.push(std::env::join_paths(extra).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     }
-    candidates.iter().find_map(|p| find_in(p, "claude"))
+    candidates.iter().find_map(|p| {
+        let kept = std::env::join_paths(crate::git::hardened::path_for(p.as_ref(), folder)).ok()?;
+        find_in(kept.to_str()?, "claude")
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -375,8 +397,8 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
     env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
     // The host may have been started by the app from Finder, with a bare PATH: `claude` (a script run by node) and the tools it runs need the
     // user's login PATH, as a tab has it. A request can still set its own.
-    if let Some(path) = crate::pty::login_path() {
-        env.insert("PATH".into(), path.to_string());
+    if let Some(path) = users_path() {
+        env.insert("PATH".into(), path);
     }
     if let Some(dir) = &req.account {
         plain(dir, "the account folder", 4096)?;
@@ -387,6 +409,8 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         env.insert(k.clone(), v.clone());
     }
     env_remove.extend(req.env_remove.iter().cloned());
+    // a `PATH` the request brought too
+    clean_run_path(&mut env, Path::new(&req.cwd));
     // the repo's notes follow the prompt on stdin, framed, never in the arguments (IKE-242)
     let stdin = match &req.notes {
         Some(notes) => format!("{}{NOTES_START}{notes}{NOTES_END}", req.prompt),
@@ -967,7 +991,7 @@ impl RuntimeAdapter for ClaudeAdapter {
         let launcher = match &self.launcher {
             Some(l) => l.clone(),
             None => Launcher {
-                program: find_claude().ok_or_else(|| RuntimeError::Unavailable("claude is not installed, or not on the PATH of the user's login shell".into()))?,
+                program: find_claude(Path::new(&req.cwd)).ok_or_else(|| RuntimeError::Unavailable("claude is not installed, or not on the PATH of the user's login shell".into()))?,
                 lead: vec![],
             },
         };
@@ -1112,6 +1136,39 @@ mod check_tests {
 
     fn launcher() -> Launcher {
         Launcher { program: "claude".into(), lead: vec![] }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_is_not_looked_for_in_the_folder_it_is_started_in() {
+        let root = std::env::temp_dir().join(format!("iketerm-findpath-{}", std::process::id()));
+        let (repo, bin) = (root.join("repo"), root.join("bin"));
+        for dir in [repo.join("tools"), bin.clone()] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("claude"), "").unwrap();
+        }
+        let login = format!("{}:{}", repo.join("tools").display(), bin.display());
+        assert_eq!(crate::pty::test_login::with(login, || find_claude(&repo)), Some(bin.join("claude")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_gets_no_path_entry_that_leads_into_its_folder() {
+        let repo = std::env::temp_dir().join(format!("iketerm-runpath-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join("tools")).unwrap();
+        let mut req = request("x");
+        req.cwd = repo.to_string_lossy().into_owned();
+        let raw = format!(".:tools:{}:/usr/bin", repo.join("tools").display());
+        let got = |req: &RunRequest| build(&launcher(), req).unwrap().env.remove("PATH").unwrap();
+        // the login PATH, and one the request brings
+        assert_eq!(crate::pty::test_login::with(raw.clone(), || got(&req)), "/usr/bin");
+        req.env.insert("PATH".into(), raw);
+        assert_eq!(got(&req), "/usr/bin");
+        // nothing of it left: the system's folders, never an empty `PATH`
+        req.env.insert("PATH".into(), ".:tools".into());
+        assert_eq!(got(&req), "/usr/bin:/bin");
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 
     /// IKE-338 A1: `check_request` is the one check `build`, the save of an agent's ceiling and the start of a run share: a typed error with the path,

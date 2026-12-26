@@ -4,7 +4,6 @@ use std::process::Command;
 
 use self::guard::Who;
 
-use crate::pty::login_path;
 use crate::lang::tr;
 
 // The host (no `gui`) uses the runner, `diff` and `review` only: what reads a task's folder for a pull request (IKE-199).
@@ -111,6 +110,10 @@ fn command(dir: &std::path::Path, args: &[&str]) -> Command {
         }
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0");
+    // no relative entry and none inside the folder: git runs a filter by its name (`git-lfs`), from the folder
+    if let Some(path) = hardened::clean_path_var(dir) {
+        cmd.env("PATH", path);
+    }
     let all: Vec<&str> = SAFE.into_iter().chain(ignore_dirty(args)).collect();
     #[cfg(test)]
     HANDED.lock().unwrap_or_else(|e| e.into_inner()).push((dir.to_path_buf(), all.iter().map(|a| a.to_string()).collect()));
@@ -141,9 +144,6 @@ pub(crate) fn pinned<'a>(pin: &'a [String], args: &[&'a str]) -> Vec<&'a str> {
 #[cfg(feature = "gui")]
 fn answers(path: &str, args: &[&str], who: Who) -> Result<bool, String> {
     let mut cmd = guard::at(std::path::Path::new(path), args, who)?;
-    if let Some(p) = login_path() {
-        cmd.env("PATH", p);
-    }
     let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
     match out.status.code() {
         Some(0) => Ok(true),
@@ -177,9 +177,6 @@ fn git_bytes_as(path: &str, args: &[&str], env: &[(&str, &str)], who: Who) -> Re
 
 /// The command `guard::at` built for `args` in `dir`, run: its stdout, or why there is none.
 fn run(mut cmd: Command, dir: &std::path::Path, args: &[&str], who: Who) -> Result<Vec<u8>, String> {
-    if let Some(p) = login_path() {
-        cmd.env("PATH", p);
-    }
     let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();

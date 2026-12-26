@@ -56,7 +56,7 @@ impl Measure<'_> {
         cmd.envs(self.env.iter().copied());
         // no relative entry and none inside the folder: git runs a filter by name (`git-lfs`), from the folder
         let test = self.env.iter().find(|(name, _)| *name == "PATH").map(|(_, value)| value.as_os_str());
-        let entries = test.map_or_else(|| hardened::clean_path(dir), |raw| hardened::path_without(raw, dir));
+        let entries = test.map_or_else(|| hardened::clean_path(dir), |raw| hardened::path_for(raw, dir));
         cmd.env("PATH", std::env::join_paths(entries).map_err(|e| cannot(&e, &e))?);
         // after the guard, which takes an inherited one away
         if let Some(index) = index {
