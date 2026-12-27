@@ -430,3 +430,14 @@ fn every_repository_above_the_folder_is_left_out() {
     }
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn the_repos_own_check_gets_no_path_entry_that_leads_into_it() {
+    let dir = std::env::temp_dir().join(format!("iketerm-checkpath-{}", std::process::id()));
+    fs::create_dir_all(dir.join("tools")).unwrap();
+    let raw = format!(".:tools:{}:/usr/bin:/bin", dir.join("tools").display());
+    let out = crate::pty::test_login::with(raw, || run_check(dir.to_str().unwrap(), "printf %s \"$PATH\"", std::time::Duration::from_secs(20))).unwrap();
+    assert!(out.ok && out.tail == "/usr/bin:/bin", "{}", out.tail);
+    fs::remove_dir_all(&dir).unwrap();
+}

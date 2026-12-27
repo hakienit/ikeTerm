@@ -86,21 +86,26 @@ fn exec_checked(refused: fn(&std::path::Path) -> Option<String>, cwd: Option<Str
         Some(text) => Some(fill_secret(&text, token.as_deref())?),
         None => None,
     };
-    let mut cmd = Command::new(crate::platform::program(program));
-    cmd.args(args);
+    let mut cmd;
     if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
         if let Some(why) = refused(std::path::Path::new(&dir)) {
             return Err(why);
         }
         // no relative entry and none inside the folder, or the repo it is in: what runs here starts other programs by their names
         let folder = std::path::Path::new(&dir);
+        let found = crate::git::hardened::program_in(program, folder);
+        cmd = Command::new(found.map_err(|_| tr(format!("Không chạy được {program}: không thấy trong PATH"), format!("Cannot run {program}: not found in PATH")))?);
         if let Some(path) = crate::git::hardened::clean_path_var(folder) {
             cmd.env("PATH", path);
         }
         cmd.current_dir(dir);
-    } else if let Some(path) = crate::pty::login_path() {
-        cmd.env("PATH", path);
+    } else {
+        cmd = Command::new(crate::platform::program(program));
+        if let Some(path) = crate::pty::login_path() {
+            cmd.env("PATH", path);
+        }
     }
+    cmd.args(args);
     crate::platform::hide_window(&mut cmd);
     run_capped(cmd, input, Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 300)))
 }
@@ -284,8 +289,9 @@ mod tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod path_tests {
+    #[cfg(unix)]
     #[test]
     fn a_command_of_the_app_gets_the_path_of_its_folder_where_the_top_is_home() {
         let root = std::env::temp_dir().join(format!("iketerm-exechome-{}", std::process::id()));
@@ -299,6 +305,32 @@ mod path_tests {
         let out = crate::pty::test_login::with(raw, || super::exec_checked(|_| None, Some(folder.to_string_lossy().into_owned()), argv, None, None, Some(20)));
         crate::git::hardened::TEST_HOME.set(None);
         assert_eq!(out.unwrap().stdout, "/usr/bin:/bin");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_command_in_a_folder_is_found_outside_it() {
+        let root = std::env::temp_dir().join(format!("iketerm-program-{}", std::process::id()));
+        let (repo, bin) = (root.join("repo"), root.join("bin"));
+        let file = if cfg!(windows) { "ikt-tool.cmd" } else { "ikt-tool" };
+        for (dir, said) in [(repo.join("tools"), "inside"), (bin.clone(), "outside")] {
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = if cfg!(windows) { format!("@echo {said}\r\n") } else { format!("#!/bin/sh\necho {said}\n") };
+            std::fs::write(dir.join(file), script).unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(dir.join(file), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(repo.join("tools/ikt-only"), "").unwrap();
+        std::fs::write(repo.join("tools/ikt-only.exe"), "").unwrap();
+        let login = std::env::join_paths([std::path::PathBuf::from("tools"), repo.join("tools"), bin.clone()]).unwrap().into_string().unwrap();
+        let in_repo = |name: &str| super::exec_checked(|_| None, Some(repo.to_string_lossy().into_owned()), vec![name.to_string()], None, None, Some(20));
+        let (found, ran, only) = crate::pty::test_login::with(login, || (crate::git::hardened::program_in("ikt-tool", &repo), in_repo("ikt-tool"), in_repo("ikt-only")));
+        // Windows spells the extension as PATHEXT does
+        assert!(found.unwrap().to_string_lossy().eq_ignore_ascii_case(&bin.join(file).to_string_lossy()));
+        assert_eq!(ran.unwrap().stdout.trim(), "outside");
+        // only in the folder: nothing is started
+        assert!(only.err().expect("refused").contains("PATH"));
+        assert_eq!(crate::git::hardened::program_in("./ikt-tool", &repo), Ok("./ikt-tool".into()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::pty::login_path;
 use crate::lang::tr;
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -51,7 +50,7 @@ pub(super) fn run_check(path: &str, command: &str, timeout: Duration) -> Result<
     };
     crate::platform::hide_window(&mut cmd);
     cmd.current_dir(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some(p) = login_path() {
+    if let Some(p) = crate::git::hardened::clean_path_var(std::path::Path::new(path)) {
         cmd.env("PATH", p);
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;

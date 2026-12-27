@@ -596,6 +596,16 @@ mod tests {
         std::fs::remove_dir_all(&repo).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_path_the_request_brings_wins_over_the_login_one() {
+        let t = Arc::new(Terminals::default());
+        let mut req = request("tab-own-path");
+        req.interactive.as_mut().unwrap().env.insert("PATH".into(), "rel:/asked/bin:/usr/bin".into());
+        crate::pty::test_login::with("/login/bin:/usr/bin".into(), || adapter(&t).start(req, Arc::new(Collect::default()))).unwrap();
+        assert_eq!(t.spawned.lock().unwrap()[0].env.get("PATH").map(String::as_str), Some("/asked/bin:/usr/bin"));
+    }
+
     #[test]
     fn the_session_is_started_with_the_hooks_and_the_folder_of_the_host() {
         let t = Arc::new(Terminals::default());

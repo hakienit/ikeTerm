@@ -896,7 +896,8 @@ impl Guard {
         let mut cmd = crate::git::command(dir, &all);
         // of the whole repo, not only of the folder git is asked in
         // then the checked top: a bare repository has no `.git` it is found by
-        if let Some(path) = hardened::clean_path_var(dir).and_then(|p| std::env::join_paths(hardened::path_without(&p, &repo.top)).ok()) {
+        let cleaned = cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value);
+        if let Some(path) = cleaned.and_then(|p| std::env::join_paths(hardened::path_without(p, &repo.top)).ok()) {
             cmd.env("PATH", path);
         }
         let separator = if cfg!(windows) { ';' } else { ':' };
@@ -1908,6 +1909,19 @@ mod tests {
             fs::write(repo.join(".git").join(file), "[core]\n\tsshcommand = x\n").unwrap();
             assert!(held_back(&r.auto(&repo, &["log"]).unwrap()), "{file}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bare_repository_asked_from_below_leaves_its_whole_folder_out() {
+        let r = rig("barepath");
+        r.repo("repo");
+        git(&r.root, &["clone", "-q", "--bare", "repo", "bare.git"]);
+        let bare = r.root.join("bare.git");
+        let login = format!("{}:/usr/bin:/bin", bare.join("tools").display());
+        let cmd = crate::pty::test_login::with(login, || r.auto(&bare.join("objects"), &["rev-parse", "--git-dir"])).unwrap_or_else(|no| panic!("{}", no.text));
+        let path = cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value).unwrap();
+        assert_eq!(path.to_string_lossy(), "/usr/bin:/bin");
     }
 
     #[test]

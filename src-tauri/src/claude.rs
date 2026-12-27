@@ -32,14 +32,18 @@ pub fn is_session_var(key: &str) -> bool {
 
 /// `claude` with the environment a child needs: no session variables, the login shell's PATH.
 pub(crate) fn claude_base() -> Command {
-    let mut cmd = Command::new(crate::platform::program("claude"));
+    let here = std::env::current_dir().unwrap_or_default();
+    // not found: a name that cannot be started, so the caller says so
+    let program = crate::git::hardened::program_in("claude", &here)
+        .unwrap_or_else(|_| if cfg!(windows) { r"C:\Windows\System32\claude.exe".into() } else { "claude".into() });
+    let mut cmd = Command::new(program);
     crate::platform::hide_window(&mut cmd);
     for (key, _) in std::env::vars() {
         if is_session_var(&key) {
             cmd.env_remove(key);
         }
     }
-    clean_path_for(&mut cmd, &std::env::current_dir().unwrap_or_default());
+    clean_path_for(&mut cmd, &here);
     cmd
 }
 
@@ -370,11 +374,23 @@ mod tests {
     fn with_a_claude<T>(tag: &str, rest: &str, run: impl FnOnce(&std::path::Path) -> T) -> T {
         let bin = std::env::temp_dir().join(format!("iketerm-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join(if cfg!(windows) { "claude.exe" } else { "claude" }), "").unwrap();
+        let file = bin.join(if cfg!(windows) { "claude.exe" } else { "claude" });
+        std::fs::write(&file, "").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let login = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(rest))).unwrap();
         let out = crate::pty::test_login::with(login.into_string().unwrap(), || run(&bin));
         std::fs::remove_dir_all(&bin).unwrap();
         out
+    }
+
+    #[test]
+    fn every_other_claude_command_is_given_the_program_by_its_full_path() {
+        with_a_claude("basebin", "", |bin| {
+            let found = claude_base().get_program().to_string_lossy().into_owned();
+            let want = bin.join(if cfg!(windows) { "claude.exe" } else { "claude" });
+            assert!(found.eq_ignore_ascii_case(&want.to_string_lossy()), "{found}");
+        });
     }
 
     #[cfg(unix)]

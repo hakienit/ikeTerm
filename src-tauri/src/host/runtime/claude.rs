@@ -98,6 +98,17 @@ impl ClaudeAdapter {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Finding `claude`
 
+/// A file the system would start: on Unix it needs an execute bit.
+fn can_start(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    file.is_file()
+}
+
 /// The file called `name` (with the extensions a program has on this system) in the folders of `path`.
 fn find_in(path: &str, name: &str) -> Option<PathBuf> {
     // Windows: never the bare name (an npm install leaves a shell script called `claude` beside `claude.cmd`, which cannot be started).
@@ -105,7 +116,7 @@ fn find_in(path: &str, name: &str) -> Option<PathBuf> {
     for dir in std::env::split_paths(path) {
         for ext in exts {
             let f = dir.join(format!("{name}{ext}"));
-            if f.is_file() {
+            if can_start(&f) {
                 return Some(f);
             }
         }
@@ -142,7 +153,7 @@ pub(crate) fn find_claude(folder: &Path) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("PATH") {
         candidates.push(p);
     }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) {
+    if let Some(home) = sandbox::host_home() {
         let extra = [home.join(".local").join("bin"), home.join(".claude").join("local"), home.join(".npm-global").join("bin")];
         candidates.push(std::env::join_paths(extra).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     }
@@ -1143,11 +1154,14 @@ mod check_tests {
     fn claude_is_not_looked_for_in_the_folder_it_is_started_in() {
         let root = std::env::temp_dir().join(format!("iketerm-findpath-{}", std::process::id()));
         let (repo, bin) = (root.join("repo"), root.join("bin"));
-        for dir in [repo.join("tools"), bin.clone()] {
+        // one that cannot be started comes first of those outside
+        let plain = root.join("plain");
+        for (dir, mode) in [(repo.join("tools"), 0o755), (plain.clone(), 0o644), (bin.clone(), 0o755)] {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("claude"), "").unwrap();
+            std::fs::set_permissions(dir.join("claude"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
         }
-        let login = format!("{}:{}", repo.join("tools").display(), bin.display());
+        let login = format!("{}:{}:{}", repo.join("tools").display(), plain.display(), bin.display());
         assert_eq!(crate::pty::test_login::with(login, || find_claude(&repo)), Some(bin.join("claude")));
         std::fs::remove_dir_all(&root).unwrap();
     }

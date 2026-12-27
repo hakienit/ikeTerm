@@ -263,6 +263,14 @@ pub(super) fn path_without(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf>
     kept
 }
 
+/// The program of a command started in `folder`, by its full path, found on the `PATH` that folder gets. A name that holds a path stays.
+pub(crate) fn program_in(name: &str, folder: &Path) -> Result<PathBuf, String> {
+    if name.contains(['/', '\\']) {
+        return Ok(name.into());
+    }
+    find_program(name, &clean_path(folder), folder)
+}
+
 /// `name` by absolute path on `path`, or why not (the host has no git, or no `gh` login to make a pull request with).
 pub(crate) fn find_program(name: &str, path: &[PathBuf], folder: &Path) -> Result<PathBuf, String> {
     #[cfg(test)]
@@ -272,7 +280,8 @@ pub(crate) fn find_program(name: &str, path: &[PathBuf], folder: &Path) -> Resul
         return Ok(bin.join(name));
     }
     let _ = folder;
-    let exts: Vec<String> = if cfg!(windows) {
+    // a name that has its extension is looked for as it is
+    let exts: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
         std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into()).split(';').filter(|e| !e.is_empty()).map(str::to_owned).collect()
     } else {
         vec![String::new()]
