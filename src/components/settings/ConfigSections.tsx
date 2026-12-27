@@ -208,9 +208,7 @@ export function WorktreeSection({ form, set, repo, repos }: FormProps & { repo: 
           htmlFor="set-post"
           title={tr("Lệnh chạy sau khi tạo worktree")}
           description={[
-            tr(
-              "Để trống: khi bạn tự bấm tạo workspace, ikeTerm chạy lệnh cài đặt nhận ra từ repo. Cột hoặc monitor tự giao chỉ chạy lệnh ghi ở đây.",
-            ),
+            tr("Để trống: khi bạn tự bấm tạo workspace, ikeTerm chạy lệnh cài đặt nhận ra từ repo. Cột hoặc monitor tự giao chỉ chạy lệnh ghi ở đây."),
             repo && tr("Repo {name}: {command}", { name: basename(repo), command: scripts?.install ?? tr("chưa nhận ra lệnh") }),
           ]
             .filter(Boolean)
