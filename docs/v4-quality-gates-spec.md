@@ -1,6 +1,6 @@
 # V4: Kiểm tra do hệ thống chạy (IKE-408)
 
-Status: written 2026-12-25. The PM answered Q1 to Q4 the same day. V4-1 (IKE-411) is designed in section 11 and waits for nothing. V4-2 (IKE-412) is designed in section 10; its runner waits for the trial of 10.3. V4-4, V4-5 and V4-6 are designed in sections 12, 13 and 14 (2026-12-27); their tasks and open points are in section 15. What is built is in `HANDOFF.md`.
+Status: written 2026-12-25. The PM answered Q1 to Q4 the same day. V4-1 (IKE-411) is designed in section 11 and waits for nothing. V4-2 (IKE-412) is designed in section 10; its runner waits for the trial of 10.3. V4-4, V4-5 and V4-6 are designed in sections 12, 13 and 14 (2026-12-27); security's conditions of the same day are in them, and their tasks and open points are in section 15. What is built is in `HANDOFF.md`.
 
 ## Quyết định của PM (2026-12-25)
 
@@ -754,11 +754,11 @@ A list is `approved` when none of these holds, looked at in this order each time
 Only a new save lifts 1 to 3; 4 also ends when the host cannot fence again, which is what the owner was told.
 
 - **An edit in the app is never a stored state.** It is an unsaved form ("Chưa lưu", AC7), and `check.save` stores it approved. `changed` is about what happened outside the app.
-- A host that stops being able to fence does not void (Q3): V4-2 then goes by the work it checks.
+- A host that stops being able to fence does not void (Q3): V4-2 then goes by the work it checks. From V4-4 on, such a list starts only what the owner pressed, until a new approval (12.2, C3).
 - **What the hash is worth.** It finds a damaged row and a careless edit. A body that cannot be read is `changed` before any hash is made, so it never counts as approved (`column_rule_hash` hashes such a body as `null`: not copied). It does not stop a program with the owner's rights, which can write a row and its hash. The hash is also in the signed row `check_list.approved` (`to_state`), so the audit tells later which list was approved.
 - **What the creation time is worth.** It tells a repo that was replaced, not one whose files were. Some programs change it (a restore, a copy with old times on macOS): the owner approves once more. Windows may give a folder made again within seconds under the same name the old time; not measured.
 
-Audit kinds, all three in `DECISION_KINDS`: `check_list.approved` (class `Refused`: without the key nothing is saved), and `check_list.removed` and `check_list.voided`, the only two in `stop_class`. Events: `check_list.saved` `{list, checks: number}`, `check_list.removed` `{list}`, `check_list.void` `{list, reason: "fence"}`, `check_list.audit_failed` `{list}`. No event and no audit row holds a command, a name or a path.
+Audit kinds, all three in `DECISION_KINDS`: `check_list.approved` (class `Refused`: without the key nothing is saved), and `check_list.removed` and `check_list.voided`, the only two in `stop_class`. Events: `check_list.saved` `{list, checks: number}`, `check_list.removed` `{list}`, `check_list.void` `{list, reason: "fence"}`, `check_list.audit_failed` `{list}`. No event and no audit row holds a command, a name or a path, with one exception made on purpose: the rows `item.closed_unmet` of V4-6 hold the names of the checks the owner closed over (14.3, security, 2026-12-27).
 
 ### 11.5 Versions
 
@@ -805,7 +805,7 @@ Risk: an approval that says more than it does. The list is approved text, not ap
 
 ## 12. Design of V4-4: by itself
 
-Written 2026-12-27, from the code before R5 to R7. The host part starts when R7 is in (15.1). Points marked S1 to S12 wait for `security-reviewer` (15.2).
+Written 2026-12-27, from the code before R5 to R7. The host part starts when R7 is in (15.1). `security-reviewer` read sections 12 to 15 on 2026-12-27 and answered with the conditions C1 to C17. They are written into the text below; 15.2 says which task each belongs to. Three of them (C3, C5, C7) narrow a criterion or a decision (15.2, second table): taken by the EM, and the PM may revert them.
 
 ### 12.1 When checks are queued
 
@@ -824,13 +824,41 @@ A Plan is one Lượt giao with several lần chạy, so AC30 is read for its en
 4. It queues each check of the list, optional ones too, that has no **ended** result for this content and this command. Ended is `passed`, `failed`, `timeout` and `stopped`. `lost` and `refused` are no result, so they are asked again. Content that cannot be measured queues every check; each then reads "Không chạy", with its reason.
 5. The kill switch is asked again in the transaction that makes the rows.
 
+**In the approved repo's own folder** nothing is queued by itself, by a stage either, until the preparing command has succeeded there once from a press (C7). Worktrees are as above. The proof is a kept row of the preparing command in that folder: `passed`, `pressed`, with the approved command. 10.6 prunes rows (30 days, or ten newer ones), and then one more press is needed; without its row the preparing command would run anew too. A stored mark was weighed: a column more, and the command would then run there again with nobody pressing. A list with no preparing command has nothing to wait for.
+
 The host can stop between 1 and 5. Then nothing was queued, and "Kiểm tra" shows "Chưa chạy" or "Cũ" with its button. A stored "to be asked" mark was weighed: it needs a table and a sweep at the start for a loss that one press repairs. Not chosen.
 
 ### 12.2 Who it counts for
 
-- `by` of a row is `decided_by` of the lần chạy, the run or the Plan. `by_hand(by)` decides the kill switch and the fence rule; there is no second rule (AC33, AC34, AC36).
-- `sandbox::refusal` gets the row's `by` when the check **starts**, not when it is asked.
-- A press on a check that is `waiting` or `running` for unattended work gives the same row (10.6) and sets its `by` to `desktop`. So does the end of work started by hand. The other way round nothing changes. (S2)
+**Two facts of a row.** `by` is who started the work: the lần chạy's **own** `decided_by`, the run's, or `plan:<id>` for the end of a Plan. An empty one is not by hand. `pressed` says that the owner pressed for this row (step 43, 13.4). `by_hand(by)` decides the kill switch and the allow switch; `pressed` decides only what the table below says, the pressed row that Cancel leaves alone (13.2), and the proof of 12.1.
+
+**`by` goes one way only** (C4): from not by hand to by hand. Only a restart of the host takes it back (C5, below).
+
+- A press on a row that is `waiting` or `running` gives the same row (10.6), with `by` `desktop` and `pressed` set. The end of work by hand sets `by` alone, to that work's own.
+- It is written under the store's lock, on a row that is still `waiting` or `running`.
+- The preparing command's row follows the check it is made for: it is made with that check's `by` and `pressed`, and whatever raises the check raises a waiting or running preparing row of that folder too. Else a stop would end the preparation of a check started by hand (AC34).
+- It never calls off a stop that was asked already.
+
+**After a restart of the host nothing counts as by hand** (C5). At the start, before the worker looks, a waiting row's `by` becomes `restart:<old by>`, once, and `pressed` is cleared. `by_hand` refuses that word. A press makes it `desktop` again.
+
+**What must hold when a command starts** (C1, C2, C3), the preparing command as well as a check (C7), in this order and right before it:
+
+1. `fence_look_checked`; an error refuses. Then the fence state is read by `check_state` (10.2), once for the points below.
+2. The list is approved (11.4).
+3. `refusal(state)`: "Chỉ chạy khi có hàng rào". It knows no `by`.
+4. `unattended_refusal(state, by)`: work not by hand needs the fence or the allow switch.
+5. The host cannot fence now, and the list was approved with `canFence: true`: only a pressed row starts.
+6. `waiting` to `running` is **one transaction**: it reads `by` from the row, calls `refuse_in` with it, and writes the state. Refused there, the row is `stopped`, reason `stop`.
+
+The other looks of the worker (10.7: the folder, no lần chạy going in it, the preparing command, the stamp) stay as they are, before 6.
+
+A refusal of 1, 3, 4 or 5 is `refused`, reason `fence`. The `message` of 4 and 5: "Máy này không rào được lệnh kiểm tra, và chưa có ai bấm chạy. Bấm “Chạy lại” để chạy không rào." The network of the preparing command is what a run gets, no more. On a host that cannot fence, with "Chỉ chạy khi có hàng rào" off:
+
+| The row | List approved with `canFence: true` | List approved with `canFence: false` |
+| ------- | ----------------------------------- | ------------------------------------ |
+| pressed | runs, "Không rào" | runs, "Không rào" |
+| by hand, not pressed | "Không chạy", until a press or a new approval | runs, "Không rào" |
+| not by hand, or waiting since before a restart | "Không chạy", with the allow switch on too | runs only with the allow switch on |
 
 ### 12.3 Places
 
@@ -843,16 +871,20 @@ The host can stop between 1 and 5. Then nothing was queued, and "Kiểm tra" sho
 
 | Event | Waiting check, work not by hand | Running check, work not by hand | By hand |
 | ----- | ------------------------------- | -------------------------------- | ------- |
-| "Dừng mọi việc tự động" | `stopped`, reason `stop`, in the transaction of the stop | stopped by `check.stop`'s path, counted in the sweep | goes on |
+| "Dừng mọi việc tự động" | `stopped`, reason `stop`, in a statement of its own after the stop has committed | stopped by `check.stop`'s path, counted in the sweep | goes on |
 | While it is on | none is queued | | goes on |
-| Re-arm | nothing is queued again | | |
-| Host restart | stays; approval, folder and fence are read again before it runs (S3) | `lost`, not run again | the same |
+| Re-arm | what still waits from before is `stopped` in the re-arm's own transaction; nothing is queued again | the re-arm is refused while one still has a process | |
+| Host restart | stays, as `restart:…`; everything of 12.2 is read again before it runs | `lost`, not run again | the same: it waits as not by hand from then on |
+
+**The stop never waits for the checks** (C17). It is done as for the starts that wait for a place: the statement runs under the same lock as the stop, after its commit, and can neither fail nor undo it. A row it leaves is refused by 12.2.6 and taken by the re-arm. The re-arm counts `running` rows not by hand with the runs that are left; a row stays `running` until its processes are gone. Its sentence says "lần chạy hoặc kiểm tra".
+
+**After a restart no waiting check starts before the processes the old host left are gone**: those of checks (10.4) and those of agents (C6). For AC21 a lost run counts as going until its processes are gone. The two clean-ups say whether all they knew are gone. While one is not, no check of this host starts, in any folder, a pressed one neither, and the rows read `waitsFor: "run"`; the host looks again every 10 s for as long as a row waits.
 
 `reason` gets the word `stop`, with no `message` (10.6 keeps that for `refused` and `program`). The page writes the line itself: "Đã dừng cùng mọi việc tự động." An older page shows "Đã dừng", which is right.
 
 ### 12.5 The contract
 
-No new command, no new cap, no store step. One word is added:
+No new command and no new cap. The column `pressed` comes with step 43 (13.4). One word is added:
 
 ```ts
 waitsFor?: "run" | "check" | "port" | "place";
@@ -878,6 +910,13 @@ The page shows `place` with the words it has already, "Chờ chỗ chạy". An o
 - Limit 1: a lần chạy and a ready check are started in the order they came; a check that waits for a lần chạy in its folder does not hold back a lần chạy in another.
 - A Plan of three steps queues once.
 - A waiting row whose list was removed, replaced or voided while the host was down reads `refused` with its reason and starts nothing.
+- Each cell of the table in 12.2, for a check and for the preparing command, and each with "Chỉ chạy khi có hàng rào" on. An empty `decided_by` counts as not by hand.
+- A stop that lands between the look at the fence and the start: the row is `stopped`, and no process was made.
+- `by`: a press on a waiting unattended row lets it go on through a stop, with its preparing command; the end of unattended work on a row by hand changes nothing; a press after the stop was asked does not call it off; the end of a Plan writes `plan:<id>`.
+- Restart: a row pressed before it does not start while the kill switch is on, nor unfenced without the allow switch; after a press it does. A second restart does not add the word twice.
+- A process of the old host that is still there, a check's or an agent's, holds back every waiting check; once it is gone they start with no press.
+- The approved repo's own folder: nothing by itself before a pressed preparing command passed there, from the end of a run and from a stage; then it is queued. A worktree of it is queued at once.
+- The stop succeeds when the statement for the checks fails; the row left does not start; the re-arm takes it, and is refused while an unattended check still has a process.
 
 ## 13. Design of V4-5: in a workflow
 
@@ -896,24 +935,30 @@ At most 10 names, each 1 to 40 characters on one line, no hidden character, no t
 
 After the steps and the findings loop, or after a manual stage is closed, and before `finish_stage`, which makes the approval and the push gate (AC39):
 
-1. **Ask.** Off the engine's pass, as `push_build_later`. The names are looked up in the approved list. One that is not there, or a list that is not `approved`: the stage fails with AC40's sentence. The content is measured. A "Đạt" that counts now is taken as it is; for every other name a row is asked, or the open one is joined.
+1. **Ask.** Off the engine's pass, as `push_build_later`. The names are looked up in the approved list. One that is not there, or a list that is not `approved`: the stage fails with AC40's sentence. The content is measured. A "Đạt" that counts now is taken as it is; for every other name a row is asked, or the open one is joined. The transaction that makes the rows asks `refuse_in` with the run's `decided_by` and that the run is still `running`. In the approved repo's own folder the rule of 12.1 holds: without a pressed preparing command that passed there, the stage fails with "Lệnh chuẩn bị chưa chạy lần nào ở thư mục repo. Bấm chạy kiểm tra ở đó một lần rồi chạy tiếp."
 2. **Wait.** The stage stays `running`. The end of one of its rows kicks the run.
-3. **Decide.** When all have ended, the content is measured anew and `checks_unmet` answers. That answer is stored once and does not change when the content changes later (S8).
+3. **Decide.** When all have ended, the content is measured anew and `checks_unmet` answers. That answer is stored once. A plain approval keeps it when the content changes later; a push gate does not (13.9).
 4. **All "Đạt":** `finish_stage`.
 5. **"Không đạt" and "Quá giờ" only, in an automatic stage with a fix loop and a round left:** the fixer (13.3), then 1 again.
 6. **Anything else** ("Cũ", "Đã dừng", "Không chạy", no fixer, no round left): the stage is `failed`. The note names the checks and their state words, as many as fit in 300 bytes, then "và {n} kiểm tra khác". The full list is in the stage's `checks`.
 
 A check that rewrites its own files ends "Cũ" each time, so its stage fails and says why. It is not run again by itself (section 5, no automatic retry).
 
-- **Kill switch.** A run not started by hand is paused, as today. Its checks were stopped by 12.4. After the re-arm, rows with reason `stop` are asked again; this is the one case where the engine asks twice with no fixer between.
-- **Cancel.** It stops the rows this stage asked itself, not the ones it joined. ponytail: a check the owner pressed after the stage asked it is stopped too; a column on `check_runs` would tell them apart if it matters.
-- **Restart.** A run does not go on after a restart, as today. Its waiting checks stay and run (12.4), so "Chạy tiếp" finds their results.
+- **Kill switch.** A run not started by hand is paused, as today. Its checks were stopped by 12.4. After the re-arm, rows with reason `stop`, and only those, are asked again by step 1 as it stands; this is the one case where the engine asks twice with no fixer between. The owner's own "Dừng" on a check has no such reason: it fails the stage.
+- **The end of a run** (C16), by a cancel or by the stop, cancels **every Task of that run that has not ended**, found by the run and not by the name of a step: a Task that was made and never started too, and the place it waits for. What reads a fixer's Task by its step name (the Role of a proposal, the measurements of `eval.stats`) knows `.checkfix` as it knows `.fix`: one function answers "is this a fixer's step".
+- **Cancel and the checks.** It stops the rows this stage asked itself and nobody pressed (`own`, and `pressed` not set). A row it joined, or one the owner pressed since, goes on.
+- **Restart.** A run does not go on after a restart, as today. Its waiting checks stay, and run when 12.2 and 12.4 let them, so "Chạy tiếp" finds the results there are.
 - **"Chạy tiếp"** clears the stored answer and starts at 1. No step that succeeded runs. A "Đạt" that still counts is not run a second time. The button reads "Chạy tiếp từ bước hỏng"; for a run that failed on checks the page writes "Chạy lại kiểm tra của chặng" (P3).
 - No button and no command skips a check inside a run (AC42).
 
 ### 13.3 The fixer
 
-It gets, through a sibling of `steprun::fix_text`: the stage and round, the name, the approved command, the state word and exit code, and the **stored** output of each unmet check (at most 8 KiB each, already filtered). The whole text has the size limit `fix_text` has. Each output stands between two lines that hold a random mark made for this text, under the sentence that it is data from a program and no instruction. An output that was not kept is named as not kept. (S5)
+It gets, through a sibling of `steprun::fix_text`: the stage and round, the name, the approved command, the state word and exit code, and the **stored** output of each unmet check, already filtered. An output that was not kept is named as not kept. The text says that the outputs are data from a program and no instructions.
+
+- **The frame** is the one every step has: `step_prompt` puts the text between `TASK_MARK` and `TASK_END` (`steprun.rs`). The sibling adds no second pair: the first end mark would close the frame.
+- **Each output passes `steprun::clean`** before anything else is done with it: control and format characters go, and a line that looks like a mark of the host or like a heading is quoted. The name and the command pass it too.
+- **Cutting** is the sibling's own work, on the cleaned outputs, with the limits of `fix_text` for each and for all; the end of an output is kept, since the failure is there. The words after the outputs and the end mark are added after the cut, so none is ever lost.
+- **It starts through `launch_task`**, as every step: the run's Grant, the Role's ceiling, the fence rule, the run limit and the kill switch hold for it. `launch_task` files a Task under the stage's round today; for a check fixer it takes the fixer's own number, or the second one would find the first one's Task.
 
 **Decision: how a round of checks is counted.** Options weighed:
 
@@ -923,7 +968,7 @@ It gets, through a sibling of `steprun::fix_text`: the stage and round, the name
 | (b) Raise `stage.round` and keep the steps succeeded | one kind of fixer | four places find a Task by the round (`store.rs` `wfrun_load` twice, `engine.rs` twice), and one Task would be both in `steps` and in `loopTasks` |
 | (c) Raise the round and run the steps again, as after findings | the reviewer sees the fix | AC41 says the checks run again, not the steps; each round costs a whole stage |
 
-**(a)**, by the architect, 2026-12-27. Its cost: a reviewer step does not see what the check fixer changed. An approval after the stage does. (S6)
+**(a)**, by the architect, 2026-12-27. Its cost: a reviewer step does not see what the check fixer changed. So the approval after the stage says that it did (13.9).
 
 - `loopTasks` leaves the Tasks of `.checkfix` out: today's query (`wfrun_load`) would take one whose number is below the stage's round, and an older page would draw it as a step with no role. They are in `checkFixes` (13.5).
 - "Chạy tiếp" looks at a check fixer too when it asks whether something of the run is still stopping; it never starts the old one again.
@@ -935,20 +980,40 @@ It gets, through a sibling of `steprun::fix_text`: the stage and round, the name
 
 ```sql
 ALTER TABLE wf_run_stages ADD COLUMN checks TEXT;   -- NULL: not asked yet, or no required check
+ALTER TABLE check_runs ADD COLUMN pressed INTEGER NOT NULL DEFAULT 0;   -- 1: the owner pressed for this row (12.2)
+UPDATE check_runs SET pressed = 1;                  -- V4-2 makes rows on a press only
 INSERT INTO store_floor VALUES (43, 43);
 ```
 
-The floor rises: an older host would finish the stage without its checks. The value is JSON: `{ rows: [{ name, id?, own?, state?, exitCode? }], fix? }`. `state` is set once, at 13.2.3. `fix` is the number of the fixer made for this answer.
+The floor rises: an older host would finish the stage without its checks, and would start a row without asking `pressed`. From this step on `check.run` writes `pressed` 1.
+
+**These two columns are all that V4-4 to V4-6 need.** No other table changes: `restart:…` is a value of `by`, the proof of 12.1 is a row, the gate's note is read from the stage's row, the push gate keeps its facts in its own JSON (13.9), and the audit rows fit the columns there are (13.6, 14.3).
+
+The value of `checks` is JSON:
+
+```ts
+{ rows: { name: string; id?: string; own?: true; state?: string; exitCode?: number; flagged?: string[]; fenced?: false }[];
+  fix?: number;                       // the number of the fixer made for this answer
+  start?: string;                     // the content stamp when the stage first asked, after its steps
+  changed?: "files" | "deciding" }    // set with the answer, after a check fixer ran (13.9)
+```
+
+`state` is set once, at 13.2.3. "Chạy tiếp" clears `rows` and `fix` and keeps `start` and `changed`. A reader ignores a key it does not know.
 
 Weighed against a table and a `run_id` on `check_runs`: the column goes with its run when the run is deleted, and the pruning of 10.6 stays as it is. Its cost: the output of a run's check is gone when 10.6 prunes the row. The name, the state word and the exit code stay.
 
 ### 13.5 What a run shows
 
 ```ts
-type StageCheck = { name: string; state: CheckState | "never" | "stale"; id?: string; exitCode?: number };
+type StageCheck = { name: string; state: CheckState | "never" | "stale"; id?: string; exitCode?: number; flagged?: string[]; fenced?: false };
 type RunStage = { /* as today */ checks?: StageCheck[]; checkFixes?: string[] }; // the fixer Tasks, oldest first; not in loopTasks
 type WorkflowRun = { /* as today */ failedChecks?: string[] }; // of the stage the run failed on; in a list too, for "Trang chủ"
+type Gate = { /* as today */ checkFix?: { deciding: boolean } }; // 13.9
 ```
+
+**Who gets the names** (C15). `failedChecks` goes to a proven Desktop only: it is left out of `wfrun.list` and of a pushed run for every other connection, in the function that cuts a gate's push part today. `wfrun.get` is the Desktop's already. The phone and the API name each field they give, and none of them is a check's name.
+
+`fenced: false` and `flagged` are shown on the stage's check as on a result: "Không rào", and AC24's sentence.
 
 `state` is the stored one, else the row's own while it waits or runs. The page takes the state word from here, never from the row. The output is asked when a check is opened:
 
@@ -956,7 +1021,7 @@ type WorkflowRun = { /* as today */ failedChecks?: string[] }; // of the stage t
 | ---- | ----- | ---- | ------ |
 | `check.get` | `host_check_get` | `{ id }` | `{ run: CheckRun \| null }`; null: pruned. No `stale` in it: nothing is measured |
 
-It has the same callers and the same flag as `check.results` (`checks.run`). A host without it is a V4-2 host, and such a host sends no `RunStage.checks`.
+It is a proven Desktop's only (`Need::Desktop`), as `check.results`, and has the same flag (`checks.run`). The id is enough: that Desktop may read every folder's results. A host without it is a V4-2 host, and such a host sends no `RunStage.checks`.
 
 There is no new state word for a stage or a run. An older client ignores the three fields and sees a stage that is `running`, then `failed` with its note (AC44).
 
@@ -969,6 +1034,7 @@ There is no new state word for a stage or a run. An older client ignores the thr
 { "id": "s2", "name": "Build", "state": "failed", "round": 0, "manual": false, "note": "Chặng cần kiểm tra e2e mà repo chưa duyệt.", "steps": [],
   "checks": [{ "name": "e2e", "state": "never" }] }
 { "id": "wr-1", "workflowId": "wf-1", "name": "Feature", "state": "failed", "failedChecks": ["test"], "stages": [] }
+{ "id": "gt-1", "taskId": "tk-1", "kind": "stage", "state": "pending", "createdAt": "2026-12-27T08:00:00Z", "run": "wr-1", "stage": "s2", "label": "Duyệt kết quả", "checkFix": { "deciding": true } }
 ```
 
 ### 13.6 "Lưu lên host"
@@ -994,11 +1060,12 @@ Ways to write it, weighed:
 type HostWorkflow = { state: "absent" | "there" | "unreadable"; workflow?: Workflow; extension?: string; roles: Role[] };
 ```
 
-Both take `hostId` and answer errors as `HostError { code, message }`. Only a Desktop may call them, as `workflow.save` (S7).
+Both take `hostId` and answer errors as `HostError { code, message }`. Only a proven Desktop may call them (`Need::Desktop`), as `workflow.save`.
 
 - `roles` holds only the roles the workflow uses. A role the host does not have is added. A role it has **stays as the host has it**, also when it differs, and is named in `kept`: a role can have an agent definition, which has its own save.
 - Under the library lock the host compares its copy with `seen`. Different, there when `seen` is null, or gone: `exists`, "Bản trên host vừa đổi. Xem lại rồi lưu lại.", and nothing is written. Another workflow with that name: `exists` with today's sentence. One that came with an extension is refused as by `workflow.save`.
-- The same limits and checks as `workflow.save` and `role.save`. `wf_apply` writes all of it in one transaction.
+- The same limits and checks as `workflow.save` and `role.save`. All of it is written in one transaction. A role whose id belongs to a terminated agent definition is refused, as `role.save` refuses it (C10).
+- **A required check that goes away is recorded** (C10). `workflow.save` and `workflow.put` write through one function. It compares the stored workflow with the new one by stage id, and when a required check is gone, or a stage that had one, it adds an audit row in the same transaction: kind `workflow.checks_removed`, class `Refused` (a key that cannot be used refuses this save, and no other), target the workflow's id, `from_state` and `to_state` the hash of the workflow before and after, `outcome` how many were removed, the Desktop's key as decider. It holds no name. A save that takes none away writes no row and asks no key.
 - Runs that are going keep the workflow they started with. A monitor or a column rule that uses the workflow needs its approval again, by its hash, as after `workflow.save` today.
 - The host sends the cap only when the engine enforces checks (R10). Until then `validate_workflow` refuses a stage with checks: a stage must never read as checked when nothing checks it.
 
@@ -1041,10 +1108,41 @@ Both take `hostId` and answer errors as `HostError { code, message }`. Only a De
 - `workflow.put`: a `seen` that differs in one field writes nothing; two Desktops with the same `seen` give one save and one refusal; a role that differs stays and is in `kept`; a failure in the middle writes nothing; a phone, a token and a Desktop that is not accepted are refused.
 - A stage with checks and a push: no gate row exists while a check waits, runs or fails.
 - `max` 2 with one round for findings leaves one check fixer. With a limit of 1 the same run ends.
-- An output that holds the frame's sentence, or a line like the mark, does not close the frame.
+- The fixer's prompt, with an output that holds `TASK_END`, colour codes and hidden characters, and one longer than the limit: there is one end mark, after the outputs, and the words after them are whole.
+- Two check fixers in one stage are two Tasks. A Role with a ceiling, a stop and a host with no place hold for a check fixer as for a step.
+- The owner's cancel and the stop, each with a check fixer that runs, one that was made and waits for a place, and one of an earlier number: none is left, and the re-arm goes through.
+- Cancel: a row the stage asked is stopped; one it joined and one the owner pressed since go on.
+- Taking a required check away, by `workflow.save` and by `workflow.put`: one row with no name in it; the approval of a monitor rule and of a column rule that use the workflow is void. With a key that cannot be used that save is refused, and a save that takes none away goes through. A stage that is renamed or moved is no removal.
+- `failedChecks` is in the list and the push of a proven Desktop, and in neither for a connection with the token only. No stage and no note of a stage is in either. `check.get` and `check.unmet` are refused to such a connection.
+- `workflow.put` with a role of a terminated agent definition writes nothing.
+- A stage's check that ran unfenced carries `fenced: false`, and one with changed deciding files carries `flagged`.
+- The gates of 13.9: a check fixer that changed nothing gives no `checkFix`; one that changed a file gives it, on a plain approval, a push gate and the phone's page; no check's name is in what the phone gets.
+- A push gate, for each of the four ways of 13.9: content that no check passed for is `blocked` and cannot be approved; after the checks passed for it, "Kiểm tra lại" lifts that. After a commit of the same content "Kiểm tra lại" lifts it with no check run again.
 - After "Chạy tiếp": the attempts of each succeeded step are the same number as before.
 - A stop and a re-arm while a check of a monitor's run waits: the run goes on and asks the check again.
-- A store of step 42 opens at 43; a host of 42 steps refuses it.
+- A store of step 42 opens at 43, its rows with `pressed` 1; a host of 42 steps refuses it.
+
+### 13.9 The gates of a stage with checks
+
+**The note** (C9). When a check fixer ran and the content at the answer is not the one of `start`, the stage's `changed` is set: `deciding` when a file of AC24 is among the changed ones (`flagged` of that measurement is not empty), else `files`. `flagged` covers the whole work, the steps' part too, so it can say `deciding` for a file only a step changed: the safe side. `Gate.checkFix` is read from it with the gate, by one SQL fragment for every reader of gates. Weighed against a column on `gates`: it could come apart from the stage's row, and a gate goes with its run anyway.
+
+Wherever a gate can be approved, the phone too, it says: "Người sửa đã đổi tệp sau khi các bước chạy xong." With `deciding` also: "Trong các tệp đã đổi có tệp quyết định kiểm tra chạy gì."
+
+**A plain approval** keeps the stored answer (C11).
+
+**A push gate** can be approved only for a push stamp at which `checks_unmet` was empty for the stage's names (C11). The two stamps are not the same: a commit moves the push stamp and not the content stamp (AC19). So each way new content comes into the gate either measures or blocks:
+
+| How the content comes | What the host does |
+| --------------------- | ------------------ |
+| the gate is built | reads the push part, asks `checks_unmet`, reads the push stamp again. Not empty, or the stamp moved: `blocked` |
+| "Kiểm tra lại" on a pending gate | the same |
+| an approval finds other content and refreshes the gate | `blocked`, not measured: this runs on the request of the one who approves |
+| a push finds other content and opens the gate again | `blocked`, not measured |
+
+- `blocked` then reads "Nội dung này chưa có đủ kiểm tra đạt. Chạy kiểm tra, rồi bấm “Kiểm tra lại”." It names no check: the phone shows it. A reason the push part has of its own comes first.
+- The owner runs the checks with "Kiểm tra" on the Task or the Việc, then presses "Kiểm tra lại". Rejecting ends the stage as today. Nothing pushes past it (AC42).
+- An edit of the title, the text or the branch's name brings no content and measures nothing.
+- A stage without checks: a push gate as today.
 
 ## 14. Design of V4-6: "Xong"
 
@@ -1052,10 +1150,15 @@ Both take `hostId` and answer errors as `HostError { code, message }`. Only a De
 
 ```rust
 /// The checks that do not count as "Đạt" now, in the list's order. `names`: a stage's; None: the ones the list requires.
-fn checks_unmet(&self, folder: &str, names: Option<&[String]>) -> Result<Vec<CheckUnmet>, ErrorBody>
+/// `repo`: the Việc's, or the run's: used only for a folder that is gone and has no row.
+fn checks_unmet(&self, folder: &str, repo: Option<&str>, names: Option<&[String]>) -> Result<Unmet, ErrorBody>
+/// Whether the list and the rows that `u` was made from are the ones there now. Reads the store only.
+fn checks_same(&self, u: &Unmet) -> Result<bool, ErrorBody>
+/// For "Xong": the newest Lượt giao of the Việc, its folder, and `checks_unmet` for them. None: closes as today.
+fn item_unmet(&self, item: &str) -> Result<Option<ItemUnmet>, ErrorBody>
 ```
 
-`CheckUnmet { name, state }`; `state` is a `CheckState`, `never` or `stale`. It measures the content (up to 30 s), so it is called with no lock held.
+`Unmet { unmet: Vec<CheckUnmet>, list, hash, rows }`: `CheckUnmet { name, state }`, where `state` is a `CheckState`, `never` or `stale`; the list's id and hash; the rows that were looked at. `ItemUnmet { task, unmet: Unmet }`. It measures the content (up to 30 s), so it is called with no lock held. **One measurement at a time per folder**: a second one waits for the first and then takes its own, since a decision is always fresh (10.5).
 
 What "Xong" asks, for the folder of the **newest** Lượt giao of the Việc:
 
@@ -1063,9 +1166,9 @@ What "Xong" asks, for the folder of the **newest** Lượt giao of the Việc:
 | ----------------------- | ------ |
 | no Lượt giao; no list; a list with no required check | as today |
 | a required check is "Chưa chạy", "Chờ chạy", "Đang chạy" or anything but "Đạt" | refused; **"never run" is not a pass** |
-| the list is `void` | refused: each required check is `stale`. A body that cannot be read gives one entry with the name `""`, read as "danh sách kiểm tra" (S9) |
+| the list is `void` | refused: each required check is `stale`. A body that cannot be read gives one entry with the name `""`, read as "danh sách kiểm tra" |
 | the folder is gone | its last results stand: the content is not looked at, all else is. A required check is met when its newest row is `passed` and its only `stale` is `unmeasured` |
-| the folder is gone and no check ever ran in it | as today: no repo is known for it (S9) |
+| the folder is gone and no check ever ran in it | the list of the **Việc's repo** decides (C12): each required check is `never`, so refused. The Việc and the list store the repo in the same form, the main worktree's path, and are compared as text. A Việc with no repo closes as today |
 | the content cannot be measured | refused: `stale` |
 | the store cannot be read | refused with the error, as other faults of the close |
 
@@ -1075,9 +1178,9 @@ A `void` list was weighed as "no approved check" (AC47), which would close as to
 
 `item_close_by` stays the one writer of "Xong" (G4).
 
-1. The caller is checked, then `checks_unmet` runs, before the audit key and the start lock.
+1. The caller is checked, then `item_unmet` runs, before the audit key and the start lock.
 2. Not empty and not agreed to: `gate_required`, with "Chưa đóng được {key}. Kiểm tra chưa đạt: {name} ({state}), …" No new error code: an older Desktop could not read one. No page looks for this code today; the board shows the message of any refused close (`ViecView.tsx`, `run`), so an older Desktop shows the sentence (AC45).
-3. Under the start lock, the rows and the list that 1 read are compared with the ones there now, with no git. If they changed: the refusal of a Việc that changed, as today.
+3. Under the start lock, with no git: which Lượt giao is the newest, and `checks_same`. If one of them changed: the refusal of a Việc that changed, as today. The newest Lượt giao is compared by itself, since linking one does not raise the Việc's `rev` (C13).
 
 A file edited between 1 and the write is not seen. No lock can hold a folder still; the time is the same as between "Đạt" and any reading of it.
 
@@ -1087,33 +1190,49 @@ A file edited between 1 and the write is not seen. No lock can hold a folder sti
 type ItemClose = { id: string; shownStatus: ItemStatus; shownRev: number; unmet?: { name: string; state: string }[] };
 ```
 
-`unmet` is what the owner saw in the question. The close goes on only when each check that is unmet **now** is in it with the same state. Fewer is fine. Another check or another state is refused again, and the page asks again with the new list. `unmet` counts only from an accepted Desktop; with a phone's close it is `forbidden`. (S9)
+`unmet` is what the owner saw in the question. The close goes on only when each check that is unmet **now** is in it with the same state. Fewer is fine. Another check or another state is refused again, and the page asks again with the new list. `unmet` has at most 10 entries, each with a name of at most 40 characters and a state word the host knows; anything else is `invalid_args`, before anything is measured (C13). It counts only from an accepted Desktop; with a phone's close it is `forbidden`. It is only compared: what is written down comes from the host's own answer (14.3).
 
 To a host without the cap the forward sends the close without `unmet`. It must not answer `host_too_old` here: the page takes that answer to a Việc command as "this host has no Việc" and hides the board (`src/lib/viec.ts`, `capsAfter`).
 
-**The page.** On `gate_required` it reads `check.results` and opens the question with the unmet names and states: "Đóng {key} dù chưa đạt?" The default button is "Hủy", and "Chạy kiểm tra" is offered beside it. Closing never starts a check by itself. The names come from one pure function on `CheckResults` beside `headline`, so the count on the Việc and the question agree. `headline` takes the rule of a removed folder from it; today it counts such a "Đạt" as "Cũ". The same rows of 14.1 test it and the host. When the page finds none unmet after a refusal, it shows the host's sentence and no question.
+**The page.** On `gate_required` it asks the host what is unmet, and opens the question with those names and states: "Đóng {key} dù chưa đạt?" The default button is "Hủy", and "Chạy kiểm tra" is offered beside it while the folder is there. Closing never starts a check by itself. When the answer is empty by then, the page shows the host's sentence and no question.
 
-**The phone.** `phone_web_refused` gets an arm for `gate_required`: 409, code `checks`, "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng." No name is sent (AC48, S9). Without the arm the answer would read as a fault of the host.
+| Wire | Tauri | Args | Answer |
+| ---- | ----- | ---- | ------ |
+| `check.unmet` (cap `item.close_unmet`) | `host_check_unmet` | `{ item }` | `{ unmet: { name: string; state: string }[] }`, `[]` when "Xong" would close |
 
-**The time limit.** A forward waits 20 s for the host (`host/client.rs`, `call`); the content can take 30 s to measure (10.5). The forward of `item.close` therefore uses `call_within` with 45 s, and the page shows the close as busy. An older Desktop gives up after 20 s in a repo that slow: it shows a lost answer, and its next read shows whether the Việc was closed. R11 looks at the phone's request limit and does the same.
+A proven Desktop's only. It is `item_unmet`, the same function the close asks. `check.results` cannot give it: for a removed folder where no check ran it knows no repo (10.7), and the page would hold a second copy of the rules of 14.1. The Tauri name does not begin with `host_item_`, for the reason above. The answer costs a second measurement; a refused close is rare.
 
-### 14.3 The audit rows: OPEN for security (S10)
+**The phone.** `phone_web_refused` gets an arm for `gate_required`: 409, code `checks`, "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng." No name is sent (AC48). The arm is built **before** the refusal: a code the function does not know is treated as a fault of the host, whose text goes to the event log, and this text holds names (C13). An older phone page shows the sentence as it comes.
 
-AC46 asks for the names, their states and the Desktop's key. 11.4 keeps names out of the rows about lists. Two ways, neither with a store step:
+**The time limit.** A forward waits 20 s for the host (`host/client.rs`, `call`); the content can take 30 s to measure (10.5). The forwards of `item.close` and `check.unmet` therefore use `call_within` with 75 s (one measurement may wait for another in the same folder), and the page shows the close as busy. An older Desktop gives up after 20 s in a repo that slow: it shows a lost answer, and its next read shows whether the Việc was closed. R11 looks at the phone's request limit and does the same.
 
-| Option | Row |
-| ------ | --- |
-| **(a) one row for each unmet check** (recommended) | kind `item.closed_unmet`, `item_id` the Việc, target kind `check` and target id the name (at most 40 characters, refused at the save when it holds a saved secret), `from_state` the state word, the Desktop's key as decider |
-| (b) one row with no name | the same kind, target the check list's id, `to_state` the list's hash, `outcome` the number of unmet checks; the names are only where the hash is known |
+### 14.3 The audit rows
 
-One row with all names does not fit: a text field is cut at 256 bytes. The rows are written in the transaction that writes "Xong", with its signer: if one cannot be written, nothing is closed. (b) does not meet AC46 as written, so choosing it changes AC46.
+**One row for each unmet check** (security, 2026-12-27, C14), beside the row of the close:
+
+| Field | Value |
+| ----- | ----- |
+| kind | `item.closed_unmet`; a decision, and **not** in `stop_class`: without a key nothing is closed |
+| `item_id` | the Việc |
+| target kind, target id | `check`, the check's name (at most 40 characters; refused at the save of the list when it holds a saved secret) |
+| `from_state` | the state word |
+| `to_state` | the hash of the list the names come from |
+| decider | the Desktop's key |
+
+- Names and states come from the host's own answer in 14.2.1, never from the client's `unmet`.
+- **A list that cannot be read** has no names: one row with target kind `check_list`, the list's id as target, and the fixed word `unreadable` as `from_state`. Another target kind, because a check may have any word as its name. No target is empty.
+- The rows are written in the transaction that writes "Xong", with its signer: if one cannot be written, nothing is closed.
+- This is the only kind of audit row that may hold a check's name (11.4). No event holds one.
+
+Not chosen: one row with no name and the number of unmet checks (AC46 asks for the names), and one row with all names (a text field is cut at 256 bytes).
 
 ### 14.4 Wire examples and versions
 
 ```json
 { "code": "gate_required", "message": "Chưa đóng được VIE-12. Kiểm tra chưa đạt: test (Không đạt), lint (Chưa chạy)." }
 { "id": "wi-1", "shownStatus": "review", "shownRev": 4, "unmet": [{ "name": "test", "state": "failed" }, { "name": "lint", "state": "never" }] }
-{ "message": "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng.", "code": "checks" }
+{ "unmet": [{ "name": "test", "state": "failed" }, { "name": "lint", "state": "never" }] }
+{ "error": "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng.", "code": "checks" }
 ```
 
 | Desktop | Host | What happens |
@@ -1124,11 +1243,14 @@ One row with all names does not fit: a text field is cut at 256 bytes. The rows 
 
 ### 14.5 Tests beside one for each criterion
 
-- One test for each row of 14.1, the same table for the page's function.
+- One test for each row of 14.1, by `item.close` and by `check.unmet`, which agree. The removed folder with no row: with a list for the Việc's repo, with none, and with a Việc that has no repo; the same by phone.
+- Another Lượt giao linked between the measuring and the lock refuses the close.
+- `unmet` with 11 entries, a word that is no state, or a name over 40 characters is refused and nothing is measured. Two closes at once in one folder measure one after the other.
+- The audit rows hold the host's names and states when the client sent more than there are; a list that cannot be read gives the row of 14.3; without a key nothing is closed. After a close with names, no row of another kind and no event holds one.
 - `unmet` with one state that changed closes nothing. With fewer unmet checks than shown it closes, and only those that are unmet now get a row.
 - A check that starts, a row that ends and a list saved between the measuring and the lock each refuse the close.
 - The scan tests that hold "one writer of Xong" and "its two callers" pass unchanged.
-- A phone's refusal holds no check name.
+- A phone's refusal is 409 `checks`, and neither its answer nor the event log holds a check's name.
 
 ## 15. Tasks of V4-4 to V4-6
 
@@ -1136,21 +1258,22 @@ One row with all names does not fit: a text field is cut at 256 bytes. The rows 
 
 | Task | Owner | Size, tier | Files | Covers | After |
 | ---- | ----- | ---------- | ----- | ------ | ----- |
-| **R8** Wire, store, `workflow.put`, `check.get`, `checks_unmet` | rust | L, **critical** | `host_proto/{check,workflow,item,msg,mod,tests}.rs`, `host/roles.rs`, `host/server.rs`, `host/store.rs` (step 43, the fields of a run), `host/workflow.rs`, `host/tasks/workflows.rs`, `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `pty_host.rs`, `lib.rs`; the new field in every `Stage` literal | AC44; 13.6 | **R7** |
-| **R9** By itself, places, stop, restart | rust | M, **critical** | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/store/checks.rs`, `host/tasks/places.rs`, `host/tasks/places_tests.rs`, `host/tasks.rs`, `host/mod.rs`, `host/tasks/switch.rs`, `host/store/switch.rs`, `host/tasks/orchestrator.rs`, `host/tasks/engine.rs` (the call in `end_run`) | AC30 to AC37 | R8 |
-| **R10** The stage and the fixer | rust | M to L, **critical** | `host/tasks/engine.rs`, `host/tasks/engine_tests.rs`, `host/steprun.rs`, `host/store.rs` (`checks` of a stage, resume), `host/workflow.rs` (the refusal of 13.6 goes), `host/tasks/checks.rs`, `host/server.rs` (cap `workflow.put`) | AC39 to AC43 (host) | R9, R11 |
-| **R11** "Xong" | rust | S to M, **critical** | `host/tasks/items.rs`, `host/tasks/items_tests.rs`, `host/store/items.rs`, `host/tasks/phone_web.rs`, `host/audit.rs`, `host/server.rs` (cap `item.close_unmet`) | AC45 to AC48 (host) | R8; the audit rows after S10 |
+| **R8** Wire, store, `workflow.put`, `check.get`, `check.unmet`, `checks_unmet` | rust | L, **critical** | `host_proto/{check,workflow,item,task,msg,mod,tests}.rs`, `host/roles.rs`, `host/server.rs`, `host/store.rs` (step 43, the fields of a run and a gate), `host/store/{checks,item_view}.rs`, `host/audit.rs` (both kinds: `workflow.checks_removed`, `item.closed_unmet`), `host/workflow.rs`, `host/tasks/workflows.rs`, `host/tasks/agent_defs.rs` (the terminated refusal, opened to `workflows.rs`), `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `pty_host.rs`, `lib.rs`; the new field in every `Stage` and `Gate` literal | AC44; 13.6; C10, C15, and the parts of C3, C9, C12, C13 in 15.2 | **R7** |
+| **R9** By itself, places, stop, restart | rust | L, **critical** | `host/tasks/checks.rs`, `host/tasks/checks_tests.rs`, `host/store/checks.rs`, `host/tasks/places.rs`, `host/tasks/places_tests.rs`, `host/tasks.rs`, `host/mod.rs`, `host/tasks/switch.rs`, `host/store/switch.rs`, `host/tasks/orchestrator.rs`, `host/tasks/engine.rs` (the call in `end_run`), `host/runtime/claude.rs` and `host/command_run.rs` (what the two clean-ups say, 12.4) | AC30 to AC37; C1 to C7, C17 | R8 |
+| **R10** The stage, the fixer, the gates | rust | L, **critical**, three commits (below) | `host/tasks/engine.rs`, `host/tasks/engine_tests.rs`, `host/tasks/subtask.rs`, `host/evals.rs`, `host/steprun.rs`, `host/store.rs` (`checks` of a stage, resume, the open Tasks of a run), `host/tasks/push.rs`, `host/tasks/push_tests.rs`, `host/tasks/phone_web.rs` (`checkFix` of a gate), `src-tauri/phone-web/app.js` (`gateLine`), `host/workflow.rs` (the refusal of 13.6 goes), `host/tasks/checks.rs`, `host/server.rs` (cap `workflow.put`) | AC39 to AC43 (host); C8, C9, C11, C16 | R9, R11 |
+| **R11** "Xong" | rust | M, **critical** | `host/tasks/items.rs`, `host/tasks/items_tests.rs`, `host/store/items.rs`, `host/tasks/phone_web.rs`, `host/server.rs` (cap `item.close_unmet`) | AC45 to AC48 (host); C12, C13, C14 | R8 |
 | **F3** The field and "Lưu lên host" | frontend | M, standard | `src/lib/framework.ts` and its check, `src/lib/workflows.ts` and its check (all new types of 13.5 and 13.6), `src/lib/workflowPut.ts` and its check (new: same or not, and what differs), `src/components/settings/StageEditor.tsx`, `src/components/settings/FrameworkPanel.tsx`, `src/components/settings/HostCopy.tsx` (new), `src/components/RunWorkflowDialog.tsx`, `package.json` (check script), one draft in `docs/ui-sandbox/` and its README | AC38 | **now** |
-| **F4** The run's view and "Trang chủ" | frontend | S to M, standard | `src/components/WorkflowRunsView.tsx`, `src/components/StageChecks.tsx` (new), `src/lib/home.ts`, `src/lib/home.check.ts` | AC43 | F3 (its types); **no host needed** |
-| **F5** "Đóng dù chưa đạt", `place`, `stop` | frontend | S, standard | `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/check_fixtures.json`, `src/types.ts`, `src/lib/useViec.ts`, `src/lib/viec.ts` and its check, `src/components/viec/ViecView.tsx`, `src/components/viec/CloseUnmet.tsx` (new) | AC45, AC46 (page) | **F2**; no host needed |
-| **Q3** Tests with the mocked host | qa | S to M, standard | `e2e/mock.ts`, `e2e/stage-checks.spec.ts` (new), `e2e/close-unmet.spec.ts` (new) | AC38, AC43, AC46 | the tests of V4-3 (`mock.ts`); no host needed; green after F3, F4, F5 |
+| **F4** The run's view, the gate's note and "Trang chủ" | frontend | S to M, standard | `src/components/WorkflowRunsView.tsx`, `src/components/StageChecks.tsx` (new), `src/components/PushGateDialog.tsx`, `src/lib/tasks.ts` (`Gate.checkFix`), `src/lib/home.ts`, `src/lib/home.check.ts` | AC43; C9 on the screen | F3 (its types); **no host needed** |
+| **F5** "Đóng dù chưa đạt" (names from `check.unmet`), `place`, `stop` | frontend | S, standard | `src/lib/checks.ts`, `src/lib/checks.check.ts`, `src/lib/check_fixtures.json`, `src/types.ts`, `src/lib/useViec.ts`, `src/lib/viec.ts` and its check, `src/components/viec/ViecView.tsx`, `src/components/viec/CloseUnmet.tsx` (new) | AC45, AC46 (page) | **F2**; no host needed |
+| **Q3** Tests with the mocked host | qa | S to M, standard | `e2e/mock.ts`, `e2e/stage-checks.spec.ts` (new), `e2e/close-unmet.spec.ts` (new), `e2e/phone-web.spec.ts` (the note on a gate, after R10) | AC38, AC43, AC46; C9 | the tests of V4-3 (`mock.ts`); no host needed; green after F3, F4, F5 |
 | **Q4** Tests on the real app | qa | S | `e2e-real/checks.spec.ts` | AC30, AC31, AC39, AC45 | R10, R11, F5, Q2 |
-| **SR** | security | | read only: 15.2, before the first line of R9, R10 and R11; then their code | | |
+| **SR** | security | | read only: the design was read (15.2); now the code of R8, R9, R10 and R11, each against its conditions | | each task |
 | **C2** | code review | | read only | all | each task |
 | **E2** | EM | S | `src/lib/en.ts` at the end of each frontend task, `HANDOFF.md`, `docs/frd/` | | |
 
 - **`src/lib/en.ts`** is needed by F2, F3, F4 and F5. Its owner is F2 until F2 is in. Until then F3 and F4 give their English lines in their report and the EM adds them.
-- **Rust goes one task at a time, except R9 and R11.** Their files are disjoint, but one crate does not build while two people change it: side by side only in two worktrees. R8 touches about 26 files for the new field, so nothing runs beside it. The order R8, R9, R11, R10 keeps `server.rs`, `checks.rs` and `engine.rs` with one owner at a time.
+- **Rust goes one task at a time, except R9 and R11.** Their files are disjoint, but one crate does not build while two people change it: side by side only in two worktrees. R8 touches about 26 files for the new field, so nothing runs beside it. The order R8, R9, R11, R10 keeps `server.rs`, `checks.rs`, `engine.rs`, `store.rs` and `phone_web.rs` with one owner at a time. `checks_unmet` with its one measurement per folder, `item_unmet`, `checks_same` and both audit kinds are R8's, so R11 needs no file of R9.
+- **R10 in three commits**, each checked by itself: (1) the end of a run cancels every open Task, and the one function for a fixer's step; it stands without the rest and comes first; (2) the stage, the fixer, "Chạy tiếp"; (3) the gates of 13.9. The cap `workflow.put` and the end of the refusal in `validate_workflow` come with (3), never earlier: until then no stage with checks can be saved on a host.
 - **What reaches `main` when.** F3 is built now and goes in after R8: before it the app has no `host_workflow_look` to answer. F4 can go in at any time: a run without `checks` draws nothing, and nothing is asked. F5 goes in after F2 and R8. The field "Cần kiểm tra đạt" is offered only when the look at this machine's host did not answer `host_too_old`; else a stage that has checks shows them, and they can only be removed.
 - **Files with an owner today that the EM confirms first:** `e2e/mock.ts` (V4-3's tests use it; Q3 starts when they are in) and `ChecksPart.tsx`, whose `Result` F4 would like to use. F4 does not edit it: the EM asks its owner to export `Result`.
 - **V5-1 and V5-2** start after R10 and V4-7. They change the same files.
@@ -1158,30 +1281,55 @@ One row with all names does not fit: a text field is cut at 256 bytes. The rows 
 
 Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <checks|places|switch|engine|workflow|items|phone_web|host_proto|store|roles>` for the task's modules; clippy for the app and for `iketerm-host`; `npx tsc --noEmit`; the `.check.ts` of each lib touched; `npx playwright test e2e/<file> --workers=1`.
 
-### 15.2 For `security-reviewer`, before R9 to R11
+### 15.2 The conditions of `security-reviewer`
 
-- **S1. A command starts with nobody pressing** (12.1). The rules proposed: only the approved list, the row's `by`, the fence rule and the kill switch at the ask, in the transaction and at the start. Is that enough for work whose content an agent wrote?
-- **S2. `by` moves to `desktop`** when the owner presses, or work by hand ends, on an open row of unattended work (12.2). It lifts the kill switch and, on a host that cannot fence, the allow switch for that row.
-- **S3. A waiting row runs after a restart**, also one of a run that was lost, with no Desktop connected (12.4).
-- **S4. The preparing command** may use the network and now also starts by itself, before the first check in a new worktree.
-- **S5. Output of a program an agent wrote reaches the fixer** as framed data (13.3): the mark, the size, the filter, and that the fixer has the run's own rights and no more.
-- **S6. What the check fixer changed is not reviewed by a step** (13.3 a). The approval or the push gate after it shows the present content.
-- **S7. `workflow.put` is a new way to write a workflow** (13.6): the caller, the comparison, the roles it adds. It can take a required check away, as `workflow.save` can. Which of the two needs an audit row, and what does it hold? The approval of a monitor or a column rule covers the **names** of a stage's checks, not their commands, which the list's own approval covers.
-- **S8. The answer of a stage is kept** (13.2.3): content that changes between the checks and an approval or a push is not checked again. Should a push gate measure once more before it is made, or before it pushes?
-- **S9. "Xong"** (14.1, 14.2): a void list refuses; a folder that is gone and never had a check closes; the agreed list is compared by name and state only; the phone's sentence tells that checks exist, not which.
-- **S10. Names of checks in audit rows** (14.3): (a) or (b). It holds up only the audit part of R11.
-- **S11. `check.get` reads kept output by the row's id** (13.5), with the callers of `check.results`. Is an id enough, or must the caller name the folder or the run as well? Names of checks are in `wfrun.get`, `wfrun.list` and the push of a run, for every client that may read those.
-- **S12. After a re-arm a stage asks its stopped checks again by itself** (13.2), as the paused run goes on by itself.
+Read on 2026-12-27; the design may be built with these conditions. Each is a rule of the text it points to, and is checked again in the code of its task.
+
+| | The rule, in short | Text | Task |
+| --- | ------------------ | ---- | ---- |
+| C1 | both fence rules at the start, on one reading of `check_state` after `fence_look_checked` | 12.2 | R9 |
+| C2 | `by` read, kill switch asked and state written in one transaction | 12.2 | R9 |
+| C3 | `pressed`: without it no unfenced start on a list approved for a host that fenced | 12.2, 13.4 | R8 the column and `check.run`; R9 the rule; R10 Cancel |
+| C4 | `by` goes one way, also for the preparing command | 12.2 | R9 |
+| C5 | after a restart nothing counts as by hand | 12.2 | R9 |
+| C6 | no check starts before the old host's processes are gone | 12.4 | R9 |
+| C7 | the preparing command is held to the rules of a check; the repo's own folder waits for a press | 12.1, 12.2, 13.2 | R9; R10 for a stage |
+| C8 | the fixer's text: one frame, cleaned, cut inside it, started as a step | 13.3 | R10 |
+| C9 | `flagged` and `fenced: false` on a stage's check; the gates tell of the check fixer | 13.5, 13.9 | R8 types and reading; R10 values and the phone's page; F4 |
+| C10 | a required check that goes away is recorded; a terminated agent's role is refused | 13.6 | R8 |
+| C11 | a push only for content the checks passed for | 13.9 | R10 |
+| C12 | a removed folder goes by the Việc's repo | 14.1 | R8 the function; R11 the close and the phone |
+| C13 | the newest Lượt giao compared again; `unmet` held to its size and words; one measurement per folder; the phone's arm first | 14.1, 14.2 | R8 the measurement; R11 the rest |
+| C14 | audit rows with the host's own names, and no other row with names | 14.3, 11.4 | R8 the kind; R11 the rows |
+| C15 | `check.get` and the names for a proven Desktop only | 13.5 | R8 |
+| C16 | the end of a run cancels every open Task of it | 13.2 | R10, its first commit; **blocks the rest of R10** |
+| C17 | the stop never waits for, nor fails by, the checks | 12.4 | R9 |
+
+Asking again after a re-arm (S12 of the first draft) is in 13.2: R10.
+
+**What R8 must know before it writes step 43**, since a shipped step is never edited (13.4): `check_runs.pressed`, with 1 for the rows of V4-2 (C3); that `restart:…` needs no column (C5); that the proof for the repo's own folder is a row and no mark (C7); that the gate's note lives in the stage's JSON and `blocked` in the push part (C9, C11); that both audit kinds fit the table there is (C10, C14). The keys of the stage's JSON are no part of the step, but R8 reads them, so 13.4 lists them.
+
+**What this narrows** (taken by the EM on 2026-12-27; the PM may revert each one). The criteria and the decision are not edited here:
+
+| Written | Now |
+| ------- | --- |
+| Q3 (a), AC36: work by hand runs unfenced, work not by hand with the allow switch | true only on a list approved while the host could not fence; else only a pressed check runs (C3) |
+| AC30: every approved check is queued after a successful Lượt giao | in the repo's own folder only after a pressed preparing command passed there (C7) |
+| AC33, AC34: a check counts as started by whoever started the work | until the host restarts; then as not by hand, until a press (C5) |
+| 10.7, "The worker"; 10.9, V4-4 and V4-6: the order at the start, and `checks_unmet(folder)` | 12.2 and 14.1 replace them from V4-4 on |
 
 ### 15.3 For the PM
 
 - **P1.** After a workflow run's checks have used the last round, "Chạy tiếp" runs the checks and gives no new round. Recommended: keep it so; the owner fixes by hand, then goes on.
 - **P2.** A workflow with required checks sent to a Claude tab: **(a)** a line says they are not enforced there (recommended, built so); (b) refuse to send it.
 - **P3.** The words of 12.4, 13.6, 13.7 and 14.2, and "Chạy lại kiểm tra của chặng" as the button of a run that failed on checks.
-- **P4.** A worktree that was removed after a required check ran there and did not end "Đạt", or never ran while another did: "Xong" then needs "Đóng dù chưa đạt", since nothing can run there (14.1). One where no check ever ran closes as today. Recommended: keep it so.
+- **P4. Answered: yes** (security's C12, taken by the EM, 2026-12-27; the PM may revert it). A worktree that was removed with a required check not "Đạt" or never run: "Xong" needs "Đóng dù chưa đạt", since nothing can run there (14.1). From the phone it is refused.
+- **P5.** The three narrowings of 15.2. What the owner will notice: on a machine that lost its fence, checks wait for a press or a new approval; in the repo's own folder the first run of the preparing command is a press, and again when its row was pruned (30 days).
+- **P6.** The new sentences: 12.2 (no fence and nobody pressed), 13.2 (the preparing command never ran in the repo's folder), 13.9 (the gate's note and `blocked`).
 
 ### 15.4 Not established
 
 - Nothing was run. The tables and types come from reading the code before R5 to R7, so R8 starts by comparing 12 to 14 with what R7 left.
 - How long the phone's request waits today was not read.
-- Whether the push of a run (`task-event`) should hold `failedChecks`: written as yes, because "Trang chủ" reads lists. The log event holds no name.
+- Three readings of the conditions are the architect's, for security to confirm with the code of R9 and R10: a restart clears `pressed` as well as changing `by` (12.2); the allow switch does not help a row nobody pressed on a list approved with `canFence: true` (12.2, the table); the rule for the repo's own folder holds for a stage too, and asks nothing where the list has no preparing command (12.1, 13.2).
+- That a clean-up can tell for every process whether it is gone, on the three systems (12.4): not looked at beyond the code for agents. On Windows the system ends them with the host. A process that never goes would hold every check of the host back; the rows then say that they wait, and can be stopped.
