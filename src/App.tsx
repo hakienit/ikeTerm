@@ -623,8 +623,10 @@ export default function App() {
   ): Promise<string> {
     const wt = await invoke<Worktree>("worktree_add", { repo: target, name, branch, base, auto });
     await refreshWorktrees(target);
-    // An empty post-create command means the install command guessed from the repo, if any.
-    const setup = runSetup ? postCreate.trim() || (await invoke<RepoScripts>("repo_scripts", { path: wt.path }).catch(() => null))?.install : null;
+    // An empty post-create command means the install command guessed from the repo, if any: only for a press. An install runs what the repo
+    // brings, so an automatic column or monitor runs the owner's own command or none (IKE-402).
+    const guessed = async () => (auto ? null : (await invoke<RepoScripts>("repo_scripts", { path: wt.path }).catch(() => null))?.install);
+    const setup = runSetup ? postCreate.trim() || (await guessed()) : null;
     if (setup) {
       // Run the post-create command in its own tab, then leave a shell open there.
       const command = isMac ? ["/bin/sh", "-c", `${setup}; exec "\${SHELL:-/bin/zsh}" -l`] : ["powershell.exe", "-NoExit", "-Command", setup];

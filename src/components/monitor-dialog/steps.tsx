@@ -414,6 +414,9 @@ function TabTarget({ c }: { c: MonitorDialogState }) {
               <p className="pl-6 text-xs text-muted-foreground">
                 {tr('Mỗi issue mới tự tạo worktree và tab như "Giao cho agent", không cần bấm. Tắt mặc định. Issue vượt giới hạn nằm lại trong Hộp thư.')}
               </p>
+              <p className="pl-6 text-xs text-muted-foreground">
+                {tr('Khi tự giao, ikeTerm chỉ chạy "lệnh sau khi tạo worktree" bạn đặt trong Cài đặt, không chạy lệnh cài đặt đoán từ repo.')}
+              </p>
               {assign?.on && (
                 <div className="grid gap-3 pt-1 pl-6">
                   <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">

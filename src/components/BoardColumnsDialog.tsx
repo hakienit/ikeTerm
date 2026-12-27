@@ -194,6 +194,11 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                     )}
                   </div>
                 )}
+                {c.handler.kind === "workflow" && c.auto && (
+                  <p className="text-xs text-muted-foreground">
+                    {tr('Khi tự chạy, ikeTerm chỉ chạy "lệnh sau khi tạo worktree" bạn đặt trong Cài đặt, không chạy lệnh cài đặt đoán từ repo.')}
+                  </p>
+                )}
               </Card>
             </Card>
           ))}

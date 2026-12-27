@@ -3902,4 +3902,10 @@ export const en: Record<string, string> = {
   "Không xếp được kiểm tra: {why}": "The check could not be queued: {why}",
   "Không dừng được kiểm tra: {why}": "The check could not be stopped: {why}",
   "Host chưa sẵn sàng. Đây là lần đọc cuối, chưa chạy được gì.": "The host is not ready. This is the last read; nothing can run yet.",
+  'Khi tự giao, ikeTerm chỉ chạy "lệnh sau khi tạo worktree" bạn đặt trong Cài đặt, không chạy lệnh cài đặt đoán từ repo.':
+    'When ikeTerm gives work by itself, it runs only the "command to run after creating a worktree" you set in Settings, never an install command guessed from the repo.',
+  'Khi tự chạy, ikeTerm chỉ chạy "lệnh sau khi tạo worktree" bạn đặt trong Cài đặt, không chạy lệnh cài đặt đoán từ repo.':
+    'When it runs by itself, ikeTerm runs only the "command to run after creating a worktree" you set in Settings, never an install command guessed from the repo.',
+  "Để trống: khi bạn tự bấm tạo workspace, ikeTerm chạy lệnh cài đặt nhận ra từ repo. Cột hoặc monitor tự giao chỉ chạy lệnh ghi ở đây.":
+    "Left empty: when you press to create a workspace yourself, ikeTerm runs the install command it detects from the repo. A column or monitor that gives by itself runs only the command written here.",
 };

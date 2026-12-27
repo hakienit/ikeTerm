@@ -1937,6 +1937,18 @@ test("New workspace creates the worktree and opens Claude inside it", async ({ p
   await expect(page.getByText("fix-login", { exact: true }).first()).toBeVisible();
 });
 
+// IKE-402: nobody presses in an automatic column, so an install command guessed from the repo does not run there; the owner's own does
+for (const own of ["", "npm run prepare-mine"]) {
+  test(`an automatic column runs ${own ? "the owner's post-create command" : "no install command guessed from the repo"}`, async ({ page }) => {
+    await runAutoColumn(page, { repoScripts: { install: "pnpm install", test: null }, worktreePostCreate: own });
+    const spawned = async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.command.join(" "));
+    await expect.poll(async () => (await spawned()).filter((c) => c === "claude").length).toBe(1);
+    const all = (await spawned()).join("\n");
+    expect(all).not.toContain("pnpm install");
+    expect(all.includes("npm run prepare-mine")).toBe(!!own);
+  });
+}
+
 test("post-create command opens a Setup tab before the Claude tab", async ({ page }) => {
   await boot(page, { worktreePostCreate: "npm install" });
   await page.getByRole("button", { name: "Workspace mới trong app" }).click({ force: true });
@@ -9117,6 +9129,21 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
 });
 
+// IKE-402: a monitor gives with no press too, so the install command guessed from the repo does not run for it either
+test("a Monitor that gives by itself runs no install command guessed from the repo", async ({ page }) => {
+  const assign = { on: true, how: "empty", choice: { source: "lead" }, max: 1 };
+  const issue = { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", labels: [], comments: [], author: { login: "x" } };
+  await boot(page, {
+    exec: { ...ghTasks, "issue list": [issue] },
+    repoScripts: { install: "pnpm install", test: null },
+    monitorsJson: JSON.stringify({ monitors: [issueMonitor({ assign })], snapshots: { m1: {} }, lastRun: {}, errors: {}, events: [], inbox: [] }),
+  });
+  const spawned = async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.command.join(" "));
+  await expect.poll(async () => (await spawned()).filter((c) => c === "claude").length, { timeout: 15000 }).toBe(1);
+  expect((await callsTo(page, "worktree_add"))[0].args.auto).toBe(true);
+  expect((await spawned()).join("\n")).not.toContain("pnpm install");
+});
+
 /** A loose session with `name` on the Tasks board: the name is cut with an ellipsis inside its card and never widens it. */
 async function expectLooseNameCut(page: Page, name: string) {
   await boot(page, { exec: { ...ghTasks, "issue list": [] }, background: [bgSession({ sessionId: "bg9", id: "9a8b7c6d", pid: null, cwd: "/w/other", name })] });
@@ -9391,6 +9418,17 @@ test("the columns of a repo are edited in a dialog and kept in ikeTerm's own dat
   // a prompt column needs its text before it can be saved
   await expect(dialog.getByRole("alert")).toContainText("Cột có chỉ dẫn nhưng chưa viết: Test live");
   await expect(dialog.getByRole("button", { name: "Lưu" })).toBeDisabled();
+  // IKE-402: a column says what a run of its own does, and only a workflow column that runs by itself
+  const own = dialog.getByRole("region", { name: "Test live" });
+  const said = own.getByText("Khi tự chạy, ikeTerm chỉ chạy");
+  const byItself = own.getByRole("checkbox", { name: "Tự chạy khi tracker đổi ticket sang trạng thái khớp" });
+  await byItself.check();
+  await expect(said).toHaveCount(0);
+  await pick(own.getByLabel("Việc xử lý", { exact: true }), "Workflow của ikeTerm");
+  await expect(said).toBeVisible();
+  await byItself.uncheck();
+  await expect(said).toHaveCount(0);
+  await pick(own.getByLabel("Việc xử lý", { exact: true }), "Chỉ dẫn gõ vào tab của thẻ");
   await dialog.getByRole("region", { name: "Test live" }).getByLabel("Chỉ dẫn của cột").fill("Walk the criteria on the live site.");
   await dialog.getByRole("button", { name: "Lưu" }).click();
   await expect
