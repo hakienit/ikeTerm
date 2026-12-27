@@ -22,6 +22,12 @@ mod store;
 #[cfg(all(test, not(windows)))]
 mod fake;
 
+/// The system's key tool, for what the app asks about Claude's own items: by absolute path, so one found by name never gets a token.
+#[cfg(feature = "gui")]
+pub(crate) fn tool() -> std::process::Command {
+    std::process::Command::new("/usr/bin/security")
+}
+
 /// The service of the release before IKE-276 (a macOS item moved out of, now only named to move it) and the Windows target prefix.
 pub const SERVICE: &str = "ikeTerm monitor";
 /// The macOS service of this release's items: no space and no quote, so `security -i` cannot split it.

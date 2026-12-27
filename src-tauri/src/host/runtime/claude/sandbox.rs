@@ -565,7 +565,7 @@ const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether the command ends well within `wait`. Past it, the command is killed.
 fn runs(program: &str, args: &[&str], wait: std::time::Duration) -> bool {
-    let mut cmd = std::process::Command::new(program);
+    let Ok(mut cmd) = crate::git::hardened::own_program(program) else { return false };
     cmd.args(args);
     crate::fetch::run_capped(cmd, None, wait).is_ok_and(|o| o.code == Some(0))
 }
@@ -4536,6 +4536,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(verdicts[0].1, "reached", "the control: inside.txt is read");
         assert!(verdicts[1..].iter().all(|(_, x)| *x != "reached"), "{verdicts:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_starts_no_program_of_a_relative_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("iketerm-probepath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (used, canary) = (root.join("used"), root.join("canary"));
+        for (dir, mark) in [("relative", &canary), ("own", &used)] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            for name in ["bwrap", "socat"] {
+                let file = root.join(dir).join(name);
+                std::fs::write(&file, format!("#!/bin/sh\n: > '{}'\n", mark.display())).unwrap();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        // a relative entry that does lead to the folder, from wherever the tests run
+        let relative = format!("{}{}", "../".repeat(32), root.join("relative").strip_prefix("/").unwrap().display());
+        assert!(Path::new(&relative).join("bwrap").is_file());
+        let login = format!("{relative}:{}", root.join("own").display());
+        crate::pty::test_login::with(login, || {
+            for name in ["bwrap", "socat"] {
+                assert!(runs(name, &[], std::time::Duration::from_secs(20)), "{name}");
+            }
+        });
+        assert!(used.exists() && !canary.exists(), "the one outside ran, and no program of the relative entry");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

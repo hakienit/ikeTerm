@@ -79,6 +79,12 @@ pub fn extension_read(path: String) -> Result<ExtPackage, String> {
     read(Path::new(&path))
 }
 
+fn clone_command(url: &str, to: &Path) -> Result<std::process::Command, String> {
+    let mut cmd = crate::git::hardened::own_program("git")?;
+    cmd.args(["clone", "--depth", "1", "--", url]).arg(to).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null());
+    Ok(cmd)
+}
+
 /// Clones `url` (depth 1, no prompt for a password) into a new folder under the data folder, reads the extension there, and deletes the
 /// clone: what is installed is what the page showed, sent to the host.
 #[tauri::command(async)]
@@ -92,9 +98,7 @@ pub fn extension_clone(app: AppHandle, url: String) -> Result<ExtPackage, String
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let to = crate::state::data_dir(&app)?.join("extensions-src").join(format!("x{nanos:x}"));
     std::fs::create_dir_all(to.parent().unwrap_or(&to)).map_err(|e| e.to_string())?;
-    let mut cmd = std::process::Command::new(crate::platform::program("git"));
-    cmd.args(["clone", "--depth", "1", "--", &url]).arg(&to).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null());
-    crate::platform::hide_window(&mut cmd);
+    let mut cmd = clone_command(&url, &to)?;
     // ponytail: no timeout on the clone; a hung remote holds this command until git gives up
     let out = cmd.output().map_err(|e| format!("git: {e}"));
     let read = out.and_then(|o| {
@@ -190,5 +194,22 @@ mod tests {
         assert_eq!(plugins_in(&claude), vec![ExtPlugin { id: "acme@market".into(), version: "1.0.0".into(), path: d.join("ext").to_string_lossy().into() }]);
         assert!(plugins_in(&d.join("nowhere")).is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_is_started_from_the_cleaned_path() {
+        let bin = std::env::temp_dir().join(format!("iketerm-own-ext-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("git"), "").unwrap();
+        let login = format!(".:tools:{}:/usr/bin", bin.display());
+        let cmd = crate::pty::test_login::with(login, || super::clone_command("https://example.com/x.git", std::path::Path::new("x"))).unwrap();
+        assert_eq!(cmd.get_program(), bin.join("git"));
+        let path = cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value).unwrap();
+        assert_eq!(path.to_string_lossy(), format!("{}:/usr/bin", bin.display()));
+        std::fs::remove_dir_all(&bin).unwrap();
+        // none there: an error, and nothing else is started in its place
+        let none = crate::pty::test_login::with("/no/such/folder".into(), || super::clone_command("https://example.com/x.git", std::path::Path::new("x")));
+        assert!(none.is_err());
     }
 }

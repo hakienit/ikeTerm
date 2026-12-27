@@ -399,3 +399,34 @@ fn the_folder_is_cleaned_first_and_then_the_top_of_its_repository() {
     super::hardened::TEST_HOME.set(None);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn every_repository_above_the_folder_is_left_out() {
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+    let root = std::env::temp_dir().join(format!("iketerm-nested-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = fs::canonicalize(&root).unwrap();
+    // a `.git` of a folder, of a file (a worktree, a submodule) and of a link that leads nowhere
+    for (n, (outer_kind, inner_kind)) in [("dir", "dir"), ("dir", "file"), ("file", "dir"), ("link", "dir")].into_iter().enumerate() {
+        let outer = root.join(n.to_string());
+        let inner = outer.join("inner");
+        fs::create_dir_all(inner.join("sub")).unwrap();
+        for (top, kind) in [(&outer, outer_kind), (&inner, inner_kind)] {
+            match kind {
+                "dir" => fs::create_dir(top.join(".git")).unwrap(),
+                "file" => fs::write(top.join(".git"), "gitdir: ../nowhere").unwrap(),
+                _ => symlink("nowhere", top.join(".git")).unwrap(),
+            }
+        }
+        let link = root.join(format!("to-{n}"));
+        symlink(inner.join("sub"), &link).unwrap();
+        let raw = format!("{}/tools:{}/tools:/usr/bin", outer.display(), inner.display());
+        for folder in [inner.join("sub"), link] {
+            assert_eq!(super::hardened::path_for(raw.as_ref(), &folder), [PathBuf::from("/usr/bin")], "{outer_kind} {inner_kind} {folder:?}");
+        }
+    }
+    fs::remove_dir_all(&root).unwrap();
+}

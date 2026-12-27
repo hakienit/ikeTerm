@@ -179,14 +179,20 @@ impl QuotaCache {
     }
 }
 
+/// What sends the usage request. It reads what to send on stdin.
+fn request_command() -> Result<Command, String> {
+    let mut cmd = crate::git::hardened::own_program("curl")?;
+    cmd.args(["-K", "-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    Ok(cmd)
+}
+
 /// One usage request. The token goes in on stdin (curl config), not on the command line, so `ps` does not show it.
 pub fn fetch_usage(token: &str) -> Result<Quota, String> {
     use std::io::Write;
-    use std::process::Stdio;
     let config = format!(
         "url = \"{USAGE_URL}\"\nheader = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\nheader = \"User-Agent: {USER_AGENT}\"\nmax-time = 10\nsilent\nshow-error\n"
     );
-    let mut child = Command::new("curl").args(["-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let mut child = request_command()?.spawn().map_err(|e| e.to_string())?;
     child.stdin.take().ok_or("no stdin")?.write_all(config.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -201,7 +207,7 @@ fn credentials_json(config_dir: &str, home: &str) -> Option<String> {
         return None;
     }
     let user = std::env::var("USER").ok()?;
-    let out = Command::new("security").args(["find-generic-password", "-a", &user, "-s", &keychain_service(config_dir, home), "-w"]).output().ok()?;
+    let out = crate::keychain::tool().args(["find-generic-password", "-a", &user, "-s", &keychain_service(config_dir, home), "-w"]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -314,5 +320,19 @@ mod tests {
         let a = cache.get_or_fetch("d", || { calls += 1; mk(1) });
         let b = cache.get_or_fetch("d", || { calls += 1; mk(2) });
         assert_eq!((calls, a.status.as_str(), b.status.as_str()), (1, "ok1", "ok1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_usage_request_is_started_from_the_cleaned_path() {
+        let bin = std::env::temp_dir().join(format!("iketerm-own-quota-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("curl"), "").unwrap();
+        let login = format!(".:tools:{}:/usr/bin", bin.display());
+        let cmd = crate::pty::test_login::with(login, super::request_command).unwrap();
+        assert_eq!(cmd.get_program(), bin.join("curl"));
+        let path = cmd.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value).unwrap();
+        assert_eq!(path.to_string_lossy(), format!("{}:/usr/bin", bin.display()));
+        std::fs::remove_dir_all(&bin).unwrap();
     }
 }

@@ -209,11 +209,29 @@ pub(crate) fn clean_path_var(folder: &Path) -> Option<OsString> {
     std::env::join_paths(clean_path(folder)).ok()
 }
 
-/// The rule for what is started in `folder`: `path_without` for the folder, then for the top of its repository.
+/// The rule for what is started in `folder`: `path_without` for the folder, then for every folder above it that holds a `.git` of any
+/// kind, so a repository inside a repository leaves out both.
 pub(crate) fn path_for(raw: &std::ffi::OsStr, folder: &Path) -> Vec<PathBuf> {
-    let kept = path_without(raw, folder);
-    let Ok((top, ..)) = git_dirs(folder) else { return kept };
-    std::env::join_paths(&kept).map_or(kept, |of_folder| path_without(&of_folder, &top))
+    let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let mut kept = path_without(raw, folder);
+    // above the folder as it is and as it was named: a folder reached by a link has others
+    for top in real.ancestors().chain(folder.ancestors()).filter(|a| a.join(".git").symlink_metadata().is_ok()) {
+        let Ok(so_far) = std::env::join_paths(&kept) else { break };
+        kept = path_without(&so_far, top);
+    }
+    kept
+}
+
+/// A program the app or the host starts for itself: found on the cleaned `PATH` of the folder it runs in, which the child gets too.
+pub(crate) fn own_program(name: &str) -> Result<std::process::Command, String> {
+    let here = std::env::current_dir().unwrap_or_default();
+    let path = clean_path(&here);
+    let mut cmd = std::process::Command::new(find_program(name, &path, &here)?);
+    if let Ok(path) = std::env::join_paths(path) {
+        cmd.env("PATH", path);
+    }
+    crate::platform::hide_window(&mut cmd);
+    Ok(cmd)
 }
 
 #[cfg(test)]

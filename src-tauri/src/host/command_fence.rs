@@ -331,8 +331,7 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
     } else if cfg!(target_os = "linux") {
         let folder = std::fs::canonicalize(&run.folder).map_err(|e| refuse(&e.to_string()))?;
         let mut fence = bwrap(&lists, &folder)?;
-        // on the login PATH, which a run gets too, and never inside the folder that is fenced. The sandbox probe looks on the host process's
-        // own PATH (IKE-420): where the two differ, a check may be refused or not start, and nothing runs unfenced
+        // on the login PATH, which a run gets too, and never inside the folder that is fenced
         fence.program = find_program("bwrap", &clean_path(&folder), &folder).map_err(|e| refuse(&e))?;
         Ok(fence)
     } else {

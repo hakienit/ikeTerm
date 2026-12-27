@@ -74,14 +74,14 @@ fn user() -> Result<String, String> {
 }
 
 fn keychain_read(service: &str) -> Option<String> {
-    let out = Command::new("security").args(["find-generic-password", "-a", &user().ok()?, "-s", service, "-w"]).output().ok()?;
+    let out = crate::keychain::tool().args(["find-generic-password", "-a", &user().ok()?, "-s", service, "-w"]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).strip_suffix('\n').map(str::to_string).unwrap_or_default())
 }
 
 /// Writes a Keychain item through `security -i` on stdin, the value hex-encoded (`-X`), so it is never on a command line.
 fn keychain_add(service: &str, value: &str) -> Result<(), String> {
     let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
-    let mut child = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let mut child = crate::keychain::tool().arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let line = format!("add-generic-password -a \"{}\" -s \"{service}\" -X {hex}\n", user()?);
     child.stdin.take().ok_or("no stdin")?.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
     child.wait().map_err(|e| e.to_string())?;
@@ -127,7 +127,7 @@ pub fn device_import(app: AppHandle, id: String) -> Result<String, String> {
     let undo = |msg: String| {
         let _ = std::fs::remove_dir_all(&dir);
         if keychain_read(&new_service).is_some() {
-            let _ = Command::new("security").args(["delete-generic-password", "-a", &user().unwrap_or_default(), "-s", &new_service]).output();
+            let _ = crate::keychain::tool().args(["delete-generic-password", "-a", &user().unwrap_or_default(), "-s", &new_service]).output();
         }
         Err(msg)
     };
@@ -171,5 +171,14 @@ mod tests {
     fn profile_ids_cannot_leave_the_profiles_folder() {
         assert!(valid_id("cf04cbc1-dd56-4a91-88d4-90c1e041c995"));
         assert!(!valid_id("../x") && !valid_id("") && !valid_id("a/b"));
+    }
+
+    /// Nothing is started and no key store is asked: the program's name and the sources are looked at.
+    #[test]
+    fn the_key_tool_is_only_started_by_its_absolute_path() {
+        assert_eq!(crate::keychain::tool().get_program(), "/usr/bin/security");
+        for source in [include_str!("device_import.rs"), include_str!("quota.rs")] {
+            assert!(!source.contains(concat!("new(\"", "security\")")));
+        }
     }
 }
