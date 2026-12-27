@@ -25,6 +25,7 @@ import {
   suggestion,
   toSave,
   visibleCommand,
+  voidWhy,
   type CheckForm,
   type CheckRow,
 } from "@/lib/checks";
@@ -354,11 +355,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                     <TriangleAlert />
                     {tr("Cần duyệt lại")}
                   </Badge>
-                  <span className="text-state-waiting">
-                    {stored?.void === "changed"
-                      ? tr("Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.")
-                      : tr("Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.")}
-                  </span>
+                  {voidWhy(stored?.void) && <span className="text-state-waiting">{tr(voidWhy(stored?.void)!)}</span>}
                 </>
               )}
             </div>

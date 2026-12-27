@@ -154,8 +154,11 @@ export type CheckList = {
   prepare: string | null;
   /** void: the approval no longer holds, and `void` says why. */
   state: "approved" | "void";
-  /** `fence`: the host fences now and did not. `changed`: the list or the repo's folder changed outside the app; `checks` may then be empty. */
-  void?: "fence" | "changed";
+  /**
+   * `fence`: the host fences now and did not. `changed`: the list or the repo's folder changed outside the app; `checks` may then be empty.
+   * `network`: approved before checks had network rules.
+   */
+  void?: "fence" | "changed" | "network";
   /** Of the last approval, also when void. */
   approvedAt: string;
 };

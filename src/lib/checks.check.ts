@@ -17,6 +17,7 @@ import {
   suggestion,
   toSave,
   visibleCommand,
+  voidWhy,
   ago,
   anyOpen,
   changedWords,
@@ -393,5 +394,11 @@ eq(problem("4173, 04173"), "Một cổng được khai hai lần.", "twice, by n
 const cut = wire.runs.noNetwork;
 eq([rowState(cut), noNetwork(cut), noNetwork(wire.runs.passed), noNetwork({ ...cut, fenced: false })], ["passed", true, false, false], "no network");
 eq(notes(tr, cut, results()).length, 1, "one sentence for it");
+
+// why a list is to be approved again (11.4): every known word has its own sentence, with its English; an unknown one says nothing
+const whys = (["fence", "changed", "network"] as const).map((r) => voidWhy(r)!);
+eq(new Set(whys).size, 3, "three reasons, three sentences");
+for (const why of whys) tr(why);
+eq([voidWhy(undefined), voidWhy("later" as never), voidWhy("toString" as never)], [null, null, null], "an unknown word");
 
 console.log("checks ok");

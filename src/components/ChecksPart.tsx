@@ -39,6 +39,7 @@ import {
   STATE_WORD,
   took,
   visibleCommand,
+  voidWhy,
   type RowState,
 } from "@/lib/checks";
 import { tr, useLang } from "@/lib/i18n";
@@ -235,9 +236,7 @@ export function ChecksPart({
             {r.list.state === "void" &&
               alert("warning", [
                 <b key="w">{tr("Cần duyệt lại")}. </b>,
-                r.list.void === "fence"
-                  ? tr("Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.")
-                  : tr("Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại."),
+                voidWhy(r.list.void) && tr(voidWhy(r.list.void)!),
                 <div key="s" className="mt-1.5">
                   {settings}
                 </div>,

@@ -13,6 +13,7 @@ const OLD_HOST = "Host này chưa chạy được kiểm tra. Dừng các termin
 const VOID = "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.";
 const CHANGED = "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.";
 const APPROVED = "Đã duyệt.";
+const NETWORK = "Danh sách được duyệt trước khi lệnh kiểm tra có quy định về mạng. Xem lại rồi duyệt lại.";
 const DUPLICATE = "Hai kiểm tra trùng tên.";
 const FENCE_CHANGED = "Cách host rào lệnh vừa đổi, hãy xem lại rồi duyệt.";
 
@@ -218,6 +219,22 @@ test("AC9: a void approval reads as to be approved again, and can be without an 
   await yes(page).click();
   await expect(card).toContainText(APPROVED);
   await expect(card).not.toContainText(VOID);
+  expect(await saves(page)).toHaveLength(1);
+});
+
+test("11.4: a list approved before checks had network rules says so, and can be approved again without an edit", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved({ state: "void", void: "network" })]) } });
+  await expect(state(page)).toContainText("Cần duyệt lại");
+  await expect(card).toContainText(NETWORK);
+  await expect(card).not.toContainText(VOID);
+  await expect(card).not.toContainText(CHANGED);
+  await expect(card.getByText("Chưa lưu")).toHaveCount(0);
+  await save(page).click();
+  await expect(ask(page)).toContainText("npx tsc --noEmit");
+  await expect(ask(page)).not.toContainText("mạng");
+  await yes(page).click();
+  await expect(card).toContainText(APPROVED);
+  await expect(card).not.toContainText(NETWORK);
   expect(await saves(page)).toHaveLength(1);
 });
 

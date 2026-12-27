@@ -118,6 +118,15 @@ export function fillChecks(answer: unknown): ChecksOk {
   };
 }
 
+const VOID_WHY: Record<NonNullable<CheckList["void"]>, string> = {
+  fence: "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.",
+  changed: "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.",
+  network: "Danh sách được duyệt trước khi lệnh kiểm tra có quy định về mạng. Xem lại rồi duyệt lại.",
+};
+
+/** Why an approval no longer holds (11.4). Null for a word this build does not know: "Cần duyệt lại" then stands alone. */
+export const voidWhy = (reason: CheckList["void"]): string | null => (reason && Object.hasOwn(VOID_WHY, reason) ? VOID_WHY[reason] : null);
+
 // ---- running them: the part on a Việc and a Task (V4-3) ----
 
 /** The window event that opens Settings where the check list is (AC28). */

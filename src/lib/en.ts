@@ -3830,6 +3830,8 @@ export const en: Record<string, string> = {
   "Chưa lưu": "Not saved",
   "Bản đã duyệt vẫn còn hiệu lực cho tới khi bạn lưu.": "The approved list still holds until you save.",
   "Cần duyệt lại": "Needs approval again",
+  "Danh sách được duyệt trước khi lệnh kiểm tra có quy định về mạng. Xem lại rồi duyệt lại.":
+    "The list was approved before check commands had network rules. Read it again, then approve it again.",
   "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.":
     "This host can fence check commands now. Read the list again, then approve it again.",
   "Repo này chưa có lệnh kiểm tra.": "This repo has no check command yet.",

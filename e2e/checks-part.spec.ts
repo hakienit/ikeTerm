@@ -436,6 +436,14 @@ test("AC25: under a list to be approved again no result counts and nothing can b
   await expect(page.getByRole("navigation", { name: "Mục cài đặt" })).toBeVisible();
 });
 
+test("11.4: a list approved before checks had network rules says so on the part too", async ({ page }) => {
+  const answer = results([["test", row("test", "passed", { stale: "approval" })]], {}, "void");
+  (answer.list as Record<string, unknown>).void = "network";
+  const part = await openViec(page, world(answer));
+  await expect(part).toContainText("Cần duyệt lại. Danh sách được duyệt trước khi lệnh kiểm tra có quy định về mạng. Xem lại rồi duyệt lại.");
+  await expect(part).not.toContainText("đã đổi từ lúc duyệt");
+});
+
 test("AC25: a folder that was removed keeps its last results as Cũ, and nothing can be run", async ({ page }) => {
   const answer = results([["test", row("test", "passed", { stale: "unmeasured" })]], { folderGone: true, unmeasured: "Thư mục không còn." });
   const part = await openViec(page, world(answer));
