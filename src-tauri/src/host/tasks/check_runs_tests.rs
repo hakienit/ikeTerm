@@ -1244,3 +1244,12 @@ fn a_press_that_fails_half_way_still_sends_what_it_queued() {
     r.t.checks_pass();
     assert_eq!(ran(&r), ["npm test"]);
 }
+
+#[test]
+fn a_press_on_a_host_that_is_stopping_is_refused_and_makes_no_row() {
+    let r = rig("press-stopping");
+    one(&r);
+    r.t.host.set_stopping();
+    assert_eq!(press_in(&r, &r.repo, None).unwrap_err().code, ErrorCode::HostStopping);
+    assert!(r.t.store.check_runs_open().unwrap().is_empty());
+}

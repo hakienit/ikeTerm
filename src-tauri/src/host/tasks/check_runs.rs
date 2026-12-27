@@ -175,6 +175,10 @@ impl Tasks {
     /// Puts the asked checks of a folder in line and wakes the worker. Answers at once, with the rows that wait or already run.
     pub fn check_run(&self, a: &CheckRunArgs, by: &ItemDecider) -> Result<CheckRunsOk, ErrorBody> {
         self.item_check(by, false)?;
+        // as `start_run_for`
+        if self.host.is_stopping() {
+            return Err(err(ErrorCode::HostStopping, "the host is stopping"));
+        }
         let refuse = |vi: &str, en: &str| err(ErrorCode::InvalidArgs, tr(vi, en));
         let folder = repoid::approved_folder(&a.folder).filter(|_| full_local(&a.folder)).ok_or_else(|| refuse("Không thấy thư mục này, hoặc nó không nằm trong repo git.", "This folder is not there, or it is in no git repo."))?;
         let list = self.list_for(&folder)?.ok_or_else(|| refuse("Thư mục này chưa có lệnh kiểm tra đã duyệt.", "This folder has no approved check commands."))?;
@@ -519,7 +523,8 @@ impl Tasks {
     pub(super) fn checks_pass(&self) -> Option<Duration> {
         loop {
             if self.check_work.halt.load(Ordering::SeqCst) {
-                // what a check left stays, row and note, for the next host; this one stops counting it, so that it can end
+                // what a check left stays, row and note, for the next host; this one stops counting it, so that a kill does not wait for
+                // it. A graceful end does not come here: it waits for the left-over processes, which are still looked at
                 if self.check_work.held.lock().unwrap().take().is_some_and(|held| held.row.is_some()) {
                     self.host.run_ended();
                 }
