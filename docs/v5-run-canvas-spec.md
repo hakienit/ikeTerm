@@ -293,7 +293,7 @@ The analyst's open points were answered from the code (section 11). What is left
 | Q6 | (a) the kinds of the plan, with condition and retry |
 | Q7 | (a) a "Sơ đồ" mode beside "Danh sách" |
 
-**Open:** Q8, the architect's, new on 2026-12-27; the advisor rules on it later.
+**Open:** none. Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
 
 The questions stay as they were asked, with the options that were not taken. Each says which criteria it changes; the recommendations are the analyst's, and in Q8 the architect's.
 
