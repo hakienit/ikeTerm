@@ -12,7 +12,7 @@ const NO_FENCE = "Máy này không rào được lệnh kiểm tra: mã trong th
 const OLD_HOST = "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
 const VOID = "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.";
 const CHANGED = "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.";
-const NOT_YET = "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.";
+const APPROVED = "Đã duyệt.";
 const DUPLICATE = "Hai kiểm tra trùng tên.";
 const FENCE_CHANGED = "Cách host rào lệnh vừa đổi, hãy xem lại rồi duyệt.";
 
@@ -27,7 +27,8 @@ const approved = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 /** A host with the cap `checks`, holding these lists. */
-const holds = (lists: unknown[] = [], canFence = true) => ({ canFence, lists });
+// `results` makes the mock's host one that runs checks (`canRun`).
+const holds = (lists: unknown[] = [], canFence = true) => ({ canFence, lists, results: {} });
 
 /** The card of the repo `app`, under Cài đặt > Worktree. */
 async function openCard(page: Page, fake: Record<string, unknown>, [settings, sections] = ["Cài đặt", "Mục cài đặt"]) {
@@ -68,7 +69,7 @@ async function addCheck(page: Page, name: string, command: string) {
   return row;
 }
 
-test("AC1, AC7: the stored list is shown, says that nothing runs yet, and every edit of it reads unsaved until discarded", async ({ page }) => {
+test("AC1, AC7: the stored list is shown as approved, and every edit of it reads unsaved until discarded", async ({ page }) => {
   const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
   await expect(rows(page)).toHaveCount(2);
   const first = fields(rows(page).nth(0));
@@ -81,7 +82,8 @@ test("AC1, AC7: the stored list is shown, says that nothing runs yet, and every 
   await expect(second.required).not.toBeChecked();
   await expect(prepare(page)).toHaveValue("npm ci");
   await expect(state(page)).toContainText("Đã duyệt");
-  await expect(card).toContainText(NOT_YET);
+  await expect(card).toContainText(APPROVED);
+  await expect(card).not.toContainText(OLD_HOST);
   await expect(card.getByText("Chưa lưu")).toHaveCount(0);
 
   const edits = [
@@ -137,6 +139,7 @@ test("AC2, AC3: guessed commands are unsaved rows, and only the yes of the quest
   expect(at[1]).toBeGreaterThan(at[0]);
   expect(at[2]).toBeGreaterThan(at[1]);
   await expect(ask(page)).not.toContainText(NO_FENCE);
+  await expect(ask(page)).not.toContainText("chưa chạy kiểm tra");
   expect(await saves(page)).toEqual([]);
 
   await ask(page).getByRole("button", { name: "Hủy" }).click();
@@ -146,7 +149,7 @@ test("AC2, AC3: guessed commands are unsaved rows, and only the yes of the quest
 
   await save(page).click();
   await yes(page).click();
-  await expect(card).toContainText(NOT_YET);
+  await expect(card).toContainText(APPROVED);
   await expect(state(page)).toContainText("Đã duyệt");
   await expect(card.getByText("Chưa lưu")).toHaveCount(0);
   const sent = await saves(page);
@@ -199,7 +202,7 @@ test("11.3: a refusal keeps what was typed, and a changed fence reads the list a
   await expect(ask(page)).toContainText(NO_FENCE);
   await expect(page.getByText(FENCE_CHANGED).first()).toBeVisible();
   await yes(page).click();
-  await expect(card).toContainText(NOT_YET);
+  await expect(card).toContainText(APPROVED);
   await expect(first.command).toHaveValue("npx tsc -b");
   expect((await saves(page)).map((s) => s.args.canFence)).toEqual([true, true, false]);
 });
@@ -208,12 +211,12 @@ test("AC9: a void approval reads as to be approved again, and can be without an 
   const card = await openCard(page, { checkLists: { local: holds([approved({ state: "void", void: "fence" })]) } });
   await expect(state(page)).toContainText("Cần duyệt lại");
   await expect(card).toContainText(VOID);
-  await expect(card).not.toContainText(NOT_YET);
+  await expect(card).not.toContainText(APPROVED);
   await expect(card.getByText("Chưa lưu")).toHaveCount(0);
   await save(page).click();
   await expect(ask(page)).toContainText("npx tsc --noEmit");
   await yes(page).click();
-  await expect(card).toContainText(NOT_YET);
+  await expect(card).toContainText(APPROVED);
   await expect(card).not.toContainText(VOID);
   expect(await saves(page)).toHaveLength(1);
 });
@@ -224,7 +227,7 @@ test("11.4: a list that changed outside the app says so, and gets no suggestion 
   await expect(state(page)).toContainText("Cần duyệt lại");
   await expect(card).toContainText(CHANGED);
   await expect(card).not.toContainText(VOID);
-  await expect(card).not.toContainText(NOT_YET);
+  await expect(card).not.toContainText(APPROVED);
   await expect(rows(page)).toHaveCount(0);
   await expect(card.getByText("Chưa lưu")).toHaveCount(0);
 });
@@ -254,7 +257,7 @@ test("11.3: a folder that became another repo refuses the save; with the list go
   await expect(ask(page)).toContainText(NEW_PATH);
   await expect(command).toHaveValue("npx tsc -b");
   await yes(page).click();
-  await expect(card).toContainText(NOT_YET);
+  await expect(card).toContainText(APPROVED);
   await expect(command).toHaveValue("npx tsc -b");
   expect((await saves(page)).map((s) => s.args.repo)).toEqual([REPO, REPO, NEW_PATH]);
 });
@@ -281,7 +284,7 @@ for (const own of [false, true]) {
     await save(page).click();
     await expect(ask(page)).toContainText(NEW_PATH);
     await yes(page).click();
-    await expect(card).toContainText(NOT_YET);
+    await expect(card).toContainText(APPROVED);
     expect((await saves(page)).map((s) => s.args.repo)).toEqual([REPO, NEW_PATH]);
   });
 }
@@ -298,7 +301,7 @@ test("11.3: a save shows that it works, and one with no answer reads the list ag
   // no second press while it works, on the question's button or on the card's
   await expect.poll(async () => ((await ask(page).isVisible()) ? yes(page) : save(page)).isEnabled(), { timeout: 1000 }).toBe(false);
   await expect.poll(() => reads(page), { timeout: 10_000 }).toBeGreaterThan(before);
-  await expect(card).toContainText(NOT_YET);
+  await expect(card).toContainText(APPROVED);
   await expect(card.getByText("Chưa lưu")).toHaveCount(0);
   await expect(fields(rows(page).nth(0)).command).toHaveValue("npx tsc -b");
   expect(await saves(page)).toHaveLength(1);
@@ -318,7 +321,7 @@ test("11.3: deleting every check and the preparing command removes the list, aft
   expect(await saves(page)).toEqual([]);
   await yes(page).click();
   await expect.poll(async () => (await saves(page)).map((s) => s.args)).toEqual([{ repo: REPO, checks: [], prepare: null, canFence: true }]);
-  await expect(card).not.toContainText(NOT_YET);
+  await expect(card).not.toContainText(APPROVED);
 });
 
 test("AC10: an older host is named as such, and nothing can be saved to it", async ({ page }) => {
@@ -326,6 +329,17 @@ test("AC10: an older host is named as such, and nothing can be saved to it", asy
   await expect(card).toContainText(OLD_HOST);
   await expect(page.locator('[data-testid="checks-save"]:enabled')).toHaveCount(0);
   expect(await saves(page)).toEqual([]);
+});
+
+test("AC10: a host that keeps the list and cannot run it says so after Đã duyệt", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: { canFence: true, lists: [approved()] } } });
+  await expect(state(page)).toHaveText(`${APPROVED} ${OLD_HOST}`);
+  await fields(rows(page).nth(0)).minutes.fill("9");
+  await save(page).click();
+  await expect(ask(page)).toBeVisible();
+  await expect(ask(page)).not.toContainText("chưa chạy kiểm tra");
+  await yes(page).click();
+  await expect(card).toContainText(OLD_HOST);
 });
 
 test("11.5: a host that is not ready is not called an older one", async ({ page }) => {
@@ -392,7 +406,7 @@ for (const { how, leave } of LEAVES) {
 test("AC1: the card reads in English", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
   const card = await openCard(page, { checkLists: { local: holds([approved()]) } }, ["Settings", "Settings sections"]);
-  await expect(state(page)).toContainText("Approved. This version of ikeTerm does not run checks yet; the list is kept for a later one.");
+  await expect(state(page)).toHaveText("Approved.");
   await expect(save(page)).toHaveText("Save and approve");
   await expect(card).not.toContainText("Đã duyệt");
 });

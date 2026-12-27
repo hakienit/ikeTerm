@@ -153,7 +153,8 @@ export type CheckList = {
   approvedAt: string;
 };
 /** `repo`: the main worktree the asked folder stands for, the path to save. null when none was asked, or it is in no git repo. */
-export type ChecksOk = { canFence: boolean; repo: string | null; lists: CheckList[] };
+/** `canRun`: the asked host runs checks; filled by the app from the host's caps, not on the wire. */
+export type ChecksOk = { canFence: boolean; canRun: boolean; repo: string | null; lists: CheckList[] };
 /** `checks: []` with `prepare: null` removes the list. */
 export type CheckSave = { repo: string; checks: CheckDef[]; prepare: string | null; canFence: boolean };
 export type CheckSaved = { list: CheckList | null };
@@ -171,6 +172,8 @@ export type CheckRun = {
   /** The host's own sentence for a refused run, or a program that could not start. */
   message?: string;
   fenced?: boolean;
+  /** It ran fenced, and the host could not open its way to the network. */
+  noNetwork?: true;
   /** Only with `waiting`; absent until the worker has looked at the row. */
   waitsFor?: "run" | "check" | "port";
   askedAt: string;

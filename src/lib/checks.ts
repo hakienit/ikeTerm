@@ -2,7 +2,6 @@
 // what is sent. Pure code (no Tauri): src/lib/checks.check.ts runs it under node. The host owns the list and splits each command into arguments;
 // nothing here does.
 // The second half is the "Kiểm tra" part of a Việc and a Task (V4-3, AC25 to AC29): what a run reads as, when the host is asked, what is off.
-// V4-2 (F2): the card's "chưa chạy kiểm tra" sentences are fixed text.
 import type { CheckList, CheckResults, CheckRun, CheckSave, CheckStale, ChecksOk, CheckState, HostStatus, RepoScripts } from "@/types";
 import type { Tr } from "./automaticStop.ts";
 import { visible } from "./transcript.ts";
@@ -90,7 +89,12 @@ export const arrived = (sent: CheckSave, held: CheckList | null): boolean =>
 /** The answer of host_check_list; a shape that is not one reads as a host with no list and no fence. */
 export function fillChecks(answer: unknown): ChecksOk {
   const a = (answer && typeof answer === "object" ? answer : {}) as Partial<ChecksOk>;
-  return { canFence: a.canFence === true, repo: typeof a.repo === "string" ? a.repo : null, lists: Array.isArray(a.lists) ? a.lists : [] };
+  return {
+    canFence: a.canFence === true,
+    canRun: a.canRun === true,
+    repo: typeof a.repo === "string" ? a.repo : null,
+    lists: Array.isArray(a.lists) ? a.lists : [],
+  };
 }
 
 // ---- running them: the part on a Việc and a Task (V4-3) ----
@@ -267,7 +271,7 @@ export function metaLine(tr: Tr, run: CheckRun | null, minutes: number | undefin
 const STALE: Record<CheckStale, string> = {
   approval: "Danh sách phải duyệt lại, nên kết quả này không còn được tính.",
   command: "Lệnh trong danh sách đã đổi từ lần chạy đó.",
-  self: "Lệnh kiểm tra đã sửa tệp.",
+  self: "Lệnh đã đổi file, hoặc không đo lại được nội dung.",
   run: "Một lần chạy đã bắt đầu trong lúc kiểm tra chạy.",
   unmeasured: "Không đo được nội dung thư mục.",
   content: "Nội dung thư mục đã đổi sau lần kiểm tra này.",

@@ -2249,7 +2249,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           // 11.3: a list stored for exactly that path comes first; else the path stands for its main worktree, or for none outside git
           const exact = (c.lists ?? []).some((l: any) => l.repo === asked);
           const repo = !asked ? null : exact || c.main === undefined ? asked : c.main;
-          return clone({ canFence: c.canFence ?? true, repo, lists: (c.lists ?? []).filter((l: any) => !asked || l.repo === repo) });
+          return clone({ canFence: c.canFence ?? true, canRun: !!c.results, repo, lists: (c.lists ?? []).filter((l: any) => !asked || l.repo === repo) });
         },
         host_check_save: (a) => {
           const c = checksOf(a);

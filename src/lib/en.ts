@@ -3829,8 +3829,6 @@ export const en: Record<string, string> = {
     "This machine cannot fence check commands: the code in the folder runs with your full rights.",
   "Chưa lưu": "Not saved",
   "Bản đã duyệt vẫn còn hiệu lực cho tới khi bạn lưu.": "The approved list still holds until you save.",
-  "Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.":
-    "Approved. This version of ikeTerm does not run checks yet; the list is kept for a later one.",
   "Cần duyệt lại": "Needs approval again",
   "Host này giờ rào được lệnh kiểm tra. Xem lại danh sách rồi duyệt lại.":
     "This host can fence check commands now. Read the list again, then approve it again.",
@@ -3854,7 +3852,6 @@ export const en: Record<string, string> = {
   "bắt buộc": "required",
   "không bắt buộc": "optional",
   "tối đa {count} phút": "up to {count} minute|up to {count} minutes",
-  "Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.": "This version of ikeTerm does not run checks yet; the list is kept for a later one.",
   "Bỏ danh sách": "Remove list",
   "Kiểm tra": "Checks",
   "Repo cần kiểm tra": "Repo to check",
@@ -3883,7 +3880,7 @@ export const en: Record<string, string> = {
   "đạt sau khi từng không đạt trên cùng nội dung": "passed after failing on the same content",
   "Danh sách phải duyệt lại, nên kết quả này không còn được tính.": "The list has to be approved again, so this result no longer counts.",
   "Lệnh trong danh sách đã đổi từ lần chạy đó.": "The command in the list changed since that run.",
-  "Lệnh kiểm tra đã sửa tệp.": "The check command changed files.",
+  "Lệnh đã đổi file, hoặc không đo lại được nội dung.": "The command changed files, or the content could not be measured again.",
   "Một lần chạy đã bắt đầu trong lúc kiểm tra chạy.": "A run started while the check ran.",
   "Không đo được nội dung thư mục.": "The folder content could not be measured.",
   "Nội dung thư mục đã đổi sau lần kiểm tra này.": "The folder content changed after this check.",

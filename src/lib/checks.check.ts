@@ -110,8 +110,8 @@ eq([formOk(tr, formOf(list)), formOk(tr, formOf(null)), formOk(tr, { checks: [],
 const many = (n: number) => ({ checks: Array.from({ length: n }, (_, i) => newRow(`c${i}`, "x")), prepare: "" });
 eq([formOk(tr, many(MAX_CHECKS)), formOk(tr, many(MAX_CHECKS + 1))], [true, false], "ten checks");
 
-eq(fillChecks({ canFence: true, repo: "/r/app", lists: [list] }), { canFence: true, repo: "/r/app", lists: [list] }, "answer");
-eq(fillChecks(undefined), { canFence: false, repo: null, lists: [] }, "no answer");
+eq(fillChecks({ canFence: true, canRun: true, repo: "/r/app", lists: [list] }), { canFence: true, canRun: true, repo: "/r/app", lists: [list] }, "answer");
+eq(fillChecks(undefined), { canFence: false, canRun: false, repo: null, lists: [] }, "no answer");
 
 // a save with no answer: the list read again says whether it arrived
 const sent = toSave("/r/app", formOf(list), true);
@@ -290,7 +290,7 @@ eq(
   [
     "Danh sách phải duyệt lại, nên kết quả này không còn được tính.",
     "Lệnh trong danh sách đã đổi từ lần chạy đó.",
-    "Lệnh kiểm tra đã sửa tệp.",
+    "Lệnh đã đổi file, hoặc không đo lại được nội dung.",
     "Một lần chạy đã bắt đầu trong lúc kiểm tra chạy.",
     "Nội dung thư mục đã đổi sau lần kiểm tra này.",
   ],

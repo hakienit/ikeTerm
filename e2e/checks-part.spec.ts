@@ -352,7 +352,7 @@ test("AC25: a result that does not count reads Cũ with what it was and why, and
   for (const [name, was, why] of [
     ["content", "lần trước: Đạt · 3 phút trước", "Nội dung thư mục đã đổi sau lần kiểm tra này."],
     ["command", "lần trước: Không đạt · 20 giờ trước", "Lệnh trong danh sách đã đổi từ lần chạy đó."],
-    ["self", "lần trước: Đạt · vừa xong", "Lệnh kiểm tra đã sửa tệp."],
+    ["self", "lần trước: Đạt · vừa xong", "Lệnh đã đổi file, hoặc không đo lại được nội dung."],
     ["during", "lần trước: Đạt · 5 phút trước", "Một lần chạy đã bắt đầu trong lúc kiểm tra chạy."],
     ["unmeasured", "lần trước: Đạt", unmeasured],
   ] as const) {
@@ -822,7 +822,7 @@ test("AC29: in English, the ended rows and the header are English", async ({ pag
     "The command ran with your full rights on that machine.",
     "The folder content changed after this check.",
     "The command in the list changed since that run.",
-    "The check command changed files.",
+    "The command changed files, or the content could not be measured again.",
     "A run started while the check ran.",
     "The host restarted while the command ran. It does not run again by itself.",
     "An agent edited package.json: it decides what the check runs.",

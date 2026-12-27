@@ -152,7 +152,11 @@ function RemoteRepo({ value, lists, onPick }: { value: string; lists: CheckList[
 }
 
 type Read =
-  { phase: "reading" } | { phase: "old" } | { phase: "down" } | { phase: "failed"; error: string } | { phase: "ready"; canFence: boolean; main: string | null };
+  | { phase: "reading" }
+  | { phase: "old" }
+  | { phase: "down" }
+  | { phase: "failed"; error: string }
+  | { phase: "ready"; canFence: boolean; canRun: boolean; main: string | null };
 
 const oldHost = () => tr("Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.");
 
@@ -192,7 +196,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
         setStored(list);
         show(list ? formOf(list) : suggestion(guess));
         if (all && hostId !== LOCAL_HOST) onLists(all.lists);
-        setRead({ phase: "ready", canFence: (own ?? all)!.canFence, main: own?.repo ?? null });
+        setRead({ phase: "ready", canFence: (own ?? all)!.canFence, canRun: (own ?? all)!.canRun, main: own?.repo ?? null });
       } catch (e) {
         if (!live) return;
         const { code, message } = asHostError(e);
@@ -228,7 +232,8 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   }
 
   /** A folder can come to be another repo: the next question names what the host says it leads to now. */
-  const follow = (now: ReturnType<typeof fillChecks>) => setRead((r) => (r.phase === "ready" ? { ...r, main: now.repo, canFence: now.canFence } : r));
+  const follow = (now: ReturnType<typeof fillChecks>) =>
+    setRead((r) => (r.phase === "ready" ? { ...r, main: now.repo, canFence: now.canFence, canRun: now.canRun } : r));
 
   function saved(list: CheckList | null) {
     setStored(list);
@@ -338,7 +343,9 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
               ) : approved ? (
                 <>
                   <ShieldCheck className="size-3.5 shrink-0 text-state-busy" />
-                  <span className="text-muted-foreground">{tr("Đã duyệt. Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.")}</span>
+                  <span className="text-muted-foreground">
+                    {tr("Đã duyệt")}.{!read.canRun && ` ${oldHost()}`}
+                  </span>
                 </>
               ) : null}
               {voided && (
@@ -539,7 +546,6 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                       />
                     ))}
                   </ul>
-                  <p className="text-xs text-muted-foreground">{tr("Bản ikeTerm này chưa chạy kiểm tra; danh sách được giữ cho bản sau.")}</p>
                 </>
               )}
               <DialogFooter>
