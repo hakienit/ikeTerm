@@ -13,8 +13,7 @@ mod branches;
 mod checks;
 #[cfg(feature = "gui")]
 mod commit;
-/// The content stamp of a check (IKE-412). Nothing calls it until the runner is written.
-#[allow(dead_code)]
+/// The content stamp of a check (IKE-412).
 pub(crate) mod content;
 mod diff;
 pub(crate) mod guard;

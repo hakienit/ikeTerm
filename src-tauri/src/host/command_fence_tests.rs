@@ -456,6 +456,16 @@ fn a_started_program_holds_the_mark_and_nothing_else_of_the_host() {
 
 #[cfg(unix)]
 #[test]
+fn a_program_does_not_run_when_the_mark_cannot_be_written() {
+    let t = temp("mark");
+    let ran = t.0.join("ran");
+    // the mark's own text, with its descriptor closed before it
+    let status = Command::new("/bin/sh").args(["-c", &format!("exec 3>&-; {MARK}"), "sh", "/usr/bin/touch"]).arg(&ran).stderr(std::process::Stdio::null()).status().unwrap();
+    assert!(!status.success() && !ran.exists(), "{status:?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_started_program_leads_a_session_of_its_own() {
     use std::process::Stdio;
     // `cat` waits on the pipe this test holds

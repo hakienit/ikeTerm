@@ -4,7 +4,7 @@ use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanStat
 use super::agent_def::{AgentDefMove, AgentDefSave};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
-use super::check::{CheckListArgs, CheckSave};
+use super::check::{CheckListArgs, CheckResultsArgs, CheckRunArgs, CheckSave};
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::team::{DepartmentSave, RecordDelete, TeamSave};
@@ -292,6 +292,13 @@ pub enum Command {
     CheckList(CheckListArgs),
     #[serde(rename = "check.save")]
     CheckSave(CheckSave),
+    /// Running checks (V4-2, cap "checks.run"), proven Desktop only.
+    #[serde(rename = "check.run")]
+    CheckRun(CheckRunArgs),
+    #[serde(rename = "check.stop")]
+    CheckStop(IdRef),
+    #[serde(rename = "check.results")]
+    CheckResults(CheckResultsArgs),
     /// Agent definitions (V2-1, cap "agent_defs"), Desktop only: the record beside a Role. `save` with version 0 makes a draft, any other number
     /// is the version the client saw; `move` names available, paused or terminated. Nothing in the Desktop sends them yet.
     #[serde(rename = "agent_def.list")]
@@ -571,6 +578,8 @@ pub const CAP_PLACES: &str = "places";
 pub const CAP_TRANSCRIPTS: &str = "transcripts";
 /// The check lists of repos and their approval (V4-1): `check.list`, `check.save`. It does not promise that the host runs a check.
 pub const CAP_CHECKS: &str = "checks";
+/// Running them (V4-2): `check.run`, `check.stop` and `check.results`. `hello` lists it where the host has its runner: not on Linux yet.
+pub const CAP_CHECKS_RUN: &str = "checks.run";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
@@ -1296,6 +1305,9 @@ pub enum Event {
     /// sent), the sequences of it that set how a terminal behaves or ask it something.
     Skipped { session: String, seq: u64, end: u64, bytes: u64, state: String },
     Host { state: HostState },
+    /// A run of checks in a folder was made or changed (V4-2): sent only to a client that asked `check.results` of the folder, with the
+    /// folder's text as it asked.
+    Checks { folder: String },
     /// A Task or an Execution changed; sent to a client that asked `task.watch`. `kind` is the event log's word, for example
     /// `task.created` or `execution.exited`. `execution` is set for the `execution.*` kinds.
     TaskEvent {

@@ -20,7 +20,7 @@ pub const MIN_PORT: u16 = 1024;
 
 /// The fixed text that runs first inside the fence: one byte to the descriptor of the start mark, which is closed, then the program from
 /// the arguments. No text of the owner is part of it.
-const MARK: &str = r#"printf . >&3; exec 3>&-; exec "$@""#;
+const MARK: &str = r#"printf . >&3 && exec 3>&- && exec "$@""#;
 #[cfg(unix)]
 const MARK_FD: i32 = 3;
 
@@ -91,10 +91,7 @@ impl Lists {
         if !sandbox::fences(st) {
             return Err(refuse("this host cannot fence"));
         }
-        // "only fenced runs" refuses an account whose Claude settings widen a run's fence: this fence never reads that file
-        let mut st = st.clone();
-        st.set.only_fenced = false;
-        let mut lists = Lists::of(&sandbox::settings(data, run, &st)?)?;
+        let mut lists = Lists::of(&of_a_run(data, run, st)?)?;
         let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| refuse(&format!("{}: {e}", p.display())));
         // the temporary folder is a folder of its own, never a link
         if tmp.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
@@ -141,6 +138,22 @@ impl Lists {
         l.deny_write.extend(inside);
         Ok(l)
     }
+}
+
+/// The settings of a run in the folder, which a check's lists and domains are read from.
+fn of_a_run(data: &Path, run: &RunFolders, st: &SandboxState) -> Result<Value, String> {
+    // "only fenced runs" refuses an account whose Claude settings widen a run's fence: this fence never reads that file
+    let mut st = st.clone();
+    st.set.only_fenced = false;
+    sandbox::settings(data, run, &st)
+}
+
+/// What a run in the folder may reach on the network: the check's proxy takes these domains and no other.
+#[cfg_attr(not(unix), allow(dead_code))] // only a unix check reaches a proxy
+pub fn domains(data: &Path, run: &RunFolders, st: &SandboxState) -> Result<Vec<String>, String> {
+    let settings = of_a_run(data, run, st)?;
+    let all = settings["sandbox"]["network"]["allowedDomains"].as_array().ok_or_else(|| refuse("no `allowedDomains` list"))?;
+    Ok(all.iter().filter_map(|d| d.as_str().map(String::from)).collect())
 }
 
 /// `open` and `shut` as rules in the order they are read: a deeper path after the folder that holds it, shut after open on one path.
@@ -323,7 +336,8 @@ pub fn bwrap(lists: &Lists, folder: &Path) -> Result<Fence, String> {
     Ok(Fence { program: "bwrap".into(), args, absent })
 }
 
-/// The fence of one check on this system: `run` says the folder, `tmp` is the check's temporary folder, `ports` the typed ones.
+/// The fence of one check on this system: `run` says the folder, `tmp` is the check's temporary folder, `ports` the typed ones, and `st`
+/// is `sandbox::check_state`.
 pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports: &[u16]) -> Result<Fence, String> {
     typed(ports)?;
     let lists = Lists::check(data, run, st, tmp)?;
@@ -344,6 +358,7 @@ impl Fence {
     /// Opens the way to the check's proxy and gives the port of `127.0.0.1` to tell the check (`command_proxy::env`). macOS: one rule
     /// out to that port, none of `typed`; no bind and nothing in; the last argument is the profile. The Linux proxy carrier is not built
     /// yet: an error there, the fence is as it was, and the check has no network path.
+    #[cfg_attr(not(unix), allow(dead_code))] // only a unix check reaches a proxy
     pub fn reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String> {
         let port = match way {
             Way::Port(port) if !typed.contains(port) => *port,
@@ -363,21 +378,17 @@ impl Fence {
     }
 }
 
-/// Starts `cmd` in a session of its own, holding its three standard descriptors and the start mark and no other of the host. The file
-/// reads the mark (`started`).
+/// Gives what `cmd` starts a session of its own, and leaves it its three standard descriptors and no other of the host but `mark`, which
+/// it gets at the mark's number.
 #[cfg(unix)]
-pub fn spawn(cmd: &mut Command) -> std::io::Result<(std::process::Child, std::io::PipeReader)> {
-    use std::os::fd::AsRawFd;
+pub fn session(cmd: &mut Command, mark: Option<std::os::fd::RawFd>) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
-    // both ends close on `exec`: the program's own copy is made below
-    let (read, write) = std::io::pipe()?;
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: a plain call on a struct of this function.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     let top = limit.rlim_cur.min(1 << 20) as i32;
-    let mark = write.as_raw_fd();
     // SAFETY: only calls that are safe between `fork` and `exec`.
     unsafe {
         cmd.pre_exec(move || {
@@ -389,19 +400,31 @@ pub fn spawn(cmd: &mut Command) -> std::io::Result<(std::process::Child, std::io
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             }
             // should that pipe sit at the mark's number, a failed `exec` writes there instead, and its first byte is not the mark
-            if libc::dup2(mark, MARK_FD) == -1 || libc::fcntl(MARK_FD, libc::F_SETFD, 0) == -1 {
+            if let Some(mark) = mark
+                && (libc::dup2(mark, MARK_FD) == -1 || libc::fcntl(MARK_FD, libc::F_SETFD, 0) == -1)
+            {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
         });
     }
+    Ok(())
+}
+
+/// Starts `cmd` in a session of its own (`session`) with the start mark. The file reads the mark (`started`).
+#[cfg(unix)]
+pub fn spawn(cmd: &mut Command) -> std::io::Result<(std::process::Child, std::io::PipeReader)> {
+    use std::os::fd::AsRawFd;
+    // both ends close on `exec`: the program's own copy is made in `session`
+    let (read, write) = std::io::pipe()?;
+    session(cmd, Some(write.as_raw_fd()))?;
     let child = cmd.spawn()?;
     drop(write);
     Ok((child, read))
 }
 
-/// Whether the start mark came: the fence started. No byte, or another one, and the program did not run behind it.
-#[cfg(unix)]
+/// Tests: whether the start mark came, i.e. the fence started. No byte, or another one, and the program did not run behind it.
+#[cfg(all(unix, test))]
 pub fn started(mut mark: std::io::PipeReader) -> bool {
     let mut byte = [0u8];
     std::io::Read::read_exact(&mut mark, &mut byte).is_ok() && byte == *b"."
@@ -410,11 +433,13 @@ pub fn started(mut mark: std::io::PipeReader) -> bool {
 /// The first of `ports` that cannot be had now (macOS, right before a command): each is bound on every address of both families, without
 /// `SO_REUSEADDR`, never listened on, and closed. A bind that cannot be tried counts as taken.
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only macOS opens typed ports of the machine
 pub fn taken(ports: &[u16]) -> Option<u16> {
     ports.iter().copied().find(|port| !(binds(libc::AF_INET, *port) && binds(libc::AF_INET6, *port)))
 }
 
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only macOS opens typed ports of the machine
 fn binds(family: i32, port: u16) -> bool {
     // SAFETY: the address structs are zeroed, filled and passed with their own size; the socket is closed before the return.
     unsafe {

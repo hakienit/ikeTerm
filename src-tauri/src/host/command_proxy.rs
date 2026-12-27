@@ -3,14 +3,13 @@
 //! lives as long as its value: dropped, it takes no more and cuts what it holds. The Linux proxy carrier is not built yet: nothing takes
 //! the proxy's socket into the fence, so a check there has no network path.
 
-// the runner, which calls this, is not written yet
-#![allow(dead_code)]
-
+#[cfg(any(unix, test))]
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 
 /// How the check reaches its proxy.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(unix), allow(dead_code))] // only a unix check reaches a proxy
 pub enum Way {
     /// macOS: this port of `127.0.0.1`.
     Port(u16),
@@ -20,6 +19,7 @@ pub enum Way {
 
 /// Whether an address is one of the internet: not this machine, a private or shared network, link-local, multicast, unspecified or
 /// reserved. The rule for what the proxy dials.
+#[cfg(any(unix, test))]
 pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(a) => {
@@ -42,9 +42,7 @@ pub(crate) fn public(ip: IpAddr) -> bool {
     }
 }
 
-// for the runner
 #[cfg(unix)]
-#[allow(unused_imports)]
 pub use server::{env, Proxy};
 
 #[cfg(unix)]

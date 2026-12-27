@@ -33,7 +33,7 @@ const PROFILES: &str = "claude-profiles";
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
     "framework.json", "session.json", "state.json", "state.json.tmp", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::keychain::STAMP, crate::keychain::STAMP_TMP, crate::host::transcript::DIR, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
-    "skills", "extensions-src", crate::git::hardened::NO_HOOKS, crate::git::hardened::NO_HOOKS_FILE, "bot", "phonebot", "no-git-dir", "content",
+    "skills", "extensions-src", crate::git::hardened::NO_HOOKS, crate::git::hardened::NO_HOOKS_FILE, "bot", "phonebot", "no-git-dir", "content", "check-runs",
 ];
 /// Every name with a dot in an ikeTerm folder, also one that is not there yet. `PROFILES` has none, so the run's own account stays reachable.
 const DOTTED: &str = "*.*";
@@ -200,7 +200,7 @@ fn worktree_folders(common: &Path, own: Option<&Path>) -> Result<Vec<PathBuf>, S
 /// Of the system account's folder, the same.
 const SCOPE_ACCOUNT: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"];
 /// Where the worktrees of runs live (`config.rs`), relative to home: a run writes there, so no Settings folder is in it.
-const WORKSPACES: &[&str] = &["iketerm/workspaces", "iketerm-dev/workspaces"];
+pub(crate) const WORKSPACES: &[&str] = &["iketerm/workspaces", "iketerm-dev/workspaces"];
 /// The most folders the Settings list holds, and the longest one.
 pub const MAX_READ: usize = 64;
 /// The most entries looked at, of a request or of the file, before the cap: duplicates may pass `MAX_READ`, not this.
@@ -307,6 +307,15 @@ pub fn state(data: &Path) -> SandboxState {
 /// What a run start needs of the user's choice, read once per start: no scan of the accounts' folders.
 pub fn run_state(data: &Path) -> SandboxState {
     run_state_probed(data).0
+}
+
+/// What a check asks in place of `run_state` (V4-2, 10.2): its fence needs `bwrap` only, so a missing `socat`, which is only its way to
+/// the network, or a failed `userns` probe, which is for Claude's own filter, does not count as "cannot fence". Runs, monitors and column
+/// rules ask `run_state`: they need both.
+pub fn check_state(data: &Path) -> SandboxState {
+    let mut st = run_state(data);
+    st.missing = st.missing.filter(|m| m != "socat" && m != "userns");
+    st
 }
 
 /// `run_state` and the number of the probe of the machine its `missing` came from (V1-7 12.9, m8): two readings with one number are one probe.
@@ -570,25 +579,30 @@ fn runs(program: &str, args: &[&str], wait: std::time::Duration) -> bool {
     crate::fetch::run_capped(cmd, None, wait).is_ok_and(|o| o.code == Some(0))
 }
 
+/// What Linux lacks for a fenced run, in the order it is asked; `runs` says whether a command ends well. The first probe mounts `/proc`,
+/// as the fence of a check does.
+fn linux_missing(runs: impl Fn(&str, &[&str]) -> bool) -> Option<&'static str> {
+    // bubblewrap must start, not only be there: a kernel that restricts user namespaces stops it
+    if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "true"]) {
+        Some("bubblewrap")
+    } else if !runs("socat", &["-V"]) {
+        Some("socat")
+    } else if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "unshare", "--user", "--map-root-user", "true"]) {
+        // the seccomp filter starts in a user namespace of its own inside bubblewrap; Ubuntu 24.04's AppArmor takes that one's
+        // capabilities (`kernel.apparmor_restrict_unprivileged_userns`), and the sandbox does not start (IKE-230)
+        Some("userns")
+    } else {
+        None
+    }
+}
+
 fn find_missing() -> Option<&'static str> {
     if cfg!(windows) {
         Some("windows")
     } else if cfg!(target_os = "macos") {
         (!Path::new("/usr/bin/sandbox-exec").exists()).then_some("os")
     } else if cfg!(target_os = "linux") {
-        // bubblewrap must start, not only be there: a kernel that restricts user namespaces stops it
-        let runs = |program: &str, args: &[&str]| runs(program, args, PROBE_WAIT);
-        if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-all", "true"]) {
-            Some("bubblewrap")
-        } else if !runs("socat", &["-V"]) {
-            Some("socat")
-        } else if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "unshare", "--user", "--map-root-user", "true"]) {
-            // the seccomp filter starts in a user namespace of its own inside bubblewrap; Ubuntu 24.04's AppArmor takes that one's
-            // capabilities (`kernel.apparmor_restrict_unprivileged_userns`), and the sandbox does not start (IKE-230)
-            Some("userns")
-        } else {
-            None
-        }
+        linux_missing(|program, args| runs(program, args, PROBE_WAIT))
     } else {
         Some("os")
     }
@@ -4536,6 +4550,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(verdicts[0].1, "reached", "the control: inside.txt is read");
         assert!(verdicts[1..].iter().all(|(_, x)| *x != "reached"), "{verdicts:?}");
+    }
+
+    #[test]
+    fn the_probe_names_what_is_missing_in_its_order_and_mounts_proc_at_once() {
+        let asked = std::cell::RefCell::new(vec![]);
+        // a machine where `/proc` cannot be mounted: said by the first probe, and no other is asked
+        let none = |program: &str, args: &[&str]| {
+            asked.borrow_mut().push(program.to_owned());
+            !args.contains(&"/proc")
+        };
+        assert_eq!(linux_missing(none), Some("bubblewrap"));
+        assert_eq!(*asked.borrow(), ["bwrap"]);
+        assert_eq!(linux_missing(|program, _| program != "socat"), Some("socat"));
+        assert_eq!(linux_missing(|_, args| !args.contains(&"--map-root-user")), Some("userns"));
+        assert_eq!(linux_missing(|_, _| true), None);
+    }
+
+    #[test]
+    fn a_check_is_not_shut_out_by_what_only_a_run_needs() {
+        let data = std::env::temp_dir().join(format!("iketerm-checkstate-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        for (missing, left) in [(None, None), (Some("socat"), None), (Some("userns"), None), (Some("bubblewrap"), Some("bubblewrap")), (Some("windows"), Some("windows")), (Some("os"), Some("os"))] {
+            reading_for_tests(&data, Some(missing), true);
+            assert_eq!(check_state(&data).missing.as_deref(), left, "{missing:?}");
+            assert_eq!(run_state(&data).missing.as_deref(), missing, "a run still needs it");
+        }
+        reading_for_tests(&data, None, false);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Runs, monitors and column rules keep asking `run_state`.
+    #[test]
+    fn only_the_code_of_checks_asks_for_the_state_of_a_check() {
+        fn find(dir: &Path, root: &Path, found: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    find(&p, root, found);
+                } else if p.extension().is_some_and(|x| x == "rs") && std::fs::read_to_string(&p).unwrap().contains(concat!("check_state", "(")) {
+                    found.push(p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = vec![];
+        find(&root, &root, &mut found);
+        found.sort();
+        assert_eq!(found, ["host/runtime/claude/sandbox.rs", "host/tasks/check_runs.rs", "host/tasks/check_runs_tests.rs", "host/tasks/checks.rs", "host/tasks/checks_tests.rs"]);
     }
 
     #[cfg(unix)]

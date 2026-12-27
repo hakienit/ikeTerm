@@ -7,6 +7,7 @@
 use super::items::repo;
 use super::*;
 use crate::host::audit::Class;
+use crate::host::command_fence::{MAX_PORTS, MIN_PORT};
 use crate::host::redact::{self, Filter};
 use crate::host::runtime::claude::sandbox;
 use crate::host::steprun::is_format;
@@ -26,24 +27,27 @@ const MINUTES_MAX: u32 = 60;
 
 /// What a list stores in `check_lists.body`.
 #[derive(Serialize, Deserialize)]
-struct Body {
-    checks: Vec<Step>,
-    prepare: Option<Line>,
+pub(super) struct Body {
+    pub checks: Vec<Step>,
+    pub prepare: Option<Line>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Step {
-    name: String,
-    command: String,
-    args: Vec<String>,
-    minutes: u32,
-    required: bool,
+pub(super) struct Step {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub minutes: u32,
+    pub required: bool,
+    /// Left out when empty: a list approved before there were ports keeps its hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_ports: Vec<u16>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Line {
-    command: String,
-    args: Vec<String>,
+pub(super) struct Line {
+    pub command: String,
+    pub args: Vec<String>,
 }
 
 /// Why a text is no command.
@@ -163,10 +167,26 @@ fn body_of(a: &CheckSave) -> Result<Body, ErrorBody> {
         if !(1..=MINUTES_MAX).contains(&c.minutes) {
             return Err(bad(format!("Thời gian tối đa từ 1 đến {MINUTES_MAX} phút."), format!("The time limit is 1 to {MINUTES_MAX} minutes.")));
         }
-        checks.push(Step { name: c.name.clone(), command: c.command.clone(), args, minutes: c.minutes, required: c.required });
+        checks.push(Step { name: c.name.clone(), command: c.command.clone(), args, minutes: c.minutes, required: c.required, local_ports: ports(&c.local_ports)? });
     }
     let prepare = a.prepare.as_ref().map(|command| words(command).map(|args| Line { command: command.clone(), args })).transpose()?;
     Ok(Body { checks, prepare })
+}
+
+/// The ports of a check as they are stored: sorted, each once. Looked at as sent, before any narrowing.
+fn ports(asked: &[u32]) -> Result<Vec<u16>, ErrorBody> {
+    let mut all = asked.to_vec();
+    all.sort_unstable();
+    if all.len() > MAX_PORTS {
+        return Err(bad(format!("Mỗi kiểm tra mở tối đa {MAX_PORTS} cổng."), format!("A check opens at most {MAX_PORTS} ports.")));
+    }
+    if all.windows(2).any(|two| two[0] == two[1]) {
+        return Err(bad("Một cổng được khai hai lần.", "A port is named twice."));
+    }
+    all.iter()
+        .map(|port| u16::try_from(*port).ok().filter(|port| *port >= MIN_PORT))
+        .collect::<Option<Vec<u16>>>()
+        .ok_or_else(|| bad(format!("Cổng phải từ {MIN_PORT} đến {}.", u16::MAX), format!("A port is from {MIN_PORT} to {}.", u16::MAX)))
 }
 
 /// Whether one command holds a secret: a saved value in it as written or in its words put side by side (a value with a space is several
@@ -190,7 +210,7 @@ pub(super) fn list_hash(repo: &str, repo_made: Option<&str>, can_fence: bool, bo
 }
 
 /// The creation time of the folder `repo`, at full precision. `Ok(None)`: no folder is there. `Err`: it may be there and its time cannot be read.
-fn made(repo: &str) -> Result<Option<String>, ()> {
+pub(super) fn made(repo: &str) -> Result<Option<String>, ()> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::metadata(repo) {
         Ok(m) if m.is_dir() => m.created().map(|t| Some(time_text(t))).map_err(drop),
@@ -209,7 +229,7 @@ fn time_text(t: SystemTime) -> String {
 }
 
 /// Why the approval of a row no longer holds, `fenced` being whether the host can fence now. In the order of 11.4.
-fn void_of(row: &CheckRow, fenced: bool) -> Option<&'static str> {
+pub(super) fn void_of(row: &CheckRow, fenced: bool) -> Option<&'static str> {
     let (None, Some(approved)) = (&row.fence_void, &row.approved_hash) else { return Some("fence") };
     if list_hash(&row.repo, row.repo_made.as_deref(), row.can_fence, &row.body).as_ref() != Some(approved) {
         return Some("changed");
@@ -226,10 +246,10 @@ fn void_of(row: &CheckRow, fenced: bool) -> Option<&'static str> {
 }
 
 /// A row as the Desktop reads it. A body that cannot be read shows no check and reads `changed`.
-fn view(row: CheckRow, fenced: bool) -> CheckList {
+pub(super) fn view(row: CheckRow, fenced: bool) -> CheckList {
     let (checks, prepare, void) = match serde_json::from_str::<Body>(&row.body) {
         Ok(body) => {
-            let checks = body.checks.into_iter().map(|c| CheckDef { name: c.name, command: c.command, minutes: c.minutes, required: c.required }).collect();
+            let checks = body.checks.into_iter().map(|c| CheckDef { name: c.name, command: c.command, minutes: c.minutes, required: c.required, local_ports: c.local_ports.into_iter().map(u32::from).collect() }).collect();
             (checks, body.prepare.map(|p| p.command), void_of(&row, fenced))
         }
         Err(_) => (Vec::new(), None, Some("changed")),
@@ -240,7 +260,7 @@ fn view(row: CheckRow, fenced: bool) -> CheckList {
 
 impl Tasks {
     fn can_fence(&self) -> bool {
-        sandbox::fences(&sandbox::run_state(self.store.dir()))
+        sandbox::fences(&sandbox::check_state(self.store.dir()))
     }
 
     /// The list of the repo `a.repo` stands for, or every list. A folder that is gone is found by its exact stored path.

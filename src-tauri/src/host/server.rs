@@ -370,6 +370,10 @@ impl Server {
                         caps.push(CAP_PHONE_APPROVE.to_string());
                         caps.push(CAP_PHONE_WEB.to_string());
                     }
+                    // not on Linux yet: a fenced check there has no way to the network (spec 10.10)
+                    if !cfg!(target_os = "linux") {
+                        caps.push(CAP_CHECKS_RUN.to_string());
+                    }
                     // every host has it: the last of the list
                     caps.push(CAP_LANGUAGE.to_string());
                     // a hook is told nothing about the host's sessions or runtimes
@@ -469,6 +473,10 @@ impl Server {
         }
         closed.store(true, Ordering::Relaxed);
         backlogs.end_all();
+        // before the writer is waited for: what tells this connection of checks holds one of its senders
+        if let Ok(tasks) = self.tasks() {
+            tasks.checks_unasked(client);
+        }
         for session in attached {
             let _ = self.host.detach(&session, client);
         }
@@ -765,6 +773,28 @@ impl Server {
                 None => return,
                 Some(r) => r,
             },
+            Command::CheckRun(a) => match self.item_off(out, id, key, name, move |t, d| t.check_run(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::CheckStop(a) => match self.item_off(out, id, key, name, move |t, d| t.check_stop(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::CheckResults(a) => {
+                // before the answer is made, so that no change falls between the two; only for one who may ask
+                if let (Ok(tasks), true) = (self.tasks(), Self::item_decider(key).is_ok()) {
+                    tasks.checks_asked(client, &a.folder, || {
+                        let (out, proven) = (out.clone(), proven.clone());
+                        // a push has the role of its pull twin
+                        Box::new(move |event| !proven.load(Ordering::SeqCst) || out.send(Frame::Evt(event)).is_ok())
+                    });
+                }
+                match self.item_off(out, id, key, name, move |t, d| t.check_results(&a, d)) {
+                    None => return,
+                    Some(r) => r,
+                }
+            }
             // V3-2: a read of the store, off the connection's thread so a terminal's input is not held
             Command::AgentActivity(_) => match self.item_off(out, id, key, name, move |t, d| t.agent_activity(d)) {
                 None => return,

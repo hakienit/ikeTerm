@@ -71,7 +71,7 @@ fn rig(name: &str) -> Rig {
 }
 
 fn check(name: &str, command: &str) -> CheckDef {
-    CheckDef { name: name.into(), command: command.into(), minutes: 10, required: true }
+    CheckDef { name: name.into(), command: command.into(), minutes: 10, required: true, local_ports: vec![] }
 }
 
 fn asked(r: &Rig, checks: Vec<CheckDef>) -> CheckSave {
@@ -486,6 +486,40 @@ fn a_list_approved_without_a_fence_after_one_probe_is_void_where_the_host_now_fe
 }
 
 #[test]
+fn a_host_without_the_way_to_the_network_still_fences_a_check() {
+    use crate::host::runtime::claude::sandbox::{check_state, refusal, run_state};
+    let r = rig("no-carrier");
+    let probe = |missing| reading_for_tests(&r.d, Some(missing), true);
+    // approved where nothing could be fenced
+    probe(Some("windows"));
+    saved(&r, &CheckSave { can_fence: false, ..one(&r) });
+    for _ in 0..2 {
+        probe(Some("socat"));
+        r.t.fence_look("start");
+    }
+    assert_eq!(r.t.store.fence_get().unwrap(), "unfenced");
+    assert!(list(&r, None).can_fence);
+    assert_eq!(states(&r), void("fence"), "the owner was told it could not be fenced");
+    // "only fenced runs" refuses a run there, and no check
+    let only = |mut st: crate::host_proto::SandboxState| {
+        st.set.only_fenced = true;
+        refusal(&st)
+    };
+    assert!(only(run_state(&r.d)).is_some());
+    assert_eq!(only(check_state(&r.d)), None);
+    // the other thing only a run needs fails too: nothing changes for a list
+    saved(&r, &one(&r));
+    probe(Some("userns"));
+    r.t.fence_look("start");
+    assert!(list(&r, None).can_fence);
+    assert_eq!(states(&r), approved());
+    // the fence for runs comes on: the lists are voided, as monitors and column rules are
+    probe(None);
+    r.t.fence_look("start");
+    assert_eq!(states(&r), void("fence"));
+}
+
+#[test]
 fn a_host_that_stops_fencing_leaves_the_approval_as_it_is() {
     let r = rig("fence-off");
     saved(&r, &one(&r));
@@ -642,4 +676,32 @@ fn two_saves_of_new_lists_at_one_under_the_limit_leave_the_limit() {
     // a list the host holds is still saved
     let held = if got[0].is_ok() { &a } else { &b };
     put(&r, held).unwrap();
+}
+
+#[test]
+fn the_ports_of_a_check_are_part_of_what_is_approved() {
+    let r = rig("typed-ports");
+    let with = |ports: &[u32]| {
+        let mut c = check("test", "npm test");
+        c.local_ports = ports.to_vec();
+        asked(&r, vec![c])
+    };
+    let range = "A port is from 1024 to 65535.";
+    let many: Vec<u32> = (2000..2021).collect();
+    // 70_000 would be 4464 if it were narrowed before it is looked at
+    for (ports, says) in [(vec![1023], range), (vec![65536], range), (vec![70_000], range), (vec![3000, 3000], "A port is named twice."), (many.clone(), "A check opens at most 20 ports.")] {
+        let e = crate::lang::as_if("en", || put(&r, &with(&ports))).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::InvalidArgs, says), "{ports:?}");
+        assert_eq!(count(&r), 0);
+    }
+    // a list with no port is stored as one was before there were ports: what was approved then keeps its hash
+    saved(&r, &one(&r));
+    let row = r.t.store.check_lists(None).unwrap().remove(0);
+    assert_eq!(row.body, r#"{"checks":[{"name":"test","command":"npm test","args":["npm","test"],"minutes":10,"required":true}],"prepare":null}"#);
+    assert_eq!(saved(&r, &with(&many[1..])).checks[0].local_ports, many[1..]);
+    assert_eq!(saved(&r, &with(&[65535, 5173, 1024])).checks[0].local_ports, [1024, 5173, 65535]);
+    assert_ne!(r.t.store.check_lists(None).unwrap()[0].approved_hash, row.approved_hash);
+    assert_eq!(states(&r), approved());
+    sql(&r, "UPDATE check_lists SET body = replace(body, '5173', '5174')");
+    assert_eq!(states(&r), void("changed"));
 }

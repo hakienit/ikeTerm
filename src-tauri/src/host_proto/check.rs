@@ -1,6 +1,9 @@
 //! Check lists (V4-1, IKE-411, docs/v4-quality-gates-spec.md 11.3): the commands the owner approves for a repo. These types appear only in
 //! `check.list` and `check.save`, which only a client with the cap `checks` sends, and only a proven Desktop may send. Every args type refuses
 //! a field it does not know. A host of this cap stores and approves; it runs nothing.
+//!
+//! Running them (V4-2, 10.7) is `check.run`, `check.stop` and `check.results`, of the cap `checks.run`. The words of an answer (`state`,
+//! `reason`, `waitsFor`, `stale`) are text: a Desktop reads a word a newer host adds, and shows what it knows.
 use serde::{Deserialize, Serialize};
 
 /// One check as the owner wrote it; the host splits the command into arguments.
@@ -11,6 +14,9 @@ pub struct CheckDef {
     pub command: String,
     pub minutes: u32,
     pub required: bool,
+    /// Ports of this machine the fenced command may open; only a host with `checks.run` is sent them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_ports: Vec<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -64,4 +70,106 @@ pub struct ChecksOk {
 pub struct CheckSaved {
     /// Null: removed.
     pub list: Option<CheckList>,
+}
+
+/// One run of one check, or of the preparing command.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckRun {
+    pub id: String,
+    /// Of the check; empty for the preparing command.
+    pub name: String,
+    pub command: String,
+    /// `waiting`, `running`, `passed`, `failed`, `timeout`, `stopped`, `lost` or `refused`.
+    pub state: String,
+    /// `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `port` or `gone`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The host's own sentence, for a refused run and for a program that could not start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fenced: Option<bool>,
+    /// It ran fenced with no way to the network.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_network: bool,
+    /// `run`, `check` or `port`: what holds a waiting run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
+    pub asked_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Why a passed or failed result no longer counts: `approval`, `command`, `self`, `run`, `unmeasured` or `content`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passed_after_fail: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flagged: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_hash: Option<String>,
+    /// `false`: the output could not be filtered, and none is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_kept: Option<bool>,
+}
+
+/// `check.run`: without `names` every check of the list; `[""]` is the preparing command.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckRunArgs {
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
+    /// The Việc whose work is checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The lần chạy whose work is checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<String>,
+}
+
+/// The rows a press stands for, made by it or there already.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckRunsOk {
+    pub runs: Vec<CheckRun>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckResultsArgs {
+    pub folder: String,
+}
+
+/// One check of the list with its newest run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckLine {
+    pub name: String,
+    pub required: bool,
+    pub run: Option<CheckRun>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResults {
+    pub repo: Option<String>,
+    pub list: Option<CheckList>,
+    /// In the list's order.
+    pub checks: Vec<CheckLine>,
+    pub prepare: Option<CheckRun>,
+    /// The folder is not there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_gone: bool,
+    /// Why the content cannot be measured now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmeasured: Option<String>,
 }

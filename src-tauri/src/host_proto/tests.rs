@@ -1151,7 +1151,7 @@ fn the_automatic_commands_and_state_have_their_wire_names_and_an_older_state_rea
 #[test]
 fn the_check_list_commands_have_their_wire_shapes_and_refuse_a_field_they_do_not_know() {
     assert_eq!((PROTO, CAP_CHECKS), (1, "checks"));
-    let def = CheckDef { name: "test".into(), command: "npm test".into(), minutes: 5, required: true };
+    let def = CheckDef { name: "test".into(), command: "npm test".into(), minutes: 5, required: true, local_ports: vec![] };
     let save = CheckSave { repo: "/r".into(), checks: vec![def.clone()], prepare: None, can_fence: true };
     let cmds = [(Command::CheckList(CheckListArgs::default()), "check.list"), (Command::CheckSave(save.clone()), "check.save")];
     for (c, name) in cmds {
@@ -2093,4 +2093,48 @@ fn a_stage_says_the_tasks_of_its_fix_loop_and_one_with_none_has_no_key() {
     // a host from before sends no key, and a key this Desktop does not know is passed over
     assert_eq!(serde_json::from_str::<RunStage>(plain).unwrap(), none);
     assert_eq!(serde_json::from_str::<RunStage>(&plain.replace("[]", "[],\"later\":1")).unwrap(), none);
+}
+
+/// V4-2 (10.7): the wire of running checks. The shapes the page is written against are read and written back unchanged.
+#[test]
+fn the_check_run_commands_and_rows_have_their_wire_shapes() {
+    assert_eq!(CAP_CHECKS_RUN, "checks.run");
+    let run = CheckRunArgs { folder: "/r".into(), names: Some(vec!["test".into()]), item: Some("wi-1".into()), execution: Some("ex-1".into()) };
+    let cmds = [
+        (Command::CheckRun(run), "check.run", json!({ "folder": "/r", "names": ["test"], "item": "wi-1", "execution": "ex-1" })),
+        (Command::CheckRun(CheckRunArgs { folder: "/r".into(), ..Default::default() }), "check.run", json!({ "folder": "/r" })),
+        (Command::CheckStop(IdRef { id: "ck-1".into() }), "check.stop", json!({ "id": "ck-1" })),
+        (Command::CheckResults(CheckResultsArgs { folder: "/r".into() }), "check.results", json!({ "folder": "/r" })),
+    ];
+    for (c, name, args) in cmds {
+        let sent = wire(&req(1, c.clone()));
+        assert_eq!((&sent["cmd"], &sent["args"]), (&json!(name), &args));
+        roundtrip(req(1, c));
+    }
+    assert!(serde_json::from_value::<CheckRunArgs>(json!({ "folder": "/r", "shell": true })).is_err(), "a field it does not know");
+    assert!(serde_json::from_value::<CheckResultsArgs>(json!({})).is_err());
+
+    // the ports of a check: left out when there is none
+    let def = CheckDef { name: "e2e".into(), command: "npm run e2e".into(), minutes: 5, required: true, local_ports: vec![4173] };
+    assert_eq!(serde_json::to_value(&def).unwrap()["localPorts"], json!([4173]));
+    assert!(serde_json::to_value(CheckDef { local_ports: vec![], ..def }).unwrap().get("localPorts").is_none());
+
+    let shapes: serde_json::Value = serde_json::from_str(include_str!("../../../src/lib/check_fixtures.json")).unwrap();
+    let event: Event = serde_json::from_value(shapes["event"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&event).unwrap(), shapes["event"]);
+    assert_eq!(event, Event::Checks { folder: shapes["folder"].as_str().unwrap().into() });
+    for (what, shape) in shapes["runs"].as_object().unwrap() {
+        let row: CheckRun = serde_json::from_value(shape.clone()).unwrap();
+        assert_eq!(&serde_json::to_value(&row).unwrap(), shape, "{what}");
+    }
+    for (what, shape) in shapes["results"].as_object().unwrap() {
+        let answer: CheckResults = serde_json::from_value(shape.clone()).unwrap();
+        assert_eq!(&serde_json::to_value(&answer).unwrap(), shape, "{what}");
+    }
+
+    // a word a newer host adds is read, and passed on
+    let later = json!({ "id": "ck-1", "name": "test", "command": "npm test", "state": "stopped", "reason": "stop", "waitsFor": "place", "noNetwork": true, "askedAt": "x", "later": 1 });
+    let row: CheckRun = serde_json::from_value(later).unwrap();
+    assert_eq!((row.reason.as_deref(), row.waits_for.as_deref(), row.no_network), (Some("stop"), Some("place"), true));
+    assert_eq!(serde_json::to_value(&row).unwrap()["noNetwork"], true);
 }

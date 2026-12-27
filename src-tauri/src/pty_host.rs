@@ -327,6 +327,8 @@ impl LinkCore {
             // A remote host that stops is told by the connection ending (`host-state`).
             Event::Host { .. } if !self.remote() => self.emit.emit("host-stopping", Value::Null),
             Event::Host { .. } => {}
+            // the page compares the folder with the one it asked about, so it is passed on as it came
+            Event::Checks { folder } => self.emit.emit("checks-changed", json!({ "hostId": self.host_id, "folder": folder })),
             Event::TaskEvent { kind, task, execution, gate, plan, run } => {
                 self.emit.emit("task-event", json!({ "hostId": self.host_id, "kind": kind, "task": task, "execution": execution, "gate": gate, "plan": plan, "run": run }))
             }
@@ -902,9 +904,9 @@ impl LinkCore {
         self.client.call::<TranscriptKeepOk>(Command::TranscriptKeep(a)).map_err(coded)
     }
     /// The check lists (V4-1): the cap first, `host_too_old` with no frame without it. A remote host too, as the place commands.
-    fn checks_ready(&self) -> Result<(), HostError> {
+    fn checks_ready(&self, cap: &str) -> Result<(), HostError> {
         self.check().map_err(|m| host_error("no_host", m))?;
-        if !self.lists(CAP_CHECKS) {
+        if !self.lists(cap) {
             return Err(host_error(
                 "host_too_old",
                 crate::lang::tr(
@@ -915,13 +917,32 @@ impl LinkCore {
         }
         Ok(())
     }
-    pub fn check_list(&self, a: CheckListArgs) -> Result<ChecksOk, HostError> {
-        self.checks_ready()?;
-        self.client.call::<ChecksOk>(Command::CheckList(a)).map_err(coded)
+    pub fn check_list(&self, a: CheckListArgs) -> Result<ChecksHere, HostError> {
+        self.checks_ready(CAP_CHECKS)?;
+        let list = self.client.call::<ChecksOk>(Command::CheckList(a)).map_err(coded)?;
+        Ok(ChecksHere { list, can_run: self.lists(CAP_CHECKS_RUN) })
+    }
+    /// Running checks (V4-2): `host_too_old` with no frame sent to a host without the cap. A press may wait on saved keys (up to 45 s),
+    /// and a read measures the folder's content, so both wait longer than a call does.
+    pub fn check_run(&self, a: CheckRunArgs) -> Result<CheckRunsOk, HostError> {
+        self.checks_ready(CAP_CHECKS_RUN)?;
+        self.client.call_within::<CheckRunsOk>(Command::CheckRun(a), Duration::from_secs(90)).map_err(coded)
+    }
+    pub fn check_stop(&self, a: IdRef) -> Result<(), HostError> {
+        self.checks_ready(CAP_CHECKS_RUN)?;
+        self.client.call::<Empty>(Command::CheckStop(a)).map_err(coded).map(|_| ())
+    }
+    pub fn check_results(&self, a: CheckResultsArgs) -> Result<CheckResults, HostError> {
+        self.checks_ready(CAP_CHECKS_RUN)?;
+        self.client.call_within::<CheckResults>(Command::CheckResults(a), Duration::from_secs(90)).map_err(coded)
     }
     /// A save reads the saved keys (up to 45 s) and the audit key (5 s), over the 20 s a call waits.
     pub fn check_save(&self, a: CheckSave) -> Result<CheckSaved, HostError> {
-        self.checks_ready()?;
+        self.checks_ready(CAP_CHECKS)?;
+        // a host that runs no checks does not know the field of the ports: a frame that holds it would end the connection
+        if a.checks.iter().any(|c| !c.local_ports.is_empty()) {
+            self.checks_ready(CAP_CHECKS_RUN)?;
+        }
         self.client.call_within::<CheckSaved>(Command::CheckSave(a), Duration::from_secs(90)).map_err(coded)
     }
 
@@ -1831,6 +1852,15 @@ pub async fn host_recover(app: AppHandle) -> Result<(), HostDown> {
     .map_err(HostDown::last)?
 }
 
+/// `check.list` as the page reads it: the host's answer, and whether that host runs checks (10.7), which is not on the wire.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecksHere {
+    #[serde(flatten)]
+    pub list: ChecksOk,
+    pub can_run: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
@@ -1861,6 +1891,8 @@ pub struct HostStatus {
     agent_activity: Option<bool>,
     places: Option<bool>,
     checks: Option<bool>,
+    /// The host lists the cap `checks.run` (V4-2): the page offers "Kiểm tra" by it, not by `checks`.
+    checks_run: Option<bool>,
     transcripts: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
@@ -1879,11 +1911,11 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 /// The status while there is no host: the `bool` caps false, the `Option` ones unknown (`null`).
 fn status_down(down: Option<HostDown>) -> HostStatus {
     let retry = down.as_ref().is_some_and(|d| d.retry);
-    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, checks: None, api: false, sessions: vec![] }
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, checks: None, checks_run: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), checks: Some(core.lists(CAP_CHECKS)), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), checks: Some(core.lists(CAP_CHECKS)), checks_run: Some(core.lists(CAP_CHECKS_RUN)), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2635,12 +2667,25 @@ pub fn host_agent_activity(link: State<HostLink>, host_id: Option<String>) -> Re
 }
 // ---- check lists (V4-1): any host, as `execution_run`.
 #[tauri::command(async)]
-pub fn host_check_list(link: State<HostLink>, host_id: Option<String>, args: CheckListArgs) -> Result<ChecksOk, HostError> {
+pub fn host_check_list(link: State<HostLink>, host_id: Option<String>, args: CheckListArgs) -> Result<ChecksHere, HostError> {
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_list(args)
 }
 #[tauri::command(async)]
 pub fn host_check_save(link: State<HostLink>, host_id: Option<String>, args: CheckSave) -> Result<CheckSaved, HostError> {
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_save(args)
+}
+// ---- running checks (V4-2): any host that lists `checks.run`.
+#[tauri::command(async)]
+pub fn host_check_run(link: State<HostLink>, host_id: Option<String>, args: CheckRunArgs) -> Result<CheckRunsOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_run(args)
+}
+#[tauri::command(async)]
+pub fn host_check_stop(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<(), HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_stop(args)
+}
+#[tauri::command(async)]
+pub fn host_check_results(link: State<HostLink>, host_id: Option<String>, args: CheckResultsArgs) -> Result<CheckResults, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_results(args)
 }
 // ---- the limit of runs (V3-4): any host, as `execution_run`.
 #[tauri::command(async)]
@@ -4266,7 +4311,7 @@ mod tests {
     /// V3-2 (AC56): each flag of `host_status` is true exactly when the host's `hello` lists that cap, and `null` while there is no host.
     #[test]
     fn host_status_says_which_newer_caps_the_host_lists() {
-        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES), ("transcripts", CAP_TRANSCRIPTS), ("checks", CAP_CHECKS)];
+        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES), ("transcripts", CAP_TRANSCRIPTS), ("checks", CAP_CHECKS), ("checksRun", CAP_CHECKS_RUN)];
         // none of the four, then each one alone: a flag read from another's cap would show
         for (n, listed) in [None].into_iter().chain(flags.map(|(_, cap)| Some(cap))).enumerate() {
             let caps: Vec<&str> = [CAP_TASKS].into_iter().chain(listed).collect();
@@ -4557,7 +4602,7 @@ mod tests {
     /// V4-1 (AC10): a host without the cap `checks` is sent no frame; one with it gets each command as it was given, a remote one too.
     #[test]
     fn the_check_forwards_reach_a_host_with_the_cap_and_send_nothing_to_an_older_one() {
-        for name in ["host_check_list", "host_check_save"] {
+        for name in ["host_check_list", "host_check_save", "host_check_run", "host_check_stop", "host_check_results"] {
             assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
         }
         let answer = |name: &str, _: &Value| -> Result<Value, ErrorBody> {
@@ -4569,7 +4614,7 @@ mod tests {
         let removal = CheckSave { repo: "/r".into(), checks: vec![], prepare: None, can_fence: true };
         let (d, heard) = fake_host("checks-remote", &[CAP_TASKS, CAP_CHECKS], answer);
         let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
-        assert!(remote.check_list(CheckListArgs { repo: Some("/r".into()) }).unwrap().can_fence);
+        assert!(remote.check_list(CheckListArgs { repo: Some("/r".into()) }).unwrap().list.can_fence);
         assert!(remote.check_save(removal.clone()).unwrap().list.is_none());
         let sent: Vec<Value> = heard.lock().unwrap().iter().filter(|f| f["cmd"].as_str().is_some_and(|c| c.starts_with("check."))).cloned().collect();
         assert_eq!(sent, [json!({ "cmd": "check.list", "args": { "repo": "/r" } }), json!({ "cmd": "check.save", "args": { "repo": "/r", "checks": [], "prepare": null, "canFence": true } })]);
@@ -4583,6 +4628,58 @@ mod tests {
         assert_eq!(old.check_save(removal).unwrap_err().code, "host_too_old");
         assert_eq!(heard.lock().unwrap().len(), before, "no frame");
         assert!(!old.is_lost());
+        let _ = std::fs::remove_dir_all(&d);
+
+        // V4-2: running them asks for its own cap, and the card is told whether the asked host has it
+        let results = json!({ "repo": "/r", "list": null, "checks": [], "prepare": null });
+        let runs = move |cmd: &str, _: &Value| {
+            Ok(match cmd {
+                "check.run" => json!({ "runs": [] }),
+                "check.results" => results.clone(),
+                "check.list" => json!({ "canFence": true, "repo": null, "lists": [] }),
+                _ => json!({}),
+            })
+        };
+        let run = || CheckRunArgs { folder: "/r".into(), names: Some(vec![String::new()]), item: None, execution: None };
+        let stop = || IdRef { id: "ck-1".into() };
+        let read = || CheckResultsArgs { folder: "/r".into() };
+        let (d, heard) = fake_host("checks-lists-only", &[CAP_TASKS, CAP_CHECKS], runs.clone());
+        let lists_only = linked_to(&d);
+        let before = heard.lock().unwrap().len();
+        let codes = [lists_only.check_run(run()).unwrap_err().code, lists_only.check_stop(stop()).unwrap_err().code, lists_only.check_results(read()).unwrap_err().code];
+        assert_eq!(codes, ["host_too_old"; 3]);
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame");
+        assert_eq!(serde_json::to_value(lists_only.check_list(CheckListArgs::default()).unwrap()).unwrap(), json!({ "canFence": true, "repo": null, "lists": [], "canRun": false }));
+        let ports = CheckSave { repo: "/r".into(), checks: vec![CheckDef { name: "e2e".into(), command: "npm test".into(), minutes: 5, required: true, local_ports: vec![4173] }], prepare: None, can_fence: true };
+        let before = heard.lock().unwrap().len();
+        assert_eq!(lists_only.check_save(ports).unwrap_err().code, "host_too_old");
+        assert_eq!(heard.lock().unwrap().len(), before, "a list with ports is not sent to it");
+        assert!(!lists_only.is_lost());
+        // the push of this machine's host, as the page is written against it; it names that host, as `task-event` does, and the page
+        // takes that and no name alike
+        let page = Arc::new(Page::default());
+        let (d2, _) = fake_host("checks-local", &[CAP_TASKS], |_, _| Ok(json!({})));
+        let local = LinkCore::start(HostClient::connect(&d2).unwrap(), page.clone(), false);
+        let shapes: Value = serde_json::from_str(include_str!("../../src/lib/check_fixtures.json")).unwrap();
+        local.handle(serde_json::from_value(shapes["event"].clone()).unwrap());
+        let (name, payload) = page.0.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(payload["hostId"], LOCAL);
+        assert_eq!(json!({ "name": name, "payload": { "hostId": null, "folder": payload["folder"] } }), shapes["pageEvent"]);
+        let _ = std::fs::remove_dir_all(&d2);
+        let _ = std::fs::remove_dir_all(&d);
+
+        let (d, heard) = fake_host("checks-runs", &[CAP_TASKS, CAP_CHECKS, CAP_CHECKS_RUN], runs);
+        let page = Arc::new(Page::default());
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", page.clone());
+        assert!(remote.check_list(CheckListArgs::default()).unwrap().can_run);
+        assert!(remote.check_run(run()).unwrap().runs.is_empty());
+        remote.check_stop(stop()).unwrap();
+        assert_eq!(remote.check_results(read()).unwrap().repo.as_deref(), Some("/r"));
+        let sent: Vec<Value> = heard.lock().unwrap().iter().filter(|f| f["cmd"].as_str().is_some_and(|c| c.starts_with("check.") && c != "check.list")).cloned().collect();
+        assert_eq!(sent, [json!({ "cmd": "check.run", "args": { "folder": "/r", "names": [""] } }), json!({ "cmd": "check.stop", "args": { "id": "ck-1" } }), json!({ "cmd": "check.results", "args": { "folder": "/r" } })]);
+        // the folder of a push reaches the page as the host sent it
+        remote.handle(Event::Checks { folder: "/private/tmp/A/".into() });
+        assert_eq!(page.0.lock().unwrap().as_slice(), [("checks-changed".to_string(), json!({ "hostId": "host-2", "folder": "/private/tmp/A/" }))]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

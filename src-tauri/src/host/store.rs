@@ -22,6 +22,7 @@ pub(in crate::host) use transcripts::{RecordLook, RecordRow};
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite, TargetOff};
 pub(in crate::host) use checks::{CheckApproval, CheckRow};
+pub(in crate::host) use checks::CheckRunRow;
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
 pub(in crate::host) use agent_defs::{AgentDefRow, AgentPin, AgentRead, DefDelete, DefPatch, DefWrite, PinnedDef, DEF_CHANGED};
 #[cfg(test)]
@@ -565,7 +566,24 @@ CREATE TABLE phone_web (
    approved_by TEXT NOT NULL,
    approved_at TEXT NOT NULL,
    fence_void TEXT);
- INSERT INTO store_floor VALUES (41, 41);"];
+ INSERT INTO store_floor VALUES (41, 41);",
+// 42: the runs of checks (V4-2, IKE-412, docs/v4-quality-gates-spec.md 10.6). The floor rises: a waiting row is a start, and a later step
+// closes a Việc by these rows. `name` empty is the preparing command; the unique index makes a second press give the row that is there.
+"CREATE TABLE check_runs (
+   seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+   repo TEXT NOT NULL, folder TEXT NOT NULL, folder_made TEXT,
+   name TEXT NOT NULL,
+   command TEXT NOT NULL, approval TEXT NOT NULL,
+   by TEXT NOT NULL,
+   item_id TEXT, execution_id TEXT,
+   state TEXT NOT NULL CHECK (state IN ('waiting','running','passed','failed','timeout','stopped','lost','refused')),
+   reason TEXT, fenced INTEGER, no_network INTEGER,
+   asked_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, exit_code INTEGER,
+   stamp TEXT, changed TEXT CHECK (changed IN ('self','run')), flagged TEXT,
+   out_hash TEXT, out_bytes INTEGER, out_tail TEXT);
+ CREATE UNIQUE INDEX check_runs_open ON check_runs (folder, name) WHERE state IN ('waiting','running');
+ CREATE INDEX check_runs_of ON check_runs (folder, name, seq);
+ INSERT INTO store_floor VALUES (42, 42);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -3926,6 +3944,90 @@ mod tests {
         assert!(err.contains("newer"), "{err}");
         assert_eq!(kept(&d), before, "and leaves it as it was");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V4-2: a store of 41 steps gets the table of check runs and floor 42; the host of 41 steps then refuses it and leaves it as it was.
+    #[test]
+    fn step_42_adds_the_check_runs_and_raises_the_floor() {
+        let d = dir("runs-step");
+        let old = Store::open_steps(&d, &MIGRATIONS[..41]).unwrap();
+        let c = Connection::open(db_path(&d)).unwrap();
+        c.execute("INSERT INTO check_lists VALUES ('cl-1', '/r', 'm', '{}', 1, 'h', 'desktop', 't', NULL)", []).unwrap();
+        let approved = old.check_lists(None).unwrap();
+        drop((old, c));
+        let s = Store::open(&d).unwrap();
+        assert_eq!((approved.len(), s.check_lists(None).unwrap()), (1, approved), "an approved list is as it was");
+        assert!(s.check_runs_open().unwrap().is_empty());
+        let asked = CheckRunRow { repo: "/r".into(), folder: "/r".into(), name: "test".into(), command: "npm test".into(), approval: "h".into(), by: "desktop".into(), state: "waiting".into(), asked_at: now_iso(), ..Default::default() };
+        let (row, _) = s.check_run_add(&asked).unwrap();
+        assert_eq!(s.check_runs_open().unwrap(), [row]);
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            let floor: i64 = c.query_row("SELECT floor FROM store_floor WHERE step = 42", [], |r| r.get(0)).unwrap();
+            assert_eq!(floor, 42);
+        }
+        drop(s);
+        let before = kept(&d);
+        let err = Store::open_steps(&d, &MIGRATIONS[..41]).err().expect("a host of 41 steps is refused");
+        assert!(err.contains("newer"), "{err}");
+        assert_eq!(kept(&d), before, "and leaves it as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_check_run_is_one_row_while_it_is_open_and_the_oldest_go_at_its_end() {
+        let d = dir("runs-rows");
+        let s = Store::open(&d).unwrap();
+        let asked = |folder: &str, name: &str| CheckRunRow { repo: "/r".into(), folder: folder.into(), name: name.into(), command: "npm test".into(), approval: "h".into(), by: "desktop".into(), state: "waiting".into(), asked_at: now_iso(), ..Default::default() };
+
+        let (first, made) = s.check_run_add(&asked("/r", "test")).unwrap();
+        assert!(made && first.id.starts_with("ck-") && first.state == "waiting");
+        assert_eq!(s.check_run_add(&asked("/r", "test")).unwrap(), (first.clone(), false), "a second press gives the row that is there");
+        assert!(s.check_run_add(&asked("/r", "lint")).unwrap().1 && s.check_run_add(&asked("/w", "test")).unwrap().1);
+        assert_eq!(s.check_runs_open().unwrap().iter().map(|r| (r.folder.as_str(), r.name.as_str())).collect::<Vec<_>>(), [("/r", "test"), ("/r", "lint"), ("/w", "test")], "oldest first");
+
+        let running = CheckRunRow { state: "running".into(), fenced: Some(true), stamp: Some("s".into()), started_at: Some(now_iso()), ..first.clone() };
+        assert!(!s.check_run_changed_by_a_run(&first.id).unwrap(), "a waiting row has nothing to mark");
+        assert!(s.check_run_update(&running, "waiting").unwrap());
+        assert_eq!(s.check_run(&first.id).unwrap().unwrap(), running);
+        let stopped = CheckRunRow { state: "stopped".into(), ..first.clone() };
+        assert!(!s.check_run_update(&stopped, "waiting").unwrap(), "a stop of the waiting row comes too late: it runs now");
+        assert_eq!(s.check_run(&first.id).unwrap().unwrap(), running);
+        assert!(s.check_run_changed_by_a_run(&first.id).unwrap());
+        assert!(!s.check_run_add(&asked("/r", "test")).unwrap().1, "running is open too");
+        let ended = CheckRunRow { state: "passed".into(), ended_at: Some(now_iso()), exit_code: Some(0), no_network: true, flagged: vec!["package.json".into()], out_hash: Some("o".into()), out_bytes: Some(3), out_tail: Some("ok\n".into()), ..running.clone() };
+        assert!(s.check_run_update(&ended, "running").unwrap());
+        assert_eq!(s.check_run(&first.id).unwrap().unwrap(), CheckRunRow { changed: Some("run".into()), ..ended.clone() }, "the writer of the end had not seen the mark");
+        for from in ["running", "passed"] {
+            assert!(!s.check_run_update(&CheckRunRow { state: "stopped".into(), ..ended.clone() }, from).unwrap(), "a row that ended stays as it ended");
+        }
+        assert_eq!(s.check_run(&first.id).unwrap().unwrap().state, "passed");
+        assert!(s.check_run_add(&asked("/r", "test")).unwrap().1, "and the next press makes another");
+
+        assert!(s.check_run_add(&CheckRunRow { state: "done".into(), ..asked("/r", "other") }).is_err(), "a state the table does not have");
+        assert_eq!(s.check_run("ck-nowhere").unwrap(), None);
+
+        // ten ended rows of a check in a folder stay, and none older than thirty days
+        for _ in 0..12 {
+            let (row, _) = s.check_run_add(&asked("/p", "test")).unwrap();
+            assert!(s.check_run_update(&CheckRunRow { state: "failed".into(), ended_at: Some(now_iso()), changed: Some("self".into()), ..row }, "waiting").unwrap());
+        }
+        let (old, _) = s.check_run_add(&asked("/old", "test")).unwrap();
+        let (waiting, _) = s.check_run_add(&CheckRunRow { asked_at: "2000-01-01T00:00:00Z".into(), ..asked("/old", "lint") }).unwrap();
+        assert!(s.check_run_update(&CheckRunRow { state: "lost".into(), ended_at: Some("2000-01-01T00:00:00Z".into()), ..old.clone() }, "waiting").unwrap());
+        assert_eq!(s.check_runs_of("/old").unwrap(), [waiting], "the old ended row goes, a waiting one never");
+        let kept = s.check_runs_of("/p").unwrap();
+        assert_eq!(kept.len(), 10);
+        assert!(kept.windows(2).all(|w| w[0].asked_at >= w[1].asked_at), "newest first");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_printed_check_run_holds_no_command_folder_or_output() {
+        let text = |what: &str| Some(format!("canary-{what}"));
+        let row = CheckRunRow { id: "ck-1".into(), repo: "canary-repo".into(), folder: "canary-folder".into(), command: "canary-command".into(), approval: "canary-hash".into(), out_tail: text("tail"), out_hash: text("out"), stamp: text("stamp"), flagged: vec!["canary-file".into()], ..Default::default() };
+        let printed = format!("{row:?}");
+        assert!(printed.contains("ck-1") && !printed.contains("canary"), "{printed}");
     }
 
     #[test]

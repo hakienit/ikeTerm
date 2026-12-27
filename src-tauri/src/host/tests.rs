@@ -1975,12 +1975,56 @@ mod service {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// V4-2: a connection hears of a change of the folder it asked about, with its own text, and only when it is the Desktop.
+    #[test]
+    fn a_change_of_a_checks_row_is_pushed_to_the_connection_that_asked() {
+        let d = dir("checks-push");
+        let rt = running(&d, 60_000);
+        let repo = d.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [&["init", "-q"][..], &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one"]] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).env_remove("GIT_DIR").status().unwrap().success());
+        }
+        let repo = crate::host::repoid::main_worktree(&repo).unwrap();
+        rt.tasks().unwrap().check_list_for_tests(&repo);
+        let asked = format!("{repo}/");
+        let ask = || Command::CheckResults(crate::host_proto::CheckResultsArgs { folder: asked.clone() });
+        // not the Desktop: refused, and not remembered
+        let stranger = HostClient::connect_as(&d, Duration::from_secs(15), "cli").unwrap();
+        assert!(matches!(stranger.call::<crate::host_proto::CheckResults>(ask()), Err(ClientError::Failed(e)) if e.code == ErrorCode::Forbidden));
+        // the folder has the Desktop's key already (`running`)
+        let c = HostClient::connect(&d).unwrap();
+        let quiet = HostClient::connect(&d).unwrap();
+        let got: crate::host_proto::CheckResults = c.call(ask()).unwrap();
+        assert_eq!(got.checks[0].name, "test");
+        let run = crate::host_proto::CheckRunArgs { folder: repo.clone(), ..Default::default() };
+        let _: crate::host_proto::CheckRunsOk = c.call(Command::CheckRun(run)).unwrap();
+        // the row made, started and ended
+        let mut heard = 0;
+        let end = Instant::now() + Duration::from_secs(30);
+        while heard < 3 {
+            if let Ok(Event::Checks { folder }) = c.recv_event(Duration::from_millis(200)) {
+                assert_eq!(folder, asked);
+                heard += 1;
+            }
+            assert!(Instant::now() < end, "{heard} pushes");
+        }
+        let got: crate::host_proto::CheckResults = c.call(ask()).unwrap();
+        assert_eq!(got.checks[0].run.as_ref().map(|run| run.state.as_str()), Some("passed"));
+        for other in [&stranger, &quiet] {
+            assert!(!matches!(other.recv_event(Duration::from_millis(200)), Ok(Event::Checks { .. })));
+        }
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_task_runs_on_a_host_session_and_follows_its_exit_code_and_runs_again() {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_LANGUAGE]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_CHECKS_RUN, CAP_LANGUAGE][..].iter().copied().filter(|c| *c != CAP_CHECKS_RUN || !cfg!(target_os = "linux")).collect::<Vec<_>>());
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -3319,9 +3363,13 @@ mod service {
         before.push(CAP_PLACES);
         before.push(CAP_TRANSCRIPTS);
         before.push(CAP_CHECKS);
+        // not on Linux until a fenced check there has a way to the network
+        if !cfg!(target_os = "linux") {
+            before.push(CAP_CHECKS_RUN);
+        }
         before.push(CAP_LANGUAGE);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4), `transcripts` (V3-6), `checks` (V4-1) and `language`");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4), `transcripts` (V3-6), `checks` (V4-1), `checks.run` (V4-2) and `language`");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));

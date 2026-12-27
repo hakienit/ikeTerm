@@ -66,9 +66,16 @@ impl Filter {
 
     /// The text with every hit as `***`, and with no control or direction character but tab and line breaks.
     fn clean(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut at = 0;
-        for r in self.found(text) {
+        self.tail(text, 0)
+    }
+
+    /// The cleaned `text` from the byte `from` on. What is secret is looked for in the whole of `text`, so a cut at `from` never leaves a part
+    /// of a value: one that lies across it is `***`.
+    pub fn tail(&self, text: &str, from: usize) -> String {
+        let from = text.ceil_char_boundary(from.min(text.len()));
+        let mut out = String::with_capacity(text.len().saturating_sub(from));
+        let mut at = from;
+        for r in self.found(text).into_iter().filter(|r| r.end > from) {
             // a range is widened to whole characters, never dropped
             let start = text.floor_char_boundary(r.start).max(at);
             let end = text.ceil_char_boundary(r.end).max(start);
@@ -1996,5 +2003,26 @@ mod tests {
         assert!(code.len() < source.len() && code.contains("pub struct Filter"), "the part that ships was read");
         assert_eq!(found(code), Vec::<&str>::new());
         assert_eq!(found("a.truncate(1); std::thread::spawn(f)"), ["truncate(", "thread::spawn"], "the control");
+    }
+
+    #[test]
+    fn a_cut_leaves_no_part_of_a_value_and_one_across_it_reads_as_hidden() {
+        // put together here, so that no file holds it
+        let value = ["zq", "canary", "cut", "91b7"].join("-");
+        let filter = Filter::new(std::slice::from_ref(&value)).unwrap();
+        let text = format!("before {value} after é end");
+        let (at, end) = (7, 7 + value.len());
+        for from in 0..=text.len() + 1 {
+            let kept = filter.tail(&text, from);
+            let whole = from.min(text.len());
+            let expected = if whole <= at {
+                format!("{}*** after é end", &text[whole..at])
+            } else if whole < end {
+                "*** after é end".to_string()
+            } else {
+                text[text.ceil_char_boundary(whole)..].to_string()
+            };
+            assert_eq!(kept, expected, "from {from}");
+        }
     }
 }

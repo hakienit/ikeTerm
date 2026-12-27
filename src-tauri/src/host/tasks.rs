@@ -12,6 +12,7 @@ use super::steprun;
 mod agent_defs;
 mod api;
 mod audit;
+mod check_runs;
 mod checks;
 #[cfg(test)]
 mod checks_tests;
@@ -122,6 +123,7 @@ pub struct Tasks {
     push: push::PushState,
     /// The kill switch's memory: the sweeps going, the delayed kicks and the outage flag (`switch.rs`, V1-7). Only memory.
     switch: switch::Switch,
+    check_work: check_runs::Work,
     /// Tests: a function that runs between the pre-check and the write of a save of an Đội or a department (`teams.rs`, V2-3, AC91).
     #[cfg(test)]
     teams: teams::TeamsState,
@@ -270,7 +272,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), records: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), records: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), check_work: Default::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -578,6 +580,9 @@ impl Tasks {
             return Err(err(ErrorCode::Exists, format!("session {session} is running")));
         }
         let e = self.store.execution_create(&task.id, session, Self::run_decider(&task)).map_err(from_store)?;
+        if let Some(cwd) = &a.cwd {
+            self.checks_run_in(&e.id, cwd);
+        }
         // From here on the run exists: whatever goes wrong before a session runs it ends the run, so it is never left `starting`.
         let spawn_it = || -> Result<(), ErrorBody> {
             if a.claude_session.is_some() {
@@ -956,6 +961,12 @@ impl Tasks {
         }
         req.interactive = terminal.map(|(session, cols, rows)| Spawn { session, cols, rows, argv: a.argv.clone(), cwd: Some(req.cwd.clone()), env: a.env.clone(), env_remove: a.env_remove.clone(), allow_env: None });
         self.host.run_started();
+        // a check going in this folder judges files this run may change
+        if req.interactive.is_none() {
+            self.checks_run_started(&e.id, &req.cwd);
+        } else {
+            self.checks_run_in(&e.id, &req.cwd);
+        }
         if proposing {
             self.proposals.lock().unwrap().insert(e.id.clone());
         }
@@ -1141,11 +1152,15 @@ impl Tasks {
             self.announce_plan("plan.proposed", &task, &plan, None);
         }
         self.host.run_ended();
+        // a check may have waited for this folder
+        self.checks_wake();
     }
 
     /// Asks every run of a runtime to stop and waits a few seconds for them, and then for the writers of their records: what a host does
     /// before it ends and takes its terminals down.
     pub fn cancel_all_runs(&self) {
+        // a check counts as a run that goes
+        self.checks_halt();
         let handles: Vec<Arc<dyn RunHandle>> = self.runs.lock().unwrap().values().cloned().collect();
         for h in handles {
             h.cancel();

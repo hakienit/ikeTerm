@@ -107,6 +107,16 @@ pub fn apply(cmd: &mut std::process::Command, extra: &[String]) -> Vec<String> {
     built.dropped
 }
 
+/// The names on the list above that only Claude needs.
+const CLAUDE_ONLY: &[&str] = &["ANTHROPIC_BASE_URL", "CLAUDE_CODE_GIT_BASH_PATH"];
+
+/// The environment of a check (V4-2, docs/v4-quality-gates-spec.md 10.4): a run's, without what only Claude needs.
+pub fn check_env(host: impl IntoIterator<Item = (OsString, OsString)>, extra: &[String], ci: bool) -> Vec<(OsString, OsString)> {
+    let mut env = clean_env(host, extra, ci).env;
+    env.retain(|(name, _)| !listed(&name.to_string_lossy(), CLAUDE_ONLY, ci));
+    env
+}
+
 /// Why a name may not be added to the Settings list, or `None`. A name that looks like a secret, or that belongs to a service whose
 /// variables are credentials, would put it in every run: that is what this control removes. Also names that are not a variable name.
 pub fn denied(name: &str) -> Option<&'static str> {

@@ -142,6 +142,9 @@ pub fn need(cmd: &Command) -> Need {
         // V4-1: the check lists, the read too: they hold the owner's commands
         | Command::CheckList(_)
         | Command::CheckSave(_)
+        | Command::CheckRun(_)
+        | Command::CheckStop(_)
+        | Command::CheckResults(_)
         // V2-1: agent definitions, every one the proven Desktop's (the list too: a definition holds the owner's text)
         | Command::AgentDefList(_)
         | Command::AgentActivity(_)
@@ -255,6 +258,10 @@ mod tests {
             // V4-1 (AC6): the two commands of check lists, the read too
             serde_json::json!({ "cmd": "check.list", "args": {} }),
             serde_json::json!({ "cmd": "check.save", "args": { "repo": "/r", "checks": [], "prepare": null, "canFence": true } }),
+            // V4-2: running them, reading the results too
+            serde_json::json!({ "cmd": "check.run", "args": { "folder": "/r" } }),
+            serde_json::json!({ "cmd": "check.stop", "args": { "id": "ck-1" } }),
+            serde_json::json!({ "cmd": "check.results", "args": { "folder": "/r" } }),
             // V2-1 (AC14): the three agent definition commands, every one the proven Desktop's, the list too
             serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
             // V3-2 (AC55)

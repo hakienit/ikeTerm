@@ -1,7 +1,169 @@
 //! Check lists in the store (V4-1, IKE-411, docs/v4-quality-gates-spec.md 11.2): the rows of `check_lists`. The store keeps the body and the hash
 //! as the caller made them and reads neither. A row is written by a save that approves (`check_list_save`), loses its approval to the fence
 //! (`fence_void` in `switch.rs`) and goes by `check_list_remove`; nothing else writes it. Each audit row is in the transaction of its write.
+//!
+//! The rows of `check_runs` (V4-2, 10.6) are the runs: asked, running, ended. A row changes only while it is open (`waiting`, `running`), and
+//! what ended is kept to the ten newest of a check in a folder and to thirty days.
 use super::*;
+
+/// One run as it is stored.
+#[derive(Clone, Default, PartialEq)]
+pub(in crate::host) struct CheckRunRow {
+    pub id: String,
+    pub repo: String,
+    pub folder: String,
+    /// The creation time of the folder when the run was asked; `None`: the system gives none.
+    pub folder_made: Option<String>,
+    /// Empty: the preparing command.
+    pub name: String,
+    pub command: String,
+    /// The hash of the approved list it was asked by.
+    pub approval: String,
+    pub by: String,
+    pub item_id: Option<String>,
+    pub execution_id: Option<String>,
+    pub state: String,
+    pub reason: Option<String>,
+    pub fenced: Option<bool>,
+    pub no_network: bool,
+    pub asked_at: String,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub exit_code: Option<i32>,
+    pub stamp: Option<String>,
+    /// `self` or `run`: what changed the content while it ran.
+    pub changed: Option<String>,
+    pub flagged: Vec<String>,
+    pub out_hash: Option<String>,
+    pub out_bytes: Option<u64>,
+    /// The end of the output, already filtered.
+    pub out_tail: Option<String>,
+}
+
+/// The command, the folders and the output are never printed.
+impl std::fmt::Debug for CheckRunRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckRunRow")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("state", &self.state)
+            .field("reason", &self.reason)
+            .field("fenced", &self.fenced)
+            .field("no_network", &self.no_network)
+            .field("exit_code", &self.exit_code)
+            .field("changed", &self.changed)
+            .finish_non_exhaustive()
+    }
+}
+
+const RUN_COLUMNS: &str = "id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, reason, fenced, no_network, asked_at, started_at, ended_at, exit_code, stamp, changed, flagged, out_hash, out_bytes, out_tail";
+const OPEN: &str = "state IN ('waiting', 'running')";
+const KEPT_PER_CHECK: u32 = 10;
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+fn run_of(r: &rusqlite::Row) -> rusqlite::Result<CheckRunRow> {
+    let flagged: Option<String> = r.get(20)?;
+    Ok(CheckRunRow {
+        id: r.get(0)?,
+        repo: r.get(1)?,
+        folder: r.get(2)?,
+        folder_made: r.get(3)?,
+        name: r.get(4)?,
+        command: r.get(5)?,
+        approval: r.get(6)?,
+        by: r.get(7)?,
+        item_id: r.get(8)?,
+        execution_id: r.get(9)?,
+        state: r.get(10)?,
+        reason: r.get(11)?,
+        fenced: r.get(12)?,
+        no_network: r.get::<_, Option<bool>>(13)?.unwrap_or(false),
+        asked_at: r.get(14)?,
+        started_at: r.get(15)?,
+        ended_at: r.get(16)?,
+        exit_code: r.get(17)?,
+        stamp: r.get(18)?,
+        changed: r.get(19)?,
+        flagged: flagged.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+        out_hash: r.get(21)?,
+        out_bytes: r.get::<_, Option<i64>>(22)?.map(|n| n.max(0) as u64),
+        out_tail: r.get(23)?,
+    })
+}
+
+impl Store {
+    /// Puts a run in line, with an id of its own. While a run of this check in this folder is open, that row is the answer (`false`).
+    pub(in crate::host) fn check_run_add(&self, a: &CheckRunRow) -> Result<(CheckRunRow, bool), String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let open = tx.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE folder = ?1 AND name = ?2 AND {OPEN}"), [&a.folder, &a.name], run_of).optional().map_err(db_err)?;
+        if let Some(row) = open {
+            return Ok((row, false));
+        }
+        let id = new_id("ck")?;
+        tx.execute(
+            "INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![id, a.repo, a.folder, a.folder_made, a.name, a.command, a.approval, a.by, a.item_id, a.execution_id, a.state, a.asked_at],
+        )
+        .map_err(db_err)?;
+        let row = tx.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE id = ?1"), [&id], run_of).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok((row, true))
+    }
+
+    /// Writes where a run stands, if it still stands where the writer last saw it (`from`, an open state); `false`: it moved on or is not
+    /// there, and nothing changed. What was marked as changed stays marked, until the row is put back to wait. A row that ends takes the rows past the kept ones with it.
+    pub(in crate::host) fn check_run_update(&self, r: &CheckRunRow, from: &str) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let flagged = (!r.flagged.is_empty()).then(|| serde_json::json!(r.flagged).to_string());
+        let n = tx
+            .execute(
+                &format!("UPDATE check_runs SET state = ?2, reason = ?3, fenced = ?4, no_network = ?5, started_at = ?6, ended_at = ?7, exit_code = ?8, stamp = ?9, changed = CASE WHEN ?2 = 'waiting' THEN NULL ELSE COALESCE(?10, changed) END, flagged = ?11, out_hash = ?12, out_bytes = ?13, out_tail = ?14 WHERE id = ?1 AND state = ?15 AND {OPEN}"),
+                params![r.id, r.state, r.reason, r.fenced, r.no_network, r.started_at, r.ended_at, r.exit_code, r.stamp, r.changed, flagged, r.out_hash, r.out_bytes.map(|n| n.min(i64::MAX as u64) as i64), r.out_tail, from],
+            )
+            .map_err(db_err)?;
+        if n == 1 && !matches!(r.state.as_str(), "waiting" | "running") {
+            tx.execute(
+                &format!("DELETE FROM check_runs WHERE folder = ?1 AND name = ?2 AND NOT {OPEN} AND seq NOT IN (SELECT seq FROM check_runs WHERE folder = ?1 AND name = ?2 ORDER BY seq DESC LIMIT {KEPT_PER_CHECK})"),
+                [&r.folder, &r.name],
+            )
+            .map_err(db_err)?;
+            let cutoff = crate::host::time::iso(std::time::SystemTime::now() - KEPT_FOR);
+            tx.execute(&format!("DELETE FROM check_runs WHERE NOT {OPEN} AND COALESCE(ended_at, asked_at) < ?1"), [cutoff]).map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(n == 1)
+    }
+
+    /// A lần chạy without a person at it started in the folder while this run was going.
+    pub(in crate::host) fn check_run_changed_by_a_run(&self, id: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE check_runs SET changed = 'run' WHERE id = ?1 AND state = 'running' AND changed IS NULL", [id]).map(|n| n == 1).map_err(db_err)
+    }
+
+    pub(in crate::host) fn check_run(&self, id: &str) -> Result<Option<CheckRunRow>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE id = ?1"), [id], run_of).optional().map_err(db_err)
+    }
+
+    /// The runs that wait or run, oldest first.
+    pub(in crate::host) fn check_runs_open(&self) -> Result<Vec<CheckRunRow>, String> {
+        self.check_run_rows(&format!("{OPEN} AND ?1 IS NULL ORDER BY seq"), None)
+    }
+
+    /// Every run kept of a folder, by the text it was asked with, newest first.
+    pub(in crate::host) fn check_runs_of(&self, folder: &str) -> Result<Vec<CheckRunRow>, String> {
+        self.check_run_rows("folder = ?1 ORDER BY seq DESC", Some(folder))
+    }
+
+    fn check_run_rows(&self, which: &str, arg: Option<&str>) -> Result<Vec<CheckRunRow>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE {which}")).map_err(db_err)?;
+        let rows = st.query_map([arg], run_of).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+}
 
 /// One list as it is stored.
 #[derive(Clone, Debug, PartialEq)]

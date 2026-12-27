@@ -211,6 +211,8 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
                 let _ = log.append(None, "host.secrets_moved", json!({ "counts": counts }));
             }
             tasks.monitors_start();
+            // V4-2: after the runs are settled and the fence is read
+            tasks.checks_start();
             if opts.api {
                 tasks.api_enable();
                 tasks.phone_enable_host();
