@@ -407,6 +407,23 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                       />
                     </label>
                   </div>
+                  {read.canRun && (
+                    <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                      <label className="flex flex-col gap-1">
+                        {tr("Mở cổng trên máy này")}
+                        <Input
+                          onKeyDown={noSubmit}
+                          aria-describedby={`check-${c.id}-ports`}
+                          className="font-mono text-foreground"
+                          value={c.ports}
+                          onChange={(e) => setRow(c.id, { ports: e.target.value })}
+                        />
+                      </label>
+                      <p id={`check-${c.id}-ports`}>
+                        {tr("Chỉ cần khi host là macOS và kiểm tra tự mở máy chủ ở cổng cố định. Trên Linux, kiểm tra luôn có mạng riêng.")}
+                      </p>
+                    </div>
+                  )}
                   {problem && <p className="text-xs text-state-error">{problem}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs">
@@ -541,7 +558,14 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                     {asking.checks.map((c) => (
                       <Command
                         key={c.name}
-                        what={`${visible(c.name)} · ${c.required ? tr("bắt buộc") : tr("không bắt buộc")} · ${tr("tối đa {count} phút", { count: c.minutes })}`}
+                        what={[
+                          visible(c.name),
+                          c.required ? tr("bắt buộc") : tr("không bắt buộc"),
+                          tr("tối đa {count} phút", { count: c.minutes }),
+                          c.localPorts && tr("mở cổng {ports}", { count: c.localPorts.length, ports: c.localPorts.join(", ") }),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                         command={c.command}
                       />
                     ))}

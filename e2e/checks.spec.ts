@@ -449,3 +449,75 @@ test("11.3: a remote host's typed path outside git reads so in place of the form
   await expect(card).not.toContainText(OUTSIDE);
   expect(await saves(page)).toEqual([]);
 });
+
+// ---- the ports of a check (10.7, V4-2)
+
+const PORTS_LINE = "Chỉ cần khi host là macOS và kiểm tra tự mở máy chủ ở cổng cố định. Trên Linux, kiểm tra luôn có mạng riêng.";
+const portsField = (row: Locator) => row.getByRole("textbox", { name: "Mở cổng trên máy này", exact: true });
+
+test("10.7: typed ports are sent sorted, the question names them by check, and a check with none sends no key", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved()]) } });
+  const field = portsField(rows(page).nth(0));
+  await expect(field).toHaveValue("");
+  await expect(rows(page).nth(0)).toContainText(PORTS_LINE);
+  await field.fill("5173, 4173");
+  await expect(state(page)).toContainText("Chưa lưu");
+  await save(page).click();
+  await expect(ask(page)).toContainText("tối đa 5 phút · mở cổng 4173, 5173");
+  await expect(ask(page).getByText(/mở cổng/)).toHaveCount(1);
+  await yes(page).click();
+  await expect(state(page)).toHaveText(APPROVED);
+  await expect(field).toHaveValue("4173, 5173");
+  const [sent] = await saves(page);
+  expect(sent.args.checks[0].localPorts).toEqual([4173, 5173]);
+  expect(sent.args.checks[1]).not.toHaveProperty("localPorts");
+});
+
+test("10.7: ports the host would refuse are said under the check, and nothing can be saved", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved()]) } });
+  const row = rows(page).nth(0);
+  const many = Array.from({ length: 21 }, (_, i) => 2000 + i).join(", ");
+  for (const [typed, said] of [
+    ["80", "Cổng phải từ 1024 đến 65535."],
+    ["4173, 4173", "Một cổng được khai hai lần."],
+    [many, "Mỗi kiểm tra mở tối đa 20 cổng."],
+  ]) {
+    await portsField(row).fill(typed);
+    await expect(row).toContainText(said);
+    await expect(save(page)).toBeDisabled();
+  }
+  await portsField(row).fill("");
+  await expect(row).not.toContainText("cổng.");
+  expect(await saves(page)).toEqual([]);
+});
+
+test("10.8: a host that cannot run checks is not offered ports", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: { canFence: true, lists: [approved()] } } });
+  await expect(rows(page)).toHaveCount(2);
+  await expect(portsField(card)).toHaveCount(0);
+  await expect(card).not.toContainText(PORTS_LINE);
+});
+
+test("10.8: ports sent to a host that turned older read as an older host", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
+  await portsField(rows(page).nth(0)).fill("4173");
+  await page.evaluate(() => delete (window as any).__fake.state.checkLists.local.results);
+  await save(page).click();
+  await yes(page).click();
+  await expect(card).toContainText(OLD_HOST);
+  await expect(ask(page)).toBeHidden();
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test("10.7: the ports read in English", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await openCard(page, { checkLists: { local: holds([approved()]) } }, ["Settings", "Settings sections"]);
+  const row = rows(page).nth(0);
+  const field = row.getByRole("textbox", { name: "Open ports on this machine", exact: true });
+  await expect(row).toContainText("Needed only when the host is macOS");
+  await field.fill("80");
+  await expect(row).toContainText("A port is from 1024 to 65535.");
+  await field.fill("4173");
+  await save(page).click();
+  await expect(ask(page)).toContainText("opens port 4173");
+});

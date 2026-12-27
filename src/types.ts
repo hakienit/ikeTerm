@@ -139,7 +139,14 @@ export type HostStatus = {
 };
 
 /** One check of a repo's list (V4-1): the command as written, the host splits it. */
-export type CheckDef = { name: string; command: string; minutes: number; required: boolean };
+export type CheckDef = {
+  name: string;
+  command: string;
+  minutes: number;
+  required: boolean;
+  /** Ports of this machine the fenced check may open (10.7), sorted. Left out when there is none. */
+  localPorts?: number[];
+};
 export type CheckList = {
   id: string;
   repo: string;

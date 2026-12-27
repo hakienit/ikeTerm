@@ -3853,6 +3853,16 @@ export const en: Record<string, string> = {
   "không bắt buộc": "optional",
   "tối đa {count} phút": "up to {count} minute|up to {count} minutes",
   "Bỏ danh sách": "Remove list",
+  "Mở cổng trên máy này": "Open ports on this machine",
+  "Chỉ cần khi host là macOS và kiểm tra tự mở máy chủ ở cổng cố định. Trên Linux, kiểm tra luôn có mạng riêng.":
+    "Needed only when the host is macOS and the check starts its own server on a fixed port. On Linux, a check always has its own network.",
+  "Mỗi kiểm tra mở tối đa {count} cổng.": "A check opens at most {count} ports.",
+  "Cổng phải từ {min} đến {max}.": "A port is from {min} to {max}.",
+  "Một cổng được khai hai lần.": "A port is named twice.",
+  "mở cổng {ports}": "opens port {ports}|opens ports {ports}",
+  "Không có mạng": "No network",
+  "Host không mở được đường ra mạng cho lệnh này. Trên Linux, cài socat bằng trình quản lý gói của hệ thống rồi chạy lại.":
+    "The host could not open a way to the network for this command. On Linux, install socat with the system's package manager, then run it again.",
   "Kiểm tra": "Checks",
   "Repo cần kiểm tra": "Repo to check",
   "Danh sách hoặc thư mục repo đã đổi từ lúc duyệt. Xem lại rồi duyệt lại.":

@@ -18,6 +18,7 @@ import {
   Timer,
   TriangleAlert,
   Unplug,
+  WifiOff,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +30,7 @@ import {
   isOpen,
   keptOutput,
   metaLine,
+  noNetwork,
   notes,
   OPEN_CHECK_SETTINGS,
   PREPARE_MINUTES,
@@ -164,6 +166,12 @@ export function ChecksPart({
             <Badge variant="waiting">
               <ShieldOff aria-hidden="true" />
               {tr("Không rào")}
+            </Badge>
+          )}
+          {run && noNetwork(run) && (
+            <Badge variant="waiting">
+              <WifiOff aria-hidden="true" />
+              {tr("Không có mạng")}
             </Badge>
           )}
           <Button

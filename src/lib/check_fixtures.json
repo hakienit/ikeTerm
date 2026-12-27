@@ -86,6 +86,18 @@
       "endedAt": "2026-12-27T09:56:57Z",
       "exitCode": 0
     },
+    "noNetwork": {
+      "id": "ck-no-network",
+      "name": "test",
+      "command": "npm run test",
+      "state": "passed",
+      "fenced": true,
+      "noNetwork": true,
+      "askedAt": "2026-12-27T09:56:00Z",
+      "startedAt": "2026-12-27T09:56:15Z",
+      "endedAt": "2026-12-27T09:56:57Z",
+      "exitCode": 0
+    },
     "failed": {
       "id": "ck-failed",
       "name": "test",
@@ -313,7 +325,8 @@
             "name": "test",
             "command": "npm run test",
             "minutes": 10,
-            "required": true
+            "required": true,
+            "localPorts": [4173, 5173]
           },
           {
             "name": "lint",

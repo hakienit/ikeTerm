@@ -880,3 +880,36 @@ for (const [state, answer, lines] of [
     await english(part, [...lines]);
   });
 }
+
+// ---- no way to the network (10.7)
+
+const NO_NET = "Host không mở được đường ra mạng cho lệnh này. Trên Linux, cài socat bằng trình quản lý gói của hệ thống rồi chạy lại.";
+const cutOff = () =>
+  results(
+    [
+      ["test", row("test", "passed", { noNetwork: true })],
+      ["lint", row("lint", "passed")],
+    ],
+    { prepare: row("", "failed", { noNetwork: true }) },
+  );
+
+test("10.7: a command that ran with no way to the network says so on its row, and its state stays", async ({ page }) => {
+  const part = await openViec(page, world(cutOff()));
+  for (const [name, state] of [
+    ["test", "Đạt"],
+    [PREPARE, "Không đạt"],
+  ]) {
+    const r = rowOf(part, name);
+    await expect(word(r, state)).toBeVisible();
+    await expect(word(r, "Không có mạng")).toBeVisible();
+    await expect(r).toContainText(NO_NET);
+  }
+  await expect(word(rowOf(part, "lint"), "Không có mạng")).toHaveCount(0);
+  await expect(rowOf(part, "lint")).not.toContainText(NO_NET);
+});
+
+test("10.7: no way to the network reads in English", async ({ page }) => {
+  const part = await openViec(page, world(cutOff()), "en");
+  await expect(word(rowOf(part, "test"), "No network")).toBeVisible();
+  await expect(rowOf(part, "test")).toContainText("On Linux, install socat with the system's package manager, then run it again.");
+});

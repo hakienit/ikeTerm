@@ -15,24 +15,29 @@ export const MAX_CHECKS = 10;
 const MAX_NAME = 40;
 const MAX_COMMAND = 1000;
 const MAX_MINUTES = 60;
+// the host's limits for the ports of one check (10.7)
+const MAX_PORTS = 20;
+const MIN_PORT = 1024;
+const MAX_PORT = 65535;
 /** The preparing command has no time field: the host stops it after this. */
 export const PREPARE_MINUTES = 10;
 
-/** `id` keys the row on the screen; it is not sent. `minutes` stays the typed text. */
-export type CheckRow = { id: number; name: string; command: string; minutes: string; required: boolean };
+/** `id` keys the row on the screen; it is not sent. `minutes` and `ports` stay the typed text. */
+export type CheckRow = { id: number; name: string; command: string; minutes: string; required: boolean; ports: string };
 export type CheckForm = { checks: CheckRow[]; prepare: string };
 
 let rows = 0;
-export const newRow = (name = "", command = "", minutes = 10, required = true): CheckRow => ({
+export const newRow = (name = "", command = "", minutes = 10, required = true, ports: number[] = []): CheckRow => ({
   id: ++rows,
   name,
   command,
   minutes: String(minutes),
   required,
+  ports: ports.join(", "),
 });
 
 export const formOf = (list: CheckList | null): CheckForm => ({
-  checks: (list?.checks ?? []).map((c) => newRow(c.name, c.command, c.minutes, c.required)),
+  checks: (list?.checks ?? []).map((c) => newRow(c.name, c.command, c.minutes, c.required, c.localPorts)),
   prepare: list?.prepare ?? "",
 });
 
@@ -42,9 +47,21 @@ export const suggestion = (scripts: RepoScripts | null): CheckForm => ({
   prepare: scripts?.install ?? "",
 });
 
+/** The ports as typed, by number, sorted; what is not a whole number reads NaN, which no row may keep. */
+const portsOf = (text: string): number[] =>
+  text
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((p) => (/^\d+$/.test(p) ? Number(p) : NaN))
+    .sort((a, b) => a - b);
+
 export const toSave = (repo: string, form: CheckForm, canFence: boolean): CheckSave => ({
   repo,
-  checks: form.checks.map((c) => ({ name: c.name.trim(), command: c.command.trim(), minutes: Number(c.minutes.trim()), required: c.required })),
+  checks: form.checks.map((c) => {
+    const localPorts = portsOf(c.ports);
+    const check = { name: c.name.trim(), command: c.command.trim(), minutes: Number(c.minutes.trim()), required: c.required };
+    return localPorts.length ? { ...check, localPorts } : check;
+  }),
   prepare: form.prepare.trim() || null,
   canFence,
 });
@@ -68,6 +85,10 @@ export function rowProblem(tr: Tr, checks: CheckRow[], i: number): string | null
   if (bytes(command.trim()) > MAX_COMMAND) return tr("Lệnh dài tối đa {count} byte.", { count: MAX_COMMAND });
   const m = minutes.trim();
   if (!/^\d+$/.test(m) || Number(m) < 1 || Number(m) > MAX_MINUTES) return tr("Thời gian tối đa từ 1 đến {count} phút.", { count: MAX_MINUTES });
+  const ports = portsOf(checks[i].ports);
+  if (ports.length > MAX_PORTS) return tr("Mỗi kiểm tra mở tối đa {count} cổng.", { count: MAX_PORTS });
+  if (!ports.every((p) => p >= MIN_PORT && p <= MAX_PORT)) return tr("Cổng phải từ {min} đến {max}.", { min: MIN_PORT, max: MAX_PORT });
+  if (new Set(ports).size < ports.length) return tr("Một cổng được khai hai lần.");
   return null;
 }
 
@@ -279,6 +300,9 @@ const STALE: Record<CheckStale, string> = {
 
 export type Note = { tone: "warn" | "error"; text: string };
 
+/** It ran in the fence with no way to the network (10.7). The state word does not change by it. */
+export const noNetwork = (run: CheckRun): boolean => !!run.noNetwork && run.fenced !== false;
+
 /** The sentences under a row. What the host wrote is shown as it came, with nothing in it invisible. */
 export function notes(tr: Tr, run: CheckRun | null, results: CheckResults): Note[] {
   if (!run) return [];
@@ -292,6 +316,7 @@ export function notes(tr: Tr, run: CheckRun | null, results: CheckResults): Note
   }
   if (run.state === "lost") warn(tr("Host khởi động lại khi lệnh đang chạy. Không tự chạy lại."));
   if (run.fenced === false && run.endedAt && run.startedAt) warn(tr("Lệnh đã chạy với toàn quyền của bạn trên máy đó."));
+  if (noNetwork(run)) warn(tr("Host không mở được đường ra mạng cho lệnh này. Trên Linux, cài socat bằng trình quản lý gói của hệ thống rồi chạy lại."));
   for (const file of run.flagged ?? []) warn(tr("Tác tử đã sửa {file}: nó quyết định kiểm tra chạy gì.", { file: visible(file) }));
   return out;
 }

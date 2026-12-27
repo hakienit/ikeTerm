@@ -2259,6 +2259,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             delete c.refuse;
             throw refusal;
           }
+          // 10.7: the app sends no ports to a host that runs no checks (no `results`)
+          if (!c.results && checks.some((x: any) => x.localPorts?.length)) throw err("host_too_old", "host này chưa chạy được kiểm tra");
           // 11.3: a removal (no check, no preparing command) is not compared with the fence
           if (!checks.length && prepare !== null) throw err("invalid_args", "Lệnh chuẩn bị cần ít nhất một kiểm tra.");
           // 11.3 step 3: a save names the main worktree itself; a removal goes by the stored path alone

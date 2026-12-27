@@ -10,6 +10,7 @@ import {
   isEmpty,
   MAX_CHECKS,
   newRow,
+  noNetwork,
   prepareProblem,
   rowProblem,
   sameForm,
@@ -371,5 +372,26 @@ eq(
 );
 eq([headline(wire.results.approved), runLocked(wire.results.void), runLocked(wire.results.folderGone)], [{ kind: "unmet", count: 1 }, true, true], "results");
 eq(fillResults(results({ folderGone: true, unmeasured: "x" })), results({ folderGone: true, unmeasured: "x" }), "answer");
+
+// ports of a check (10.7): typed by any separator, sent by number and sorted, left out when there is none
+const withPorts = (ports: string) => ({ prepare: "", checks: [{ ...newRow("e2e", "npm run e2e"), ports }] });
+const sentPorts = (ports: string) => toSave("/r/app", withPorts(ports), true).checks[0].localPorts;
+eq(sentPorts("5173, 4173  65535,1024"), [1024, 4173, 5173, 65535], "sorted by number");
+eq("localPorts" in toSave("/r/app", withPorts(" , "), true).checks[0], false, "no port, no key");
+eq(sameForm(withPorts("5173,4173"), withPorts("4173, 5173")), true, "the order typed changes nothing");
+eq(sameForm(withPorts(""), withPorts("4173")), false, "a port is a change");
+eq(formOf({ ...list, checks: [{ ...list.checks[0], localPorts: [4173, 5173] }] }).checks[0].ports, "4173, 5173", "a stored list's ports");
+const problem = (ports: string) => rowProblem(tr, withPorts(ports).checks, 0);
+const tooMany = Array.from({ length: 21 }, (_, i) => 2000 + i).join(",");
+eq(problem(tooMany.slice(0, tooMany.lastIndexOf(","))), null, "20 ports");
+eq(problem("1024 65535"), null, "both ends");
+eq(problem(tooMany), "Mỗi kiểm tra mở tối đa 20 cổng.", "21 ports");
+for (const bad of ["1023", "65536", "41a3", "4173.5", "-4173", "1e4"]) eq(problem(bad), "Cổng phải từ 1024 đến 65535.", bad);
+eq(problem("4173, 04173"), "Một cổng được khai hai lần.", "twice, by number");
+
+// no network (10.7): a sentence under the row, never for a command that ran with no fence, and the state word stays
+const cut = wire.runs.noNetwork;
+eq([rowState(cut), noNetwork(cut), noNetwork(wire.runs.passed), noNetwork({ ...cut, fenced: false })], ["passed", true, false, false], "no network");
+eq(notes(tr, cut, results()).length, 1, "one sentence for it");
 
 console.log("checks ok");
