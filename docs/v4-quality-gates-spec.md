@@ -124,9 +124,9 @@ Defaults proposed by the analyst; the PM has not rejected them (đề xuất c�
 - **AC15.** At its time limit the check and the processes it started are gone, and it reads "Quá giờ". One kind can remain on macOS, and on Linux without a fence: a process that made a session of its own and whose parent has ended (a double fork, as a build daemon does). Check: on the three systems, a command that starts a child and waits; on macOS and Linux also a child in a session of its own whose parent still runs.
 - **AC16.** A check can be stopped; it and its children are gone and it reads "Đã dừng".
 - **AC17.** The result keeps: command, approval, time, duration, exit code, a fingerprint of the content, a fingerprint of the output and its last 8 KiB through the secret filter of the run record (`docs/v3-home-operations-spec.md` 4F). Check: a canary key printed by the command is absent from every file the host writes.
-- **AC18.** No word of the output is in the event log or in a task push. The events of a check carry the Việc (`corr`) and the lần chạy it checked (`cause`).
+- **AC18.** No word of the output is in the event log or in a task push. The events of a check carry the Việc (`corr`) and, in `data.execution`, the lần chạy it checked (`cause` holds only an event id, so it is not used for this).
 - **AC19.** "Cũ" is about the folder's content alone, compared with the content when the check started: a tracked file that changes, or a file git does not ignore that appears or goes, makes the result "Cũ". A commit of the same content, the push gate's too, does not (two rare exceptions, on the safe side: 10.5). Ignored files do not count.
-- **AC20.** A check whose command changed such files reads "Cũ" at once, with "Lệnh kiểm tra đã sửa tệp".
+- **AC20.** A check whose command changed such files reads "Cũ" at once, with "Lệnh đã đổi file, hoặc không đo lại được nội dung." (the second half: the content could not be measured again after the command, which counts as changed).
 - **AC21.** A check does not start while a lần chạy goes in its folder: it reads "Chờ chạy". A lần chạy that starts during a check makes the result "Cũ".
 - **AC22.** The preparing command runs before the first check of a folder where it has not yet succeeded; when it fails, the checks read "Không chạy: chuẩn bị không đạt". **On Linux, not met yet** for a command that needs the network: a fenced check there has none until R4b (10.2) is built and trial 3 passes there.
 - **AC23.** Measuring "Cũ" runs no program named by the repo's own git settings. Git LFS with its standard filter values is accepted: `git-lfs` is the owner's own program (10.5).
@@ -338,6 +338,8 @@ What the fence gives:
 What it does **not** protect:
 
 - The proxy itself, on macOS: its port asks for no password, so any program on the machine can use it while a check runs, for the listed domains only. A password would stand in the check's environment, and such a program has a network of its own anyway. On Linux the same holds for programs of the same user: while a check runs they can use the proxy's socket, for the listed domains.
+- On macOS, a process that outlives its check keeps the right to connect to the old proxy port, which another program may hold later.
+- If the proxy itself cannot start (not only `reach_proxy`), the check runs fenced with no network, and its result holds `noNetwork`: less network, never less fence.
 - On Linux, `--unshare-net` may not cover every type of socket. This is not measured.
 - On Linux, a socket in a folder the check may read can be reached.
 - An approval given without a network, when the network comes with a later release: on Linux, if V4-2 came out before R4b, lists already approved would gain the listed domains without a new approval. So both are released together (10.10).
@@ -561,7 +563,7 @@ Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-2
 - **`check.run`** without `names` takes every check. `names: [""]` runs the preparing command again. It answers at once with the waiting rows. `folder` must be the approved repo, or a worktree that repo itself lists under a workspaces folder (the default ones or `worktreeRoot` of that host's settings), told by file reads (`recorded_git`). `item` and `execution` must exist, and the execution's folder must be this one.
 - **Push.** `Event::Checks { folder }` goes only to a connection that has asked `check.results` of that folder, so an old client never gets it. It is sent when a row is made, changes its state or changes its `waitsFor`. It holds no state and no text.
 - **`folder` in the push is the text the page asked with**, byte for byte, never a resolved path (`/private/tmp/x` for `/tmp/x`, another case on Windows). The page compares it as text with the `cwd` of the Task, and nothing polls, so another spelling is a change nobody sees. The host keeps, for each connection, the spellings it asked `check.results` with (the 200 newest), beside the folder each leads to, and sends one push for each spelling of the folder that changed. The forward passes the text on as it came.
-- **Events** (log): `check.asked`, `check.started`, `check.ended`. They hold ids, the state, the exit code and `fenced`; never a command, a path or output. `corr` is the Việc, `cause` the lần chạy.
+- **Events** (log): `check.asked`, `check.started`, `check.ended`. They hold ids, the state, the exit code and `fenced`; never a command, a path or output. `corr` is the Việc; the lần chạy is in `data.execution`.
 
 **The worker.** One thread, woken by a press, by the end of a run and by the start of the host; no timer. For the oldest row that can go it takes in order: `fence_look_checked`, the approval (all of 11.4, read again), `sandbox::refusal` (with "Chỉ chạy khi có hàng rào" on, the check reads "Không chạy", as a run by hand is refused there), the folder, no headless run going in it, the preparing command when needed, the stamp; then it runs. The state of the list is read again right before each command starts, not only at the press. A row whose folder is busy waits and does not hold the others. While a check runs it counts in `Host::run_started`, so the host stays up. At the start of a host, `running` rows become `lost`; waiting ones go through the same steps.
 
@@ -571,7 +573,7 @@ Added from the V4-3 draft, before R5 (advisor, on the PM's delegation, 2026-12-2
 
 | Desktop | Host | What happens |
 | ------- | ---- | ------------ |
-| of V4-1 or older | new | nothing new is asked or sent |
+| of V4-1 or older | new | nothing new is asked or sent, except that a list with `localPorts` fails the whole `check.list` answer there (`CheckDef` refuses unknown fields): failing is safer than showing a list without its ports; whether a V4-1 Desktop was ever released is not known (no tags) |
 | new | of V4-1 | `checks` without `checks.run` (`checksRun` is `false`): the list works, "Kiểm tra" shows AC10's sentence and no run button, `localPorts` is not offered |
 | new | older | as in 11.5 |
 | any | an older host binary on this store | refuses to open it |
@@ -877,6 +879,8 @@ A refusal of 1, 3, 4 or 5 is `refused`, reason `fence`. The `message` of 4 and 5
 | Host restart | stays, as `restart:…`; everything of 12.2 is read again before it runs | `lost`, not run again | the same: it waits as not by hand from then on |
 
 **The stop never waits for the checks** (C17). It is done as for the starts that wait for a place: the statement runs under the same lock as the stop, after its commit, and can neither fail nor undo it. A row it leaves is refused by 12.2.6 and taken by the re-arm. The re-arm counts `running` rows not by hand with the runs that are left; a row stays `running` until its processes are gone. Its sentence says "lần chạy hoặc kiểm tra".
+
+**A lost preparing command** is not run again for itself. A check that still waits asks for a new one, with that check's `by` and `pressed`. If the last two are both `lost`, the checks read `refused`, reason `prepare`. One the owner stopped is never asked again by a check that was waiting then. When the host ends cleanly while a preparing command runs, that row becomes `stopped` and the checks that wait for it are refused (the safe side). The re-arm does not count a row that is only unwritten (the store did not take its end yet), and the `restart:` rewrite and the clearing of `pressed` finish before the worker's first pass (security, R7b).
 
 **After a restart no waiting check starts before the processes the old host left are gone**: those of checks (10.4) and those of agents (C6). For AC21 a lost run counts as going until its processes are gone. The two clean-ups say whether all they knew are gone. While one is not, no check of this host starts, in any folder, a pressed one neither, and the rows read `waitsFor: "run"`.
 
