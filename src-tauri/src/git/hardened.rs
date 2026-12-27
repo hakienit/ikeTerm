@@ -288,8 +288,19 @@ pub(crate) fn find_program(name: &str, path: &[PathBuf], folder: &Path) -> Resul
     };
     path.iter()
         .flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}"))))
-        .find(|f| f.is_file())
+        .find(|f| can_start(f))
         .ok_or_else(|| tr(format!("Máy host không có {name}"), format!("This host has no {name}")))
+}
+
+/// A file the system would start: on Unix it needs an execute bit.
+pub(crate) fn can_start(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    file.is_file()
 }
 
 /// A plain file of at most `max` bytes, read whole; `None` when it is not there, not a plain file, or larger. It is opened first and the
@@ -1294,6 +1305,10 @@ mod tests {
         let name = if cfg!(windows) { "tool.exe" } else { "tool" };
         std::fs::write(inside.join(name), "x").unwrap();
         std::fs::write(outside.join(name), "x").unwrap();
+        #[cfg(unix)]
+        for dir in [&inside, &outside] {
+            std::fs::set_permissions(dir.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
         // the folder's own bin comes first on the PATH, and a relative entry before it: neither is used
         let raw = std::env::join_paths([PathBuf::from("bin"), inside.clone(), outside.clone()]).unwrap();
         let kept = path_without(&raw, &root.join("repo"));
@@ -1320,6 +1335,26 @@ mod tests {
         TEST_HOME.set(None);
         let Ok(Opened::Ready(git)) = opened else { panic!("not opened") };
         assert!(!git.path.contains(&own), "{:?}", git.path);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_started_is_passed_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("startable");
+        let dirs = [root.join("folder"), root.join("plain"), root.join("bin")];
+        for name in ["gh", "bwrap"] {
+            // a folder of the name, then a file with no execute bit, then the one the system starts
+            std::fs::create_dir_all(dirs[0].join(name)).unwrap();
+            for (dir, mode) in [(&dirs[1], 0o644), (&dirs[2], 0o755)] {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(name), "").unwrap();
+                std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            assert_eq!(find_program(name, &dirs, &root), Ok(dirs[2].join(name)));
+            assert!(find_program(name, &dirs[..2], &root).is_err());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

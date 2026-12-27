@@ -98,17 +98,6 @@ impl ClaudeAdapter {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Finding `claude`
 
-/// A file the system would start: on Unix it needs an execute bit.
-fn can_start(file: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    file.is_file()
-}
-
 /// The file called `name` (with the extensions a program has on this system) in the folders of `path`.
 fn find_in(path: &str, name: &str) -> Option<PathBuf> {
     // Windows: never the bare name (an npm install leaves a shell script called `claude` beside `claude.cmd`, which cannot be started).
@@ -116,7 +105,7 @@ fn find_in(path: &str, name: &str) -> Option<PathBuf> {
     for dir in std::env::split_paths(path) {
         for ext in exts {
             let f = dir.join(format!("{name}{ext}"));
-            if can_start(&f) {
+            if crate::git::hardened::can_start(&f) {
                 return Some(f);
             }
         }

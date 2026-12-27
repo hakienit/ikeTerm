@@ -202,6 +202,7 @@ mod tests {
         let bin = std::env::temp_dir().join(format!("iketerm-own-ext-{}", std::process::id()));
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("git"), "").unwrap();
+        std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let login = format!(".:tools:{}:/usr/bin", bin.display());
         let cmd = crate::pty::test_login::with(login, || super::clone_command("https://example.com/x.git", std::path::Path::new("x"))).unwrap();
         assert_eq!(cmd.get_program(), bin.join("git"));
