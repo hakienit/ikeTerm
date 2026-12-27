@@ -22,7 +22,7 @@ mod store;
 #[cfg(all(test, not(windows)))]
 mod fake;
 
-/// The system's key tool, for what the app asks about Claude's own items: by absolute path, so one found by name never gets a token.
+/// The system's key tool, by absolute path.
 #[cfg(feature = "gui")]
 pub(crate) fn tool() -> std::process::Command {
     std::process::Command::new("/usr/bin/security")

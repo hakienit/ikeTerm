@@ -86,24 +86,19 @@ fn exec_checked(refused: fn(&std::path::Path) -> Option<String>, cwd: Option<Str
         Some(text) => Some(fill_secret(&text, token.as_deref())?),
         None => None,
     };
-    let mut cmd;
-    if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
-        if let Some(why) = refused(std::path::Path::new(&dir)) {
-            return Err(why);
-        }
-        // no relative entry and none inside the folder, or the repo it is in: what runs here starts other programs by their names
-        let folder = std::path::Path::new(&dir);
-        let found = crate::git::hardened::program_in(program, folder);
-        cmd = Command::new(found.map_err(|_| tr(format!("Không chạy được {program}: không thấy trong PATH"), format!("Cannot run {program}: not found in PATH")))?);
-        if let Some(path) = crate::git::hardened::clean_path_var(folder) {
-            cmd.env("PATH", path);
-        }
+    let cwd = cwd.filter(|d| !d.is_empty());
+    if let Some(why) = cwd.as_deref().and_then(|dir| refused(std::path::Path::new(dir))) {
+        return Err(why);
+    }
+    // the program and its `PATH` are those of the folder it starts in, the app's own when none is asked
+    let folder = cwd.as_deref().map(std::path::PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let found = crate::git::hardened::program_in(program, &folder);
+    let mut cmd = Command::new(found.map_err(|_| tr(format!("Không chạy được {program}: không thấy trong PATH"), format!("Cannot run {program}: not found in PATH")))?);
+    if let Some(path) = crate::git::hardened::clean_path_var(&folder) {
+        cmd.env("PATH", path);
+    }
+    if let Some(dir) = cwd {
         cmd.current_dir(dir);
-    } else {
-        cmd = Command::new(crate::platform::program(program));
-        if let Some(path) = crate::pty::login_path() {
-            cmd.env("PATH", path);
-        }
     }
     cmd.args(args);
     crate::platform::hide_window(&mut cmd);
@@ -331,6 +326,25 @@ mod path_tests {
         // only in the folder: nothing is started
         assert!(only.err().expect("refused").contains("PATH"));
         assert_eq!(crate::git::hardened::program_in("./ikt-tool", &repo), Ok("./ikt-tool".into()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_with_no_folder_is_found_by_the_same_rule() {
+        let root = std::env::temp_dir().join(format!("iketerm-nofolder-{}", std::process::id()));
+        for (dir, said) in [("near", "near"), ("bin", "outside")] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            // it says which one it is, and the `PATH` it got
+            std::fs::write(root.join(dir).join("ikt-plain"), format!("#!/bin/sh\necho {said} \"$PATH\"\n")).unwrap();
+            std::fs::set_permissions(root.join(dir).join("ikt-plain"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        // `near`, named from where the tests run
+        let near = format!("{}{}", "../".repeat(32), root.join("near").strip_prefix("/").unwrap().display());
+        let login = format!("{near}:{}", root.join("bin").display());
+        // no folder: the folder's own check is not asked
+        let out = crate::pty::test_login::with(login, || super::exec_checked(|_| Some("asked".into()), None, vec!["ikt-plain".into()], None, None, Some(20)));
+        assert_eq!(out.unwrap().stdout.trim(), format!("outside {}", root.join("bin").display()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
