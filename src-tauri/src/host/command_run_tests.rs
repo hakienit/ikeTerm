@@ -184,17 +184,18 @@ mod started {
     #[test]
     fn a_program_is_found_on_the_path_of_the_folder_or_the_check_says_it_did_not_start() {
         let t = temp("program");
-        // a link, so that no file of this test is written and then started
+        // links, so that no file of this test is written and then started; to the shell, which runs under any name, where `echo` of a
+        // multi-call build (Ubuntu) refuses a name that is not its own
         fs::create_dir_all(t.0.join("bin")).unwrap();
-        std::os::unix::fs::symlink("/bin/echo", t.0.join("bin/tool")).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", t.0.join("bin/tool")).unwrap();
         let mut j = job(&t, "echo from-folder");
         let path = format!("{}:/usr/bin:/bin", t.0.join("bin").display());
         crate::pty::test_login::with(path, || {
-            j.argv = words(&["tool", "from-path"]);
+            j.argv = words(&["tool", "-c", "echo from-path"]);
             assert_eq!(text(&j.run()), "from-path\n");
             // a name that holds a path is read from the folder
-            std::os::unix::fs::symlink("/bin/echo", t.0.join("work/say")).unwrap();
-            j.argv = words(&["./say", "from-folder"]);
+            std::os::unix::fs::symlink("/bin/sh", t.0.join("work/say")).unwrap();
+            j.argv = words(&["./say", "-c", "echo from-folder"]);
             assert_eq!(text(&j.run()), "from-folder\n");
             fs::write(t.0.join("work/plain"), "echo no").unwrap();
             for missing in [&["no-such-tool"][..], &["./plain"], &["./nothing"], &[]] {
