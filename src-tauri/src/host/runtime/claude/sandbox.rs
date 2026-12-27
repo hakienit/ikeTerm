@@ -2831,6 +2831,8 @@ mod tests {
         let (token, api, memory) = (data.join("host.json"), data.join("api.json"), home.join("memory.md"));
         let mut run = RunFolders::of(&s(&d.join("work")), None, &BTreeMap::new());
         run.host_env.push(("GNUPGHOME".into(), s(&gpg)));
+        // the real-run test names its account
+        run.account = Some(home.clone());
         let guard = settings(&data, &run, &run_state(&data)).unwrap();
         let out = std::process::Command::new("claude")
             .current_dir(d.join("work"))
