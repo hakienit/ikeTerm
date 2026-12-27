@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BoardColumn } from "@/lib/boardColumns";
 import { matchBoards, type ColumnRule, type ColumnRulesOk, type RuleSave } from "@/lib/columnRules";
 import { asHostError } from "@/lib/viec";
-import type { WorkflowSummary } from "@/lib/workflows";
+import { LOCAL_HOST, WORKFLOWS_CHANGED, type WorkflowSummary } from "@/lib/workflows";
 
 // `tick` is the number of the read that was sent (the value of `reload`'s counter then), so a screen can tell the newest read from the one it kept while a reload is out
 type Read = { repo: string; tick: number; rules: ColumnRule[] } | { repo: string; tick: number; error: string };
@@ -83,6 +83,17 @@ export function useColumnRules({ cap, repo, boards }: { cap: boolean; repo: stri
       live = false;
     };
   }, [cap, repo, flows, tick]);
+
+  // a put wrote a workflow of this machine's host: the list is stale, and a rule that uses it waits for a new approval
+  useEffect(() => {
+    const stale = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== LOCAL_HOST) return;
+      setFlows(null);
+      reload();
+    };
+    window.addEventListener(WORKFLOWS_CHANGED, stale);
+    return () => window.removeEventListener(WORKFLOWS_CHANGED, stale);
+  }, [reload]);
 
   // the folders of the old set, asked once each: the host says which repo a folder is the main worktree of
   const folders = Object.keys(boards ?? {});

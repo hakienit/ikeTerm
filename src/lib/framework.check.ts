@@ -11,6 +11,11 @@ import {
   mergeFramework,
   readBundle,
   isFramework,
+  stageFor,
+  withChecks,
+  clearName,
+  nameKey,
+  nameProblems,
   type Framework,
   type Role,
   type FrameworkWorkflow,
@@ -267,4 +272,90 @@ console.log("framework seed ok");
   ];
   for (const [what, v] of damaged) eq(isFramework(v), false, `damaged inside: ${what}`);
 }
+{
+  // required checks (V4-5, 13.1): none is no key, and a file with a list that is no list of names is not read
+  const s = stageFor("dev");
+  eq(withChecks(s, ["test"]).checks, ["test"], "checks set");
+  eq("checks" in withChecks(withChecks(s, ["test"]), []), false, "none is no key");
+  const file = (checks: unknown) => ({ version: 1, roles: [], workflows: [{ id: "w", name: "W", stages: [{ ...s, checks }] }], bindings: [] });
+  eq([isFramework(file(["test"])), isFramework(file("test")), isFramework(file([1]))], [true, false, false], "checks in a file");
+  const flow = (checks: string[]) => ({
+    id: "w",
+    name: "W",
+    description: "",
+    stages: [{ ...s, name: "Build", steps: [{ id: "p", role: "dev", task: "t" }], checks }],
+  });
+  eq(workflowProblems(flow(["test"]), [{ id: "dev" }]), [], "plain names");
+  eq(workflowProblems(flow(["te\u200bst"]), [{ id: "dev" }]), ["Chặng có tên kiểm tra chứa ký tự ẩn: Build"], "a hidden character");
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
+  for (const bad of [[" test"], ["test "], [""], ["x".repeat(41)], ["test", "Test"], many(11)])
+    eq(
+      workflowProblems(flow(bad), [{ id: "dev" }]),
+      ["Chặng có danh sách kiểm tra không hợp lệ (tối đa 10 tên khác nhau, mỗi tên 1 đến 40 ký tự, không có dấu cách ở đầu hoặc cuối): Build"],
+      JSON.stringify(bad),
+    );
+  eq(workflowProblems(flow([...many(9), "x".repeat(40)]), [{ id: "dev" }]), [], "ten names, the longest");
+}
+
 console.log("framework import ok");
+
+// names: what `clear_name` of the host takes, its own Rust cases
+for (const good of [
+  "\u{2699}\u{fe0f} Build",
+  "\u{1f468}\u{200d}\u{1f4bb} Dev",
+  "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}",
+  "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}",
+  "1\u{fe0f}\u{20e3} Plan",
+  "\u{a9}\u{fe0f}",
+  "\u{2764}\u{fe0f}\u{200d}\u{1f525}",
+  "\u{1f468}\u{200d}\u{2695}\u{fe0f}",
+  "Ki\u{1ec3}m th\u{1eed}",
+])
+  eq(clearName(good), true, `clear ${JSON.stringify(good)}`);
+for (const bad of [
+  "de\u{200d}v",
+  "d\u{fe0f}ev",
+  "\u{111}\u{200d}",
+  "\u{200d}x",
+  "a \u{fe0f}",
+  "\u{2699}\u{200d}\u{200d}x",
+  "Bui\u{3164}ld",
+  "a\u{200b}",
+  "a\u{200c}b",
+  "a\u{202e}b",
+  "a\u{a0}b",
+  "a\u{3000}b",
+  "a\nb",
+  "x\u{e0067}",
+  "\u{2800}",
+  "Bui\u{2028}ld",
+  "a\u{2014}\u{200d}b",
+  "\u{4e2d}\u{200d}\u{6587}",
+  "\u{ff21}\u{fe0f}",
+  "\u{2699}\u{200d}",
+  "\u{2699}\u{200d}a",
+  "v1\u{fe0f}",
+  "\u{2699}\u{fe00}",
+])
+  eq(clearName(bad), false, `not clear ${JSON.stringify(bad)}`);
+// names that differ by a joiner or a selector only are one name
+for (const [a, b] of [
+  ["\u{1f680} Ship", "\u{1f680}\u{fe0f} ship"],
+  ["\u{1f468}\u{200d}\u{1f4bb}", "\u{1f468}\u{1f4bb}"],
+  ["\u{2764}\u{fe0e}", "\u{2764}"],
+]) {
+  eq(nameKey(a), nameKey(b), `one name ${JSON.stringify(b)}`);
+  eq(nameTaken({ id: "n", name: b }, [{ id: "o", name: a }]), true, `taken ${JSON.stringify(b)}`);
+  eq(copyName(a, [{ name: `${b} (2)` }]), `${a} (3)`, `copy of ${JSON.stringify(a)}`);
+}
+{
+  const flow = SEED_WORKFLOWS[0];
+  eq(nameProblems(flow, SEED_ROLES), [], "a shipped workflow has sound names");
+  const [first, ...rest] = flow.stages;
+  const bad = { ...flow, name: "Sh\u{a0}ip", stages: [{ ...first, name: "Bui\u{3164}ld", gate: "Rev\u{3000}iew" }, ...rest] };
+  const roles = SEED_ROLES.map((r) => (r.id === first.steps[0].role ? { ...r, name: "de\u{200b}v" } : r));
+  const said = nameProblems(bad, roles);
+  eq(said.length >= 4 && said[0].startsWith("Tên quy trình"), true, "the workflow, stage, gate and role names are each said");
+  eq(workflowProblems(bad, roles), [], "they stop a save, not a run in a tab");
+}
+console.log("framework names ok");

@@ -6,6 +6,9 @@ import {
   DEFAULT_RUN_SETTINGS,
   currentStage,
   hostImport,
+  importable,
+  leftHere,
+  stayedFrom,
   howShort,
   levelOf,
   loopRows,
@@ -14,6 +17,7 @@ import {
   runKey,
   parseRunSettings,
   progress,
+  requiredChecks,
   rolesOf,
   runArgs,
   settingsArgs,
@@ -96,6 +100,24 @@ for (const r of seeds.roles)
     true,
     "only fields the host knows",
   );
+
+// required checks (13.1) go to the host only when there are some
+const gated = {
+  ...wf,
+  stages: [
+    { ...wf.stages[0], checks: ["Test"] },
+    { ...wf.stages[1], checks: ["test", "lint"] },
+    { ...wf.stages[1], checks: [] },
+  ],
+};
+const sentStages = (hostImport({ roles: [], workflows: [gated] }).workflows[0] as unknown as { stages: { checks?: string[] }[] }).stages;
+eq(
+  sentStages.map((s) => s.checks),
+  [["Test"], ["test", "lint"], undefined],
+  "checks sent",
+);
+eq("checks" in sentStages[2], false, "none is no key");
+eq([requiredChecks(gated), requiredChecks(wf)], [["Test", "test", "lint"], []], "every required check once, by its exact name");
 
 eq(shouldImport({ workflows: true }, { roles: [], workflows: [wf] }, 0), true, "an empty host takes it");
 eq(shouldImport({ workflows: true }, { roles: [], workflows: [wf] }, 3), false, "a host with workflows is left alone");
@@ -411,6 +433,40 @@ eq(howShort({}), { level: "default" }, "empty settings");
   eq(stateLook("failed", labels), { label: "Hỏng", tone: "outline" }, "a table with no colours");
   for (const odd of ["paused_by_test", "", "toString"])
     eq(stateLook(odd, labels, tones), { label: "không đọc được", tone: "outline" }, `unknown state ${JSON.stringify(odd)}`);
+}
+
+// one name the host refuses leaves that workflow here, not the whole Framework
+{
+  const all = importable({ roles: SEED_ROLES, workflows: SEED_WORKFLOWS });
+  eq([all.workflows.length, all.roles.length, all.left], [SEED_WORKFLOWS.length, SEED_ROLES.length, []], "the shipped set goes whole");
+  const [a, b, c] = SEED_WORKFLOWS;
+  const roles = [...SEED_ROLES, { ...SEED_ROLES[0], id: "odd", name: "de\u{200b}v" }];
+  const usesOdd = { ...c, id: "uses-odd", name: "Odd", stages: c.stages.map((s) => ({ ...s, steps: s.steps.map((p) => ({ ...p, role: "odd" })) })) };
+  const got = importable({
+    roles,
+    workflows: [a, { ...b, name: "B\u{a0}c" }, { ...c, id: "twin", name: a.name.toUpperCase() }, usesOdd, { ...c, id: "empty", name: "Empty", stages: [] }, c],
+  });
+  eq(
+    got.workflows.map((w) => w.id),
+    [a.id, c.id],
+    "the sound ones go",
+  );
+  eq(got.left, [b.id, "twin", "uses-odd", "empty"], "the others stay");
+  eq(got.roles.length, SEED_ROLES.length, "the role with a hidden character stays here");
+
+  // fewer taken than sent: the forward keeps the workflows with stage checks from a host without `workflow.checks`, and they have their own words
+  const checked = { ...b, stages: b.stages.map((s) => ({ ...s, checks: ["test"] })) };
+  const odd = { ...c, name: "B\u{a0}c" };
+  const fw = { workflows: [a, checked, odd] };
+  const take = importable({ roles: SEED_ROLES, workflows: fw.workflows });
+  const say = (key: string, params?: Record<string, string | number>) => `${key.includes("kiểm tra") ? "checks" : "refused"}[${params?.names}]`;
+  const said = (took?: number, held: { id: string }[] = []) => leftHere(say, stayedFrom("h", take, took), fw, held);
+  eq(said(2), "refused[B\u{a0}c]", "all that were sent were taken");
+  eq(said(1), `refused[B\u{a0}c] checks[${b.name}]`, "the one with checks is said apart");
+  eq(said(), "refused[B\u{a0}c]", "nothing was asked of the host yet");
+  eq(said(1, [odd]), `checks[${b.name}]`, "one the host holds now is no longer named");
+  eq(said(1, [odd, checked]), null, "nothing is left");
+  eq(leftHere(say, stayedFrom("h", take, 1), { workflows: [{ ...odd, name: "Bc" }] }), "refused[Bc]", "the name of now; a deleted one is gone");
 }
 
 console.log("workflows.check: ok");

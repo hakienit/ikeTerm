@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import type { CheckEvent, CheckList, CheckResults, CheckRun, HostStatus } from "@/types";
 import {
+  addCheckProblem,
+  checkSuggestions,
   arrived,
   fillChecks,
   formOf,
@@ -400,5 +402,27 @@ const whys = (["fence", "changed", "network"] as const).map((r) => voidWhy(r)!);
 eq(new Set(whys).size, 3, "three reasons, three sentences");
 for (const why of whys) tr(why);
 eq([voidWhy(undefined), voidWhy("later" as never), voidWhy("toString" as never)], [null, null, null], "an unknown word");
+
+// the checks a stage requires (13.1): the limits and sentences of a repo's list
+const ten = Array.from({ length: 10 }, (_, i) => `c${i}`);
+eq(addCheckProblem(tr, ["test"], " lint "), null, "a second name");
+eq(
+  [
+    addCheckProblem(tr, [], " "),
+    addCheckProblem(tr, ["Test"], "test"),
+    addCheckProblem(tr, [], "x".repeat(41)) !== null,
+    addCheckProblem(tr, ten, "c") !== null,
+  ],
+  [tr("Đặt tên cho kiểm tra."), tr("Hai kiểm tra trùng tên."), true, true],
+  "what cannot be added",
+);
+// the host's set of hidden characters, one of each kind; a space, an accent and an emoji pass
+const ofKind = [0, 9, 0x7f, 0x85, 0xa0, 0xad, 0x34f, 0x61c, 0x115f, 0x17b5, 0x180e, 0x200b, 0x200d, 0x2003, 0x2028, 0x202e, 0x2060, 0x206f, 0x2800];
+for (const code of [...ofKind, 0x3000, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xfffb, 0xe0001, 0xe01ef])
+  eq(addCheckProblem(tr, [], `a${String.fromCodePoint(code)}b`), tr("Tên hoặc lệnh có ký tự ẩn: gõ lại bằng tay."), `U+${code.toString(16)}`);
+for (const name of ["kiểm tra", "e2e: web", "✅ lint", "a\u2065b"]) eq(addCheckProblem(tr, [], name), null, name);
+
+eq(checkSuggestions(["lint", "Test", "test", "e2e", "bad\u200b"], ["E2E"], ""), ["lint", "Test"], "each once, not the chosen, none hidden");
+eq(checkSuggestions(["lint", "Test"], [], " es "), ["Test"], "what is typed narrows");
 
 console.log("checks ok");

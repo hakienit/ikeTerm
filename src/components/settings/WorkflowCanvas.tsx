@@ -16,8 +16,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { StageEditor } from "@/components/settings/StageEditor";
-import { moveStage, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
+import { StageEditor, type CheckField } from "@/components/settings/StageEditor";
+import { moveStage, withChecks, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { layoutStages, reorderByY, stageHeight } from "@/lib/workflowLayout";
 import { cn } from "@/lib/utils";
@@ -102,6 +102,7 @@ const nodeTypes: NodeTypes = { stage: StageNode, cap: CapNode };
 type Props = {
   workflow: FrameworkWorkflow;
   roles: Role[];
+  checks: CheckField;
   /** Replaces the workflow being edited: the form and the diagram share it, so each shows the other's change. */
   onChange: (next: FrameworkWorkflow) => void;
   selected: string | null;
@@ -113,7 +114,7 @@ type Props = {
  * Drag a node up or down to reorder the stages; click one to edit it beside the diagram; add a stage with a role from the
  * bar. The nodes are laid out from the stages, so the diagram never holds a state of its own.
  */
-export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelect }: Props) {
+export function WorkflowCanvas({ workflow: w, roles, checks, onChange, selected, onSelect }: Props) {
   const stages = w.stages;
   const { nodes, edges } = useMemo(() => {
     const at = layoutStages(stages);
@@ -173,7 +174,8 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
   }, [stages, roles, selected]);
 
   const index = selected ? stages.findIndex((s) => s.id === selected) : -1;
-  const setStage = (i: number, patch: Partial<Stage>) => onChange({ ...w, stages: stages.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
+  const setStage = (i: number, patch: Partial<Stage>) =>
+    onChange({ ...w, stages: stages.map((s, j) => (j === i ? withChecks({ ...s, ...patch }, patch.checks ?? s.checks ?? []) : s)) });
   const move = (i: number, d: -1 | 1) => onChange({ ...w, stages: moveStage(stages, i, d) });
   const top = 2 * (CAP_H + CAP_GAP);
 
@@ -221,6 +223,7 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
               index={index}
               total={stages.length}
               roles={roles}
+              checks={checks}
               onChange={(patch) => setStage(index, patch)}
               onMove={(d) => move(index, d)}
               onDelete={() => (onChange({ ...w, stages: stages.filter((_, j) => j !== index) }), onSelect(null))}

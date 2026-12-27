@@ -4,7 +4,7 @@
 // The second half is the "Kiểm tra" part of a Việc and a Task (V4-3, AC25 to AC29): what a run reads as, when the host is asked, what is off.
 import type { CheckList, CheckResults, CheckRun, CheckSave, CheckStale, ChecksOk, CheckState, HostStatus, RepoScripts } from "@/types";
 import type { Tr } from "./automaticStop.ts";
-import { visible } from "./transcript.ts";
+import { hasHidden, visible } from "./transcript.ts";
 import { LOCAL_HOST } from "./workflows.ts";
 
 /** `visible`, and marking the three it lets through for text a person writes: in a command they only hide. */
@@ -74,13 +74,55 @@ export const isEmpty = (form: CheckForm): boolean => !form.checks.length && !for
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
-/** Why a row cannot be sent, one sentence, or null. The signs a command may not have are the host's to refuse. */
-export function rowProblem(tr: Tr, checks: CheckRow[], i: number): string | null {
-  const { name, command, minutes } = checks[i];
+/** Why a check's name cannot stand beside `others`, or null. Hidden characters are the host's to refuse. */
+function nameProblem(tr: Tr, name: string, others: string[]): string | null {
   const n = name.trim();
   if (!n) return tr("Đặt tên cho kiểm tra.");
   if ([...n].length > MAX_NAME) return tr("Tên dài tối đa {count} ký tự.", { count: MAX_NAME });
-  if (checks.some((c, j) => j < i && c.name.trim().toLowerCase() === n.toLowerCase())) return tr("Hai kiểm tra trùng tên.");
+  if (others.some((o) => o.trim().toLowerCase() === n.toLowerCase())) return tr("Hai kiểm tra trùng tên.");
+  return null;
+}
+
+/**
+ * Why a name cannot be added to the checks a stage requires (V4-5, 13.1), or null. The limits are those of a repo's list, and a hidden
+ * character is refused here by the host's rule: these names reach a host only later.
+ */
+export function addCheckProblem(tr: Tr, names: string[], typed: string): string | null {
+  if (names.length >= MAX_CHECKS) return tr("Tối đa {count} kiểm tra.", { count: MAX_CHECKS });
+  if (hasHidden(typed.trim())) return tr("Tên hoặc lệnh có ký tự ẩn: gõ lại bằng tay.");
+  return nameProblem(tr, typed, names);
+}
+
+/** The host's whole rule for a stage's checks: with one list it refuses, the save of the whole workflow goes. */
+export const stageChecksOk = (names: string[]): boolean =>
+  names.length <= MAX_CHECKS &&
+  names.every((n) => n !== "" && n === n.trim() && [...n].length <= MAX_NAME && !hasHidden(n)) &&
+  new Set(names.map((n) => n.toLowerCase())).size === names.length;
+
+/** Names to offer for a stage: those of this machine's lists that it does not require yet and that hold what is typed, each once. */
+export function checkSuggestions(lists: string[], chosen: string[], typed: string): string[] {
+  const taken = new Set(chosen.map((c) => c.toLowerCase()));
+  const want = typed.trim().toLowerCase();
+  const out: string[] = [];
+  for (const name of lists) {
+    const key = name.toLowerCase();
+    if (taken.has(key) || !key.includes(want) || hasHidden(name)) continue;
+    taken.add(key);
+    out.push(name);
+  }
+  // ponytail: the first eight; typing narrows them
+  return out.slice(0, 8);
+}
+
+/** Why a row cannot be sent, one sentence, or null. The signs a command may not have are the host's to refuse. */
+export function rowProblem(tr: Tr, checks: CheckRow[], i: number): string | null {
+  const { name, command, minutes } = checks[i];
+  const named = nameProblem(
+    tr,
+    name,
+    checks.slice(0, i).map((c) => c.name),
+  );
+  if (named) return named;
   if (!command.trim()) return tr("Nhập lệnh cho kiểm tra.");
   if (bytes(command.trim()) > MAX_COMMAND) return tr("Lệnh dài tối đa {count} byte.", { count: MAX_COMMAND });
   const m = minutes.trim();

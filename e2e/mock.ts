@@ -13,6 +13,11 @@ export type Fake = {
   library?: Record<string, { items: any[]; orchestration: { signals: string[] } | null }>;
   /** The saved gate rules, as the JSON text `gates_load` answers. */
   gateRules?: string | null;
+  /**
+   * V4-5 (13.6): the workflows each host holds, by host id (`local` for this machine). A host that is absent takes no workflow from the editor
+   * (`host_too_old`). `stageChecks`: it lists `workflow.checks` too. `refuse` / `fail` / `lose` / `delay` act on the next look or put.
+   */
+  hostCopies?: Record<string, Record<string, any>>;
   /** ikeTerm's saved framework, as the JSON text `framework_load` answers. Absent: the first run, from the shipped set. */
   framework?: string | null;
   /** What `skill_body` answers, by `scope:name`; a skill not listed is gone. */
@@ -676,6 +681,23 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (!p || (here && state.hostOld))
           throw err("host_too_old", "host này chưa có giới hạn lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới");
         return p;
+      };
+      /** A workflow as `workflow_list` answers it. */
+      const summaryOf = (x: any) => ({
+        id: x.id,
+        name: x.name,
+        description: x.description ?? "",
+        stages: x.stages.length,
+        steps: x.stages.reduce((n: number, g: any) => n + g.steps.length, 0),
+        builtin: !!x.builtin,
+      });
+      /** V4-5: the copies of the asked host, after the two checks of the forward: the link, then the cap `workflow.put`. */
+      const copiesOf = (a: any) => {
+        const here = !a.hostId || a.hostId === "local";
+        if (here && state.hostDown) throw err("no_host", state.hostDown);
+        const c = state.hostCopies?.[a.hostId ?? "local"];
+        if (!c) throw err("host_too_old", "host này chưa nhận quy trình");
+        return c;
       };
       /** V4-1: as `placesOf`, for the check lists: the link, then the cap. */
       const checksOf = (a: any) => {
@@ -2242,6 +2264,46 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           }
           throw err("not_found", "không có lần kiểm tra này");
         },
+        // V4-5: a host's copy of a workflow, as the test wrote it or a put left it
+        host_workflow_look: (a) => {
+          const c = copiesOf(a);
+          if (c.fail) throw c.fail;
+          const roles = c.roles ?? [];
+          if (c.unreadable) return { state: "unreadable", roles: [], stageChecks: !!c.stageChecks };
+          const w = c.workflows?.[A(a).id];
+          const stageChecks = !!c.stageChecks;
+          return clone(
+            w
+              ? { state: "there", workflow: w, roles, stageChecks, ...(c.extension ? { extension: c.extension } : {}) }
+              : { state: "absent", roles, stageChecks },
+          );
+        },
+        // like the host (13.6): a copy that is not the one the owner was shown is not overwritten, and a role it has stays
+        host_workflow_put: async (a) => {
+          const c = copiesOf(a);
+          const { workflow, roles, seen } = A(a);
+          if (c.delay) await new Promise((r) => setTimeout(r, c.delay));
+          if (!c.stageChecks && workflow.stages.some((s: any) => s.checks?.length)) throw err("invalid_args", "host này chưa nhận chặng có kiểm tra");
+          if (c.refuse) {
+            const refusal = c.refuse;
+            delete c.refuse;
+            throw refusal;
+          }
+          if (JSON.stringify(c.workflows?.[workflow.id] ?? null) !== JSON.stringify(seen)) throw err("exists", "Bản trên host vừa đổi. Xem lại rồi lưu lại.");
+          const has = new Set((c.roles ?? []).map((r: any) => r.id));
+          c.roles = [...(c.roles ?? []), ...roles.filter((r: any) => !has.has(r.id))];
+          c.workflows = { ...c.workflows, [workflow.id]: workflow };
+          // and in the list `workflow_list` answers, as on the host
+          const into = a.hostId && a.hostId !== "local" ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;
+          const key = into === state ? "wfWorkflows" : "workflows";
+          into[key] = [...(into[key] ?? []).filter((w: any) => w.id !== workflow.id), summaryOf(workflow)];
+          if (c.lose) {
+            delete c.lose;
+            throw err("no_host", "no answer from the host");
+          }
+          const ids = (there: boolean) => roles.map((r: any) => r.id).filter((id: string) => has.has(id) === there);
+          return clone({ workflow, added: ids(false), kept: ids(true) });
+        },
         // V4-1: the mock stores what it is sent; splitting a command and refusing it are the host's, tested in Rust
         host_check_list: (a) => {
           const c = checksOf(a);
@@ -2949,9 +3011,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         host_connect: (a) => state.hostConn?.[a.hostId] ?? { state: "connected" },
         host_disconnect: () => null,
         workflow_list: async (a) => {
+          // what was there when it was asked: an answer that comes late is an old one
+          const list = a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? []);
           if (state.wfListDelayMs) await new Promise((r) => setTimeout(r, state.wfListDelayMs));
           if (state.wfListError) throw state.wfListError;
-          return a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? []);
+          return list;
         },
         // V2-8 (26.4): this machine's host only (the board and the dialog send no `hostId`); a plain-string failure for an id the host does not hold
         workflow_get: async (a) => {
@@ -2969,17 +3033,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const key = a.hostId ? "workflows" : "wfWorkflows";
           const kept = (into[key] ?? []).filter((w: any) => w.extension);
           if ((into[key] ?? []).length > kept.length) throw "this host has workflows already";
-          into[key] = [
-            ...kept,
-            ...a.import.workflows.map((x: any) => ({
-              id: x.id,
-              name: x.name,
-              description: x.description ?? "",
-              stages: x.stages.length,
-              steps: x.stages.reduce((n: number, g: any) => n + g.steps.length, 0),
-              builtin: !!x.builtin,
-            })),
-          ];
+          // like the forward: a host without `workflow.checks` is not sent a workflow that has stage checks
+          const takes = !!state.hostCopies?.[a.hostId ?? "local"]?.stageChecks;
+          const sent = a.import.workflows.filter((x: any) => takes || !x.stages.some((g: any) => g.checks?.length));
+          into[key] = [...kept, ...sent.map(summaryOf)];
           // V2-6: a fresh host takes the Roles too (22.5); a remote host's Roles are not mocked
           if (!a.hostId) {
             const held = (state.hostRoles ??= []);
@@ -2996,7 +3053,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
               else held[i] = kept;
             }
           }
-          return { roles: a.import.roles.length, workflows: a.import.workflows.length };
+          return { roles: a.import.roles.length, workflows: sent.length };
         },
         // like the host: a list has no stages, but says how far each run got
         wfrun_list: (a) =>

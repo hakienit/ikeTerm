@@ -2,14 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Framework } from "@/lib/framework";
+import { tr } from "@/lib/i18n";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
 import { decideArgs, heldGates, mergeGates, runPushes, upsertGate } from "@/lib/pushGate";
 import type { Gate, TaskEvent } from "@/lib/tasks";
 import {
   LOCAL_HOST,
+  WORKFLOWS_CHANGED,
   applyHostRunEvent,
   hostImport,
+  importable,
   mergeRuns,
+  leftHere,
+  stayedFrom,
   runArgs,
   runKey,
   shouldImport,
@@ -17,6 +22,7 @@ import {
   type ConnState,
   type HostRun,
   type RunStartOptions,
+  type Stayed,
   type WorkflowRun,
   type WorkflowSummary,
 } from "@/lib/workflows";
@@ -49,10 +55,14 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
   const [selected, setSelected] = useState<Sel | null>(null);
   const [detail, setDetail] = useState<HostRun | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** What the last hand-over left here. Apart from `error`, which other actions clear: what is said of it follows that host's list. */
+  const [stayed, setStayed] = useState<Stayed | null>(null);
   const picked = useRef<Sel | null>(null);
   picked.current = selected;
   const imported = useRef(false);
   const known = useRef<string[]>([]);
+  /** What a host takes of the Framework. */
+  const taken = useMemo(() => importable(fw), [fw]);
 
   const loadDetail = useCallback((sel: Sel | null) => {
     if (!sel) return setDetail(null);
@@ -121,6 +131,13 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     [loadWorkflows, loadRuns, loadGates],
   );
 
+  // "Lưu lên host" in the workflow editor wrote to a host; why a read fails is said there
+  useEffect(() => {
+    const read = (e: Event) => void loadWorkflows((e as CustomEvent<string>).detail).catch(() => {});
+    window.addEventListener(WORKFLOWS_CHANGED, read);
+    return () => window.removeEventListener(WORKFLOWS_CHANGED, read);
+  }, [loadWorkflows]);
+
   // The remote hosts of Settings, and again when Settings changes them.
   useEffect(() => {
     const read = () => void invoke<RemoteHost[]>("remote_hosts").then(setHostList, () => setHostList([]));
@@ -138,6 +155,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       setRunsBy(({ [gone]: _, ...rest }) => rest);
       setGatesBy(({ [gone]: _, ...rest }) => rest);
       setWorkflowsBy(({ [gone]: _, ...rest }) => rest);
+      setStayed((s) => (s?.hostId === gone ? null : s));
       if (picked.current?.hostId === gone) {
         picked.current = null;
         setSelected(null);
@@ -175,16 +193,23 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       let held = await invoke<WorkflowSummary[]>("workflow_list").catch(() => null);
       if (held === null) return;
       if (!imported.current && shouldImport({ workflows: true }, fw, ownCount(held))) {
-        imported.current = true;
-        // "has workflows already" is no error to show (another window got there first); anything else is, or the screen stays empty with no reason
-        await invoke("framework_import", { import: hostImport(fw) }).catch((e) => {
-          if (!String(e).includes("already")) setError(String(e));
-        });
-        held = (await invoke<WorkflowSummary[]>("workflow_list").catch(() => null)) ?? held;
+        // nothing to hand over yet: asked again once the Framework changes
+        if (!taken.workflows.length) setStayed(stayedFrom(LOCAL_HOST, taken));
+        else {
+          imported.current = true;
+          // "has workflows already" is no error to show (another window got there first); anything else is, or the screen stays empty with no reason
+          await invoke<{ workflows: number }>("framework_import", { import: hostImport(taken) }).then(
+            (ok) => setStayed(stayedFrom(LOCAL_HOST, taken, ok.workflows)),
+            (e) => {
+              if (!String(e).includes("already")) setError(String(e));
+            },
+          );
+          held = (await invoke<WorkflowSummary[]>("workflow_list").catch(() => null)) ?? held;
+        }
       }
       setWorkflowsBy((m) => ({ ...m, [LOCAL_HOST]: held }));
     })();
-  }, [supported, ready, fw]);
+  }, [supported, ready, fw, taken]);
 
   useEffect(() => {
     if (!supported) return;
@@ -264,7 +289,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     gatesStale: (hostId: string) => stale[hostId] === true,
     selected,
     detail,
-    error,
+    error: error ?? (stayed && leftHere(tr, stayed, fw, workflowsBy[stayed.hostId])),
     select,
     cancel: (run: HostRun) => act(run.hostId, "wfrun_cancel", { id: run.id }),
     /** A run that failed or was cancelled goes on from its failed step (IKE-233): only after the user confirmed it. */
@@ -361,10 +386,15 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     /** Hands the Framework to one remote host, once: a host that has a workflow already refuses it, which is no error to show. */
     importFramework: async (hostId: string) => {
       setError(null);
+      // nothing the host would take: said, and nothing is written there
+      if (!taken.workflows.length) return setStayed(stayedFrom(hostId, taken));
       try {
-        await call(hostId, "framework_import", { import: hostImport(fw) }).catch((e) => {
-          if (!String(e).includes("already")) throw e;
-        });
+        await call<{ workflows: number }>(hostId, "framework_import", { import: hostImport(taken) }).then(
+          (ok) => setStayed(stayedFrom(hostId, taken, ok.workflows)),
+          (e) => {
+            if (!String(e).includes("already")) throw e;
+          },
+        );
         await loadWorkflows(hostId);
       } catch (e) {
         setError(String(e));

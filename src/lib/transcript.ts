@@ -37,6 +37,13 @@ const MAX_PAGES = 8;
 
 const rec = (x: unknown): Record<string, unknown> => (x && typeof x === "object" ? (x as Record<string, unknown>) : {});
 
+/** The host's rule for a character its owner cannot see in a box of text (`hidden` in src-tauri/src/host/tasks/checks.rs): the same set. */
+export const hasHidden = (text: string): boolean =>
+  // oxlint-disable-next-line no-misleading-character-class -- each combining mark is one of the characters refused, on its own
+  /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]|[^\S ]/u.test(
+    text,
+  );
+
 /**
  * Control, format, line-separator and invisible characters (the braille blank too) as `⟨U+001B⟩`; a line break (`\r\n` too), a tab, the two joiners
  * U+200C and U+200D and the emoji mark U+FE0F stay.

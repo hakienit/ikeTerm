@@ -1,8 +1,11 @@
 // Workflows the ikeTerm host owns and runs (Phase 4, docs/p4-workflow-spec.md): their shapes on the page, what the Desktop sends the host
 // (its Framework, once; the arguments of a run), and what the page reads from a run. Pure code: src/lib/workflows.check.ts runs it under node.
-import type { Binding, Framework, FrameworkWorkflow, Role } from "./framework.ts";
+import { clearName, nameKey, nameProblems, workflowProblems, type Binding, type Framework, type FrameworkWorkflow, type Role } from "./framework.ts";
 import { pushOpen } from "./pushGate.ts";
+import type { Tr } from "./automaticStop.ts";
+import { visible } from "./transcript.ts";
 import type { Gate, Limits, Permissions, StageState, StepState } from "./tasks.ts";
+import type { CheckState } from "@/types";
 
 export type RunState = "running" | "done" | "failed" | "cancelled";
 
@@ -23,6 +26,9 @@ export type RunStep = { id: string; role: string; task?: string; state: StepStat
 /** A Task of a stage's fix loop that is not one of its `steps`: a step of a round before, or a fixer (`step` is `.fix`). `round` counts from 0. */
 export type LoopTask = { step: string; round: number; task: string };
 
+/** A check a stage requires (13.5). `state` is the word to show: the one the stage stored, else the row's own while it waits or runs. */
+export type StageCheck = { name: string; state: CheckState | "never" | "stale"; id?: string; exitCode?: number; flagged?: string[]; fenced?: false };
+
 export type RunStage = {
   id: string;
   name: string;
@@ -35,6 +41,10 @@ export type RunStage = {
   steps: RunStep[];
   /** In the order made (IKE-389). Absent: no fix loop, or an older host. */
   loopTasks?: LoopTask[];
+  /** Absent: no required check, or an older host. */
+  checks?: StageCheck[];
+  /** The fixer Tasks of the required checks, oldest first. They are not in `loopTasks`. */
+  checkFixes?: string[];
 };
 
 /** A row of a fix loop. `role`: the step's Role, none for the fixer. `fix`: the n of "Vòng sửa {n}"; 0 is the first run of the steps. */
@@ -78,7 +88,24 @@ export type WorkflowRun = {
   /** Stages ended well of all of them, so a list says how far a run got without its stages (a host that does not say it: none). */
   progress?: { done: number; total: number };
   stages: RunStage[];
+  /** The checks of the stage the run failed on, in a list too. Told to a proven Desktop only. */
+  failedChecks?: string[];
 };
+
+/**
+ * `host_workflow_look` (13.6): the host's copy of one workflow. `extension`: it came with that one, and only it can change it. `roles`: every
+ * Role on the host, none when unreadable. `stageChecks`: the asked host takes a workflow whose stages require checks (cap `workflow.checks`);
+ * filled by the app from the host's caps, not on the wire.
+ */
+export type HostWorkflow = {
+  state: "absent" | "there" | "unreadable";
+  workflow?: FrameworkWorkflow;
+  extension?: string;
+  roles: Role[];
+  stageChecks?: boolean;
+};
+/** `host_workflow_put`: the ids of the roles the host added, and of those it keeps as it has them. */
+export type WorkflowPutOk = { workflow: FrameworkWorkflow; added: string[]; kept: string[] };
 
 /**
  * What the host keeps of `wfrun_start` for a run: never the env, the account or a Grant. `runtime` is kept by a host that lets a run go on
@@ -144,10 +171,58 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
         gate: s.gate,
         // the host refuses a field it does not know (an older one): send it only when on
         ...(s.push ? { push: true } : {}),
+        ...(s.checks?.length ? { checks: s.checks } : {}),
       })),
     });
   return { roles: fw.roles.map(role), workflows: fw.workflows.map(workflow) };
 }
+
+/**
+ * The part of the Framework a host takes: one role or workflow it refuses would cost the whole `framework_import`. `left` is the ids of the
+ * workflows that stay here.
+ */
+export function importable(fw: Pick<Framework, "roles" | "workflows">) {
+  const seen = new Set<string>();
+  const workflows = fw.workflows.filter((w) => {
+    const key = nameKey(w.name);
+    if (seen.has(key) || workflowProblems(w, fw.roles).length + nameProblems(w, fw.roles).length > 0) return false;
+    seen.add(key);
+    return true;
+  });
+  return {
+    roles: fw.roles.filter((r) => clearName(r.name)),
+    workflows,
+    left: fw.workflows.filter((w) => !workflows.includes(w)).map((w) => w.id),
+  };
+}
+
+/** What a hand-over to `hostId` left here, by workflow id: those the host would refuse, and those with stage checks it did not take. */
+export type Stayed = { hostId: string; refused: string[]; checked: string[] };
+
+/** `took`: how many workflows the host answered it took; fewer than were sent are those the forward keeps from a host without `workflow.checks`. */
+export function stayedFrom(hostId: string, take: ReturnType<typeof importable>, took = take.workflows.length): Stayed {
+  const checked = took < take.workflows.length ? take.workflows.filter((w) => w.stages.some((s) => s.checks?.length)).map((w) => w.id) : [];
+  return { hostId, refused: take.left, checked };
+}
+
+/** What to say now, or null. A workflow the host holds (`held`) or the Framework no longer has is not named; a name is the Framework's now. */
+export function leftHere(tr: Tr, stayed: Stayed, fw: Pick<Framework, "workflows">, held: { id: string }[] = []): string | null {
+  const names = (ids: string[]) =>
+    fw.workflows
+      .filter((w) => ids.includes(w.id) && !held.some((h) => h.id === w.id))
+      .map((w) => visible(w.name.trim() || w.id))
+      .join(", ");
+  const refused = names(stayed.refused);
+  const checked = names(stayed.checked);
+  const said = [
+    refused && tr("Chưa chuyển lên host vì host không nhận: {names}. Sửa trong Framework rồi lưu lên host.", { names: refused }),
+    checked && tr("Chưa chuyển lên host vì host chưa nhận chặng có kiểm tra: {names}.", { names: checked }),
+  ];
+  return said.filter(Boolean).join(" ") || null;
+}
+
+/** A window event: a workflow was written to the host named in `detail` (or may have been), so its list is read again. */
+export const WORKFLOWS_CHANGED = "iketerm:workflows-changed";
 
 /** Whether a host is asked to take the Framework: it holds workflows and has none yet (an `exists` answer later is no error to show). */
 export const shouldImport = (host: { workflows: boolean }, fw: Pick<Framework, "roles" | "workflows">, held: number) =>
@@ -159,6 +234,9 @@ export function rolesOf(w: Pick<FrameworkWorkflow, "stages">): string[] {
   for (const s of w.stages) for (const id of [...s.steps.map((p) => p.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]) if (!out.includes(id)) out.push(id);
   return out;
 }
+
+/** Every check some stage requires, each once: what a run in a Claude tab leaves undone (13.1). Exact names, as the host compares them. */
+export const requiredChecks = (w: Pick<FrameworkWorkflow, "stages">): string[] => [...new Set(w.stages.flatMap((s) => s.checks ?? []))];
 
 /** The repo agent each role of the workflow works as in `repo`: the Framework's bindings, for the roles that have one. */
 export function agentsFor(fw: { bindings: Binding[] }, repo: string, w: Pick<FrameworkWorkflow, "stages">): Record<string, string> {

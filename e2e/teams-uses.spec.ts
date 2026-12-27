@@ -177,7 +177,9 @@ test("no tab shows while the first read is going", async ({ page }) => {
   await calledMore(page, "host_team_list", 0);
   await expect(tab(page, TAB.team)).toHaveCount(0);
   await expect(tab(page, TAB.use)).toHaveCount(0);
-  await expect(page.getByRole("status").filter({ hasText: /\S/ })).toHaveCount(0);
+  // no loading line of this step; what the workflow editor says of the host's copy under it is not one
+  const lines = page.getByRole("status").and(page.locator(":not([data-testid=host-copy] *)"));
+  await expect(lines.filter({ hasText: /\S/ })).toHaveCount(0);
   // the answer comes, and the tabs with it
   await expect(tab(page, TAB.team)).toBeVisible({ timeout: 10_000 });
   await expect(tab(page, TAB.use)).toBeVisible();

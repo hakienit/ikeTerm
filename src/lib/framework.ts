@@ -1,4 +1,6 @@
 import type { GateRule } from "./gates.ts";
+import { stageChecksOk } from "./checks.ts";
+import { hasHidden } from "./transcript.ts";
 import type { BoardColumn } from "./boardColumns.ts";
 import type { ViecColumn } from "./viecColumns.ts";
 
@@ -50,7 +52,16 @@ export type Stage = {
   gate: string;
   /** The stage ends in a push the user approves (H2b): the host pushes the branch and opens the pull request. Absent means off. */
   push?: boolean;
+  /** Names of checks of the run's repo that must read "Đạt" before the stage ends (V4-5, 13.1). Only a run on a host holds to them. */
+  checks?: string[];
 };
+
+/** The stage with these required checks. None is no key, so a workflow without them keeps the hash its approvals were given for. */
+export function withChecks(stage: Stage, names: string[]): Stage {
+  const next = { ...stage, checks: names };
+  if (!names.length) delete (next as Stage).checks;
+  return next;
+}
 
 export type FrameworkWorkflow = { id: string; name: string; description: string; stages: Stage[]; builtin?: boolean };
 
@@ -106,6 +117,47 @@ export function bindingFor(fw: Framework, repo: string, role: string): string | 
   return fw.bindings.find((b) => b.repo === repo && b.role === role)?.agent ?? null;
 }
 
+// where the host lets an emoji's joiner and selectors stand
+const PICTOGRAPH =
+  /[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u231a-\u23ff\u24c2\u25aa-\u27bf\u2934\u2935\u2b05-\u2b55\u3030\u303d\u3297\u3299\u{1f000}-\u{1faff}]/u;
+
+/** The host's rule for the name of a workflow, stage, role or gate (`clear_name` in src-tauri/src/host/workflow.rs): nothing hidden, but for
+ * what makes an emoji. */
+export function clearName(name: string): boolean {
+  const all = [...name];
+  return all.every((c, i) => {
+    const prev = all[i - 1] ?? " ";
+    const next = all[i + 1] ?? " ";
+    if ((c === "\ufe0e" || c === "\ufe0f") && (PICTOGRAPH.test(prev) || (/[0-9#*]/.test(prev) && next === "\u20e3"))) return true;
+    if (c === "\u200d" && (PICTOGRAPH.test(prev) || prev === "\ufe0f") && PICTOGRAPH.test(next)) return true;
+    return !hasHidden(c);
+  });
+}
+
+/** What the host compares two workflow names by (`name_key`): not case, and not an emoji's joiner and selectors. */
+export const nameKey = (name: string): string =>
+  name
+    .trim()
+    .replace(/\u200d|\ufe0e|\ufe0f/g, "")
+    .toLowerCase();
+
+/**
+ * The names a host refuses, as sentences. Saving stops on them, as on a name taken; a run in a Claude tab does not, so they are not among the
+ * `workflowProblems`.
+ */
+export function nameProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id" | "name">[], say: (s: string) => string = (s) => s): string[] {
+  const unclear = new Set(roles.filter((r) => !clearName(r.name)).map((r) => r.id));
+  const out: string[] = [];
+  if (!clearName(wf.name)) out.push(say("Tên quy trình có ký tự ẩn: gõ lại bằng tay."));
+  for (const s of wf.stages) {
+    if (!clearName(s.name)) out.push(`${say("Chặng có tên chứa ký tự ẩn")}: ${s.name}`);
+    if (!clearName(s.gate ?? "")) out.push(`${say("Chặng có điểm chờ duyệt chứa ký tự ẩn")}: ${s.name}`);
+    if (s.steps.some((p) => unclear.has(p.role)) || (s.fixLoop && unclear.has(s.fixLoop.fixer)))
+      out.push(`${say("Chặng dùng role có tên chứa ký tự ẩn")}: ${s.name}`);
+  }
+  return out;
+}
+
 /** What stops a workflow from running, as sentences for the user. Empty when it is sound. */
 export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[], say: (s: string) => string = (s) => s): string[] {
   const ids = new Set(roles.map((r) => r.id));
@@ -119,6 +171,12 @@ export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[
     else if (seen.has(key)) out.push(`${say("Hai chặng trùng tên")}: ${s.name}`);
     seen.add(key);
     if (s.steps.length === 0) out.push(`${say("Chặng chưa có bước nào")}: ${s.name}`);
+    // the host refuses such a list, and with it the whole save
+    if (s.checks?.some(hasHidden)) out.push(`${say("Chặng có tên kiểm tra chứa ký tự ẩn")}: ${s.name}`);
+    else if (s.checks && !stageChecksOk(s.checks))
+      out.push(
+        `${say("Chặng có danh sách kiểm tra không hợp lệ (tối đa 10 tên khác nhau, mỗi tên 1 đến 40 ký tự, không có dấu cách ở đầu hoặc cuối)")}: ${s.name}`,
+      );
     for (const st of s.steps) {
       if (!ids.has(st.role)) out.push(`${say("Bước dùng role không tồn tại")}: ${s.name}`);
       else if (st.task.trim() === "") out.push(`${say("Bước chưa có việc")}: ${s.name}`);
@@ -159,13 +217,13 @@ export function moveStage<T>(stages: T[], i: number, d: -1 | 1): T[] {
 
 /** "name (2)", or the next number no other item has. */
 export function copyName(name: string, all: Pick<FrameworkWorkflow, "name">[]): string {
-  const taken = new Set(all.map((o) => o.name.trim().toLowerCase()));
-  for (let n = 2; ; n++) if (!taken.has(`${name} (${n})`.toLowerCase())) return `${name} (${n})`;
+  const taken = new Set(all.map((o) => nameKey(o.name)));
+  for (let n = 2; ; n++) if (!taken.has(nameKey(`${name} (${n})`))) return `${name} (${n})`;
 }
 
-/** Whether another workflow already has this name (case and extra spaces aside). Saving is stopped on it; running is not. */
+/** Whether another workflow already has this name (case, extra spaces and what `nameKey` leaves out aside). Saving is stopped on it; running is not. */
 export function nameTaken(wf: Pick<FrameworkWorkflow, "id" | "name">, all: Pick<FrameworkWorkflow, "id" | "name">[]): boolean {
-  const key = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+  const key = (n: string) => nameKey(n).replace(/\s+/g, " ");
   return key(wf.name) !== "" && all.some((o) => o.id !== wf.id && key(o.name) === key(wf.name));
 }
 
@@ -195,7 +253,14 @@ export const isFramework = (v: unknown): v is Framework => {
         str(w?.id) &&
         str(w.name) &&
         Array.isArray(w.stages) &&
-        w.stages.every((s) => str(s?.id) && str(s.name) && Array.isArray(s.steps) && s.steps.every((p) => str(p?.role) && str(p.task))),
+        w.stages.every(
+          (s) =>
+            str(s?.id) &&
+            str(s.name) &&
+            Array.isArray(s.steps) &&
+            s.steps.every((p) => str(p?.role) && str(p.task)) &&
+            (s.checks === undefined || (Array.isArray(s.checks) && s.checks.every(str))),
+        ),
     ) &&
     f.bindings.every((b) => str(b?.repo) && str(b.role) && str(b.agent))
   );

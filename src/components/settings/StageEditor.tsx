@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { Plus, X } from "lucide-react";
 import { PickSelect } from "@/components/PickSelect";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,8 +9,107 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MAX_FIX_ROUNDS, newId, unknownVars, type Role, type Stage, type Step } from "@/lib/framework";
+import { addCheckProblem, checkSuggestions, MAX_CHECKS, visibleCommand } from "@/lib/checks";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/** Whether this machine's host takes required checks, and the names its lists hold. */
+export type CheckField = { offer: boolean; names: string[] };
+
+/** "Cần kiểm tra đạt" of a stage (13.7). Not offered by an older host: then what the stage has can only be removed. */
+function StageChecks({ names, field, onChange }: { names: string[]; field: CheckField; onChange: (names: string[]) => void }) {
+  const [typed, setTyped] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+  if (!field.offer && !names.length) return null;
+  const problem = typed.trim() ? addCheckProblem(tr, names, typed) : null;
+  const full = names.length >= MAX_CHECKS;
+  function add(name: string) {
+    if (!name.trim() || addCheckProblem(tr, names, name)) return;
+    onChange([...names, name.trim()]);
+    setTyped("");
+    // at the limit the field goes: the group keeps the focus
+    (names.length + 1 >= MAX_CHECKS ? group : input).current?.focus();
+  }
+  return (
+    <div
+      ref={group}
+      role="group"
+      tabIndex={-1}
+      aria-label={tr("Cần kiểm tra đạt")}
+      className="grid gap-1.5 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-muted-foreground">{tr("Cần kiểm tra đạt")}</span>
+        {names.map((name, i) => (
+          <Button
+            key={`${i}-${name}`}
+            type="button"
+            size="xs"
+            variant="outline"
+            className="max-w-full font-mono"
+            aria-label={tr("Bỏ kiểm tra {name}", { name: visibleCommand(name) })}
+            onClick={() => {
+              // the last one of an older host takes the whole group with it: the stage's name, its first field, takes the focus
+              const stays = field.offer || names.length > 1;
+              (stays ? (input.current ?? group.current) : group.current?.parentElement?.querySelector("input"))?.focus();
+              onChange(names.filter((_, j) => j !== i));
+            }}
+          >
+            <span className="truncate">{visibleCommand(name)}</span>
+            <X data-icon="inline-end" />
+          </Button>
+        ))}
+      </div>
+      {field.offer && (
+        <>
+          {full ? (
+            <span className="text-muted-foreground">{tr("Tối đa {count} kiểm tra.", { count: MAX_CHECKS })}</span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                ref={input}
+                className="h-8 w-48 font-mono"
+                aria-label={tr("Tên kiểm tra cần đạt")}
+                placeholder={tr("Tên kiểm tra cần đạt")}
+                aria-invalid={!!problem}
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter that ends an input method's composing is not the owner's
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  add(typed);
+                }}
+              />
+              <Button type="button" size="xs" variant="outline" disabled={!typed.trim() || !!problem} onClick={() => add(typed)}>
+                {tr("Thêm kiểm tra")}
+              </Button>
+              {checkSuggestions(field.names, names, typed).map((name) => (
+                <Button
+                  key={name}
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="font-mono"
+                  aria-label={tr("Thêm kiểm tra {name}", { name: visibleCommand(name) })}
+                  onClick={() => add(name)}
+                >
+                  <Plus data-icon="inline-start" />
+                  {visibleCommand(name)}
+                </Button>
+              ))}
+            </div>
+          )}
+          {problem && !full && <p className="text-state-error">{problem}</p>}
+          <p className="text-(length:--text-caption) text-muted-foreground">
+            {tr("Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không chặng thất bại.")}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
 
 /**
  * One stage of a workflow: its name, how its steps run, the steps, a fix loop, a gate and a push. The form lists these one under
@@ -19,6 +120,7 @@ export function StageEditor({
   index,
   total,
   roles,
+  checks,
   onChange,
   onMove,
   onDelete,
@@ -27,6 +129,7 @@ export function StageEditor({
   index: number;
   total: number;
   roles: Role[];
+  checks: CheckField;
   onChange: (patch: Partial<Stage>) => void;
   onMove: (d: -1 | 1) => void;
   onDelete: () => void;
@@ -144,6 +247,7 @@ export function StageEditor({
           </>
         )}
       </div>
+      <StageChecks names={s.checks ?? []} field={checks} onChange={(names) => onChange({ checks: names })} />
       <label className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground">{tr("Dừng duyệt sau chặng (để trống nếu không dừng)")}</span>
         <Input

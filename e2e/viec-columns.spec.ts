@@ -752,3 +752,28 @@ test("a host that is down runs no tracker timer, not even after it once listed c
   await tick(page);
   expect(await timerWork(page)).toEqual(before);
 });
+
+test("a workflow put from the editor is read again by the column rules, with their list", async ({ page }) => {
+  await openViec(page, {
+    columnRules: true,
+    rules: [],
+    viec: { cards: [card("wi-a1", "todo", { repo: MAIN })] },
+    framework: fw(),
+    hostCopies: { local: {} },
+  } as any);
+  await pick(repoPicker(page), /main-app/);
+  const reads = async (cmd: RegExp) => (await calls(page, cmd)).length;
+  await expect.poll(() => reads(/^workflow_list$/)).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
+  await page
+    .getByRole("group", { name: "Phần của Framework" })
+    .getByRole("button", { name: /^Workflow/ })
+    .click();
+  const before = { flows: await reads(/^workflow_list$/), rules: await reads(/^host_column_rule_list$/) };
+  await page.getByTestId("host-copy").getByRole("button", { name: "Lưu lên host" }).click();
+  await page.getByTestId("host-copy-yes").click();
+  await expect.poll(() => reads(/^workflow_list$/)).toBeGreaterThan(before.flows);
+  await expect.poll(() => reads(/^host_column_rule_list$/)).toBeGreaterThan(before.rules);
+});

@@ -13,6 +13,8 @@ import { Input } from "@/components/ui/input";
 import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { bindingFor, newId, workflowProblems, type Framework } from "@/lib/framework";
+import { visibleCommand } from "@/lib/checks";
+import { requiredChecks } from "@/lib/workflows";
 import { briefPrompt, manualPrompt, newJob, stagePrompt, type Job } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { refKey, skillRefsFor } from "@/lib/roleSkills";
@@ -436,6 +438,13 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
               </span>
             </RadioCard>
           </RadioGroup>
+          {own && ownPicked && requiredChecks(ownPicked).length > 0 && (
+            <Card tone="warning" role="note" className="rounded-lg px-2 py-1 text-xs break-words text-state-waiting">
+              {tr("Tab Claude không tự chạy kiểm tra của chặng: {names}. Muốn chặng chờ kiểm tra, hãy chạy trên host.", {
+                names: requiredChecks(ownPicked).map(visibleCommand).join(", "),
+              })}
+            </Card>
+          )}
         </Step>
         <Step n={4} title={tr("Cách gửi")}>
           <RadioGroup value={how} onValueChange={(v) => setHow(v as "fill" | "send" | "empty")}>

@@ -6,15 +6,19 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { HostCopy } from "@/components/settings/HostCopy";
 import { StageEditor } from "@/components/settings/StageEditor";
 import { PickSelect } from "@/components/PickSelect";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
 import {
+  clearName,
   copyName,
   moveStage,
+  nameProblems,
   nameTaken,
   newId,
   stageFor,
+  withChecks,
   workflowProblems,
   type Framework,
   type FrameworkWorkflow,
@@ -30,6 +34,8 @@ import { AgentDefRows, AgentDefSection } from "@/components/settings/AgentDefSec
 import { SecretHint } from "@/components/settings/AgentDefForm";
 import { roleSync } from "@/lib/agentDefs";
 import { useAgentDefs, type AgentDefsApi } from "@/lib/useAgentDefs";
+import { useCheckNames, useHostLook } from "@/lib/useHostLook";
+import { LOCAL_HOST } from "@/lib/workflows";
 
 type Kind = "workflow" | "agent";
 type Props = {
@@ -391,7 +397,8 @@ function RoleEditor({
   const reset = original && (() => void backToShipped(r.name).then((ok) => ok && (setR(original), onSave(original))));
   const set = (p: Partial<Role>) => setR((x) => ({ ...x, ...p }));
   const taken = nameTaken(r, others);
-  const valid = r.name.trim() !== "" && r.instruction.trim() !== "" && !taken;
+  const unclear = !clearName(r.name);
+  const valid = r.name.trim() !== "" && r.instruction.trim() !== "" && !taken && !unclear;
   const dirty = JSON.stringify(r) !== JSON.stringify(initial);
   useDraft(dirty || isNew, r.name || tr("Role mới"));
   return (
@@ -503,6 +510,11 @@ function RoleEditor({
           {tr("Đã có role tên này.")}
         </Alert>
       )}
+      {unclear && (
+        <Alert variant="error" role="alert" className="text-xs text-state-error">
+          {tr("Tên role có ký tự ẩn: gõ lại bằng tay.")}
+        </Alert>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={!valid || (!dirty && !isNew)} onClick={() => onSave({ ...r, name: r.name.trim() })}>
           {tr("Lưu role")}
@@ -581,8 +593,13 @@ function WorkflowEditor({
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const dirty = JSON.stringify(w) !== JSON.stringify(initial);
   useDraft(dirty || isNew, w.name || tr("Workflow mới"));
-  const problems = [...workflowProblems(w, roles, tr), ...(nameTaken(w, others) ? [tr("Đã có workflow tên này.")] : [])];
-  const setStage = (i: number, p: Partial<Stage>) => setW((x) => ({ ...x, stages: x.stages.map((s, j) => (j === i ? { ...s, ...p } : s)) }));
+  const problems = [...workflowProblems(w, roles, tr), ...nameProblems(w, roles, tr), ...(nameTaken(w, others) ? [tr("Đã có workflow tên này.")] : [])];
+  const setStage = (i: number, p: Partial<Stage>) =>
+    setW((x) => ({ ...x, stages: x.stages.map((s, j) => (j === i ? withChecks({ ...s, ...p }, p.checks ?? s.checks ?? []) : s)) }));
+  // required checks are offered only when this machine's host says it takes them (15.1)
+  const local = useHostLook(LOCAL_HOST, initial.id);
+  const offer = !!local.read && "look" in local.read && !!local.read.look.stageChecks;
+  const checks = { offer, names: useCheckNames(offer) };
   const move = (i: number, d: -1 | 1) => setW((x) => ({ ...x, stages: moveStage(x.stages, i, d) }));
   /** Both ways of editing add a stage like this; the diagram opens it beside the canvas. */
   const addStage = (role: Role) => {
@@ -646,7 +663,7 @@ function WorkflowEditor({
         }
       />
       {view === "diagram" && addBar}
-      {view === "diagram" && <WorkflowCanvas workflow={w} roles={roles} onChange={setW} selected={selectedStage} onSelect={setSelectedStage} />}
+      {view === "diagram" && <WorkflowCanvas workflow={w} roles={roles} checks={checks} onChange={setW} selected={selectedStage} onSelect={setSelectedStage} />}
       {view === "form" && (
         <div className="grid gap-0 text-xs">
           <Card className="bg-state-shell/8 px-3 py-2 text-center font-semibold">{tr("Yêu cầu của người dùng · ticket")}</Card>
@@ -660,6 +677,7 @@ function WorkflowEditor({
                 index={i}
                 total={w.stages.length}
                 roles={roles}
+                checks={checks}
                 onChange={(patch) => setStage(i, patch)}
                 onMove={(d) => move(i, d)}
                 onDelete={() => setW({ ...w, stages: w.stages.filter((_, j) => j !== i) })}
@@ -746,6 +764,7 @@ function WorkflowEditor({
           </>
         )}
       </div>
+      {!isNew && <HostCopy workflow={initial} roles={roles} unsaved={dirty} local={local} />}
     </Card>
   );
 }

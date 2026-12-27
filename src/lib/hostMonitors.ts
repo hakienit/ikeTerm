@@ -5,6 +5,7 @@ import { tr } from "@/lib/i18n";
 import { notifyDone, notifyOn } from "@/lib/notify";
 import { template, type Integrations, type Monitor } from "@/lib/monitor";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
+import { WORKFLOWS_CHANGED } from "@/lib/workflows";
 import type { Permissions } from "@/lib/tasks";
 import { LOCAL_HOST } from "@/lib/workflows";
 
@@ -197,8 +198,11 @@ export function useHostMonitors(epoch: number) {
   const show = () => setRows(hosts.current.flatMap((h) => byHost.current[h.id] ?? []));
 
   const failing = useRef<Record<string, boolean>>({});
-  /** Each host's workflow names, read once a rule names one not known yet. */
+  /** Each host's workflow names, read once a rule names one not known yet, and again after a put. */
   const flowNames = useRef<Record<string, Record<string, string>>>({});
+  /** How many puts each host has had, and as of which of them its names were read: fewer, and they are old, though still shown. */
+  const puts = useRef<Record<string, number>>({});
+  const namesAsOf = useRef<Record<string, number>>({});
   /** The hosts whose log is being read: two asks at once would tell the same runs twice. */
   const reading = useRef(new Set<string>());
 
@@ -235,9 +239,12 @@ export function useHostMonitors(epoch: number) {
     const ruled = list.filter((m) => m.rule);
     if (!ruled.length) return;
     // a rule names the workflow it starts by its name, as the user approves it
-    if (ruled.some((m) => !flowNames.current[h.id]?.[m.workflow])) {
+    const asOf = puts.current[h.id] ?? 0;
+    if ((namesAsOf.current[h.id] ?? 0) < asOf || ruled.some((m) => !flowNames.current[h.id]?.[m.workflow])) {
       const flows = await invoke<{ id: string; name: string }[]>("workflow_list", hostArgs(h.id)).catch(() => null);
-      if (flows) {
+      // a read sent before a put, answered after a later one, must not bring the old names back
+      if (flows && asOf >= (namesAsOf.current[h.id] ?? 0)) {
+        namesAsOf.current[h.id] = asOf;
         flowNames.current[h.id] = Object.fromEntries(flows.map((f) => [f.id, f.name]));
         if (byHost.current[h.id]?.[0]?.monitor === list[0]) (named(), show());
       }
@@ -278,6 +285,18 @@ export function useHostMonitors(epoch: number) {
   }, [load, epoch]);
 
   const name = (hostId: string) => hosts.current.find((h) => h.id === hostId)?.name ?? hostId;
+  // a put may have renamed a workflow: that host's names are read again at once, for a rule that waits for approval says one
+  useEffect(() => {
+    const renamed = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      puts.current[id] = (puts.current[id] ?? 0) + 1;
+      void one({ id, name: name(id) });
+    };
+    window.addEventListener(WORKFLOWS_CHANGED, renamed);
+    return () => window.removeEventListener(WORKFLOWS_CHANGED, renamed);
+    // `name` reads a ref: nothing of it changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [one]);
   const again = (hostId: string) => one({ id: hostId, name: name(hostId) });
   return {
     rows,
