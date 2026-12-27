@@ -5,6 +5,7 @@
 //! A path is data: it reaches `sandbox-exec` by `-D` and `(param …)` and `bwrap` as an argument of its own, never inside the profile's text.
 
 use crate::git::hardened::{clean_path, find_program};
+use crate::host::command_proxy::Way;
 use crate::host::runtime::claude::sandbox::{self, RunFolders};
 use crate::host_proto::SandboxState;
 use crate::lang::tr;
@@ -69,7 +70,7 @@ pub struct Fence {
     pub absent: Vec<PathBuf>,
 }
 
-fn refuse(why: &str) -> String {
+pub(super) fn refuse(why: &str) -> String {
     tr(format!("không dựng được hàng rào: {why}"), format!("no fence could be built: {why}"))
 }
 
@@ -340,6 +341,20 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
 }
 
 impl Fence {
+    /// Opens the way to the check's proxy and gives the port of `127.0.0.1` to tell the check (`command_proxy::env`). macOS: one rule
+    /// out to that port, none of `typed`; no bind and nothing in; the last argument is the profile. The Linux proxy carrier is not built
+    /// yet: an error there, the fence is as it was, and the check has no network path.
+    pub fn reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String> {
+        let port = match way {
+            Way::Port(port) if !typed.contains(port) => *port,
+            Way::Port(_) => return Err(refuse("the proxy's port is one of the typed ones")),
+            Way::Socket(_) => return Err(refuse("nothing takes the proxy's socket into the fence yet")),
+        };
+        let profile = self.args.last_mut().filter(|_| cfg!(target_os = "macos")).ok_or_else(|| refuse("this system has no way to a proxy"))?;
+        profile.push(format!("(allow network-outbound (remote ip \"localhost:{port}\"))\n"));
+        Ok(port)
+    }
+
     /// `argv` behind the fence, after the start mark. Start it with `spawn`: without it the mark has no descriptor.
     pub fn command(&self, argv: &[OsString]) -> Command {
         let mut cmd = Command::new(&self.program);

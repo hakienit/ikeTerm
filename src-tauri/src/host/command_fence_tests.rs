@@ -328,6 +328,33 @@ fn a_temporary_folder_that_is_a_link_gets_no_fence() {
     assert!(Lists::check(&data, &run, &state(false, None), &real).is_ok());
 }
 
+/// The proxy's port is one way out and nothing else; without a proxy the fence is as it was.
+#[test]
+fn the_way_to_the_proxy_is_one_rule_out() {
+    let was: Vec<std::ffi::OsString> = ["-D", "P0=/h", "-p", "(version 1)\n(deny default)\n"].map(Into::into).to_vec();
+    let mac = cfg!(target_os = "macos");
+    let mut fence = Fence { program: "/usr/bin/sandbox-exec".into(), args: was.clone(), absent: vec![] };
+    // a port that is typed, and a socket nothing takes into the fence yet: refused, and no rule
+    assert!(fence.reach_proxy(&Way::Port(4000), &[3000, 4000]).is_err());
+    assert!(fence.reach_proxy(&Way::Socket("/t/proxy.sock".into()), &[]).is_err());
+    assert_eq!(fence.args, was);
+    assert_eq!(fence.reach_proxy(&Way::Port(4000), &[3000]).ok(), mac.then_some(4000));
+    let mut want = was.clone();
+    if mac {
+        want[3].push("(allow network-outbound (remote ip \"localhost:4000\"))\n");
+    }
+    assert_eq!(fence.args, want);
+    // on the profile as made: the text the rule is added to
+    let mut fence = profile(&Lists::default(), &[]).unwrap();
+    let mut want = fence.args.clone();
+    assert_eq!(fence.reach_proxy(&Way::Port(4000), &[]).is_ok(), mac);
+    if mac {
+        let text = want.last_mut().filter(|t| t.to_str().is_some_and(|t| t.starts_with("(version 1)"))).expect("the profile is last");
+        text.push("(allow network-outbound (remote ip \"localhost:4000\"))\n");
+    }
+    assert_eq!(fence.args, want);
+}
+
 #[test]
 fn a_typed_port_is_allowed_by_its_number_only() {
     let lists = Lists::default();
