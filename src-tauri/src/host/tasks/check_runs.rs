@@ -54,9 +54,13 @@ pub(super) struct Work {
     /// Runs of this host that moved on from `running` and that the store has not taken yet.
     unwritten: Mutex<Vec<CheckRunRow>>,
     askers: Mutex<HashMap<u64, Asker>>,
-    /// The folder each run was started in by this host: the store keeps only the Task's.
-    // ponytail: never shrinks (an id and a path per run of one host's life); a column of the run would also outlive the host
-    ran: Mutex<HashMap<String, String>>,
+    /// The runs whose folder could not be written: where they run is not known (`folder_of`).
+    // ponytail: kept in memory; give it a column of its own if it has to outlive the host
+    unkept: Mutex<HashSet<String>>,
+    /// The `restart:` rewrite of the last host's waiting rows is still to be written: until then no check is asked or started.
+    restart_due: Mutex<bool>,
+    /// One decision at a time measures a folder (14.1). ponytail: an entry stays for each folder ever asked about.
+    turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     #[cfg(test)]
     pub(super) runner: Mutex<Option<Runner>>,
     /// Tests: how often a content was measured.
@@ -88,6 +92,17 @@ struct Asker {
     asked: VecDeque<(String, String)>,
 }
 
+/// What the preparing command says of a check that needs it.
+enum Prepared {
+    Passed,
+    /// It waits or runs.
+    Open,
+    /// It is to be asked.
+    Ask,
+    /// It is not asked again for this check.
+    Refused,
+}
+
 /// What became of one look at a waiting row.
 enum Went {
     /// It, or another row, changed: read the rows again.
@@ -99,6 +114,12 @@ enum Went {
 
 fn full_local(path: &str) -> bool {
     repoid::path_ok(path) && Path::new(path).is_absolute()
+}
+
+/// `resolve`d, for a folder that is to be read: `None` unless the path asked for and what it leads to (a mapped drive leads to a share)
+/// are both full local paths.
+fn local_folder(path: &str, resolve: impl Fn(&str) -> String) -> Option<String> {
+    full_local(path).then(|| resolve(path)).filter(|led| full_local(led))
 }
 
 /// The folder a path leads to, as runs are kept and pushes are matched: the longest part of it that is there, resolved, and the rest as
@@ -158,7 +179,168 @@ fn step(body: &Body, row: &CheckRunRow) -> Option<(Vec<String>, Duration, Vec<u1
     Some((same.args.clone(), Duration::from_secs(u64::from(same.minutes) * 60), same.local_ports.clone()))
 }
 
+/// The checks that do not count as "Đạt" now, and what the answer was made from (14.1).
+pub(in crate::host) struct Unmet {
+    pub unmet: Vec<CheckUnmet>,
+    /// The id and hash of the list the names come from.
+    #[allow(dead_code)] // read by the audit rows of "Đóng dù chưa đạt" (R11)
+    pub list: Option<(String, Option<String>)>,
+    basis: Basis,
+}
+
+pub(in crate::host) struct ItemUnmet {
+    #[allow(dead_code)] // the Lượt giao compared again under the start lock (R11)
+    pub task: String,
+    pub unmet: Unmet,
+}
+
+/// What a decision reads of the store, to be compared again under a lock.
+#[derive(PartialEq)]
+struct Basis {
+    folder: String,
+    folder_made: Option<String>,
+    /// The repo of the folder, when it leads to one.
+    own_repo: Option<String>,
+    own: Option<CheckRow>,
+    /// That repo's list as the store holds it: `own` is none when the list does not apply to this folder.
+    own_stored: Option<CheckRow>,
+    /// The Việc's repo, when it is another one.
+    other_repo: Option<String>,
+    other: Option<CheckRow>,
+    /// The newest row of each name run in the folder.
+    rows: Vec<CheckRunRow>,
+}
+
 impl Tasks {
+    /// One run by its id, for the check of a stage. Nothing is measured, so no result is called old.
+    pub fn check_get(&self, a: &IdRef, by: &ItemDecider) -> Result<CheckGot, ErrorBody> {
+        self.item_check(by, false)?;
+        let Some(row) = self.store.check_run(&a.id).map_err(from_store)? else { return Ok(CheckGot { run: None }) };
+        let state = sandbox::check_state(self.store.dir());
+        let list = self.list_of(&row.repo).map_err(from_store)?;
+        let body = list.as_ref().and_then(|l| serde_json::from_str::<Body>(&l.body).ok());
+        let content = OnceCell::new();
+        let _ = content.set(Err(tr("Lúc đó không đo được nội dung thư mục. Chạy lại.", "The content of the folder could not be measured then. Run it again.")));
+        let rows = self.store.check_runs_of(&row.folder).map_err(from_store)?;
+        let ctx = Ctx { state: &state, body: body.as_ref(), void: false, folder: &row.folder, gone: false, content, rows: &rows };
+        let run = CheckRun { stale: None, ..self.full_view(row.clone(), &ctx) };
+        Ok(CheckGot { run: Some(run) })
+    }
+
+    /// What "Xong" would ask about for a Việc; `[]` when it would close.
+    pub fn check_unmet(&self, a: &CheckUnmetArgs, by: &ItemDecider) -> Result<CheckUnmetOk, ErrorBody> {
+        self.item_check(by, false)?;
+        if self.store.item_get(&a.item).map_err(from_store)?.is_none() {
+            return Err(err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")));
+        }
+        Ok(CheckUnmetOk { unmet: self.item_unmet(&a.item)?.map(|u| u.unmet.unmet).unwrap_or_default() })
+    }
+
+    /// The newest Lượt giao of the Việc, its folder, and `checks_unmet` for them. `None`: "Xong" closes as it did before checks.
+    pub(in crate::host) fn item_unmet(&self, item: &str) -> Result<Option<ItemUnmet>, ErrorBody> {
+        let Some((task, folder)) = self.store.item_newest_root(item).map_err(from_store)? else { return Ok(None) };
+        let repo = self.store.item_get(item).map_err(from_store)?.and_then(|i| i.repo);
+        Ok(Some(ItemUnmet { task, unmet: self.checks_unmet(&folder, repo.as_deref(), None)? }))
+    }
+
+    /// The checks that do not count as "Đạt" now, in the list's order. `names`: a stage's; `None`: the ones the list requires. With
+    /// `names`, one that no approved list has is `never`. `repo`: the Việc's; without `names` its list decides whenever the folder's own
+    /// list requires nothing. It measures the content, so it is called with no lock held.
+    pub(in crate::host) fn checks_unmet(&self, folder: &str, repo: Option<&str>, names: Option<&[String]>) -> Result<Unmet, ErrorBody> {
+        let unmet_of = |name: &str, state: &str| CheckUnmet { name: name.into(), state: state.into() };
+        // R11: where the close is built, decide what a folder with no list anywhere answers here
+        // read nothing at a path that is no full local one, and count nothing as passed there
+        let Some(folder) = local_folder(folder, resolved) else {
+            let unmet = match names {
+                Some(names) => names.iter().map(|n| unmet_of(n, "never")).collect(),
+                None => vec![unmet_of("", "stale")],
+            };
+            let basis = Basis { folder: folder.into(), folder_made: None, own_repo: None, own: None, own_stored: None, other_repo: None, other: None, rows: vec![] };
+            return Ok(Unmet { unmet, list: None, basis });
+        };
+        // a second decision waits for the first and then takes its own measurement: a decision is always fresh (10.5)
+        let turn = self.check_work.turns.lock().unwrap().entry(folder.clone()).or_default().clone();
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        let basis = self.check_basis(&folder, repo).map_err(from_store)?;
+        let state = sandbox::check_state(self.store.dir());
+        let body_of = |l: &CheckRow| serde_json::from_str::<Body>(&l.body).ok();
+        // a list that cannot be read may require anything
+        let requires = |l: &CheckRow| body_of(l).is_none_or(|b| b.checks.iter().any(|c| c.required));
+        let by_other = names.is_none() && !basis.own.as_ref().is_some_and(requires);
+        let list = if by_other { basis.other.as_ref() } else { basis.own.as_ref() };
+        let body = list.and_then(body_of);
+        let void = list.is_none_or(|l| void_of(l, sandbox::fences(&state)).is_some());
+        let gone = !Path::new(&folder).is_dir();
+        let ctx = Ctx { state: &state, body: body.as_ref(), void, folder: &folder, gone, content: OnceCell::new(), rows: &basis.rows };
+        let verdict = |name: &str| {
+            let row = basis.rows.iter().find(|r| r.name == name);
+            if by_other {
+                return Some(unmet_of(name, if row.is_some() { "stale" } else { "never" }));
+            }
+            if void {
+                return Some(unmet_of(name, "stale"));
+            }
+            let Some(row) = row else { return Some(unmet_of(name, "never")) };
+            match self.stale_of(row, &ctx) {
+                // the folder is gone: its last results stand, since there is no content to look at
+                Some("unmeasured") if gone => (row.state != "passed").then(|| unmet_of(name, &row.state)),
+                Some(_) => Some(unmet_of(name, "stale")),
+                None => (row.state != "passed").then(|| unmet_of(name, &row.state)),
+            }
+        };
+        let unmet = match (list, &body, names) {
+            (None, _, Some(names)) => names.iter().map(|n| unmet_of(n, "never")).collect(),
+            (None, _, None) => vec![],
+            (Some(_), None, Some(names)) => names.iter().map(|n| unmet_of(n, "stale")).collect(),
+            (Some(_), None, None) => vec![unmet_of("", "stale")],
+            (Some(_), Some(b), Some(names)) => {
+                let listed = b.checks.iter().filter(|c| names.contains(&c.name)).filter_map(|c| verdict(&c.name));
+                let unlisted = names.iter().filter(|n| !b.checks.iter().any(|c| &c.name == *n)).map(|n| unmet_of(n, "never"));
+                listed.chain(unlisted).collect()
+            }
+            (Some(_), Some(b), None) => b.checks.iter().filter(|c| c.required).filter_map(|c| verdict(&c.name)).collect(),
+        };
+        let list = list.map(|l| (l.id.clone(), l.approved_hash.clone()));
+        Ok(Unmet { unmet, list, basis })
+    }
+
+    /// Whether the lists and rows `u` was made from are the ones there now. Reads the store only.
+    #[allow(dead_code)] // the close compares again under the start lock (R11)
+    pub(in crate::host) fn checks_same(&self, u: &Unmet) -> Result<bool, ErrorBody> {
+        let was = &u.basis;
+        let list = |repo: &Option<String>| repo.as_deref().map(|r| self.list_of(r)).transpose().map(Option::flatten).map_err(from_store);
+        Ok(list(&was.own_repo)? == was.own_stored && list(&was.other_repo)? == was.other && self.newest_rows(&was.folder, &was.folder_made).map_err(from_store)? == was.rows)
+    }
+
+    /// The newest row of each name, of the folder that is there under this creation time.
+    fn newest_rows(&self, folder: &str, folder_made: &Option<String>) -> Result<Vec<CheckRunRow>, String> {
+        let mut seen = HashSet::new();
+        let mut rows = self.store.check_runs_of(folder)?;
+        rows.retain(|r| r.folder_made == *folder_made && seen.insert(r.name.clone()));
+        Ok(rows)
+    }
+
+    fn check_basis(&self, folder: &str, repo: Option<&str>) -> Result<Basis, String> {
+        let gone = !Path::new(folder).is_dir();
+        let newest = self.store.check_runs_of(folder)?.into_iter().next();
+        let folder_made = if gone { newest.as_ref().and_then(|r| r.folder_made.clone()) } else { made(folder).ok().flatten() };
+        let (own_repo, own) = if gone {
+            let repo = newest.map(|r| r.repo);
+            let own = repo.as_deref().map(|r| self.list_of(r)).transpose()?.flatten();
+            (repo, own)
+        } else {
+            let own = self.list_for(folder).map_err(|e| e.message)?;
+            (own.as_ref().map(|l| l.repo.clone()).or_else(|| repoid::repo_key(folder)), own)
+        };
+        // the Việc's repo and the list's are kept in one form, the main worktree's path, and compared as text
+        let other_repo = repo.filter(|r| own.as_ref().is_none_or(|l| l.repo != *r)).map(String::from);
+        let other = other_repo.as_deref().map(|r| self.list_of(r)).transpose()?.flatten();
+        // R11: read the list once and apply the place to that read
+        let own_stored = own_repo.as_deref().map(|r| self.list_of(r)).transpose()?.flatten();
+        let rows = self.newest_rows(folder, &folder_made)?;
+        Ok(Basis { folder: folder.into(), folder_made, own_repo, own, own_stored, other_repo, other, rows })
+    }
+
     fn list_of(&self, repo: &str) -> Result<Option<CheckRow>, String> {
         Ok(self.store.check_lists(Some(repo))?.pop())
     }
@@ -179,6 +361,8 @@ impl Tasks {
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
+        // else a later write of the rewrite would take the press from this row
+        self.checks_restarted().map_err(from_store)?;
         let refuse = |vi: &str, en: &str| err(ErrorCode::InvalidArgs, tr(vi, en));
         let folder = repoid::approved_folder(&a.folder).filter(|_| full_local(&a.folder)).ok_or_else(|| refuse("Không thấy thư mục này, hoặc nó không nằm trong repo git.", "This folder is not there, or it is in no git repo."))?;
         let list = self.list_for(&folder)?.ok_or_else(|| refuse("Thư mục này chưa có lệnh kiểm tra đã duyệt.", "This folder has no approved check commands."))?;
@@ -217,6 +401,7 @@ impl Tasks {
                 execution_id: a.execution.clone(),
                 state: "waiting".into(),
                 asked_at: now_iso(),
+                pressed: true,
                 ..Default::default()
             };
             // what was queued before a failure goes all the same
@@ -254,6 +439,10 @@ impl Tasks {
         // held over the read and the write: the worker moves a row between `waiting` and `running` under this lock, so no stop falls between
         let mut now = self.check_work.now.lock().unwrap();
         let row = self.store.check_run(&a.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no check run {}", a.id)))?;
+        // kept for a host that dies before the end is written, and for a stopped preparing command whose refusals are not written
+        if matches!(row.state.as_str(), "waiting" | "running") && self.store.check_run_stop_asked(&a.id).is_err() {
+            eprintln!("checks: a stop could not be written");
+        }
         if row.state == "waiting" {
             let stopped = CheckRunRow { state: "stopped".into(), ended_at: Some(now_iso()), ..row };
             if self.store.check_run_update(&stopped, "waiting").map_err(from_store)? {
@@ -277,10 +466,7 @@ impl Tasks {
     /// The list of a folder with the newest run of each of its checks, and whether each result still counts.
     pub fn check_results(&self, a: &CheckResultsArgs, by: &ItemDecider) -> Result<CheckResults, ErrorBody> {
         self.item_check(by, false)?;
-        if !full_local(&a.folder) {
-            return Err(err(ErrorCode::InvalidArgs, tr("Đường dẫn thư mục không hợp lệ.", "The folder path is not valid.")));
-        }
-        let folder = resolved(&a.folder);
+        let folder = local_folder(&a.folder, resolved).ok_or_else(|| err(ErrorCode::InvalidArgs, tr("Đường dẫn thư mục không hợp lệ.", "The folder path is not valid.")))?;
         let state = sandbox::check_state(self.store.dir());
         let fenced = sandbox::fences(&state);
         let gone = !Path::new(&folder).is_dir();
@@ -360,15 +546,13 @@ impl Tasks {
         }
     }
 
-    /// `bare_view`, with what only the answer to a screen says: the sentence, whether the result still counts, and a pass after a failure.
-    fn full_view(&self, row: CheckRunRow, ctx: &Ctx) -> CheckRun {
-        let message = (row.state == "refused" || row.reason.as_deref() == Some("program")).then(|| self.sentence(&row, ctx));
-        let counted = matches!(row.state.as_str(), "passed" | "failed");
-        let stale = if !counted {
+    /// Why a "Đạt" or "Không đạt" no longer counts; `None` for one that does, and for a row that has no result.
+    fn stale_of(&self, row: &CheckRunRow, ctx: &Ctx) -> Option<&'static str> {
+        if !matches!(row.state.as_str(), "passed" | "failed") {
             None
         } else if ctx.void {
             Some("approval")
-        } else if ctx.body.is_none_or(|b| step(b, &row).is_none()) {
+        } else if ctx.body.is_none_or(|b| step(b, row).is_none()) {
             Some("command")
         } else if let Some(changed @ ("self" | "run")) = row.changed.as_deref() {
             Some(if changed == "self" { "self" } else { "run" })
@@ -378,7 +562,13 @@ impl Tasks {
                 Some(_) => Some("content"),
                 None => Some("unmeasured"),
             }
-        };
+        }
+    }
+
+    /// `bare_view`, with what only the answer to a screen says: the sentence, whether the result still counts, and a pass after a failure.
+    fn full_view(&self, row: CheckRunRow, ctx: &Ctx) -> CheckRun {
+        let message = (row.state == "refused" || row.reason.as_deref() == Some("program")).then(|| self.sentence(&row, ctx));
+        let stale = self.stale_of(&row, ctx);
         // failed before on the very same content
         let passed_after_fail = row.state == "passed"
             && row.stamp.is_some()
@@ -452,19 +642,35 @@ impl Tasks {
         }
     }
 
-    /// The runs the last host left open are `lost`; what it left of their processes holds new ones until it is gone. What waited stays.
+    /// The runs the last host left open are `lost`; what it left of their processes holds new ones until it is gone. What waited stays,
+    /// no longer counted as by hand.
     pub(super) fn checks_take_over(&self) {
+        *self.check_work.restart_due.lock().unwrap() = true;
+        if self.checks_restarted().is_err() {
+            eprintln!("checks: what waited cannot be taken over; no check starts until it is");
+        }
         for row in self.store.check_runs_open().unwrap_or_default() {
             if row.state == "running" {
-                self.check_lost(row);
+                self.check_adrift(row);
             }
         }
         *self.check_work.held.lock().unwrap() = Some(Held { left: Left::find(self.store.dir()), row: None });
     }
 
-    /// A row that reads `running` with nothing of this host behind it.
-    fn check_lost(&self, row: CheckRunRow) {
-        let lost = CheckRunRow { state: "lost".into(), ended_at: Some(now_iso()), ..row };
+    /// Writes the `restart:` rewrite when it is still due, under its lock, so that nothing is asked in between.
+    fn checks_restarted(&self) -> Result<(), String> {
+        let mut due = self.check_work.restart_due.lock().unwrap();
+        if *due {
+            self.store.check_runs_restart()?;
+            *due = false;
+        }
+        Ok(())
+    }
+
+    /// A row that reads `running` with nothing of this host behind it: `lost`, or `stopped` when the owner had stopped it.
+    fn check_adrift(&self, row: CheckRunRow) {
+        let state = if row.stop_asked { "stopped" } else { "lost" };
+        let lost = CheckRunRow { state: state.into(), ended_at: Some(now_iso()), ..row };
         let written = self.store.check_run_update(&lost, "running");
         self.check_wrote(lost, written);
     }
@@ -493,7 +699,14 @@ impl Tasks {
     /// Where a run was started, for a `check.run` that names it.
     pub(super) fn checks_run_in(&self, execution: &str, cwd: &str) -> String {
         let cwd = resolved(cwd);
-        self.check_work.ran.lock().unwrap().insert(execution.into(), cwd.clone());
+        let mut unkept = self.check_work.unkept.lock().unwrap();
+        match self.store.execution_ran_in(execution, &cwd) {
+            Ok(()) => unkept.remove(execution),
+            Err(_) => {
+                eprintln!("checks: the folder of a run could not be kept");
+                unkept.insert(execution.into())
+            }
+        };
         cwd
     }
 
@@ -508,10 +721,17 @@ impl Tasks {
         }
     }
 
-    /// Where a run runs: what this host started it in, else its Task's folder.
+    /// Where a run runs: what it was started in, else its Task's folder; `None` when that is not known.
     fn folder_of(&self, e: &Execution) -> Option<String> {
-        let known = self.check_work.ran.lock().unwrap().get(&e.id).cloned();
-        known.or_else(|| self.task(&e.task_id).ok().map(|t| resolved(&t.cwd)))
+        // what cannot be read or was not written is not the Task's folder: `None` counts as a run that may be anywhere
+        if self.check_work.unkept.lock().unwrap().contains(&e.id) {
+            return None;
+        }
+        match self.store.execution_folder(&e.id) {
+            Ok(Some(cwd)) => Some(cwd).filter(|c| !c.is_empty()),
+            Ok(None) => self.task(&e.task_id).ok().map(|t| resolved(&t.cwd)),
+            Err(_) => None,
+        }
     }
 
     fn headless_in(&self, folder: &str) -> bool {
@@ -535,13 +755,17 @@ impl Tasks {
                 let written = self.store.check_run_update(&row, "running");
                 self.check_wrote(row, written);
             }
+            // before the rows are read: a preparing row is made from a waiting one, with its `by` and `pressed`
+            if self.checks_restarted().is_err() {
+                return Some(LOOK_AGAIN);
+            }
             let Ok(open) = self.store.check_runs_open() else { return Some(LOOK_AGAIN) };
             // the read at the start of this host may have failed: what none of its runs left `running` is lost
             if self.check_work.now.lock().unwrap().is_none() {
                 for row in open.iter().filter(|r| r.state == "running") {
                     let unwritten = self.check_work.unwritten.lock().unwrap().iter().any(|u| u.id == row.id);
                     if !unwritten {
-                        self.check_lost(row.clone());
+                        self.check_adrift(row.clone());
                     }
                 }
             }
@@ -639,10 +863,11 @@ impl Tasks {
             && let Some(prepare) = &body.prepare
         {
             match self.prepared(&row, &prepare.command) {
-                Ok(Some(true)) => {}
-                Ok(Some(false)) => return Went::Waits("check"),
-                Ok(None) => {
-                    let new = CheckRunRow { name: String::new(), command: prepare.command.clone(), approval: list.approved_hash.clone().unwrap_or_default(), asked_at: now_iso(), ..row.clone() };
+                Ok(Prepared::Passed) => {}
+                Ok(Prepared::Open) => return Went::Waits("check"),
+                Ok(Prepared::Refused) => return self.check_refused(row, "prepare"),
+                Ok(Prepared::Ask) => {
+                    let new = CheckRunRow { name: String::new(), command: prepare.command.clone(), approval: list.approved_hash.clone().unwrap_or_default(), asked_at: now_iso(), pressed: false, ..row.clone() };
                     return match self.queue_check(&new) {
                         Ok((_, true)) => Went::Moved,
                         // one of an earlier list is still in line: it has its turn first
@@ -732,14 +957,23 @@ impl Tasks {
         Went::Moved
     }
 
-    /// `Some(true)`: the preparing command succeeded in this folder. `Some(false)`: it waits or runs. `None`: it is to be asked.
-    fn prepared(&self, row: &CheckRunRow, command: &str) -> Result<Option<bool>, String> {
+    /// Where the preparing command of `row`'s folder stands. Not asked again (12.4) after it was lost twice in a row, so that a command
+    /// that brings the host down does not run at every start, nor for a check that was waiting when the owner stopped it.
+    fn prepared(&self, row: &CheckRunRow, command: &str) -> Result<Prepared, String> {
         let runs = self.store.check_runs_of(&row.folder)?;
         let mut its = runs.iter().filter(|r| r.name.is_empty() && r.command == command && r.folder_made == row.folder_made);
         if its.clone().any(|r| r.state == "passed") {
-            return Ok(Some(true));
+            return Ok(Prepared::Passed);
         }
-        Ok(its.any(|r| matches!(r.state.as_str(), "waiting" | "running")).then_some(false))
+        if its.clone().any(|r| matches!(r.state.as_str(), "waiting" | "running")) {
+            return Ok(Prepared::Open);
+        }
+        // newest first
+        let (last, before) = (its.next(), its.next());
+        let lost = |r: Option<&CheckRunRow>| r.is_some_and(|r| r.state == "lost");
+        // ponytail: whole seconds, the second of the stop included; keep finer times if a check asked in it must count as asked after
+        let stopped = last.is_some_and(|r| r.stop_asked && r.ended_at.as_ref().is_some_and(|ended| *ended >= row.asked_at));
+        Ok(if stopped || (lost(last) && lost(before)) { Prepared::Refused } else { Prepared::Ask })
     }
 
     /// A typed port is taken (macOS, where a fenced check opens the machine's own).

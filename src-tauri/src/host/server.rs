@@ -363,6 +363,7 @@ impl Server {
                         CAP_PLACES.to_string(),
                         CAP_TRANSCRIPTS.to_string(),
                         CAP_CHECKS.to_string(),
+                        CAP_WORKFLOW_PUT.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -539,10 +540,30 @@ impl Server {
             Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key).and_then(|d| t.role_save_by(&a, Some(&d))))).map(|role| RoleOk { role })),
             Command::RoleList(_) => answer(id, self.tasks().and_then(|t| t.role_list()).map(|roles| RoleListOk { roles })),
             Command::RoleDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key).and_then(|d| t.role_delete_by(&a.id, Some(&d))))).map(|_| Empty {})),
-            Command::WorkflowSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.workflow_save(&a))).map(|workflow| WorkflowOk { workflow })),
+            // these three may wait for the key (a required check that goes away is recorded), so they are answered on a thread of their own
+            Command::WorkflowSave(a) => {
+                let who = name.to_string();
+                match self.item_off(out, id, key, name, move |t, d| t.desktop_only(&who).and_then(|_| t.workflow_save_by(&a, Some(d))).map(|workflow| WorkflowOk { workflow })) {
+                    None => return,
+                    Some(r) => r,
+                }
+            }
+            Command::WorkflowPut(a) => {
+                let who = name.to_string();
+                match self.item_off(out, id, key, name, move |t, d| t.desktop_only(&who).and_then(|_| t.workflow_put(&a, Some(d)))) {
+                    None => return,
+                    Some(r) => r,
+                }
+            }
             Command::WorkflowGet(a) => answer(id, self.tasks().and_then(|t| t.workflow_get(&a.id)).map(|workflow| WorkflowOk { workflow })),
             Command::WorkflowList(_) => answer(id, self.tasks().and_then(|t| t.workflow_list()).map(|workflows| WorkflowListOk { workflows })),
-            Command::WorkflowDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.workflow_delete(&a.id))).map(|_| Empty {})),
+            Command::WorkflowDelete(a) => {
+                let who = name.to_string();
+                match self.item_off(out, id, key, name, move |t, d| t.desktop_only(&who).and_then(|_| t.workflow_delete_by(&a.id, Some(d))).map(|_| Empty {})) {
+                    None => return,
+                    Some(r) => r,
+                }
+            }
             Command::WorkflowExport(a) => answer(id, self.tasks().and_then(|t| t.workflow_export(&a.id)).map(|bundle| BundleOk { bundle })),
             Command::WorkflowImport(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.workflow_import(&a))).map(|workflow| WorkflowOk { workflow })),
             Command::ExtensionInstall(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_install(&a))).map(|extension| ExtensionOk { extension })),
@@ -570,7 +591,13 @@ impl Server {
                 Some(r) => r,
             },
             Command::WfRunGet(a) => answer(id, self.tasks().and_then(|t| t.wfrun_get(&a.id)).map(|run| WfRunOk { run })),
-            Command::WfRunList(a) => answer(id, self.tasks().and_then(|t| t.wfrun_list(&a)).map(|runs| WfRunListOk { runs })),
+            Command::WfRunList(a) => answer(id, self.tasks().and_then(|t| t.wfrun_list(&a)).map(|mut runs| {
+                if !proven.load(Ordering::SeqCst) {
+                    // the names of a repo's checks are a proven Desktop's (C15)
+                    runs.iter_mut().for_each(|run| run.failed_checks.clear());
+                }
+                WfRunListOk { runs }
+            })),
             Command::WfRunDelete(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_delete_by(&a.id, who).map(|_| Empty {})) {
                 None => return,
                 Some(r) => r,
@@ -692,7 +719,13 @@ impl Server {
                 None => return,
                 Some(r) => r,
             },
-            Command::ItemClose(a) => match self.item_off(out, id, key, name, move |t, d| t.item_close_by(&a.id, d, a.shown_status, a.shown_rev).map(|item| ItemOk { item })) {
+            Command::ItemClose(a) => match self.item_off(out, id, key, name, move |t, d| {
+                // refuse a close that carries `unmet` until R11 compares it (14.2)
+                if a.unmet.is_some() {
+                    return Err(ErrorBody { code: ErrorCode::InvalidArgs, message: crate::lang::tr("host này chưa đóng được Việc khi kiểm tra chưa đạt", "this host does not close over an unmet check yet"), host_proto: None });
+                }
+                t.item_close_by(&a.id, d, a.shown_status, a.shown_rev).map(|item| ItemOk { item })
+            }) {
                 None => return,
                 Some(r) => r,
             },
@@ -778,6 +811,14 @@ impl Server {
                 Some(r) => r,
             },
             Command::CheckStop(a) => match self.item_off(out, id, key, name, move |t, d| t.check_stop(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::CheckGet(a) => match self.item_off(out, id, key, name, move |t, d| t.check_get(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::CheckUnmet(a) => match self.item_off(out, id, key, name, move |t, d| t.check_unmet(&a, d)) {
                 None => return,
                 Some(r) => r,
             },
@@ -1012,6 +1053,12 @@ impl Server {
 /// A push has the role of its pull twin: `gate.list` is the Desktop's, so a gate goes without its push part (title, body, commits) to a
 /// connection that is not the Desktop at the moment of the push (IKE-277).
 fn cut_push(event: &mut Event, proven: bool) {
+    // and a run without the names of its checks (V4-4, C15)
+    if let Event::TaskEvent { run: Some(run), .. } = event
+        && !proven
+    {
+        run.failed_checks.clear();
+    }
     if let Event::TaskEvent { gate: Some(g), .. } = event
         && !proven
     {
@@ -1031,11 +1078,20 @@ mod tests {
     #[test]
     fn a_gate_is_pushed_without_its_push_part_to_a_connection_that_is_not_the_desktop() {
         let task = || Box::new(serde_json::from_value::<Task>(serde_json::json!({ "id": "t", "title": "t", "prompt": "", "cwd": "/", "desired": "active", "observed": "new", "createdAt": "", "updatedAt": "" })).unwrap());
-        let gate = || Box::new(Gate { id: "g".into(), task_id: "t".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: String::new(), decided_at: None, decided_by: None, run: None, stage: None, label: None, push: Some(PushGate { remote: "r".into(), branch: "b".into(), ..Default::default() }) });
+        let gate = || Box::new(Gate { check_fix: None, id: "g".into(), task_id: "t".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: String::new(), decided_at: None, decided_by: None, run: None, stage: None, label: None, push: Some(PushGate { remote: "r".into(), branch: "b".into(), ..Default::default() }) });
         let event = || Event::TaskEvent { kind: "gate.created".into(), task: task(), execution: None, gate: Some(gate()), plan: None, run: None };
         let mut seen = event();
         cut_push(&mut seen, false);
         assert!(matches!(&seen, Event::TaskEvent { gate: Some(g), .. } if g.push.is_none() && g.id == "g"), "the gate stays, its push part goes");
+        let run = || {
+            let run: crate::host_proto::WorkflowRun = serde_json::from_value(serde_json::json!({ "id": "wr", "workflowId": "wf", "name": "n", "state": "failed", "taskId": "t", "ticket": "", "createdAt": "x", "decidedBy": "desktop", "stages": [], "trace": {}, "failedChecks": ["test"] })).unwrap();
+            Event::TaskEvent { kind: "wfrun.failed".into(), task: task(), execution: None, gate: None, plan: None, run: Some(Box::new(run)) }
+        };
+        for (proven, names) in [(false, 0), (true, 1)] {
+            let mut seen = run();
+            cut_push(&mut seen, proven);
+            assert!(matches!(&seen, Event::TaskEvent { run: Some(r), .. } if r.failed_checks.len() == names), "{proven}");
+        }
         let mut desktop = event();
         cut_push(&mut desktop, true);
         assert!(matches!(&desktop, Event::TaskEvent { gate: Some(g), .. } if g.push.is_some()));

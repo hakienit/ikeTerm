@@ -684,6 +684,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         roundtrip(req(c));
     }
     let run = WorkflowRun {
+        failed_checks: Default::default(),
         id: "wr-1".into(),
         workflow_id: "wf-1".into(),
         name: "Ship".into(),
@@ -701,7 +702,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
         progress: Some(RunProgress { done: 0, total: 1 }),
-        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }], loop_tasks: vec![] }],
+        stages: vec![RunStage { checks: Default::default(), check_fixes: Default::default(), id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }], loop_tasks: vec![] }],
     };
     let w = serde_json::to_value(&run).unwrap();
     assert_eq!((w["workflowId"].as_str(), w["state"].as_str(), w["trace"]["liveTest"].as_str(), w["trace"].get("commit").is_none(), w.get("endedAt").is_none()), (Some("wf-1"), Some("running"), Some("pass"), true, true));
@@ -740,7 +741,7 @@ fn the_stage_done_command_the_stage_gate_and_defects_left_have_their_wire_shape(
     assert!(matches!(c, Command::WfRunStageDone(WfStageDone { note: None, .. })));
     assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.stage_done", "args": { "id": "wr-1", "stage": "s2", "ok": true, "force": 1 } })).is_err());
     // a gate that ends a stage says which run and stage; one of a Task says nothing of them
-    let gate = Gate { id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Review".into()), push: None };
+    let gate = Gate { check_fix: None, id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Review".into()), push: None };
     let w = serde_json::to_value(&gate).unwrap();
     assert_eq!((w["kind"].as_str(), w["run"].as_str(), w["stage"].as_str(), w["label"].as_str()), (Some("stage"), Some("wr-1"), Some("s1"), Some("Review")));
     let plain = Gate { kind: GateKind::BeforeRun, run: None, stage: None, label: None, ..gate };
@@ -785,7 +786,7 @@ fn a_push_gate_and_its_commands_round_trip_and_what_is_off_has_no_key() {
     assert_eq!((w["newBranch"].as_bool(), w["textHash"].as_str(), w["pathsTotal"].as_u64(), w["paths"][0]["uncommitted"].as_bool()), (Some(true), Some("h"), Some(1), Some(false)));
     assert!(w.get("blocked").is_none() && w.get("committed").is_none() && w.get("error").is_none());
     assert_eq!(serde_json::from_value::<PushGate>(w).unwrap(), push);
-    let gate = Gate { id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Push".into()), push: Some(push) };
+    let gate = Gate { check_fix: None, id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Push".into()), push: Some(push) };
     assert_eq!(serde_json::from_value::<Gate>(serde_json::to_value(&gate).unwrap()).unwrap(), gate);
     // a decision without the binding is the decision of before, on the wire too
     let plain = Command::GateDecide(GateDecide { id: "gt-1".into(), approve: true, ..Default::default() });
@@ -2083,7 +2084,7 @@ fn the_place_commands_and_their_answer_have_their_wire_shapes() {
 /// AC242 (IKE-389): the wire of a stage's fix loop Tasks.
 #[test]
 fn a_stage_says_the_tasks_of_its_fix_loop_and_one_with_none_has_no_key() {
-    let none = RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: false, note: None, steps: vec![], loop_tasks: vec![] };
+    let none = RunStage { checks: Default::default(), check_fixes: Default::default(), id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: false, note: None, steps: vec![], loop_tasks: vec![] };
     let plain = r#"{"id":"s1","name":"Build","state":"running","round":1,"manual":false,"steps":[]}"#;
     assert_eq!(serde_json::to_string(&none).unwrap(), plain);
     let one = RunStage { loop_tasks: vec![LoopTask { step: "a".into(), round: 0, task: "tk-1".into() }], ..none.clone() };
@@ -2137,4 +2138,69 @@ fn the_check_run_commands_and_rows_have_their_wire_shapes() {
     let row: CheckRun = serde_json::from_value(later).unwrap();
     assert_eq!((row.reason.as_deref(), row.waits_for.as_deref(), row.no_network), (Some("stop"), Some("place"), true));
     assert_eq!(serde_json::to_value(&row).unwrap()["noNetwork"], true);
+}
+
+/// V4-4 to V4-6: the new wire names, as the spec's examples write them (13.5, 13.6, 14.4).
+#[test]
+fn the_stage_check_examples_read_and_write_the_same_names() {
+    use serde_json::{json, Value};
+    fn back<T: serde::Serialize + serde::de::DeserializeOwned>(value: &Value) -> Value {
+        serde_json::to_value(serde_json::from_value::<T>(value.clone()).unwrap()).unwrap()
+    }
+    let stage = json!({ "id": "s2", "name": "Build", "state": "running", "round": 1, "manual": false, "steps": [],
+        "checks": [{ "name": "typecheck", "state": "passed", "id": "ck-1", "exitCode": 0 }, { "name": "test", "state": "waiting", "id": "ck-2", "flagged": ["package.json"], "fenced": false }],
+        "checkFixes": ["tk-fix-1"] });
+    let written = back::<super::RunStage>(&stage);
+    assert_eq!((&written["checks"], &written["checkFixes"]), (&stage["checks"], &stage["checkFixes"]));
+    let run = json!({ "id": "wr-1", "workflowId": "wf-1", "name": "Feature", "state": "failed", "failedChecks": ["test"], "stages": [], "taskId": "tk-1", "ticket": "", "createdAt": "x", "decidedBy": "desktop", "trace": {} });
+    assert_eq!(back::<super::WorkflowRun>(&run)["failedChecks"], run["failedChecks"]);
+    let gate = json!({ "id": "gt-1", "taskId": "tk-1", "kind": "stage", "state": "pending", "createdAt": "2026-12-27T08:00:00Z", "run": "wr-1", "stage": "s2", "label": "Duyệt kết quả", "checkFix": { "deciding": true } });
+    assert_eq!(back::<super::Gate>(&gate)["checkFix"], gate["checkFix"]);
+    for look in [json!({ "state": "absent", "roles": [], "stageChecks": false }), json!({ "state": "unreadable", "roles": [], "stageChecks": true })] {
+        assert_eq!(back::<super::HostWorkflow>(&look), look);
+    }
+    let put = json!({ "workflow": { "id": "wf-1", "name": "Feature", "description": "", "stages": [] }, "added": ["qa"], "kept": ["dev"] });
+    let written = back::<super::WorkflowPutOk>(&put);
+    assert_eq!((&written["added"], &written["kept"]), (&put["added"], &put["kept"]));
+    for answer in [json!({ "unmet": [{ "name": "test", "state": "failed" }, { "name": "lint", "state": "never" }] }), json!({ "unmet": [] })] {
+        assert_eq!(back::<super::CheckUnmetOk>(&answer), answer);
+    }
+    assert_eq!(back::<super::CheckGot>(&json!({ "run": null })), json!({ "run": null }));
+}
+
+/// AC44, 13.8: a host or Desktop from before stage checks reads a workflow without them and refuses one with them.
+#[test]
+fn a_stage_type_from_before_checks_refuses_a_stage_that_has_them() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OldStage {
+        id: String,
+        name: String,
+        arrangement: super::Arrangement,
+        mode: super::StageMode,
+        steps: Vec<super::WorkflowStep>,
+        #[serde(default)]
+        fix_loop: Option<super::FixLoop>,
+        #[serde(default)]
+        gate: String,
+        #[serde(default)]
+        push: bool,
+    }
+    let mut stage: super::Stage = serde_json::from_value(serde_json::json!({ "id": "s1", "name": "Build", "arrangement": "sequence", "mode": "auto", "steps": [] })).unwrap();
+    assert!(serde_json::from_value::<OldStage>(serde_json::to_value(&stage).unwrap()).is_ok());
+    stage.checks = vec!["test".into()];
+    let refused = serde_json::from_value::<OldStage>(serde_json::to_value(&stage).unwrap()).err().unwrap();
+    assert!(refused.to_string().contains("checks"), "{refused}");
+}
+
+/// 14.2: `item.close` with and without what the owner saw unmet.
+#[test]
+fn a_close_names_what_is_unmet_only_when_it_has_something_to_say() {
+    use serde_json::json;
+    let plain = json!({ "id": "wi-1", "shownStatus": "review", "shownRev": 4 });
+    let over = json!({ "id": "wi-1", "shownStatus": "review", "shownRev": 4, "unmet": [{ "name": "test", "state": "failed" }, { "name": "lint", "state": "never" }] });
+    for wire in [plain, over] {
+        assert_eq!(serde_json::to_value(serde_json::from_value::<super::ItemClose>(wire.clone()).unwrap()).unwrap(), wire);
+    }
 }

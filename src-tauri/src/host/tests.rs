@@ -1628,7 +1628,7 @@ mod service {
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": { "branch": "b1" } }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
         let step = |id: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: script.clone() };
-        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new(), push: false };
+        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = desktop.call(Command::WorkflowSave(Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", vec![step("a")]), stage("s2", vec![step("b")])], builtin: None })).unwrap();
         let start = WfRunStart { workflow: "wf-1".into(), task: "fix it".into(), ticket: "IKE-9".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
         // a client that is not the Desktop cannot start a run, and nothing is made
@@ -1672,6 +1672,10 @@ mod service {
         // a list has the runs without their stages (read-only); a cancel is the Desktop's (IKE-277), and an ended run stays as it ended
         let list: WfRunListOk = hook.call(Command::WfRunList(WfRunList { workflow: Some("wf-1".into()), ..Default::default() })).unwrap();
         assert_eq!((list.runs.len(), list.runs[0].stages.len()), (1, 0));
+    // the names of a repo's checks reach a proven Desktop only (C15)
+    rusqlite::Connection::open(d.join("host.db")).unwrap().execute_batch(r#"UPDATE wf_runs SET state = 'failed'; UPDATE wf_run_stages SET state = 'failed', checks = '{"rows":[{"name":"test","state":"failed"}]}'"#).unwrap();
+    let named = |c: &HostClient| c.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs[0].failed_checks.clone();
+    assert_eq!((named(&desktop), named(&hook)), (vec!["test".to_string()], vec![]));
         assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Forbidden);
         assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Exists);
         assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::Forbidden, "by id is the Desktop's");
@@ -2024,7 +2028,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_CHECKS_RUN, CAP_LANGUAGE][..].iter().copied().filter(|c| *c != CAP_CHECKS_RUN || !cfg!(target_os = "linux")).collect::<Vec<_>>());
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_CHECKS_RUN, CAP_LANGUAGE][..].iter().copied().filter(|c| *c != CAP_CHECKS_RUN || !cfg!(target_os = "linux")).collect::<Vec<_>>());
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2654,6 +2658,9 @@ mod service {
             ("workflow.get", id.clone()),
             ("workflow.delete", id.clone()),
             ("workflow.export", id.clone()),
+            ("workflow.put", serde_json::json!({ "workflow": wf, "roles": [], "seen": null })),
+            ("check.get", id.clone()),
+            ("check.unmet", serde_json::json!({ "item": "x-1" })),
             ("workflow.import", serde_json::json!({ "version": 2, "workflow": wf, "roles": [] })),
             ("extension.install", serde_json::json!({ "manifest": { "schema": 1, "id": "e", "name": "e", "version": "1", "permissions": { "level": "none" } }, "source": "s" })),
             ("extension.list", serde_json::json!({})),
@@ -3363,6 +3370,7 @@ mod service {
         before.push(CAP_PLACES);
         before.push(CAP_TRANSCRIPTS);
         before.push(CAP_CHECKS);
+        before.push(CAP_WORKFLOW_PUT);
         // not on Linux until a fenced check there has a way to the network
         if !cfg!(target_os = "linux") {
             before.push(CAP_CHECKS_RUN);
@@ -3544,7 +3552,9 @@ mod service {
             .call(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }))
             .unwrap();
         let doing: ItemOk = c.call(Command::ItemMove(ItemMove { id: created.item.id.clone(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: created.item.rev })).unwrap();
-        c.call::<ItemOk>(Command::ItemClose(ItemClose { id: created.item.id, shown_status: ItemStatus::Doing, shown_rev: doing.item.rev })).unwrap().item
+        let close = |unmet| Command::ItemClose(ItemClose { id: created.item.id.clone(), shown_status: ItemStatus::Doing, shown_rev: doing.item.rev, unmet });
+        assert_eq!(code_of(c.call::<ItemOk>(close(Some(vec![])))), ErrorCode::InvalidArgs, "send it once the host compares it (R11)");
+        c.call::<ItemOk>(close(None)).unwrap().item
     }
 
     /// A Việc made through a connection (IKE-308 tests).
@@ -3824,7 +3834,7 @@ mod service {
         assert!(c.hello.caps.iter().any(|x| x == CAP_WFRUN_ITEM), "the host lists the cap");
         let item = c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.to_string_lossy().into()), assignee_target: None })).unwrap().item;
         let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
-        let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
         let start = |item: Option<&str>| WfRunStart { workflow: "wf-w".into(), task: "t".into(), ticket: "VIEC-1".into(), cwd: repo.to_string_lossy().into(), runtime: Some("fake".into()), item: item.map(String::from), ..Default::default() };
         let tasks_before = c.call::<TaskListOk>(Command::TaskList(TaskList::default())).unwrap().tasks.len();
@@ -3866,7 +3876,7 @@ mod service {
         let c = HostClient::connect(&d).unwrap();
         assert!(c.hello.caps.iter().any(|x| x == CAP_COLUMN_RULES), "the host lists the cap");
         let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
-        let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
         let rule = |status: ItemStatus| ColumnRule {
             id: String::new(),
@@ -4089,6 +4099,7 @@ mod service {
     #[cfg(unix)]
     fn start_push_run(tasks: &super::super::tasks::Tasks, repo: &crate::git::review::tests::Repo) -> WorkflowRun {
         let stage = Stage {
+            checks: Default::default(),
             id: "s1".into(),
             name: "Stage s1".into(),
             arrangement: Arrangement::Sequence,
@@ -4206,7 +4217,7 @@ mod service {
         std::fs::create_dir_all(&d).unwrap();
         let tasks = super::super::tasks::Tasks::new(super::super::store::Store::open(&d).unwrap(), log.clone(), host.clone());
         tasks.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let stage = Stage { id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: said("x") }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: said("x") }], fix_loop: None, gate: String::new(), push: false };
         tasks.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let rig = rig_serving(d.clone(), host, log, tasks.clone());
         let monitor = HostMonitor {
@@ -4478,11 +4489,11 @@ mod service {
         out
     }
 
-    /// V2-4 (AC144, S2): a canary in a folder name, a file name and a repo id is only in the answers of `workflow_use.save|list`, in the Task's `cwd` and,
+    /// V2-4 (AC144, S2): a canary in a folder name, a file name and a repo id is only in the answers of `workflow_use.save|list`, in the Task's `cwd`, a folder name also in `executions.cwd`, and,
     /// for the folder, in the sender's own answer to a start that a Grant refuses. It is in no event, no file the host wrote, no audit row, no other table
     /// and no error text of another kind. (A frame is read with `read`, which has the connection's own deadline: the host answers or the test fails.)
     #[test]
-    fn a_canary_in_a_folder_and_a_file_name_is_only_in_the_use_answers_the_tasks_cwd_and_the_senders_own_refusal() {
+    fn a_canary_in_a_folder_and_a_file_name_is_only_in_the_use_answers_the_tasks_and_runs_cwd_and_the_senders_own_refusal() {
         use serde_json::json;
         let keys = crate::host::audit::MemKeys::new();
         let (rig, tasks, mut raw) = raw_desktop_over_a_stand_in_key_store("use-canary", &keys);
@@ -4505,7 +4516,7 @@ mod service {
         let dept = ok(raw.send_json(json!({ "cmd": "department.save", "args": { "version": 0, "name": "Eng", "lead": "dev", "repos": [] } })));
         let dept_id = dept["department"]["id"].as_str().unwrap().to_string();
         let script = json!([{ "event": "started" }, { "event": "hang" }]).to_string();
-        let stage = Stage { id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
         let flow = Workflow { id: "wf-c".into(), name: "C".into(), description: String::new(), stages: vec![stage], builtin: None };
         ok(raw.send_json(json!({ "cmd": "workflow.save", "args": serde_json::to_value(&flow).unwrap() })));
         ok(raw.send_json(json!({ "cmd": "workflow.save", "args": serde_json::to_value(Workflow { id: "wf-n".into(), name: "N".into(), ..flow.clone() }).unwrap() })));
@@ -4564,10 +4575,12 @@ mod service {
             let c = store.conn_for_tests();
             let mut st = c.prepare(&format!("SELECT * FROM {table}")).unwrap();
             let n = st.column_count();
+            // where a lần chạy was started is kept for the checks and never sent: the one column left out here, looked at below
+            let left_out = st.column_names().iter().position(|c| table == "executions" && *c == "cwd");
             let rows = st
                 .query_map([], |row| {
                     let mut out = String::new();
-                    for i in 0..n {
+                    for i in (0..n).filter(|i| Some(*i) != left_out) {
                         match row.get_ref(i)? {
                             ValueRef::Text(b) | ValueRef::Blob(b) => out.push_str(&String::from_utf8_lossy(b)),
                             ValueRef::Integer(x) => out.push_str(&x.to_string()),
@@ -4604,6 +4617,9 @@ mod service {
                 assert!(!text.contains(c), "{c} is in {path}");
             }
         }
+        let ran_in: String = store.conn_for_tests().query_row("SELECT group_concat(cwd, '|') FROM executions", [], |x| x.get(0)).unwrap();
+        assert!(ran_in.contains(folder_canary), "a run keeps the folder it was started in, by design");
+        assert!(!ran_in.contains(file_canary) && !ran_in.contains(repo_canary.as_str()), "and nothing else of the use");
         let task_cwd = dump("tasks");
         assert!(task_cwd.contains(folder_canary), "the Task keeps its cwd, by design");
         rig.end();

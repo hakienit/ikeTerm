@@ -81,7 +81,7 @@ fn git_folder(d: &std::path::Path, name: &str) -> String {
 }
 
 fn stage(id: &str, step: &str) -> Stage {
-    Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: step.into(), role: "qa".into(), task: "go".into() }], fix_loop: None, gate: String::new(), push: false }
+    Stage { checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: step.into(), role: "qa".into(), task: "go".into() }], fix_loop: None, gate: String::new(), push: false }
 }
 
 /// The host over `d`, as a start of the app makes it: nothing of the key in memory.

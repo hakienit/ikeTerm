@@ -34,6 +34,7 @@ Trong phạm vi:
 - Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; lưu, đọc, dọn, xóa và công tắc (FR-H21).
 - Danh sách lệnh kiểm tra của repo và việc duyệt: lệnh `check.list` và `check.save`, năng lực `checks`, bước kho 41; chưa chạy lệnh nào (FR-H22).
 - Điều trang Việc và Task view cần để hiện kết quả kiểm tra: năng lực `checks.run`, lệnh `check.run`, `check.stop`, `check.results` và sự kiện đẩy của chúng; chưa làm (FR-H22, cuối mục).
+- Điều V4-4 đến V4-6 cần từ host: lệnh `check.get` (một lần kiểm tra theo mã), `check.unmet` (kiểm tra còn thiếu của một Việc), `workflow.put` (lưu một quy trình lên host, có hoặc không kèm kiểm tra của chặng), bước kho 43; chưa dùng hết (IKE-438, spec `docs/v4-quality-gates-spec.md` mục 11 đến 15).
 
 Ngoài phạm vi:
 

@@ -4,7 +4,7 @@ use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanStat
 use super::agent_def::{AgentDefMove, AgentDefSave};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
-use super::check::{CheckListArgs, CheckResultsArgs, CheckRunArgs, CheckSave};
+use super::check::{CheckListArgs, CheckResultsArgs, CheckRunArgs, CheckSave, CheckUnmetArgs};
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::team::{DepartmentSave, RecordDelete, TeamSave};
@@ -299,6 +299,15 @@ pub enum Command {
     CheckStop(IdRef),
     #[serde(rename = "check.results")]
     CheckResults(CheckResultsArgs),
+    /// "Lưu lên host" (13.6). Cap "workflow.put".
+    #[serde(rename = "workflow.put")]
+    WorkflowPut(super::workflow::WorkflowPut),
+    /// One run by its id, for a stage's check (13.5). Cap "checks.run".
+    #[serde(rename = "check.get")]
+    CheckGet(IdRef),
+    /// What "Xong" would ask about for a Việc (14.2). Cap "item.close_unmet".
+    #[serde(rename = "check.unmet")]
+    CheckUnmet(CheckUnmetArgs),
     /// Agent definitions (V2-1, cap "agent_defs"), Desktop only: the record beside a Role. `save` with version 0 makes a draft, any other number
     /// is the version the client saw; `move` names available, paused or terminated. Nothing in the Desktop sends them yet.
     #[serde(rename = "agent_def.list")]
@@ -580,6 +589,12 @@ pub const CAP_TRANSCRIPTS: &str = "transcripts";
 pub const CAP_CHECKS: &str = "checks";
 /// Running them (V4-2): `check.run`, `check.stop` and `check.results`. `hello` lists it where the host has its runner: not on Linux yet.
 pub const CAP_CHECKS_RUN: &str = "checks.run";
+/// `workflow.put` (V4-5). Refuse a stage with checks until the engine runs them.
+pub const CAP_WORKFLOW_PUT: &str = "workflow.put";
+/// A workflow with stage checks is taken (V4-4). List it once the engine runs them.
+pub const CAP_WORKFLOW_CHECKS: &str = "workflow.checks";
+/// `check.unmet` and the refusal of "Xong" (V4-6). List it once the close refuses.
+pub const CAP_ITEM_CLOSE_UNMET: &str = "item.close_unmet";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).

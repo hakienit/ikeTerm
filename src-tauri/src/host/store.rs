@@ -583,7 +583,18 @@ CREATE TABLE phone_web (
    out_hash TEXT, out_bytes INTEGER, out_tail TEXT);
  CREATE UNIQUE INDEX check_runs_open ON check_runs (folder, name) WHERE state IN ('waiting','running');
  CREATE INDEX check_runs_of ON check_runs (folder, name, seq);
- INSERT INTO store_floor VALUES (42, 42);"];
+ INSERT INTO store_floor VALUES (42, 42);",
+// 43: what checks by themselves, in a workflow and before "Xong" need (V4-4 to V4-6, docs/v4-quality-gates-spec.md 13.4). The floor rises:
+// only a host that knows a stage's checks and `pressed` may open the store. `pressed`: the owner pressed for the
+// row, as for every row there is (V4-2 makes rows on a press only). `stop_asked`: the owner pressed "Dừng" on a row that waited or ran.
+// A host that died before writing a running row's end reads it as stopped, not lost, and a stopped preparing command is not run again for
+// what was asked before its end. `cwd`: the folder a lần chạy was started in.
+"ALTER TABLE wf_run_stages ADD COLUMN checks TEXT;
+ ALTER TABLE check_runs ADD COLUMN pressed INTEGER NOT NULL DEFAULT 0;
+ UPDATE check_runs SET pressed = 1;
+ ALTER TABLE check_runs ADD COLUMN stop_asked INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE executions ADD COLUMN cwd TEXT;
+ INSERT INTO store_floor VALUES (43, 43);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -717,7 +728,8 @@ pub struct NewRun<'a> {
 }
 
 const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings,
-    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin, end_reason, use_id, department_id, team_id FROM wf_runs";
+    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin, end_reason, use_id, department_id, team_id,
+    (SELECT checks FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'failed' AND checks IS NOT NULL ORDER BY ord LIMIT 1) FROM wf_runs";
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
@@ -742,6 +754,10 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
         progress: Some(RunProgress { done: r.get(11)?, total: r.get(12)? }).filter(|p| p.total > 0),
         stages: vec![],
+        failed_checks: match r.get::<_, String>(4)?.as_str() {
+            "failed" => checks::stage_failed(r.get(18)?),
+            _ => vec![],
+        },
     })
 }
 
@@ -808,7 +824,7 @@ fn gate_audit(tx: &rusqlite::Transaction, id: &str, state: GateState, by: &str, 
 
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     let Some(mut run) = c.query_row(&format!("{RUN_SELECT} WHERE id = ?1"), [id], run_row).optional().map_err(db_err)? else { return Ok(None) };
-    let mut stages = c.prepare("SELECT stage, name, state, note, round, manual FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
+    let mut stages = c.prepare("SELECT stage, name, state, note, round, manual, checks FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
     let mut steps = c
         .prepare(
             "SELECT step, role, state, note, (SELECT id FROM tasks WHERE run_id = wf_run_steps.run_id AND run_stage = wf_run_steps.stage AND run_step = wf_run_steps.step
@@ -817,13 +833,15 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
         )
         .map_err(db_err)?;
     // the rest of the stage's fix loop (IKE-389): the steps of the rounds before, and every fixer (`engine::FIXER`), which is no step
-    let mut loops = c.prepare("SELECT run_step, run_round, id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND (run_step = '.fix' OR run_round < ?3) ORDER BY run_round, rowid").map_err(db_err)?;
+    let mut loops = c.prepare("SELECT run_step, run_round, id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND (run_step = '.fix' OR run_round < ?3) AND run_step <> '.checkfix' ORDER BY run_round, rowid").map_err(db_err)?;
+    // a check fixer (V4-4) has its own numbers and does not move the round
+    let mut fixers = c.prepare("SELECT id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND run_step = '.checkfix' ORDER BY run_round, rowid").map_err(db_err)?;
     let heads = stages
-        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?)))
+        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?, r.get::<_, Option<String>>(6)?)))
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)?;
-    for (stage, name, state, note, round, manual) in heads {
+    for (stage, name, state, note, round, manual, asked) in heads {
         let list = steps
             .query_map(params![id, stage], |r| Ok(RunStep { id: r.get(0)?, role: r.get(1)?, state: word(r, 2, StepState::parse)?, note: r.get(3)?, task: r.get(4)? }))
             .map_err(db_err)?
@@ -834,7 +852,9 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
-        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list, loop_tasks });
+        let check_fixes = fixers.query_map(params![id, stage], |r| r.get(0)).map_err(db_err)?.collect::<Result<Vec<String>, _>>().map_err(db_err)?;
+        let checks = checks::stage_checks(c, asked)?;
+        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list, loop_tasks, checks, check_fixes });
     }
     Ok(Some(run))
 }
@@ -1036,6 +1056,17 @@ pub(in crate::host) fn runs_by_in(c: &Connection, by: &str, since: &str) -> Resu
 /// `Store::runs_going_in` on a connection the caller holds.
 pub(in crate::host) fn runs_going_in_in(c: &Connection, cwd: &str) -> Result<usize, String> {
     c.query_row("SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND t.cwd = ?1", [cwd], |r| r.get(0)).map_err(db_err)
+}
+
+/// Commits, after the decision's audit row when there is one: a row that cannot be written undoes the whole.
+fn commit_recorded(tx: rusqlite::Transaction, row: Option<(&NewRow, &Signer)>) -> Result<(), String> {
+    let Some((n, s)) = row else { return tx.commit().map_err(db_err) };
+    if let Err(e) = append(&tx, n, s) {
+        drop(tx);
+        s.abandon();
+        return Err(e);
+    }
+    commit(tx, s)
 }
 
 /// The write of one Role into `wf_roles`: a new one, or the new text of one that is there. The one statement of `wf_apply` and of the save of a Role
@@ -1378,6 +1409,17 @@ impl Store {
     pub fn execution_get(&self, id: &str) -> Result<Option<Execution>, String> {
         let c = self.conn.lock().unwrap();
         c.query_row(&format!("{EXECUTION_SELECT} WHERE id = ?1"), [id], execution_row).optional().map_err(db_err)
+    }
+
+    /// The folder a lần chạy was started in (`cwd` is already resolved by the caller; empty: not known which).
+    pub(super) fn execution_ran_in(&self, id: &str, cwd: &str) -> Result<(), String> {
+        self.conn.lock().unwrap().execute("UPDATE executions SET cwd = ?2 WHERE id = ?1", [id, cwd]).map(drop).map_err(db_err)
+    }
+
+    /// `None`: none was kept, as for a run of an older host.
+    pub(super) fn execution_folder(&self, id: &str) -> Result<Option<String>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT cwd FROM executions WHERE id = ?1", [id], |r| r.get(0)).optional().map(Option::flatten).map_err(db_err)
     }
 
     /// The Executions of a Task, first run first.
@@ -2097,9 +2139,28 @@ impl Store {
         rows.iter().map(|j| parse_json(j)).collect()
     }
 
-    pub fn wf_workflow_delete(&self, id: &str) -> Result<bool, String> {
+    /// The stored text of one workflow, readable by this host or not.
+    pub(in crate::host) fn wf_workflow_json(&self, id: &str) -> Result<Option<String>, String> {
         let c = self.conn.lock().unwrap();
-        Ok(c.execute("DELETE FROM wf_workflows WHERE id = ?1", [id]).map_err(db_err)? > 0)
+        c.query_row("SELECT json FROM wf_workflows WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db_err)
+    }
+
+    pub fn wf_workflow_delete(&self, id: &str) -> Result<bool, String> {
+        self.wf_workflow_delete_recorded(id, None)
+    }
+
+    /// The delete, with its audit row in the same transaction. `false`: there was none, and nothing is written.
+    pub(in crate::host) fn wf_workflow_delete_recorded(&self, id: &str, row: Option<(&NewRow, &Signer)>) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        if tx.execute("DELETE FROM wf_workflows WHERE id = ?1", [id]).map_err(db_err)? == 0 {
+            if let Some((_, s)) = row {
+                s.abandon();
+            }
+            return Ok(false);
+        }
+        commit_recorded(tx, row)?;
+        Ok(true)
     }
 
     pub fn extensions(&self) -> Result<Vec<Extension>, String> {
@@ -2526,6 +2587,11 @@ impl Store {
 
     /// Keeps roles and workflows together, or none of them: replacing what has the same `id`. Two workflows cannot have the same name.
     pub fn wf_apply(&self, roles: &[Role], workflows: &[Workflow]) -> Result<(), String> {
+        self.wf_apply_recorded(roles, workflows, None)
+    }
+
+    /// `wf_apply` with the decision's audit row in the same transaction.
+    pub(in crate::host) fn wf_apply_recorded(&self, roles: &[Role], workflows: &[Workflow], row: Option<(&NewRow, &Signer)>) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let now = now_iso();
@@ -2543,7 +2609,7 @@ impl Store {
                 e => db_err(e),
             })?;
         }
-        tx.commit().map_err(db_err)
+        commit_recorded(tx, row)
     }
 
     /// The Plans that are approved or running: the ones a host that has just started has lost.
@@ -2587,7 +2653,8 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
 
 /// The last column says a Task is the root of a run. `wf_runs` is scanned for it, `task_id` behind `snapshot`: not for a step, which is no root.
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin, CASE WHEN run_id IS NULL AND plan_id IS NULL THEN tasks.id IN (SELECT task_id FROM wf_runs) ELSE 0 END FROM tasks";
-const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push FROM gates";
+const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push,
+    (SELECT CASE WHEN json_valid(s.checks) THEN CAST(json_extract(s.checks, '$.changed') AS TEXT) END FROM wf_run_stages s WHERE s.run_id = gates.run_id AND s.stage = gates.run_stage) FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
     outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped, agent_id, agent_version FROM executions";
@@ -2652,6 +2719,8 @@ fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
         label: r.get(10)?,
         // JSON that does not read is no payload: the gate is then a plain stage gate, never a panic
         push: r.get::<_, Option<String>>(11)?.and_then(|j| serde_json::from_str(&j).ok()),
+        // a word this host does not know is the graver one
+        check_fix: r.get::<_, Option<String>>(12)?.map(|changed| CheckFix { deciding: changed != "files" }),
     })
 }
 
@@ -2906,6 +2975,57 @@ mod tests {
         assert!(s.wfrun_move(&run.id, &[RunState::Running], RunState::Failed).unwrap());
         assert!(!s.wfrun_move(&run.id, &[RunState::Failed], RunState::Running).unwrap(), "W5 is `wfrun_resume`");
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().state, RunState::Failed);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V4-4 (13.5): what a stage asked of checks, as `wfrun.get`, a list and a gate show it.
+    #[test]
+    fn a_run_shows_what_its_stages_asked_of_checks() {
+        let d = dir("stage-checks");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
+        let stage = |id: &str| RunStageSeed { id: id.into(), name: id.into(), manual: true, steps: vec![("m".into(), "dev".into())] };
+        let stages = vec![stage("s1"), stage("s2")];
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
+        assert!(run.stages.iter().all(|st| st.checks.is_empty() && st.check_fixes.is_empty()));
+        let sql = |text: &str| s.conn_for_tests().execute_batch(text).unwrap();
+        sql("INSERT INTO check_runs (id, repo, folder, name, command, approval, by, state, asked_at, fenced) VALUES ('ck-3', '/r', '/r', 'lint', 'npm run lint', 'h', 'desktop', 'running', 'x', 1)");
+        sql("INSERT INTO check_runs (id, repo, folder, name, command, approval, by, state, asked_at, fenced) VALUES ('ck-2', '/r', '/r', 'test', 'npm test', 'h', 'desktop', 'waiting', 'x', 0)");
+        sql(r#"UPDATE wf_run_stages SET round = 1, checks = '{"rows":[{"name":"typecheck","id":"ck-1","state":"passed","exitCode":0},{"name":"test","id":"ck-2","own":true},{"name":"e2e"},{"name":"lint","id":"ck-3"}],"start":"x","later":1}' WHERE stage = 's1'"#);
+        sql("UPDATE wf_run_stages SET checks = 'not json' WHERE stage = 's2'");
+        for (n, task) in ["tk-f0", "tk-f1"].iter().enumerate() {
+            sql(&format!("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, run_id, run_stage, run_step, run_round) VALUES ('{task}', 't', 'p', '/', 'active', 'new', 'x', 'x', '{}', 's1', '.checkfix', {n})", run.id));
+        }
+        let got = s.wfrun_get(&run.id).unwrap().unwrap();
+        let line = |c: &StageCheck| (c.name.clone(), c.state.clone(), c.id.clone(), c.exit_code, c.fenced);
+        assert_eq!(
+            got.stages[0].checks.iter().map(line).collect::<Vec<_>>(),
+            [
+                ("typecheck".into(), "passed".into(), Some("ck-1".into()), Some(0), None),
+                ("test".into(), "waiting".into(), Some("ck-2".into()), None, Some(false)),
+                ("e2e".into(), "never".into(), None, None, None),
+                ("lint".into(), "running".into(), Some("ck-3".into()), None, None),
+            ]
+        );
+        assert_eq!((got.stages[0].check_fixes.clone(), got.stages[0].loop_tasks.len(), got.stages[1].checks.len()), (vec!["tk-f0".to_string(), "tk-f1".to_string()], 0, 0));
+        assert!(got.failed_checks.is_empty(), "the run goes on");
+        sql("UPDATE wf_run_stages SET state = 'failed' WHERE stage = 's1'");
+        assert!(s.wfrun_get(&run.id).unwrap().unwrap().failed_checks.is_empty(), "a stage that failed does not say the run did");
+        sql("UPDATE wf_runs SET state = 'failed'; UPDATE wf_run_stages SET state = 'failed' WHERE stage = 's1'");
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().failed_checks, ["test", "e2e", "lint"]);
+        assert_eq!(s.wfruns_list(None, None, 10).unwrap()[0].failed_checks, ["test", "e2e", "lint"]);
+
+        sql(&format!("INSERT INTO gates (id, task_id, kind, state, created_at, run_id, run_stage) VALUES ('gt-1', '{}', 'stage', 'pending', 'x', '{}', 's1')", root.id, run.id));
+        let fix = || s.gates_list(None, None, 10).unwrap()[0].check_fix.clone();
+        assert_eq!(fix(), None, "no fixer changed anything");
+        for (word, deciding) in [("files", false), ("deciding", true), ("later", true)] {
+            sql(&format!(r#"UPDATE wf_run_stages SET checks = '{{"rows":[],"changed":"{word}"}}' WHERE stage = 's1'"#));
+            assert_eq!(fix(), Some(CheckFix { deciding }), "{word}");
+        }
+        sql(r#"UPDATE wf_run_stages SET checks = '{"rows":[],"changed":7}' WHERE stage = 's1'"#);
+        assert_eq!(fix(), Some(CheckFix { deciding: true }), "a value that is no text never breaks the gate list");
+        sql("UPDATE wf_run_stages SET checks = 'not json' WHERE stage = 's1'");
+        assert_eq!(fix(), None, "a row that does not read never breaks the gate list");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3946,6 +4066,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// V4-4 to V4-6: the rows of V4-2 read as pressed, a run has no kept folder, and a host of 42 steps refuses the store.
+    #[test]
+    fn step_43_marks_the_rows_there_are_as_pressed_and_raises_the_floor() {
+        let d = dir("pressed-step");
+        drop(Store::open_steps(&d, &MIGRATIONS[..42]).unwrap());
+        let c = Connection::open(db_path(&d)).unwrap();
+        c.execute("INSERT INTO check_runs (id, repo, folder, name, command, approval, by, state, asked_at) VALUES ('ck-old', '/r', '/r', 'test', 'npm test', 'h', 'desktop', 'waiting', 'x')", []).unwrap();
+        c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+        c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at) VALUES ('ex-old', 'tk-old', 1, 's', 'running', 'running', 'x')", []).unwrap();
+        drop(c);
+        let s = Store::open(&d).unwrap();
+        let row = s.check_run("ck-old").unwrap().unwrap();
+        assert_eq!((row.pressed, row.stop_asked, row.state.as_str()), (true, false, "waiting"));
+        assert_eq!(s.execution_folder("ex-old").unwrap(), None);
+        s.execution_ran_in("ex-old", "/w").unwrap();
+        assert_eq!(s.execution_folder("ex-old").unwrap().as_deref(), Some("/w"));
+        assert_eq!(s.execution_folder("ex-none").unwrap(), None);
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            let floor: i64 = c.query_row("SELECT floor FROM store_floor WHERE step = 43", [], |r| r.get(0)).unwrap();
+            assert_eq!(floor, 43);
+            c.query_row("SELECT count(checks) FROM wf_run_stages", [], |r| r.get::<_, i64>(0)).unwrap();
+        }
+        drop(s);
+        let before = kept(&d);
+        let err = Store::open_steps(&d, &MIGRATIONS[..42]).err().expect("a host of 42 steps is refused");
+        assert!(err.contains("newer"), "{err}");
+        assert_eq!(kept(&d), before, "and leaves it as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// V4-2: a store of 41 steps gets the table of check runs and floor 42; the host of 41 steps then refuses it and leaves it as it was.
     #[test]
     fn step_42_adds_the_check_runs_and_raises_the_floor() {
@@ -3985,6 +4136,17 @@ mod tests {
         assert_eq!(s.check_run_add(&asked("/r", "test")).unwrap(), (first.clone(), false), "a second press gives the row that is there");
         assert!(s.check_run_add(&asked("/r", "lint")).unwrap().1 && s.check_run_add(&asked("/w", "test")).unwrap().1);
         assert_eq!(s.check_runs_open().unwrap().iter().map(|r| (r.folder.as_str(), r.name.as_str())).collect::<Vec<_>>(), [("/r", "test"), ("/r", "lint"), ("/w", "test")], "oldest first");
+
+        // a preparing row takes who asked from the rows that wait now, not from what its maker looked at before
+        let old = CheckRunRow { pressed: false, ..asked("/q", "test") };
+        s.check_run_add(&old).unwrap();
+        s.check_run_add(&CheckRunRow { by: "desktop:later".into(), pressed: true, ..old.clone() }).unwrap();
+        let (preparing, _) = s.check_run_add(&CheckRunRow { name: String::new(), ..old.clone() }).unwrap();
+        assert_eq!((preparing.by.as_str(), preparing.pressed), ("desktop:later", true));
+        // a press that names the preparing command itself keeps the owner's, whatever waits
+        s.check_run_add(&CheckRunRow { folder: "/s".into(), by: "restart:x".into(), ..old.clone() }).unwrap();
+        let (own, made) = s.check_run_add(&CheckRunRow { folder: "/s".into(), name: String::new(), by: "desktop:owner".into(), pressed: true, ..old }).unwrap();
+        assert_eq!((made, own.by.as_str(), own.pressed), (true, "desktop:owner", true));
 
         let running = CheckRunRow { state: "running".into(), fenced: Some(true), stamp: Some("s".into()), started_at: Some(now_iso()), ..first.clone() };
         assert!(!s.check_run_changed_by_a_run(&first.id).unwrap(), "a waiting row has nothing to mark");

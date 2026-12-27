@@ -306,6 +306,14 @@ pub(super) fn item_busy_in(c: &Connection, id: &str) -> Result<bool, String> {
 }
 
 impl Store {
+    /// The newest Lượt giao of a Việc: its Task and its folder.
+    pub(in crate::host) fn item_newest_root(&self, item: &str) -> Result<Option<(String, String)>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT id, cwd FROM tasks WHERE work_item_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1", [item], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(db_err)
+    }
+
     /// The Việc a phone lists: Đang làm and Chờ duyệt first, then Chưa giao, newest change first inside each group, at most `cap`; and whether any
     /// was left out. Two statements under one hold, whatever the number of rows: the rows (the page is chosen first, then the newest Lượt giao is
     /// read for those rows only), then which of them are going for the phone (D14).

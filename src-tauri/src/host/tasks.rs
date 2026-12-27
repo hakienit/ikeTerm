@@ -14,6 +14,7 @@ mod api;
 mod audit;
 mod check_runs;
 mod checks;
+pub(super) use checks::hidden;
 #[cfg(test)]
 mod checks_tests;
 mod column_rules;
@@ -580,9 +581,8 @@ impl Tasks {
             return Err(err(ErrorCode::Exists, format!("session {session} is running")));
         }
         let e = self.store.execution_create(&task.id, session, Self::run_decider(&task)).map_err(from_store)?;
-        if let Some(cwd) = &a.cwd {
-            self.checks_run_in(&e.id, cwd);
-        }
+        // with none asked for, which folder the session opens in is not known here: kept as empty, never taken for the Task's
+        self.checks_run_in(&e.id, a.cwd.as_deref().unwrap_or(""));
         // From here on the run exists: whatever goes wrong before a session runs it ends the run, so it is never left `starting`.
         let spawn_it = || -> Result<(), ErrorBody> {
             if a.claude_session.is_some() {

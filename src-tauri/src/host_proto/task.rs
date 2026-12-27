@@ -203,6 +203,9 @@ pub struct Gate {
     /// For a stage gate of a stage with `push` (IKE-273): what the host pushes and opens a pull request of once the gate is approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<PushGate>,
+    /// A check fixer changed files after the steps ran (13.9): the page says so wherever the gate can be approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_fix: Option<CheckFix>,
 }
 
 /// What a push gate shows before anything leaves the machine (docs/h2b-gated-push-spec.md section 8.2). Every list is capped, so a list of
@@ -443,4 +446,10 @@ pub struct NewTask {
     /// would run the Task with no ceiling: a client sends it only to a host that lists the cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<Grant>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CheckFix {
+    /// Among the changed files is one that decides what the checks run.
+    pub deciding: bool,
 }

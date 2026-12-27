@@ -463,6 +463,55 @@
       ],
       "prepare": null
     },
+    "network": {
+      "repo": "/Users/me/shop",
+      "list": {
+        "id": "cl-1",
+        "repo": "/Users/me/shop",
+        "checks": [
+          {
+            "name": "typecheck",
+            "command": "npm run typecheck",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "test",
+            "command": "npm run test",
+            "minutes": 10,
+            "required": true
+          },
+          {
+            "name": "lint",
+            "command": "npm run lint",
+            "minutes": 10,
+            "required": false
+          }
+        ],
+        "prepare": "npm ci",
+        "state": "void",
+        "approvedAt": "2026-12-20T09:00:00Z",
+        "void": "network"
+      },
+      "checks": [
+        {
+          "name": "typecheck",
+          "required": true,
+          "run": null
+        },
+        {
+          "name": "test",
+          "required": true,
+          "run": null
+        },
+        {
+          "name": "lint",
+          "required": false,
+          "run": null
+        }
+      ],
+      "prepare": null
+    },
     "folderGone": {
       "repo": "/Users/me/shop",
       "list": {

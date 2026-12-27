@@ -100,7 +100,7 @@ pub(super) fn split(command: &str) -> Result<Vec<String>, NotACommand> {
 
 /// A character the owner cannot see in a box of text, in a name or a command, quoted or not: what the record's filter and a step's output take
 /// for hidden, and the fillers and marks that show as nothing.
-fn hidden(text: &str) -> bool {
+pub(in crate::host) fn hidden(text: &str) -> bool {
     text.chars().any(|c| {
         c.is_control()
             || is_format(c)
@@ -205,8 +205,15 @@ fn holds_secret(filter: &Filter, command: &str, args: &[String]) -> bool {
 
 /// `approved_hash`: over the values of the row, the body parsed first so that the order of its keys does not matter. `None`: the body is no JSON.
 pub(super) fn list_hash(repo: &str, repo_made: Option<&str>, can_fence: bool, body: &str) -> Option<String> {
+    list_hash_as(HASH_VERSION, repo, repo_made, can_fence, body)
+}
+
+/// Raised to 2 when checks began to run (V4-2): a list approved before was not asked about the network, so it is approved once more.
+const HASH_VERSION: u32 = 2;
+
+pub(super) fn list_hash_as(version: u32, repo: &str, repo_made: Option<&str>, can_fence: bool, body: &str) -> Option<String> {
     let body: Value = serde_json::from_str(body).ok()?;
-    Some(super::api::sha256_hex(&json!({ "v": 1, "repo": repo, "repoMade": repo_made, "canFence": can_fence, "body": body }).to_string()))
+    Some(super::api::sha256_hex(&json!({ "v": version, "repo": repo, "repoMade": repo_made, "canFence": can_fence, "body": body }).to_string()))
 }
 
 /// The creation time of the folder `repo`, at full precision. `Ok(None)`: no folder is there. `Err`: it may be there and its time cannot be read.
@@ -231,8 +238,9 @@ fn time_text(t: SystemTime) -> String {
 /// Why the approval of a row no longer holds, `fenced` being whether the host can fence now. In the order of 11.4.
 pub(super) fn void_of(row: &CheckRow, fenced: bool) -> Option<&'static str> {
     let (None, Some(approved)) = (&row.fence_void, &row.approved_hash) else { return Some("fence") };
-    if list_hash(&row.repo, row.repo_made.as_deref(), row.can_fence, &row.body).as_ref() != Some(approved) {
-        return Some("changed");
+    let hash = |version| list_hash_as(version, &row.repo, row.repo_made.as_deref(), row.can_fence, &row.body);
+    if hash(HASH_VERSION).as_ref() != Some(approved) {
+        return Some(if hash(1).as_ref() == Some(approved) { "network" } else { "changed" });
     }
     // only after the hash: the path of a row that was edited is not looked at
     if let Some(then) = &row.repo_made {

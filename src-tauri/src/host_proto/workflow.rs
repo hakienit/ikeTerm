@@ -106,6 +106,9 @@ pub struct Stage {
     /// label names that one gate. Off is no key, so a host of before reads the stage.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push: bool,
+    /// The names of the checks that must read "Đạt" before the stage ends (V4-4). Empty is no key, so a host before it reads the stage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -383,6 +386,12 @@ pub struct RunStage {
     /// round. In the order of the rounds, and in a round as they were made (IKE-389).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loop_tasks: Vec<LoopTask>,
+    /// The stage's required checks once it asked for them (13.5), in the order it names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<super::StageCheck>,
+    /// The Tasks of the check fixers, oldest first. Not in `loop_tasks`: a client before it would draw one as a step with no role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_fixes: Vec<String>,
 }
 
 /// `round` counts from 0. The fixer of round n works after the steps of round n; its work is what the steps of round n + 1 check.
@@ -463,6 +472,10 @@ pub struct WorkflowRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<RunProgress>,
     pub stages: Vec<RunStage>,
+    /// The checks that did not pass of the stage the run failed on, in a list too. A proven Desktop's only (C15): names are not sent to
+    /// another connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_checks: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -688,4 +701,39 @@ pub struct NotesOk {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct NoteOk {
     pub note: RepoNote,
+}
+
+/// `workflow.put` (13.6): the workflow, the roles it uses, and the host's copy the owner was shown (`null`: the host had none).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowPut {
+    pub workflow: Workflow,
+    pub roles: Vec<Role>,
+    #[serde(default)]
+    pub seen: Option<Workflow>,
+}
+
+/// `added` and `kept` are Role ids: a Role the host has stays as the host has it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowPutOk {
+    pub workflow: Workflow,
+    pub added: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+/// What `host_workflow_look` says of a host's copy: `state` is `absent`, `there` or `unreadable`. `roles`: every Role on the host, none
+/// when unreadable.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HostWorkflow {
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<Workflow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    pub roles: Vec<Role>,
+    /// That host takes a workflow with stage checks (`workflow.checks`). Filled by the forward from what the host lists; none does before R10.
+    #[serde(default)]
+    pub stage_checks: bool,
 }

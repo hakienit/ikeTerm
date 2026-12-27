@@ -1,7 +1,7 @@
 //! V4-2 (IKE-412, docs/v4-quality-gates-spec.md 10.5 to 10.7): the worker, `check.run`, `check.stop` and `check.results`. The runner is stood
 //! in for and the fence's reading is set by each test, so nothing is fenced for real; git is, in folders of its own.
 use super::*;
-use crate::host::audit::{KeySource, MemKeys};
+use crate::host::audit::{KeyMode, KeySource, MemKeys};
 use crate::host::command_run::Output;
 use crate::host::known::{Unread, Values};
 use crate::host::runtime::claude::sandbox::reading_for_tests;
@@ -876,8 +876,10 @@ fn the_events_of_a_check_name_its_item_and_its_run() {
         assert_eq!((event["corr"].as_str(), event["data"]["execution"].as_str()), (Some(item.id.as_str()), Some(run.id.as_str())), "{event}");
         assert!(event.get("cause").is_none());
     }
-    // a host that started after the run knows only its Task's folder, which is where this one ran
-    r.t.check_work.ran.lock().unwrap().clear();
+    // the folder is kept with the run, so a host that started after it knows where it ran
+    r.t.check_run(&CheckRunArgs { folder: r.repo.clone(), execution: Some(run.id.clone()), ..Default::default() }, &r.desk).unwrap();
+    // a run of an older host has none kept: its Task's folder
+    sql(&r, "UPDATE executions SET cwd = NULL");
     r.t.check_run(&CheckRunArgs { folder: r.repo.clone(), execution: Some(run.id), ..Default::default() }, &r.desk).unwrap();
 }
 
@@ -924,6 +926,18 @@ fn a_terminal_run_started_in_a_folder_of_its_own_can_be_named() {
     let task = r.t.create(&NewTask { title: "A tab".into(), prompt: "p".into(), cwd: r.d.to_str().unwrap().into(), repo: None, legacy: None, grant: None }).unwrap();
     let run = r.t.start(&ExecutionStart { task: task.id, session: Some("s-named".into()), cwd: Some(r.repo.clone()), argv: vec!["/bin/sh".into(), "-c".into(), "true".into()], cols: Some(80), rows: Some(24), ..Default::default() }).unwrap();
     r.t.check_run(&CheckRunArgs { folder: r.repo.clone(), execution: Some(run.id), ..Default::default() }, &r.desk).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_run_started_with_no_folder_is_not_taken_for_one_in_its_tasks() {
+    let r = rig("no-folder");
+    one(&r);
+    let task = r.t.create(&NewTask { title: "A tab".into(), prompt: "p".into(), cwd: r.repo.clone(), repo: None, legacy: None, grant: None }).unwrap();
+    let run = r.t.start(&ExecutionStart { task: task.id, session: Some("s-none".into()), cwd: None, argv: vec!["/bin/sh".into(), "-c".into(), "true".into()], cols: Some(80), rows: Some(24), ..Default::default() }).unwrap();
+    assert_eq!(r.t.folder_of(&run), None);
+    let named = CheckRunArgs { folder: r.repo.clone(), execution: Some(run.id), ..Default::default() };
+    assert_eq!(r.t.check_run(&named, &r.desk).unwrap_err().code, ErrorCode::InvalidArgs);
 }
 
 #[test]
@@ -1128,7 +1142,7 @@ fn a_stopped_preparing_command_refuses_what_waits_at_once_and_is_not_run_again()
     r.t.checks_pass();
     assert_eq!(*seen.lock().unwrap(), ["refused", "refused"]);
     assert_eq!(ran(&r), ["npm ci"]);
-    assert_eq!(results_in(&r, &r.repo).prepare.unwrap().state, "lost");
+    assert_eq!(results_in(&r, &r.repo).prepare.unwrap().state, "stopped", "the press was kept, so the next host does not read it as lost");
     for id in ids {
         assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref()), ("refused", Some("prepare")));
     }
@@ -1252,4 +1266,745 @@ fn a_press_on_a_host_that_is_stopping_is_refused_and_makes_no_row() {
     r.t.host.set_stopping();
     assert_eq!(press_in(&r, &r.repo, None).unwrap_err().code, ErrorCode::HostStopping);
     assert!(r.t.store.check_runs_open().unwrap().is_empty());
+}
+
+/// The row of the preparing command of the newest ask.
+fn preparing(r: &Rig) -> CheckRunRow {
+    r.t.store.check_runs_of(&r.repo).unwrap().into_iter().find(|row| row.name.is_empty()).unwrap()
+}
+
+#[test]
+fn after_a_restart_what_waited_is_no_longer_by_hand_and_a_press_makes_it_so_again() {
+    let r = rig("restart-by");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    let ids: Vec<String> = press_in(&r, &r.repo, None).unwrap().into_iter().map(|run| run.id).collect();
+    assert_eq!((row(&r, &ids[0]).by.as_str(), row(&r, &ids[0]).pressed), ("desktop", true));
+    r.t.checks_take_over();
+    r.t.checks_take_over();
+    for id in &ids {
+        assert_eq!((row(&r, id).by.as_str(), row(&r, id).pressed), ("restart:desktop", false), "once, however often the host starts");
+    }
+    assert_eq!(press_in(&r, &r.repo, Some(&["test"])).unwrap()[0].id, ids[0]);
+    assert_eq!((row(&r, &ids[0]).by.as_str(), row(&r, &ids[0]).pressed), ("desktop", true));
+    assert_eq!((row(&r, &ids[1]).by.as_str(), row(&r, &ids[1]).pressed), ("restart:desktop", false), "only the one pressed");
+}
+
+#[test]
+fn until_what_waited_is_taken_over_no_check_is_asked_or_started() {
+    let r = rig("restart-stuck");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    let id = press_in(&r, &r.repo, Some(&["test"])).unwrap()[0].id.clone();
+    sql(&r, "CREATE TRIGGER no_restart BEFORE UPDATE OF pressed ON check_runs WHEN NEW.pressed = 0 BEGIN SELECT RAISE(ABORT, 'no'); END");
+    r.t.checks_take_over();
+    assert_eq!(r.t.checks_pass(), Some(LOOK_AGAIN));
+    assert!(press_in(&r, &r.repo, None).is_err());
+    assert_eq!((ran(&r).len(), r.t.store.check_runs_open().unwrap().len()), (0, 1));
+    sql(&r, "DROP TRIGGER no_restart");
+    assert_eq!(r.t.checks_pass(), None);
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).by.as_str()), ("passed", "restart:desktop"));
+    // written once: a later pass leaves a new press as it is
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).by, "desktop");
+}
+
+#[test]
+fn a_run_stopped_by_the_owner_whose_end_was_not_written_reads_stopped_at_the_next_start() {
+    let r = rig("stop-lost");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let waiting = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!(row(&r, &waiting).state, "passed");
+    // `npm test` again, the preparing command having passed: stopped, and the host dies before the end is written
+    let id = press(&r).id;
+    sql(&r, &format!("UPDATE check_runs SET state = 'running' WHERE id = '{id}'"));
+    r.t.check_stop(&IdRef { id: id.clone() }, &r.desk).unwrap();
+    assert!(row(&r, &id).stop_asked);
+    r.t.checks_take_over();
+    assert_eq!(row(&r, &id).state, "stopped");
+    // the preparing command, stopped the same way: what waited then is refused, and it is not asked again
+    let r = rig("stop-lost-prepare");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let waiting = press(&r).id;
+    sql(&r, &format!("INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, state, asked_at, stop_asked) SELECT 'ck-prep', repo, folder, folder_made, '', 'npm ci', approval, by, 'running', asked_at, 1 FROM check_runs WHERE id = '{waiting}'"));
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    assert_eq!((preparing(&r).state.as_str(), row(&r, &waiting).state.as_str(), ran(&r).len()), ("stopped", "refused", 0));
+    // and when that refusal was not written: still not asked for a check that was waiting then
+    sql(&r, &format!("UPDATE check_runs SET state = 'waiting', reason = NULL, asked_at = '2000-01-01T00:00:00Z' WHERE id = '{waiting}'"));
+    r.t.checks_pass();
+    assert_eq!((row(&r, &waiting).state.as_str(), row(&r, &waiting).reason.as_deref(), ran(&r).len()), ("refused", Some("prepare"), 0));
+}
+
+#[test]
+fn a_preparing_command_lost_twice_in_a_row_is_not_asked_for_a_third_time() {
+    let r = rig("lost-twice");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press(&r).id;
+    // the host dies while the preparing command runs, twice
+    for (lost, state) in [(1, "waiting"), (2, "waiting")] {
+        let prepare = r.t.store.check_runs_open().unwrap().into_iter().find(|row| row.name.is_empty());
+        let prepare = prepare.map(|p| p.id).unwrap_or_else(|| {
+            sql(&r, &format!("INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, state, asked_at) SELECT 'ck-{lost}', repo, folder, folder_made, '', 'npm ci', approval, by, 'waiting', asked_at FROM check_runs WHERE id = '{id}'"));
+            format!("ck-{lost}")
+        });
+        sql(&r, &format!("UPDATE check_runs SET state = 'running' WHERE id = '{prepare}'"));
+        r.t.checks_take_over();
+        assert_eq!((row(&r, &prepare).state.as_str(), row(&r, &id).state.as_str()), ("lost", state));
+    }
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("prepare"), 0));
+    // pressed by itself it runs, and passes: the checks follow again
+    press_in(&r, &r.repo, Some(&[""])).unwrap();
+    press(&r);
+    r.t.checks_pass();
+    assert_eq!(ran(&r), ["npm ci", "npm test"]);
+}
+
+#[test]
+fn a_list_approved_before_checks_ran_is_void_until_approved_again() {
+    let r = rig("v1-list");
+    one(&r);
+    let list = r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0);
+    let old = super::super::checks::list_hash_as(1, &list.repo, list.repo_made.as_deref(), list.can_fence, &list.body).unwrap();
+    assert_ne!(Some(&old), list.approved_hash.as_ref());
+    sql(&r, &format!("UPDATE check_lists SET approved_hash = '{old}'"));
+    let got = results_in(&r, &r.repo).list.unwrap();
+    assert_eq!((got.state.as_str(), got.void.as_deref()), ("void", Some("network")));
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("approval"), 0));
+    one(&r);
+    assert_eq!(results_in(&r, &r.repo).list.unwrap().state, "approved");
+}
+
+#[test]
+fn a_run_whose_folder_cannot_be_read_counts_as_one_that_may_be_here() {
+    let r = rig("folder-unread");
+    one(&r);
+    let elsewhere = r.d.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let run = hang_in(&r.t, elsewhere.to_str().unwrap());
+    sql(&r, "ALTER TABLE executions RENAME COLUMN cwd TO gone");
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), last(&r).waits_for.as_deref(), ran(&r).len()), ("waiting", Some("run"), 0));
+    sql(&r, "ALTER TABLE executions RENAME COLUMN gone TO cwd");
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "passed");
+    over(&r, &run);
+}
+
+#[test]
+fn a_preparing_row_is_made_from_what_was_rewritten_and_a_press_raises_an_open_one() {
+    let r = rig("restart-prepare");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], Some("npm ci"));
+    press_in(&r, &r.repo, Some(&["test"])).unwrap();
+    sql(&r, "CREATE TRIGGER no_restart BEFORE UPDATE OF pressed ON check_runs WHEN NEW.pressed = 0 BEGIN SELECT RAISE(ABORT, 'no'); END");
+    r.t.checks_take_over();
+    sql(&r, "DROP TRIGGER no_restart");
+    let made: Arc<Mutex<Vec<(String, bool)>>> = Default::default();
+    let (into, t) = (made.clone(), r.t.clone());
+    next(&r, Box::new(move |call, _| {
+        let prepare = |t: &Tasks| t.store.check_runs_open().unwrap().into_iter().find(|row| row.name.is_empty()).unwrap();
+        into.lock().unwrap().push((prepare(&t).by, prepare(&t).pressed));
+        done(Ended::Exited(Some(1)), call.fenced, b"")
+    }));
+    // the rewrite is written in this very pass
+    r.t.checks_pass();
+    assert_eq!(*made.lock().unwrap(), [("restart:desktop".to_string(), false)]);
+    // a press of another check, a new row, raises the preparing row that waits for the folder
+    let r = rig("raise-prepare");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], Some("npm ci"));
+    let id = press_in(&r, &r.repo, Some(&["test"])).unwrap()[0].id.clone();
+    sql(&r, &format!("INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, state, asked_at) SELECT 'ck-prep', repo, folder, folder_made, '', 'npm ci', approval, 'restart:desktop', 'waiting', asked_at FROM check_runs WHERE id = '{id}'"));
+    press_in(&r, &r.repo, Some(&["lint"])).unwrap();
+    assert_eq!((row(&r, "ck-prep").by.as_str(), row(&r, "ck-prep").pressed), ("desktop", true));
+}
+
+#[test]
+fn a_stopped_preparing_command_is_asked_again_only_for_what_is_asked_after_the_stop() {
+    let r = rig("stop-waiting-prepare");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press(&r).id;
+    sql(&r, &format!("INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, state, asked_at) SELECT 'ck-prep', repo, folder, folder_made, '', 'npm ci', approval, by, 'waiting', asked_at FROM check_runs WHERE id = '{id}'"));
+    // the preparing command is stopped while it waits, and the refusal of what waits for it is not written
+    sql(&r, "CREATE TRIGGER no_refusal BEFORE UPDATE ON check_runs WHEN NEW.state = 'refused' BEGIN SELECT RAISE(ABORT, 'no'); END");
+    r.t.check_stop(&IdRef { id: "ck-prep".into() }, &r.desk).unwrap();
+    assert_eq!((row(&r, "ck-prep").state.as_str(), row(&r, &id).state.as_str()), ("stopped", "waiting"));
+    sql(&r, "DROP TRIGGER no_refusal");
+    // asked in the very second of the stop: it counts as waiting then
+    sql(&r, "UPDATE check_runs SET ended_at = asked_at WHERE id = 'ck-prep'");
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("prepare"), 0));
+    // asked after it: the preparing command is asked anew
+    sql(&r, "UPDATE check_runs SET ended_at = '2000-01-01T00:00:00Z' WHERE id = 'ck-prep'");
+    press(&r);
+    r.t.checks_pass();
+    assert_eq!(ran(&r), ["npm ci", "npm test"]);
+}
+
+#[test]
+fn an_end_that_only_waits_to_be_written_does_not_hold_the_re_arm() {
+    let r = rig("rearm-unwritten");
+    one(&r);
+    r.t.automatic_stop_and_wait(&crate::host::tasks::switch::Stopper::Cli).unwrap();
+    let id = press(&r).id;
+    refuse_ends(&r);
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "running");
+    assert!(!r.t.automatic_rearm("desktop").unwrap().stopped);
+}
+
+#[test]
+fn the_folder_of_a_run_is_kept_and_one_that_cannot_be_written_is_unknown() {
+    let r = rig("folder-kept");
+    let run = going(&r);
+    assert_eq!(r.t.store.execution_folder(&run.id).unwrap(), Some(r.repo.clone()), "the Task's own too: a Task's folder is not proof of where it ran");
+    assert_eq!(r.t.folder_of(&run), Some(r.repo.clone()));
+    let elsewhere = r.d.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let elsewhere = resolved(elsewhere.to_str().unwrap());
+    r.t.checks_run_in(&run.id, &elsewhere);
+    assert_eq!(r.t.folder_of(&run), Some(elsewhere.clone()));
+    let other = r.d.join("other");
+    assert!(!r.t.headless_in(&resolved(other.to_str().unwrap())));
+    sql(&r, "CREATE TRIGGER no_folder BEFORE UPDATE OF cwd ON executions BEGIN SELECT RAISE(ABORT, 'no'); END");
+    r.t.checks_run_in(&run.id, &elsewhere);
+    assert_eq!(r.t.folder_of(&run), None);
+    assert!(r.t.headless_in(&resolved(other.to_str().unwrap())), "it may be anywhere");
+    sql(&r, "DROP TRIGGER no_folder");
+    r.t.checks_run_in(&run.id, &elsewhere);
+    assert_eq!(r.t.folder_of(&run), Some(elsewhere));
+    over(&r, &run);
+}
+
+/// A Việc of `repo`, with no Lượt giao yet.
+fn work_item(r: &Rig, repo: Option<&str>) -> String {
+    let new = ItemCreate { title: "Fix".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: repo.map(String::from), assignee_target: None };
+    r.t.item_create(&new, &r.desk).unwrap().id
+}
+
+/// Its newest Lượt giao, in `folder`.
+fn give(r: &Rig, item: &str, task: &str, folder: &str) {
+    sql(r, &format!("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, work_item_id) VALUES ('{task}', 't', 'p', '{folder}', 'active', 'new', '2030-01-01T00:00:00Z', 'x', '{item}')"));
+}
+
+fn asked(r: &Rig, item: &str) -> Vec<(String, String)> {
+    r.t.check_unmet(&CheckUnmetArgs { item: item.into() }, &r.desk).unwrap().unmet.into_iter().map(|u| (u.name, u.state)).collect()
+}
+
+fn pairs(of: &[(&str, &str)]) -> Vec<(String, String)> {
+    of.iter().map(|(name, state)| (name.to_string(), state.to_string())).collect()
+}
+
+fn all(r: &Rig) {
+    while r.t.store.check_runs_open().unwrap().iter().any(|row| row.state == "waiting") {
+        r.t.checks_pass();
+    }
+}
+
+fn three(r: &Rig) {
+    approve(r, vec![check("test", "npm test"), check("lint", "npm run lint"), CheckDef { required: false, ..check("extra", "npm run extra") }], None);
+}
+
+/// A second repo with one commit, its own list of one check named `test`, required or not.
+fn second(r: &Rig, required: bool) -> String {
+    let dir = r.d.join("repo2");
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("b.txt"), "b").unwrap();
+    git(&dir, &["add", "b.txt"]);
+    git(&dir, &["commit", "-q", "-m", "b"]);
+    let repo = resolved(dir.to_str().unwrap());
+    let can_fence = sandbox::fences(&sandbox::check_state(&r.d));
+    r.t.check_save(&CheckSave { repo: repo.clone(), checks: vec![CheckDef { required, ..check("test", "npm test") }], prepare: None, can_fence }, &r.desk).unwrap();
+    repo
+}
+
+#[test]
+fn xong_asks_for_every_required_check_that_does_not_pass_now() {
+    let r = rig("unmet-table");
+    three(&r);
+    let item = work_item(&r, Some(&r.repo));
+    assert!(r.t.item_unmet(&item).unwrap().is_none(), "no Lượt giao: as today");
+    assert_eq!(asked(&r, &item), pairs(&[]));
+    give(&r, &item, "tk-g", &r.repo);
+    assert_eq!(asked(&r, &item), pairs(&[("test", "never"), ("lint", "never")]));
+    press(&r);
+    assert_eq!(asked(&r, &item), pairs(&[("test", "waiting"), ("lint", "waiting")]));
+    next(&r, Box::new(|call, _| done(Ended::Exited(Some(0)), call.fenced, b"")));
+    next(&r, Box::new(|call, _| done(Ended::Exited(Some(1)), call.fenced, b"")));
+    all(&r);
+    assert_eq!(asked(&r, &item), pairs(&[("lint", "failed")]));
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "changed").unwrap();
+    assert_eq!(asked(&r, &item), pairs(&[("test", "stale"), ("lint", "stale")]));
+    press(&r);
+    all(&r);
+    assert_eq!(asked(&r, &item), pairs(&[]), "all pass on this content; the optional one is not asked for");
+    // the newest Lượt giao is the one asked about
+    let plain = r.d.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    give(&r, &item, "tk-g2", plain.to_str().unwrap());
+    assert_eq!(asked(&r, &item), pairs(&[("test", "never"), ("lint", "never")]));
+    give(&r, &item, "tk-g3", &r.repo);
+    // results of an earlier folder at this path are not of this one
+    sql(&r, "UPDATE check_runs SET folder_made = 'earlier'");
+    assert_eq!(asked(&r, &item), pairs(&[("test", "never"), ("lint", "never")]));
+}
+
+#[test]
+fn a_list_that_is_void_or_unreadable_is_not_the_same_as_no_list() {
+    let r = rig("unmet-void");
+    three(&r);
+    let item = work_item(&r, Some(&r.repo));
+    give(&r, &item, "tk-g", &r.repo);
+    sql(&r, "UPDATE check_lists SET approved_hash = 'other'");
+    assert_eq!(asked(&r, &item), pairs(&[("test", "stale"), ("lint", "stale")]), "void before anything ran: not \"never\"");
+    three(&r);
+    press(&r);
+    all(&r);
+    assert_eq!(asked(&r, &item), pairs(&[]));
+    sql(&r, "UPDATE check_lists SET approved_hash = 'other'");
+    assert_eq!(asked(&r, &item), pairs(&[("test", "stale"), ("lint", "stale")]));
+    sql(&r, "UPDATE check_lists SET body = 'no'");
+    assert_eq!(asked(&r, &item), pairs(&[("", "stale")]));
+    sql(&r, "DELETE FROM check_lists");
+    assert_eq!(asked(&r, &item), pairs(&[]), "a list the owner removed is no list");
+}
+
+#[test]
+fn a_folder_that_requires_nothing_goes_by_the_list_of_the_vis_repo() {
+    let r = rig("unmet-repo");
+    three(&r);
+    let plain = r.d.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let item = work_item(&r, Some(&r.repo));
+    give(&r, &item, "tk-g", plain.to_str().unwrap());
+    assert_eq!(asked(&r, &item), pairs(&[("test", "never"), ("lint", "never")]));
+    let none = work_item(&r, None);
+    give(&r, &none, "tk-n", plain.to_str().unwrap());
+    assert_eq!(asked(&r, &none), pairs(&[]), "a Việc with no repo");
+    // another repo with an optional list only: no result of the folder counts for the Việc's list
+    let other = second(&r, false);
+    let linked = work_item(&r, Some(&r.repo));
+    give(&r, &linked, "tk-l", &other);
+    press_in(&r, &other, None).unwrap();
+    all(&r);
+    assert_eq!(asked(&r, &linked), pairs(&[("test", "stale"), ("lint", "never")]));
+    // its own repo with optional checks only closes as today
+    let own = work_item(&r, Some(&other));
+    give(&r, &own, "tk-o", &other);
+    assert_eq!(asked(&r, &own), pairs(&[]));
+}
+
+#[test]
+fn a_folder_with_required_checks_of_its_own_is_asked_for_those() {
+    let r = rig("unmet-own");
+    three(&r);
+    let other = second(&r, true);
+    let item = work_item(&r, Some(&r.repo));
+    give(&r, &item, "tk-g", &other);
+    assert_eq!(asked(&r, &item), pairs(&[("test", "never")]));
+    press_in(&r, &other, None).unwrap();
+    all(&r);
+    assert_eq!(asked(&r, &item), pairs(&[]));
+}
+
+#[test]
+fn names_a_stage_gives_are_never_met_for_want_of_a_list() {
+    let r = rig("unmet-names");
+    let names = ["nope".to_string(), "test".to_string()];
+    let of = |folder: &str| r.t.checks_unmet(folder, None, Some(&names)).unwrap().unmet.into_iter().map(|u| (u.name, u.state)).collect::<Vec<_>>();
+    assert_eq!(of(&r.repo), pairs(&[("nope", "never"), ("test", "never")]));
+    let plain = r.d.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    three(&r);
+    assert_eq!(of(&r.repo), pairs(&[("test", "never"), ("nope", "never")]));
+    // a stage's names go by the folder's own list, never by the Việc's repo
+    let from_repo = r.t.checks_unmet(plain.to_str().unwrap(), Some(&r.repo), Some(&names)).unwrap();
+    assert_eq!((from_repo.unmet.len(), from_repo.list), (2, None));
+    press(&r);
+    all(&r);
+    assert_eq!(of(&r.repo), pairs(&[("nope", "never")]));
+    sql(&r, "UPDATE check_lists SET approved_hash = 'other'");
+    assert_eq!(of(&r.repo), pairs(&[("test", "stale"), ("nope", "never")]));
+    sql(&r, "UPDATE check_lists SET body = 'no'");
+    assert_eq!(of(&r.repo), pairs(&[("nope", "stale"), ("test", "stale")]));
+}
+
+#[test]
+fn the_last_results_of_a_folder_that_is_gone_stand() {
+    let r = rig("unmet-gone");
+    approve(&r, vec![check("test", "npm test")], None);
+    let gone = r.d.join("gone");
+    let folder = gone.to_str().unwrap();
+    let folder = resolved(folder);
+    let item = work_item(&r, Some(&r.repo));
+    give(&r, &item, "tk-g", &folder);
+    assert_eq!(asked(&r, &item), pairs(&[("test", "never")]), "gone and nothing ran there: the Việc's list");
+    sql(&r, &format!("INSERT INTO check_runs (id, repo, folder, name, command, approval, by, state, asked_at) VALUES ('ck-g', '{}', '{folder}', 'test', 'npm test', 'h', 'desktop', 'passed', '2030-01-01T00:00:00Z')", r.repo));
+    assert_eq!(asked(&r, &item), pairs(&[]));
+    sql(&r, "UPDATE check_runs SET state = 'failed'");
+    assert_eq!(asked(&r, &item), pairs(&[("test", "failed")]));
+    sql(&r, "UPDATE check_runs SET state = 'passed', changed = 'self'");
+    assert_eq!(asked(&r, &item), pairs(&[("test", "stale")]));
+}
+
+#[test]
+fn one_decision_at_a_time_measures_a_folder_and_each_takes_its_own_measure() {
+    let r = rig("unmet-turn");
+    one(&r);
+    press(&r);
+    all(&r);
+    let (t, folder) = (r.t.clone(), r.repo.clone());
+    let held: Arc<Mutex<Option<bool>>> = Default::default();
+    let into = held.clone();
+    let before = r.t.check_work.measures.load(Ordering::SeqCst);
+    *r.t.check_work.hook.lock().unwrap() = Some(("measured", Box::new(move || {
+        let turn = t.check_work.turns.lock().unwrap().get(&folder).cloned().unwrap();
+        *into.lock().unwrap() = Some(turn.try_lock().is_err());
+    })));
+    r.t.checks_unmet(&r.repo, None, None).unwrap();
+    r.t.checks_unmet(&r.repo, None, None).unwrap();
+    assert_eq!(*held.lock().unwrap(), Some(true));
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), before + 2);
+}
+
+#[test]
+fn an_answer_is_no_longer_the_same_after_a_new_row_or_a_list_saved_again() {
+    let r = rig("unmet-same");
+    one(&r);
+    let u = r.t.checks_unmet(&r.repo, Some(&r.repo), None).unwrap();
+    assert!(r.t.checks_same(&u).unwrap());
+    press(&r);
+    assert!(!r.t.checks_same(&u).unwrap(), "a row was asked");
+    let u = r.t.checks_unmet(&r.repo, None, None).unwrap();
+    all(&r);
+    assert!(!r.t.checks_same(&u).unwrap(), "it ended");
+    let u = r.t.checks_unmet(&r.repo, None, None).unwrap();
+    assert!(r.t.checks_same(&u).unwrap());
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    assert!(!r.t.checks_same(&u).unwrap(), "the list");
+    // the Việc's repo, when it is another one
+    let other = second(&r, true);
+    let u = r.t.checks_unmet(&r.repo, Some(&other), None).unwrap();
+    assert!(r.t.checks_same(&u).unwrap());
+    sql(&r, &format!("DELETE FROM check_lists WHERE repo = '{other}'"));
+    assert!(!r.t.checks_same(&u).unwrap());
+}
+
+#[test]
+fn check_get_gives_the_row_without_measuring_and_nothing_for_a_pruned_one() {
+    let r = rig("get");
+    one(&r);
+    let id = press(&r).id;
+    all(&r);
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "changed").unwrap();
+    let get = |id: &str| r.t.check_get(&IdRef { id: id.into() }, &r.desk).unwrap().run;
+    let before = r.t.check_work.measures.load(Ordering::SeqCst);
+    let run = get(&id).unwrap();
+    assert_eq!((run.state.as_str(), run.stale, run.output.as_deref()), ("passed", None, Some("fine\n")));
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), before);
+    assert_eq!(get("ck-none"), None);
+    sql(&r, "UPDATE check_runs SET state = 'refused', reason = 'unmeasured'");
+    assert!(get(&id).unwrap().message.is_some());
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), before);
+    let phone = ItemDecider::phone("p1");
+    assert_eq!(r.t.check_get(&IdRef { id }, &phone).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(r.t.check_unmet(&CheckUnmetArgs { item: "wi-none".into() }, &r.desk).unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(r.t.check_unmet(&CheckUnmetArgs { item: "wi-none".into() }, &phone).unwrap_err().code, ErrorCode::Forbidden);
+}
+
+fn lib_role(id: &str, name: &str) -> Role {
+    serde_json::from_value(json!({ "id": id, "name": name, "instruction": "do it" })).unwrap()
+}
+
+fn flow(id: &str, role: &str, checks: &[&str]) -> Workflow {
+    serde_json::from_value(json!({ "id": id, "name": id, "stages": [{ "id": "s1", "name": "Build", "arrangement": "sequence", "mode": "auto",
+        "steps": [{ "id": "p1", "role": role, "task": "{{task}}" }], "checks": checks }] }))
+    .unwrap()
+}
+
+fn put(r: &Rig, w: &Workflow, roles: Vec<Role>, seen: Option<&Workflow>) -> Result<WorkflowPutOk, ErrorBody> {
+    r.t.workflow_put(&WorkflowPut { workflow: w.clone(), roles, seen: seen.cloned() }, Some(&r.desk))
+}
+
+fn there(r: &Rig, id: &str) -> Option<Workflow> {
+    r.t.workflow_get(id).ok()
+}
+
+fn has_role(r: &Rig, id: &str) -> Option<String> {
+    r.t.role_list().unwrap().into_iter().find(|x| x.id == id).map(|x| x.name)
+}
+
+#[test]
+fn a_put_adds_the_roles_the_host_lacks_and_writes_only_over_the_copy_the_owner_saw() {
+    let r = rig("put");
+    r.t.role_save(&lib_role("kept-role", "Host")).unwrap();
+    let mut w = flow("wf-p", "kept-role", &[]);
+    w.stages[0].fix_loop = Some(FixLoop { fixer: "new-role".into(), max: 1 });
+    let done = put(&r, &w, vec![lib_role("kept-role", "Mine"), lib_role("new-role", "New")], None).unwrap();
+    assert_eq!((done.added, done.kept, done.workflow), (vec!["new-role".to_string()], vec!["kept-role".to_string()], w.clone()));
+    assert_eq!((has_role(&r, "kept-role").as_deref(), there(&r, "wf-p")), (Some("Host"), Some(w.clone())));
+    let mut other = w.clone();
+    other.description = "changed".into();
+    for seen in [None, Some(&other)] {
+        assert_eq!(put(&r, &other, vec![], seen).unwrap_err().code, ErrorCode::Exists);
+    }
+    assert_eq!(there(&r, "wf-p"), Some(w.clone()), "nothing written");
+    put(&r, &other, vec![], Some(&w)).unwrap();
+    assert_eq!(there(&r, "wf-p"), Some(other.clone()));
+    r.t.workflow_delete("wf-p").unwrap();
+    assert_eq!(put(&r, &other, vec![], Some(&other)).unwrap_err().code, ErrorCode::Exists, "gone");
+}
+
+#[test]
+fn a_put_that_is_refused_writes_neither_a_role_nor_the_workflow() {
+    let r = rig("put-refused");
+    put(&r, &flow("wf-a", "new-role", &[]), vec![lib_role("new-role", "New")], None).unwrap();
+    let q = flow("wf-q", "third", &[]);
+    let mut same_name = q.clone();
+    same_name.name = "wf-a".into();
+    for (w, roles, code) in [
+        (&q, vec![], ErrorCode::InvalidArgs),
+        (&q, vec![lib_role("third", "T"), lib_role("extra", "E")], ErrorCode::InvalidArgs),
+        (&q, vec![lib_role("third", "T"), lib_role("third", "T")], ErrorCode::InvalidArgs),
+        (&q, vec![lib_role("third", "")], ErrorCode::InvalidArgs),
+        (&flow("wf-q", "third", &["test"]), vec![lib_role("third", "T")], ErrorCode::InvalidArgs),
+        (&same_name, vec![lib_role("third", "T")], ErrorCode::Exists),
+    ] {
+        assert_eq!(put(&r, w, roles, None).unwrap_err().code, code, "{w:?}");
+        assert_eq!((has_role(&r, "third"), has_role(&r, "extra"), there(&r, "wf-q")), (None, None, None));
+    }
+}
+
+#[test]
+fn a_put_with_the_role_of_a_terminated_agent_writes_nothing() {
+    let r = rig("put-terminated");
+    r.t.role_save(&lib_role("old-role", "Old")).unwrap();
+    let draft: AgentDefSave = serde_json::from_value(json!({ "role": "old-role", "version": 0, "limits": { "runtime": "claude" } })).unwrap();
+    let def = r.t.agent_def_save(&draft, &r.desk).unwrap();
+    r.t.agent_def_move(&AgentDefMove { role: "old-role".into(), version: def.version, to: AgentState::Terminated }, &r.desk).unwrap();
+    let w = flow("wf-t", "old-role", &[]);
+    for gone in [false, true] {
+        if gone {
+            r.t.role_delete_by("old-role", Some(&r.desk)).unwrap();
+        }
+        assert_eq!(put(&r, &w, vec![lib_role("old-role", "Again")], None).unwrap_err().code, ErrorCode::InvalidArgs, "{gone}");
+        assert_eq!((there(&r, "wf-t"), has_role(&r, "old-role").is_none()), (None, gone));
+    }
+}
+
+#[test]
+fn a_required_check_that_goes_away_is_recorded_without_its_name() {
+    let r = rig("checks-removed");
+    one(&r);
+    // no save takes a stage with checks yet, so one is written as a later host would
+    let checked = flow("wf-c", "kept", &["test", "lint"]);
+    let plain = flow("wf-c", "kept", &[]);
+    let store = || r.t.store.wf_apply(&[lib_role("kept", "K")], std::slice::from_ref(&checked)).unwrap();
+    let rows = || r.t.store.audit_rows().unwrap().into_iter().filter(|x| x.kind == "workflow.checks_removed").collect::<Vec<_>>();
+    store();
+    r.t.workflow_save_by(&plain, Some(&r.desk)).unwrap();
+    let row = rows().remove(0);
+    assert_eq!((row.target_kind.as_str(), row.target_id.as_str(), row.outcome.as_deref()), ("workflow", "wf-c", Some("2")));
+    assert!(row.decider_id.is_some() && row.from_state.is_some() && row.to_state.is_some() && row.from_state != row.to_state);
+    assert!(!format!("{row:?}").contains("lint"), "{row:?}");
+    // none taken away: no row
+    r.t.workflow_save_by(&plain, Some(&r.desk)).unwrap();
+    r.t.workflow_delete_by("wf-c", Some(&r.desk)).unwrap();
+    assert_eq!(rows().len(), 1);
+    store();
+    put(&r, &plain, vec![], Some(&checked)).unwrap();
+    assert_eq!(rows().len(), 2);
+    store();
+    r.t.workflow_delete_by("wf-c", Some(&r.desk)).unwrap();
+    let row = rows().remove(2);
+    assert_eq!((row.outcome.as_deref(), row.to_state), (Some("2"), None));
+
+    // a row that cannot be written takes the change with it
+    store();
+    sql(&r, "CREATE TRIGGER no_row BEFORE INSERT ON audit_log WHEN NEW.kind = 'workflow.checks_removed' BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let before = rows().len();
+    assert!(r.t.workflow_save_by(&plain, Some(&r.desk)).is_err());
+    assert!(r.t.workflow_delete_by("wf-c", Some(&r.desk)).is_err());
+    assert_eq!((there(&r, "wf-c"), rows().len()), (Some(checked.clone()), before));
+    sql(&r, "DROP TRIGGER no_row");
+
+    // with a key that cannot be used, what takes a check away is refused and nothing changes
+    store();
+    // a host that starts with the store locked has no key from before
+    let log = EventLog::open(&r.d.join("events-locked"), 1).unwrap();
+    let next = Tasks::new(Store::open(&r.d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+    let locked = MemKeys::new();
+    locked.answer(KeyMode::Locked);
+    next.audit_source_for_tests(KeySource::Mem(locked));
+    assert!(next.workflow_save_by(&plain, Some(&r.desk)).is_err());
+    assert!(next.workflow_delete_by("wf-c", Some(&r.desk)).is_err());
+    assert_eq!((there(&r, "wf-c"), rows().len()), (Some(checked.clone()), before));
+    // what takes no check away asks for no key
+    next.workflow_save_by(&flow("wf-d", "kept", &[]), Some(&r.desk)).unwrap();
+}
+
+#[test]
+fn an_answer_for_a_folder_the_list_does_not_apply_to_is_the_same_right_after() {
+    let r = rig("unmet-outside");
+    one(&r);
+    // a worktree of the approved repo outside the workspaces folder
+    let outside = r.d.join("outside");
+    git(Path::new(&r.repo), &["worktree", "add", "-q", "-b", "side", outside.to_str().unwrap()]);
+    let u = r.t.checks_unmet(outside.to_str().unwrap(), Some(&r.repo), None).unwrap();
+    assert_eq!(u.unmet.len(), 1);
+    assert!(r.t.checks_same(&u).unwrap());
+    sql(&r, "DELETE FROM check_lists");
+    assert!(!r.t.checks_same(&u).unwrap());
+}
+
+#[test]
+fn a_desktop_key_taken_away_during_the_key_wait_saves_puts_and_deletes_no_workflow() {
+    // each write drops a required check, so each waits for the key store
+    let checked = flow("wf-c", "kept", &["test"]);
+    let plain = flow("wf-c", "kept", &[]);
+    for (i, what) in ["save", "put", "delete"].into_iter().enumerate() {
+        let r = rig(&format!("key-gone-{i}"));
+        r.t.store.wf_apply(&[lib_role("kept", "kept")], std::slice::from_ref(&checked)).unwrap();
+        let keys = MemKeys::new();
+        keys.hang_for(Duration::from_secs(1));
+        keys.answer(KeyMode::Slow);
+        r.t.audit_source_for_tests(KeySource::Mem(keys.clone()));
+        let (t, w, seen) = (r.t.clone(), plain.clone(), checked.clone());
+        let public = crate::host_proto::proof::DesktopKey::load(&r.d, "local").unwrap().unwrap().public();
+        let desk = ItemDecider::from_proven_key(&public);
+        let write = std::thread::spawn(move || match what {
+            "save" => t.workflow_save_by(&w, Some(&desk)).map(drop),
+            "put" => t.workflow_put(&WorkflowPut { workflow: w, roles: vec![], seen: Some(seen) }, Some(&desk)).map(drop),
+            _ => t.workflow_delete_by("wf-c", Some(&desk)),
+        });
+        while keys.calls().is_empty() {
+            assert!(!write.is_finished(), "{what}: no wait for the key store");
+            std::thread::yield_now();
+        }
+        // a second Desktop is accepted (the last one cannot be removed), then this one is removed
+        let other = crate::host_proto::proof::DesktopKey::ensure(&r.d.join("other-desktop"), "local").unwrap();
+        let nonce = crate::host_proto::proof::new_nonce().unwrap();
+        let proof = crate::host_proto::DesktopProve { public_key: other.public(), signature: other.sign(&nonce), label: "other".into() };
+        crate::host::desktops::prove(&r.d, &nonce, &proof).unwrap();
+        crate::host::desktops::accept(&r.d, &other.public()).unwrap();
+        crate::host::desktops::remove(&r.d, &public).unwrap();
+        assert_eq!(write.join().unwrap().unwrap_err().code, ErrorCode::Forbidden, "{what}");
+        assert_eq!(there(&r, "wf-c"), Some(checked.clone()), "{what}");
+    }
+}
+
+#[test]
+fn a_workflow_this_host_cannot_read_goes_with_a_row_and_a_store_that_cannot_be_read_deletes_nothing() {
+    let r = rig("checks-unreadable");
+    r.t.store.wf_apply(&[lib_role("kept", "kept")], &[flow("wf-c", "kept", &[])]).unwrap();
+    let count = || r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM wf_workflows", [], |x| x.get::<_, i64>(0)).unwrap();
+    let rows = || r.t.store.audit_rows().unwrap().into_iter().filter(|x| x.kind == "workflow.checks_removed").collect::<Vec<_>>();
+    let had = count();
+    // a column that is no text: the read fails
+    sql(&r, "UPDATE wf_workflows SET json = X'ff00' WHERE id = 'wf-c'");
+    assert!(r.t.workflow_delete_by("wf-c", Some(&r.desk)).is_err());
+    assert_eq!((count(), rows().len()), (had, 0));
+    // a text of a later host: there, its checks unknown
+    sql(&r, r#"UPDATE wf_workflows SET json = '{"later":1}' WHERE id = 'wf-c'"#);
+    r.t.workflow_delete_by("wf-c", Some(&r.desk)).unwrap();
+    let row = rows().remove(0);
+    assert_eq!((row.outcome.as_deref(), row.from_state.is_some(), row.to_state, count()), (Some("unreadable"), true, None, had - 1));
+}
+
+#[test]
+fn a_folder_that_leads_off_this_machine_is_no_local_folder() {
+    let here = std::env::temp_dir();
+    let here = here.to_str().unwrap();
+    assert_eq!(local_folder(here, |p| p.into()).as_deref(), Some(here));
+    for led in [r"\\server\share\repo", "//server/share/repo", r"Volume{0}\repo"] {
+        assert_eq!(local_folder(here, |_| led.into()), None, "{led}");
+    }
+    assert_eq!(local_folder("//server/share/repo", |_| here.into()), None);
+}
+
+#[test]
+fn a_path_that_is_no_full_local_one_is_never_read_and_nothing_passes_there() {
+    let r = rig("unmet-path");
+    one(&r);
+    for path in ["relative/repo", "//server/share/repo", ""] {
+        let listed = r.t.checks_unmet(path, Some(&r.repo), None).unwrap();
+        assert_eq!(listed.unmet, [CheckUnmet { name: String::new(), state: "stale".into() }], "{path:?}");
+        assert!(r.t.checks_same(&listed).unwrap());
+        let named = r.t.checks_unmet(path, Some(&r.repo), Some(&["test".to_string()])).unwrap();
+        assert_eq!(named.unmet, [CheckUnmet { name: "test".into(), state: "never".into() }], "{path:?}");
+    }
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_stages_name_that_differs_in_case_only_is_never_run() {
+    let r = rig("unmet-case");
+    one(&r);
+    press(&r);
+    all(&r);
+    let of = |name: &str| r.t.checks_unmet(&r.repo, None, Some(&[name.to_string()])).unwrap().unmet;
+    assert_eq!(of("test"), []);
+    assert_eq!(of("Test"), [CheckUnmet { name: "Test".into(), state: "never".into() }]);
+}
+
+/// 14.1: what cannot be measured never passes.
+#[test]
+fn a_passed_result_in_a_folder_whose_content_cannot_be_measured_is_stale() {
+    let r = rig("unmet-unmeasured");
+    one(&r);
+    press(&r);
+    all(&r);
+    assert!(r.t.checks_unmet(&r.repo, None, None).unwrap().unmet.is_empty());
+    // a repo of its own inside the folder
+    let inner = Path::new(&r.repo).join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    assert_eq!(r.t.checks_unmet(&r.repo, None, None).unwrap().unmet, [CheckUnmet { name: "test".into(), state: "stale".into() }]);
+}
+
+/// 14.5: a worktree that stops being one, with a required check "Đạt": refused as old; with no result, as never run.
+#[test]
+fn a_worktree_whose_git_is_removed_or_replaced_after_a_pass_does_not_pass() {
+    let r = rig("unmet-git-gone");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    let spaces = r.d.join("spaces");
+    std::fs::write(r.d.join("config.json"), json!({ "worktreeRoot": spaces }).to_string()).unwrap();
+    let at = spaces.join("repo").join("wt");
+    git(Path::new(&r.repo), &["worktree", "add", "-q", "-b", "wt", at.to_str().unwrap()]);
+    let wt = resolved(at.to_str().unwrap());
+    press_in(&r, &wt, Some(&["test"])).unwrap();
+    all(&r);
+    let of = || r.t.checks_unmet(&wt, Some(&r.repo), None).unwrap().unmet.into_iter().map(|u| (u.name, u.state)).collect::<Vec<_>>();
+    assert_eq!(of(), pairs(&[("lint", "never")]));
+    std::fs::remove_file(at.join(".git")).unwrap();
+    assert_eq!(of(), pairs(&[("test", "stale"), ("lint", "never")]));
+    git(&at, &["init", "-q", "-b", "main"]);
+    git(&at, &["add", "-A"]);
+    git(&at, &["commit", "-q", "-m", "same files"]);
+    assert_eq!(of(), pairs(&[("test", "stale"), ("lint", "never")]));
+}
+
+/// Names that differ by an emoji's joiner or selector only look the same, so they are the same.
+#[test]
+fn names_that_differ_by_a_joiner_or_a_selector_only_are_one_name() {
+    let r = rig("names-look-alike");
+    r.t.store.wf_apply(&[lib_role("kept", "kept")], &[]).unwrap();
+    let named = |id: &str, name: &str| Workflow { name: name.into(), ..flow(id, "kept", &[]) };
+    let pairs = [("\u{1f680} Ship", "\u{1f680}\u{fe0f} ship"), ("\u{1f468}\u{200d}\u{1f4bb}", "\u{1f468}\u{1f4bb}"), ("\u{2764}\u{fe0e}", "\u{2764}")];
+    // a Framework comes into a host that has no workflow yet
+    for (first, second) in pairs {
+        let both = FrameworkImport { roles: vec![], workflows: vec![named("wf-a", first), named("wf-b", second)] };
+        assert_eq!(r.t.framework_import(&both).unwrap_err().code, ErrorCode::InvalidArgs, "{second:?}");
+    }
+    for (i, (first, second)) in pairs.into_iter().enumerate() {
+        r.t.workflow_save(&named(&format!("wf-{i}"), first)).unwrap();
+        assert_eq!(r.t.workflow_save(&named("wf-other", second)).unwrap_err().code, ErrorCode::Exists, "{second:?}");
+        let got = r.t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: named("wf-in", second), roles: vec![] }).unwrap();
+        assert_eq!(got.name, format!("{second} (2)"), "an import takes a number");
+        r.t.workflow_delete(&got.id).unwrap();
+    }
 }

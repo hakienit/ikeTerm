@@ -30,7 +30,8 @@ pub struct CheckList {
     pub prepare: Option<String>,
     /// `approved` or `void`.
     pub state: String,
-    /// `fence` or `changed`, with the state `void`.
+    /// Why, with state `void` only: `fence`, `changed`, or `network` (approved before checks ran). Open: a page reads a word it does
+    /// not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub void: Option<String>,
     /// Of the last approval, also when void.
@@ -82,7 +83,7 @@ pub struct CheckRun {
     pub command: String,
     /// `waiting`, `running`, `passed`, `failed`, `timeout`, `stopped`, `lost` or `refused`.
     pub state: String,
-    /// `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `port` or `gone`.
+    /// `approval`, `fence`, `folder`, `unmeasured`, `prepare`, `program`, `port`, `gone` or `stop`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The host's own sentence, for a refused run and for a program that could not start.
@@ -93,7 +94,7 @@ pub struct CheckRun {
     /// It ran fenced with no way to the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_network: bool,
-    /// `run`, `check` or `port`: what holds a waiting run.
+    /// `run`, `check`, `port` or `place`: what holds a waiting run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_for: Option<String>,
     pub asked_at: String,
@@ -172,4 +173,52 @@ pub struct CheckResults {
     /// Why the content cannot be measured now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmeasured: Option<String>,
+}
+
+/// One check of a stage that has checks (13.5). `state` is a check's word, `never` or `stale`: the page takes the word from here, never
+/// from the row.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StageCheck {
+    pub name: String,
+    pub state: String,
+    /// The row, for `check.get`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flagged: Vec<String>,
+    /// Only ever `false`: it ran outside the fence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fenced: Option<bool>,
+}
+
+/// `check.get`: the row, or null when it was pruned. No `stale` in it: nothing is measured.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckGot {
+    pub run: Option<CheckRun>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckUnmetArgs {
+    /// The Việc's id.
+    pub item: String,
+}
+
+/// A required check that does not count as "Đạt" now. `name` empty: the check list cannot be read.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckUnmet {
+    pub name: String,
+    pub state: String,
+}
+
+/// `check.unmet`: empty when "Xong" would close.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckUnmetOk {
+    pub unmet: Vec<CheckUnmet>,
 }

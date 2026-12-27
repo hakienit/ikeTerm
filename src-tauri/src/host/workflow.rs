@@ -1,6 +1,7 @@
 //! What makes a workflow or a role sound (Phase 4, W1; docs/p4-workflow-spec.md section 4b). Everything here is checked at the door, because
 //! a workflow is what the engine (W2) will run and a role's words go into a prompt: the sizes are bounded, the names the engine will use to
 //! find a file are plain, and a step can only name a role that exists.
+use crate::host::tasks::hidden;
 use crate::host_proto::*;
 use std::collections::HashSet;
 
@@ -8,6 +9,8 @@ pub const ROLES_MAX: usize = 64;
 pub const WORKFLOWS_MAX: usize = 200;
 const ID_MAX: usize = 64;
 const NAME_MAX: usize = 120;
+const STAGE_CHECKS_MAX: usize = 10;
+const CHECK_NAME_MAX: usize = 40;
 const SUMMARY_MAX: usize = 300;
 const INSTRUCTION_MAX: usize = 8 * 1024;
 const ROLE_FIELD_MAX: usize = 2 * 1024;
@@ -26,6 +29,30 @@ pub const MAX_FIX_ROUNDS: u32 = 5;
 
 fn one_line(s: &str) -> bool {
     !s.chars().any(|c| c.is_control() || crate::host::steprun::is_format(c))
+}
+
+/// A workflow's, stage's, role's or gate's name: nothing `hidden` refuses, but for what makes an emoji. U+FE0E and U+FE0F stay after a pictograph
+/// (or a keycap's base, before U+20E3), U+200D between two pictographs. U+3164 and the rest that looks like nothing stay refused.
+fn clear_name(s: &str) -> bool {
+    let pictograph = |c: char| {
+        matches!(c, '\u{a9}' | '\u{ae}' | '\u{203c}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{2194}'..='\u{21aa}' | '\u{231a}'..='\u{23ff}' | '\u{24c2}'
+            | '\u{25aa}'..='\u{27bf}' | '\u{2934}' | '\u{2935}' | '\u{2b05}'..='\u{2b55}' | '\u{3030}' | '\u{303d}' | '\u{3297}' | '\u{3299}' | '\u{1f000}'..='\u{1faff}')
+    };
+    let mut chars = s.chars().peekable();
+    let mut prev = ' ';
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied().unwrap_or(' ');
+        let of_emoji = match c {
+            '\u{fe0e}' | '\u{fe0f}' => pictograph(prev) || (matches!(prev, '0'..='9' | '#' | '*') && next == '\u{20e3}'),
+            '\u{200d}' => (pictograph(prev) || prev == '\u{fe0f}') && pictograph(next),
+            _ => false,
+        };
+        if !of_emoji && hidden(c.encode_utf8(&mut [0; 4])) {
+            return false;
+        }
+        prev = c;
+    }
+    true
 }
 
 /// An id: letters, digits, `-` and `_`.
@@ -52,8 +79,8 @@ pub fn validate_role(r: &Role) -> Result<(), String> {
     if !plain_id(&r.id) {
         return Err(format!("a role id is letters, digits, - and _ (1 to {ID_MAX})"));
     }
-    if r.name.trim().is_empty() || r.name.chars().count() > NAME_MAX || !one_line(&r.name) {
-        return Err(format!("the name of role {} is 1 to {NAME_MAX} characters on one line", r.id));
+    if r.name.trim().is_empty() || r.name.chars().count() > NAME_MAX || !clear_name(&r.name) {
+        return Err(format!("the name of role {} is 1 to {NAME_MAX} characters on one line, with no hidden character", r.id));
     }
     if r.summary.chars().count() > SUMMARY_MAX || !one_line(&r.summary) {
         return Err(format!("the summary of role {} is at most {SUMMARY_MAX} characters on one line", r.id));
@@ -102,8 +129,8 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
     if !plain_id(&w.id) {
         return Err(format!("a workflow id is letters, digits, - and _ (1 to {ID_MAX})"));
     }
-    if w.name.trim().is_empty() || w.name.chars().count() > NAME_MAX || !one_line(&w.name) {
-        return Err(format!("the name of a workflow is 1 to {NAME_MAX} characters on one line"));
+    if w.name.trim().is_empty() || w.name.chars().count() > NAME_MAX || !clear_name(&w.name) {
+        return Err(format!("the name of a workflow is 1 to {NAME_MAX} characters on one line, with no hidden character"));
     }
     if w.description.chars().count() > DESCRIPTION_MAX {
         return Err(format!("the description of a workflow is at most {DESCRIPTION_MAX} characters"));
@@ -116,8 +143,8 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
         if !plain_id(&s.id) || !stage_ids.insert(s.id.as_str()) {
             return Err(format!("a stage id is letters, digits, - and _, and used once (at {:?})", s.id.chars().take(40).collect::<String>()));
         }
-        if s.name.trim().is_empty() || s.name.chars().count() > NAME_MAX || !one_line(&s.name) {
-            return Err(format!("the name of stage {} is 1 to {NAME_MAX} characters on one line", s.id));
+        if s.name.trim().is_empty() || s.name.chars().count() > NAME_MAX || !clear_name(&s.name) {
+            return Err(format!("the name of stage {} is 1 to {NAME_MAX} characters on one line, with no hidden character", s.id));
         }
         if !stage_names.insert(s.name.trim().to_lowercase()) {
             return Err(format!("two stages are named {}", s.name.trim()));
@@ -145,14 +172,27 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
                 return Err(format!("the fix loop of stage {} runs 1 to {MAX_FIX_ROUNDS} times", s.id));
             }
         }
-        if s.gate.chars().count() > GATE_MAX || !one_line(&s.gate) {
-            return Err(format!("the gate of stage {} is at most {GATE_MAX} characters on one line", s.id));
+        // names of a check list (11.3), kept exactly as they were sent
+        let mut names = HashSet::new();
+        if s.checks.len() > STAGE_CHECKS_MAX || !s.checks.iter().all(|n| !n.is_empty() && n == n.trim() && n.chars().count() <= CHECK_NAME_MAX && !hidden(n) && names.insert(n.trim().to_lowercase())) {
+            return Err(format!("stage {}: at most {STAGE_CHECKS_MAX} checks, each named once, 1 to {CHECK_NAME_MAX} characters on one line", s.id));
+        }
+        if s.gate.chars().count() > GATE_MAX || !clear_name(&s.gate) {
+            return Err(format!("the gate of stage {} is at most {GATE_MAX} characters on one line, with no hidden character", s.id));
         }
     }
+    checks_not_run(w)?;
     if serde_json::to_string(w).map_err(|e| e.to_string())?.len() > WORKFLOW_BYTES_MAX {
         return Err(format!("a workflow is at most {WORKFLOW_BYTES_MAX} bytes"));
     }
     Ok(())
+}
+
+/// Until the engine runs them (V4-4) a stage must never read checked when nothing checks it: no such workflow is saved, started or gone on
+/// with. R10 removes this and both its callers.
+pub fn checks_not_run(w: &Workflow) -> Result<(), String> {
+    let Some(s) = w.stages.iter().find(|s| !s.checks.is_empty()) else { return Ok(()) };
+    Err(crate::lang::tr(format!("chặng {}: host này chưa chạy được kiểm tra của chặng", s.id), format!("stage {}: this host does not run a stage's checks yet", s.id)))
 }
 
 /// The ids of the roles a workflow uses: its steps' and its fixers'.
@@ -402,6 +442,7 @@ pub(crate) mod tests {
             name: "Ship".into(),
             description: String::new(),
             stages: vec![Stage {
+                checks: Default::default(),
                 id: "s1".into(),
                 name: "Build".into(),
                 arrangement: Arrangement::Sequence,
@@ -420,8 +461,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_name_keeps_its_emoji_and_takes_nothing_that_looks_like_nothing() {
+        for good in ["\u{2699}\u{fe0f} Build", "\u{1f468}\u{200d}\u{1f4bb} Dev", "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}", "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}", "1\u{fe0f}\u{20e3} Plan", "\u{a9}\u{fe0f}", "\u{2764}\u{fe0f}\u{200d}\u{1f525}", "\u{1f468}\u{200d}\u{2695}\u{fe0f}", "Ki\u{1ec3}m th\u{1eed}"] {
+            assert!(clear_name(good), "{good:?}");
+        }
+        for bad in ["de\u{200d}v", "d\u{fe0f}ev", "\u{111}\u{200d}", "\u{200d}x", "a \u{fe0f}", "\u{2699}\u{200d}\u{200d}x", "Bui\u{3164}ld", "a\u{200b}", "a\u{200c}b", "a\u{202e}b", "a\u{a0}b", "a\nb", "x\u{e0067}", "\u{2800}", "a\u{2014}\u{200d}b", "\u{4e2d}\u{200d}\u{6587}", "\u{ff21}\u{fe0f}", "\u{2699}\u{200d}", "\u{2699}\u{200d}a", "v1\u{fe0f}", "\u{2699}\u{fe00}"] {
+            assert!(!clear_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn a_sound_workflow_passes_and_names_the_roles_it_uses() {
         assert!(validate_workflow(&flow(), &here).is_ok());
+        let mut checked = flow();
+        checked.stages[0].checks = vec!["test".into()];
+        let refused = validate_workflow(&checked, &here).unwrap_err();
+        assert!(refused.contains("chưa chạy được") || refused.contains("does not run"), "{refused}");
+        let mut many: Vec<String> = (0..11).map(|i| format!("c{i}")).collect();
+        for bad in [vec!["a\u{200b}b".into()], vec!["a".into(), "A".into()], vec![String::new()], vec![" a".into()], vec!["a ".into()], vec!["x".repeat(41)], std::mem::take(&mut many)] {
+            checked.stages[0].checks = bad.clone();
+            assert!(validate_workflow(&checked, &here).unwrap_err().contains("checks, each"), "{bad:?}");
+        }
+        let mut emoji = flow();
+        for good in ["\u{2699}\u{fe0f} Build", "\u{1f468}\u{200d}\u{1f4bb} Build"] {
+            emoji.stages[0].name = good.into();
+            assert!(validate_workflow(&emoji, &here).is_ok(), "{good:?}");
+        }
+        for bad in ["Bui\u{3164}ld", "Bui\u{2800}ld", "Bui\u{a0}ld", "Bui\u{2028}ld", "Bui\u{e0067}ld", "Bui\u{200d}ld"] {
+            emoji.stages[0].name = bad.into();
+            assert!(validate_workflow(&emoji, &here).unwrap_err().contains("hidden"), "{bad:?}");
+        }
+        for unseen in [|w: &mut Workflow| w.name = "Sh\u{3164}ip".into(), |w: &mut Workflow| w.stages[0].gate = "Rev\u{3164}iew".into()] {
+            let mut bad = flow();
+            unseen(&mut bad);
+            assert!(validate_workflow(&bad, &here).unwrap_err().contains("hidden"));
+        }
+        assert!(validate_role(&Role { name: "de\u{fe0f}v".into(), ..role("dev") }).unwrap_err().contains("hidden"));
+        // no checks is no key, so the hash of what was approved before the field is the same, and an older host reads it
+        assert!(serde_json::to_value(flow()).unwrap()["stages"][0].get("checks").is_none());
         assert_eq!(roles_used(&flow()), ["dev"]);
         assert_eq!((summary(&flow()).stages, summary(&flow()).steps), (1, 1));
     }

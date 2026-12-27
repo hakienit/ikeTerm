@@ -187,6 +187,7 @@ fn flow(r: &Rig, id: &str, stages: &[&[(&str, &str)]]) {
         .iter()
         .enumerate()
         .map(|(i, steps)| Stage {
+            checks: Default::default(),
             id: format!("s{i}"),
             name: format!("S{i}"),
             arrangement: Arrangement::Sequence,
@@ -252,6 +253,7 @@ fn execution_of(r: &Rig, task: &str) -> Execution {
 /// A workflow of one auto stage of `steps` with `fixer` as its fix loop.
 fn flow_fix(r: &Rig, id: &str, steps: &[(&str, &str)], fixer: &str) {
     let stage = Stage {
+        checks: Default::default(),
         id: "s0".into(),
         name: "S0".into(),
         arrangement: Arrangement::Sequence,
@@ -309,7 +311,7 @@ fn ac41_only_an_available_definition_starts_for_each_stored_state_and_for_a_tomb
     move_to(&r, "tomb", AgentState::Terminated).unwrap();
     r.t.role_delete("tomb").unwrap();
     let back = Role { id: "tomb".into(), name: "tomb".into(), instruction: "You come back.".into(), ..Default::default() };
-    let stage = Stage { id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "tomb".into(), task: done() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "tomb".into(), task: done() }], fix_loop: None, gate: String::new(), push: false };
     let imported = r.t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: Workflow { id: "wf-tomb".into(), name: "Tomb".into(), description: String::new(), stages: vec![stage], builtin: None }, roles: vec![back] }).unwrap();
     for (role, reason) in [("raw", Reason::NotAvailable), ("cfg", Reason::NotAvailable), ("pz", Reason::Paused), ("tm", Reason::Terminated)] {
         flow(&r, &format!("wf-{role}"), &[&[(role, &done())]]);
@@ -474,7 +476,7 @@ fn ac60_terminating_is_refused_while_a_going_run_has_a_pending_step_or_a_fixer_o
     // a fixer that no step names
     r.t.role_save(&Role { id: "ops".into(), name: "ops".into(), instruction: "You fix.".into(), ..Default::default() }).unwrap();
     live(&r, "ops");
-    let stage = Stage { id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: HANG.into() }], fix_loop: Some(FixLoop { fixer: "ops".into(), max: 1 }), gate: String::new(), push: false };
+    let stage = Stage { checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: HANG.into() }], fix_loop: Some(FixLoop { fixer: "ops".into(), max: 1 }), gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
     let run = begin(&r, "wf-fix").unwrap();
     step_task(&r, &run.id, "a");

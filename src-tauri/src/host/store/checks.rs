@@ -5,6 +5,58 @@
 //! The rows of `check_runs` (V4-2, 10.6) are the runs: asked, running, ended. A row changes only while it is open (`waiting`, `running`), and
 //! what ended is kept to the ten newest of a check in a folder and to thirty days.
 use super::*;
+use crate::host_proto::StageCheck;
+
+/// What a stage asked, as `wf_run_stages.checks` keeps it (13.4). A key this host does not know is passed over.
+#[derive(serde::Deserialize, Default)]
+struct Asked {
+    #[serde(default)]
+    rows: Vec<AskedRow>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AskedRow {
+    name: String,
+    id: Option<String>,
+    /// Set once, when the stage is answered.
+    state: Option<String>,
+    exit_code: Option<i32>,
+    flagged: Option<Vec<String>>,
+    fenced: Option<bool>,
+}
+
+/// The stored text; one that does not read is a stage that asked nothing, never an error of the whole run.
+fn asked(text: Option<String>) -> Vec<AskedRow> {
+    text.and_then(|t| serde_json::from_str::<Asked>(&t).ok()).unwrap_or_default().rows
+}
+
+/// The checks of a stage as a run shows them (13.5). `state` is the stored one, else the row's own; `never` when there is no row.
+pub(super) fn stage_checks(c: &Connection, text: Option<String>) -> Result<Vec<StageCheck>, String> {
+    asked(text)
+        .into_iter()
+        .map(|a| {
+            let row = match (&a.state, &a.id) {
+                (None, Some(id)) => c.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE id = ?1"), [id], run_of).optional().map_err(db_err)?,
+                _ => None,
+            };
+            let row = row.as_ref();
+            Ok(StageCheck {
+                state: a.state.or_else(|| row.map(|r| r.state.clone())).unwrap_or_else(|| "never".into()),
+                exit_code: a.exit_code.or_else(|| row.and_then(|r| r.exit_code)),
+                flagged: a.flagged.or_else(|| row.map(|r| r.flagged.clone())).unwrap_or_default(),
+                fenced: a.fenced.or_else(|| row.and_then(|r| r.fenced)).filter(|fenced| !fenced),
+                name: a.name,
+                id: a.id,
+            })
+        })
+        .collect()
+}
+
+/// The names that did not pass, of an answered stage.
+pub(super) fn stage_failed(text: Option<String>) -> Vec<String> {
+    asked(text).into_iter().filter(|a| a.state.as_deref() != Some("passed")).map(|a| a.name).collect()
+}
 
 /// One run as it is stored.
 #[derive(Clone, Default, PartialEq)]
@@ -38,6 +90,10 @@ pub(in crate::host) struct CheckRunRow {
     pub out_bytes: Option<u64>,
     /// The end of the output, already filtered.
     pub out_tail: Option<String>,
+    /// The owner pressed for this row (12.2).
+    pub pressed: bool,
+    /// The owner pressed "Dừng" on it while it was open. Written by `check_run_stop_asked` alone.
+    pub stop_asked: bool,
 }
 
 /// The command, the folders and the output are never printed.
@@ -56,7 +112,7 @@ impl std::fmt::Debug for CheckRunRow {
     }
 }
 
-const RUN_COLUMNS: &str = "id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, reason, fenced, no_network, asked_at, started_at, ended_at, exit_code, stamp, changed, flagged, out_hash, out_bytes, out_tail";
+const RUN_COLUMNS: &str = "id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, reason, fenced, no_network, asked_at, started_at, ended_at, exit_code, stamp, changed, flagged, out_hash, out_bytes, out_tail, pressed, stop_asked";
 const OPEN: &str = "state IN ('waiting', 'running')";
 const KEPT_PER_CHECK: u32 = 10;
 const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -88,22 +144,38 @@ fn run_of(r: &rusqlite::Row) -> rusqlite::Result<CheckRunRow> {
         out_hash: r.get(21)?,
         out_bytes: r.get::<_, Option<i64>>(22)?.map(|n| n.max(0) as u64),
         out_tail: r.get(23)?,
+        pressed: r.get(24)?,
+        stop_asked: r.get(25)?,
     })
 }
 
 impl Store {
-    /// Puts a run in line, with an id of its own. While a run of this check in this folder is open, that row is the answer (`false`).
+    /// Puts a run in line, with an id of its own. While a run of this check in this folder is open, that row is the answer (`false`); a
+    /// press raises it, and the folder's open preparing row, to the presser's `by` and `pressed`.
     pub(in crate::host) fn check_run_add(&self, a: &CheckRunRow) -> Result<(CheckRunRow, bool), String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        if a.pressed {
+            tx.execute(&format!("UPDATE check_runs SET by = ?3, pressed = 1 WHERE folder = ?1 AND (name = ?2 OR name = '') AND {OPEN}"), [&a.folder, &a.name, &a.by]).map_err(db_err)?;
+        }
         let open = tx.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE folder = ?1 AND name = ?2 AND {OPEN}"), [&a.folder, &a.name], run_of).optional().map_err(db_err)?;
         if let Some(row) = open {
+            tx.commit().map_err(db_err)?;
             return Ok((row, false));
+        }
+        let (mut by, mut pressed) = (a.by.clone(), a.pressed);
+        // a preparing row made for the rows that wait (`pressed` false) takes who asked from them here: a press since the caller's look at
+        // them is seen. One the owner pressed for keeps its own.
+        // R9: match `approval` and `folder_made` too
+        if a.name.is_empty() && !a.pressed
+            && let Some(of) = tx.query_row("SELECT by, pressed FROM check_runs WHERE folder = ?1 AND name <> '' AND state = 'waiting' ORDER BY pressed DESC, seq LIMIT 1", [&a.folder], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?
+        {
+            (by, pressed) = of;
         }
         let id = new_id("ck")?;
         tx.execute(
-            "INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![id, a.repo, a.folder, a.folder_made, a.name, a.command, a.approval, a.by, a.item_id, a.execution_id, a.state, a.asked_at],
+            "INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, asked_at, pressed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![id, a.repo, a.folder, a.folder_made, a.name, a.command, a.approval, by, a.item_id, a.execution_id, a.state, a.asked_at, pressed],
         )
         .map_err(db_err)?;
         let row = tx.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE id = ?1"), [&id], run_of).map_err(db_err)?;
@@ -134,6 +206,19 @@ impl Store {
         }
         tx.commit().map_err(db_err)?;
         Ok(n == 1)
+    }
+
+    /// The owner pressed "Dừng" on a row that is open: kept, should the host die before it writes the end of one that ran, and so that a
+    /// stopped preparing command is not asked again for what waited then.
+    pub(in crate::host) fn check_run_stop_asked(&self, id: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(&format!("UPDATE check_runs SET stop_asked = 1 WHERE id = ?1 AND {OPEN}"), [id]).map(drop).map_err(db_err)
+    }
+
+    /// After a restart nothing counts as by hand (12.2, C5): what waits reads `restart:<by>`, once, and was not pressed.
+    pub(in crate::host) fn check_runs_restart(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE check_runs SET by = CASE WHEN by LIKE 'restart:%' THEN by ELSE 'restart:' || by END, pressed = 0 WHERE state = 'waiting'", []).map(drop).map_err(db_err)
     }
 
     /// A lần chạy without a person at it started in the folder while this run was going.

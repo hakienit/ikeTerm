@@ -145,6 +145,9 @@ pub fn need(cmd: &Command) -> Need {
         | Command::CheckRun(_)
         | Command::CheckStop(_)
         | Command::CheckResults(_)
+        | Command::CheckGet(_)
+        | Command::WorkflowPut(_)
+        | Command::CheckUnmet(_)
         // V2-1: agent definitions, every one the proven Desktop's (the list too: a definition holds the owner's text)
         | Command::AgentDefList(_)
         | Command::AgentActivity(_)
@@ -262,6 +265,9 @@ mod tests {
             serde_json::json!({ "cmd": "check.run", "args": { "folder": "/r" } }),
             serde_json::json!({ "cmd": "check.stop", "args": { "id": "ck-1" } }),
             serde_json::json!({ "cmd": "check.results", "args": { "folder": "/r" } }),
+            serde_json::json!({ "cmd": "check.get", "args": { "id": "ck-1" } }),
+            serde_json::json!({ "cmd": "workflow.put", "args": { "workflow": { "id": "wf", "name": "n", "stages": [] }, "roles": [], "seen": null } }),
+            serde_json::json!({ "cmd": "check.unmet", "args": { "item": "wi-1" } }),
             // V2-1 (AC14): the three agent definition commands, every one the proven Desktop's, the list too
             serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
             // V3-2 (AC55)

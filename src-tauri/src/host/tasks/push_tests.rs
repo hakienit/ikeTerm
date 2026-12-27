@@ -35,6 +35,7 @@ fn said(summary: &str) -> String {
 
 fn stage(id: &str, summary: &str, push: bool) -> Stage {
     Stage {
+        checks: Default::default(),
         id: id.into(),
         name: format!("Stage {id}"),
         arrangement: Arrangement::Sequence,

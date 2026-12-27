@@ -254,6 +254,9 @@ pub struct ItemClose {
     pub id: String,
     pub shown_status: ItemStatus,
     pub shown_rev: u32,
+    /// What the owner saw unmet and closes anyway ("Đóng dù chưa đạt"). Sent only to a host with `item.close_unmet`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmet: Option<Vec<super::CheckUnmet>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

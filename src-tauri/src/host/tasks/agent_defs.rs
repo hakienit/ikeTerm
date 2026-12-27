@@ -881,6 +881,14 @@ impl Tasks {
         Ok(self.store.agent_def_get(id).map_err(from_store)?.map(|_| self.stop_signer()))
     }
 
+    /// Refuses the id of a terminated agent, whether its Role is still there or not (V4-5, C10).
+    pub(super) fn refuse_terminated(&self, role: &str) -> Result<(), ErrorBody> {
+        match self.store.agent_def_get(role).map_err(from_store)? {
+            Some(row) if stored_state(&row)? == AgentState::Terminated => Err(tombstone()),
+            _ => Ok(()),
+        }
+    }
+
     /// Under the library lock: the save of a Role that has a record: the Role, the record's version and one audit row, in one transaction; the
     /// ceiling, the budget and the availability are never touched (AC5). `Ok(false)`: no record, the caller saves as it always did. A new Role under
     /// a terminated agent's id is refused.

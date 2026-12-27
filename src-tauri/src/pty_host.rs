@@ -246,6 +246,9 @@ pub fn not_accepted_text() -> String {
     crate::lang::tr("Desktop này chưa được host nhận: xem Cài đặt › Agent, mục Desktop được nhận.", "This Desktop is not accepted by the host yet: see Settings › Agent, Accepted Desktops.")
 }
 
+/// The wait for an answer the host measures a folder for (10.5).
+const MEASURED: Duration = Duration::from_secs(75);
+
 impl LinkCore {
     /// Takes the connection to this machine's host and starts reading what the host pushes.
     pub fn start(client: HostClient, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
@@ -814,8 +817,23 @@ impl LinkCore {
     pub fn item_move(&self, a: ItemMove) -> Result<ItemOk, HostError> {
         self.viec(CAP_WORK_ITEMS, Command::ItemMove(a))
     }
-    pub fn item_close(&self, a: ItemClose) -> Result<ItemOk, HostError> {
-        self.viec(CAP_WORK_ITEMS, Command::ItemClose(a))
+    pub fn item_close(&self, mut a: ItemClose) -> Result<ItemOk, HostError> {
+        // an older host refuses the field: the close goes without it, never `host_too_old` (the page would hide the board)
+        if !self.lists(CAP_ITEM_CLOSE_UNMET) {
+            a.unmet = None;
+        }
+        self.viec_ready(CAP_WORK_ITEMS)?;
+        // the host may measure the folder before it closes (V4-6), and one measurement may wait for another
+        self.client.call_within::<ItemOk>(Command::ItemClose(a), MEASURED).map_err(coded)
+    }
+
+    /// What "Xong" would ask about. A host before it never refuses a close for checks, so it has nothing to ask: no frame.
+    pub fn check_unmet(&self, a: CheckUnmetArgs) -> Result<CheckUnmetOk, HostError> {
+        self.viec_ready(CAP_WORK_ITEMS)?;
+        if !self.lists(CAP_ITEM_CLOSE_UNMET) {
+            return Ok(CheckUnmetOk { unmet: vec![] });
+        }
+        self.client.call_within::<CheckUnmetOk>(Command::CheckUnmet(a), MEASURED).map_err(coded)
     }
     pub fn item_block(&self, a: ItemBlock) -> Result<ItemOk, HostError> {
         self.viec(CAP_WORK_ITEMS, Command::ItemBlock(a))
@@ -928,6 +946,50 @@ impl LinkCore {
         self.checks_ready(CAP_CHECKS_RUN)?;
         self.client.call_within::<CheckRunsOk>(Command::CheckRun(a), Duration::from_secs(90)).map_err(coded)
     }
+    pub fn check_get(&self, a: IdRef) -> Result<CheckGot, HostError> {
+        self.checks_ready(CAP_CHECKS_RUN)?;
+        self.client.call::<CheckGot>(Command::CheckGet(a)).map_err(coded)
+    }
+
+    fn put_ready(&self) -> Result<&HostClient, HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if !self.lists(CAP_WORKFLOW_PUT) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr(
+                    "Host này chưa nhận quy trình từ trình sửa. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.",
+                    "This host does not take workflows from the editor yet. Stop its terminals, then open ikeTerm again to use the new host.",
+                ),
+            ));
+        }
+        Ok(&self.client)
+    }
+
+    /// The host's copy of a workflow, for the editor. Read as plain values first: a copy this ikeTerm cannot read is a state of its own,
+    /// not a broken link.
+    pub fn workflow_look(&self, id: &str) -> Result<HostWorkflow, HostError> {
+        let copy = self.host_copy(id)?;
+        Ok(HostWorkflow { stage_checks: self.lists(CAP_WORKFLOW_CHECKS), ..copy })
+    }
+
+    fn host_copy(&self, id: &str) -> Result<HostWorkflow, HostError> {
+        let client = self.put_ready()?;
+        let unreadable = HostWorkflow { state: "unreadable".into(), ..Default::default() };
+        let roles = client.call::<Value>(Command::RoleList(Empty {})).map_err(coded)?;
+        let Ok(RoleListOk { roles }) = serde_json::from_value(roles) else { return Ok(unreadable) };
+        let list = client.call::<WorkflowListOk>(Command::WorkflowList(Empty {})).map_err(coded)?.workflows;
+        let Some(found) = list.into_iter().find(|w| w.id == id) else { return Ok(HostWorkflow { state: "absent".into(), roles, ..Default::default() }) };
+        let got = client.call::<Value>(Command::WorkflowGet(IdRef { id: id.to_string() })).map_err(coded)?;
+        Ok(match serde_json::from_value::<WorkflowOk>(got) {
+            Ok(got) => HostWorkflow { state: "there".into(), workflow: Some(got.workflow), extension: found.extension, roles, ..Default::default() },
+            Err(_) => unreadable,
+        })
+    }
+
+    pub fn workflow_put(&self, a: WorkflowPut) -> Result<WorkflowPutOk, HostError> {
+        self.put_ready()?.call::<WorkflowPutOk>(Command::WorkflowPut(a)).map_err(coded)
+    }
+
     pub fn check_stop(&self, a: IdRef) -> Result<(), HostError> {
         self.checks_ready(CAP_CHECKS_RUN)?;
         self.client.call::<Empty>(Command::CheckStop(a)).map_err(coded).map(|_| ())
@@ -1165,7 +1227,11 @@ impl LinkCore {
         self.extensioned()?.call::<ExtPanelOk>(Command::ExtensionPanel(a)).map(|o| o.content).map_err(failed)
     }
     /// The Desktop's Framework, once: a host that has a workflow refuses it (`exists`).
-    pub fn framework_import(&self, fi: FrameworkImport) -> Result<ImportedOk, String> {
+    pub fn framework_import(&self, mut fi: FrameworkImport) -> Result<ImportedOk, String> {
+        // to a host without `workflow.checks`, leave out each workflow that has stage checks; never send one with its checks removed
+        if !self.lists(CAP_WORKFLOW_CHECKS) {
+            fi.workflows.retain(|w| w.stages.iter().all(|s| s.checks.is_empty()));
+        }
         self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)
     }
 
@@ -2680,6 +2746,26 @@ pub fn host_check_run(link: State<HostLink>, host_id: Option<String>, args: Chec
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_run(args)
 }
 #[tauri::command(async)]
+pub fn host_check_get(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<CheckGot, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_get(args)
+}
+
+#[tauri::command(async)]
+pub fn host_check_unmet(link: State<HostLink>, host_id: Option<String>, args: CheckUnmetArgs) -> Result<CheckUnmetOk, HostError> {
+    local(&link, host_id.as_deref())?.check_unmet(args)
+}
+
+#[tauri::command(async)]
+pub fn host_workflow_look(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<HostWorkflow, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.workflow_look(&args.id)
+}
+
+#[tauri::command(async)]
+pub fn host_workflow_put(link: State<HostLink>, host_id: Option<String>, args: WorkflowPut) -> Result<WorkflowPutOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.workflow_put(args)
+}
+
+#[tauri::command(async)]
 pub fn host_check_stop(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<(), HostError> {
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.check_stop(args)
 }
@@ -3295,7 +3381,7 @@ mod tests {
         let step = |id: &str, task: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: task.into() };
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
-        let stage = |id: &str, mode: StageMode, task: &str| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new(), push: false };
+        let stage = |id: &str, mode: StageMode, task: &str| Stage { checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new(), push: false };
         let wf = Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", StageMode::Auto, &script), stage("s2", StageMode::Manual, "by hand")], builtin: None };
         let counts = core.framework_import(FrameworkImport { roles: vec![role("dev")], workflows: vec![wf.clone()] }).unwrap();
         assert_eq!((counts.roles, counts.workflows), (1, 1));
@@ -3886,7 +3972,7 @@ mod tests {
         sent("item.edit", serde_json::to_value(&edit).unwrap());
         core.item_move(ItemMove { id: "wi-1".into(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: 3 }).unwrap();
         sent("item.move", json!({ "id": "wi-1", "to": "doing", "shownStatus": "todo", "shownRev": 3 }));
-        core.item_close(ItemClose { id: "wi-1".into(), shown_status: ItemStatus::Doing, shown_rev: 4 }).unwrap();
+        core.item_close(ItemClose { id: "wi-1".into(), shown_status: ItemStatus::Doing, shown_rev: 4, unmet: None }).unwrap();
         sent("item.close", json!({ "id": "wi-1", "shownStatus": "doing", "shownRev": 4 }));
         core.item_block(ItemBlock { id: "wi-1".into(), blocked: true, reason: Some("why".into()) }).unwrap();
         sent("item.block", json!({ "id": "wi-1", "blocked": true, "reason": "why" }));
@@ -3926,7 +4012,7 @@ mod tests {
         old(core.item_list(ItemList::default()).unwrap_err());
         old(core.item_edit(ItemEdit::default()).unwrap_err());
         old(core.item_move(ItemMove { id: "x".into(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: 1 }).unwrap_err());
-        old(core.item_close(ItemClose { id: "x".into(), shown_status: ItemStatus::Doing, shown_rev: 1 }).unwrap_err());
+        old(core.item_close(ItemClose { id: "x".into(), shown_status: ItemStatus::Doing, shown_rev: 1, unmet: None }).unwrap_err());
         old(core.item_block(ItemBlock { id: "x".into(), blocked: false, reason: None }).unwrap_err());
         old(core.item_link(ItemLink { item: "x".into(), task: "y".into() }).unwrap_err());
         old(core.item_unlink(ItemUnlink { task: "y".into() }).unwrap_err());
@@ -4681,6 +4767,76 @@ mod tests {
         remote.handle(Event::Checks { folder: "/private/tmp/A/".into() });
         assert_eq!(page.0.lock().unwrap().as_slice(), [("checks-changed".to_string(), json!({ "hostId": "host-2", "folder": "/private/tmp/A/" }))]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V4-5 and V4-6: the forwards of "Lưu lên host" and of the question before "Xong".
+    #[test]
+    fn the_workflow_copy_and_the_close_question_reach_only_a_host_that_has_them() {
+        let flow = json!({ "id": "wf-1", "name": "F", "description": "", "stages": [] });
+        let checked = json!({ "id": "wf-2", "name": "G", "stages": [{ "id": "s", "name": "S", "arrangement": "sequence", "mode": "auto", "steps": [], "checks": ["test"] }] });
+        let answer = {
+            let flow = flow.clone();
+            move |cmd: &str, args: &Value| {
+                Ok(match cmd {
+                    "role.list" => json!({ "roles": [{ "id": "dev", "name": "Dev" }] }),
+                    "workflow.list" => json!({ "workflows": [
+                        { "id": "wf-1", "name": "F", "description": "", "stages": 0, "steps": 0, "builtin": false, "extension": "acme.x" },
+                        { "id": "wf-new", "name": "N", "description": "", "stages": 0, "steps": 0, "builtin": false },
+                    ] }),
+                    "workflow.get" if args["id"] == "wf-1" => json!({ "workflow": flow }),
+                    "workflow.get" => json!({ "workflow": { "id": "wf-new", "somethingNewer": 1 } }),
+                    "workflow.put" => json!({ "workflow": flow, "added": ["qa"], "kept": [] }),
+                    "framework.import" => json!({ "roles": 0, "workflows": 1 }),
+                    "check.unmet" => json!({ "unmet": [{ "name": "test", "state": "never" }] }),
+                    "check.get" => json!({ "run": null }),
+                    _ => json!({}),
+                })
+            }
+        };
+        let put = || serde_json::from_value::<WorkflowPut>(json!({ "workflow": flow, "roles": [], "seen": null })).unwrap();
+        let unmet = || CheckUnmetArgs { item: "wi-1".into() };
+        let import = || serde_json::from_value::<FrameworkImport>(json!({ "roles": [], "workflows": [flow, checked] })).unwrap();
+        let sent = |heard: &Mutex<Vec<Value>>, cmd: &str| heard.lock().unwrap().iter().filter(|f| f["cmd"] == cmd).map(|f| f["args"].clone()).collect::<Vec<_>>();
+
+        let (d, heard) = fake_host("put-old", &[CAP_TASKS, CAP_WORKFLOWS, CAP_WORK_ITEMS], answer.clone());
+        let old = linked_to(&d);
+        assert_eq!([old.workflow_look("wf-1").unwrap_err().code, old.workflow_put(put()).unwrap_err().code, old.check_get(IdRef { id: "ck".into() }).unwrap_err().code], ["host_too_old"; 3]);
+        assert!(old.check_unmet(unmet()).unwrap().unmet.is_empty(), "it never refuses a close");
+        old.framework_import(import()).unwrap();
+        assert_eq!(sent(&heard, "framework.import")[0]["workflows"].as_array().unwrap().len(), 1, "the one with checks stays here");
+        for cmd in ["role.list", "workflow.put", "check.unmet", "check.get"] {
+            assert!(sent(&heard, cmd).is_empty(), "{cmd}");
+        }
+        // the close goes to an older host without the field, which its type refuses
+        let over = || ItemClose { id: "wi-1".into(), shown_status: ItemStatus::Review, shown_rev: 4, unmet: Some(vec![CheckUnmet { name: "test".into(), state: "never".into() }]) };
+        let _ = old.item_close(over());
+        assert_eq!(sent(&heard, "item.close")[0].get("unmet"), None);
+
+        let (d, heard) = fake_host("put-new", &[CAP_TASKS, CAP_WORKFLOWS, CAP_WORK_ITEMS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN], answer);
+        let new = linked_to(&d);
+        let look = |id: &str| serde_json::to_value(new.workflow_look(id).unwrap()).unwrap();
+        let roles = json!([{ "id": "dev", "name": "Dev", "summary": "", "instruction": "" }]);
+        let found = look("wf-1");
+        assert_eq!((found["state"].as_str(), found["extension"].as_str(), found["workflow"]["id"].as_str()), (Some("there"), Some("acme.x"), Some("wf-1")));
+        assert_eq!(found["roles"][0]["id"], roles[0]["id"]);
+        assert_eq!((look("wf-none")["state"].as_str(), look("wf-none")["roles"][0]["id"].as_str()), (Some("absent"), Some("dev")), "every role of the host");
+        assert_eq!(look("wf-new"), json!({ "state": "unreadable", "roles": [], "stageChecks": false }));
+        assert_eq!(found["stageChecks"], false, "checked workflows go to a host with workflow.checks only");
+        assert_eq!(new.workflow_put(put()).unwrap().added, ["qa"]);
+        assert_eq!(new.check_unmet(unmet()).unwrap().unmet.len(), 1);
+        let _ = new.item_close(over());
+        assert_eq!(sent(&heard, "item.close")[0]["unmet"], json!([{ "name": "test", "state": "never" }]));
+        assert_eq!(new.check_get(IdRef { id: "ck".into() }).unwrap().run, None);
+        new.framework_import(import()).unwrap();
+        assert_eq!(sent(&heard, "framework.import")[0]["workflows"].as_array().unwrap().len(), 1, "checked workflows go to a host with workflow.checks only");
+        let (d, heard) = fake_host("put-checks", &[CAP_TASKS, CAP_WORKFLOWS, CAP_WORKFLOW_PUT, CAP_WORKFLOW_CHECKS], |_, _| Ok(json!({ "roles": 0, "workflows": 2 })));
+        let takes = linked_to(&d);
+        assert!(takes.workflow_look("wf-1").unwrap().stage_checks, "said whatever the copy is");
+        takes.framework_import(import()).unwrap();
+        assert_eq!(sent(&heard, "framework.import")[0]["workflows"].as_array().unwrap().len(), 2);
+        for name in ["host_check_get", "host_check_unmet", "host_workflow_look", "host_workflow_put"] {
+            assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+        }
     }
 
     /// V3-4 (AC128): each forward of the limit sends one frame with what it was given, to a remote host as to this machine's.

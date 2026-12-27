@@ -70,7 +70,7 @@ fn role(r: &Rig, id: &str, instruction: &str) {
 
 /// A workflow of one manual step by `role`.
 fn flow(r: &Rig, id: &str, role: &str) -> Workflow {
-    let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap()
 }
 
@@ -659,7 +659,7 @@ fn the_record_answer_lists_every_field_with_the_bound_flag_true_for_exactly_nine
 // ============================ AC19, AC20: the hash at upgrade ============================
 
 fn fixture() -> (Workflow, Vec<Role>) {
-    let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     let w = Workflow { id: "wf-fix".into(), name: "Fix".into(), description: "d".into(), stages: vec![stage], builtin: None };
     let roles = vec![Role { id: "qa".into(), name: "QA".into(), instruction: "Check.".into(), ..Default::default() }, Role { id: "dev".into(), name: "Dev".into(), instruction: "Build.".into(), ..Default::default() }];
     (w, roles)
@@ -1028,7 +1028,7 @@ fn a_terminated_record_outlives_its_role_as_a_tombstone_and_governs_any_role_tha
     assert!(e.message.contains("agent đã chấm dứt"), "{}", e.message);
     assert!(r.t.store.wf_role_get("dev").unwrap().is_none());
     // a Role that comes back by an import (no Role of that id exists, so it keeps its id) and by the store's own write is governed by the record
-    let wf = Workflow { id: "wf-b".into(), name: "B".into(), description: String::new(), stages: vec![Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "t".into() }], fix_loop: None, gate: String::new(), push: false }], builtin: None };
+    let wf = Workflow { id: "wf-b".into(), name: "B".into(), description: String::new(), stages: vec![Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "t".into() }], fix_loop: None, gate: String::new(), push: false }], builtin: None };
     let back = r.t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: wf.clone(), roles: vec![ghost.clone()] }).unwrap();
     assert!(r.t.store.wf_role_get("dev").unwrap().is_some(), "it came back under the id");
     assert_eq!(save(&r, &AgentDefSave { version: tomb.version, ..req("dev") }).unwrap_err().code, ErrorCode::InvalidArgs, "agent_def.save refuses it");

@@ -784,6 +784,24 @@ mod tests {
         out
     }
 
+    /// V4-4 to V4-6: a row of a check taken away, and of "Xong" over an unmet one (written from R11), is a decision: a verify with no key
+    /// store finds nothing wrong with it. Neither is a stop: with a key that cannot be used nothing is written.
+    #[test]
+    fn a_row_about_checks_leaves_a_verify_with_no_key_store_clean() {
+        for (what, r) in no_store_sources("checks") {
+            for kind in ["workflow.checks_removed", "item.closed_unmet"] {
+                assert!(DECISION_KINDS.contains(&kind) && !crate::host::audit::stop_class(kind, None), "{kind}");
+            }
+            let checked: Workflow = serde_json::from_value(serde_json::json!({ "id": "wf-c", "name": "c", "stages": [{ "id": "s1", "name": "B", "arrangement": "sequence", "mode": "auto", "steps": [], "checks": ["test"] }] })).unwrap();
+            r.t.store.wf_apply(&[], std::slice::from_ref(&checked)).unwrap();
+            r.t.workflow_delete("wf-c").unwrap();
+            r.t.store.audit_write(&NewRow::new("item.closed_unmet", "desktop", None, "check", "test"), &Signer::test_no_store()).unwrap();
+            assert_eq!(rows(&r).iter().map(|x| x.kind.as_str()).collect::<Vec<_>>(), ["workflow.checks_removed", "item.closed_unmet"], "{what}");
+            let v = verdict(&r);
+            assert_eq!((v.status, v.unchained, v.first_bad), (AuditStatus::CannotVerify, 2, None), "{what}");
+        }
+    }
+
     #[test]
     fn with_no_key_store_every_audited_kind_writes_one_marked_row_and_none_is_refused() {
         for (what, r) in no_store_sources("k") {
@@ -1568,6 +1586,7 @@ mod tests {
     fn flow(r: &Rig, name: &str) {
         r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "do".into(), ..Default::default() }).unwrap();
         let manual = |id: &str| Stage {
+            checks: Default::default(),
             id: id.into(),
             name: id.into(),
             arrangement: Arrangement::Sequence,

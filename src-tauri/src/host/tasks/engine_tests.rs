@@ -52,6 +52,7 @@ const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
 
 fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)]) -> Stage {
     Stage {
+        checks: Default::default(),
         id: id.into(),
         name: format!("Stage {id}"),
         arrangement,
@@ -2764,5 +2765,27 @@ fn a_working_fixer_is_listed_and_one_that_ran_again_is_listed_once() {
     assert_eq!((done.state, done.stages[0].round), (WfState::Done, 1), "{done:?}");
     assert_eq!(t.get(&fixer.2).unwrap().executions.len(), 2);
     assert_eq!(loop_of(&t, &r.id, 0), [entry(&t, &r.id, "a", 0), fixer]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// R8: refuse a workflow with stage checks at start and at resume. R10 removes this test with `wf::checks_not_run`.
+#[test]
+fn a_workflow_with_stage_checks_is_not_started_and_a_run_that_kept_them_does_not_go_on() {
+    let (t, _, d) = flaky("stage-checks");
+    let plain = save(&t, "wf-k", vec![stage("s1", Arrangement::Sequence, &[("a", "flaky", "work")])]);
+    let r = begin(&t, &d, "wf-k");
+    assert_eq!(ended(&t, &r.id).state, WfState::Failed);
+    // only a store something else wrote can hold them
+    let mut checked = plain.clone();
+    checked.stages[0].checks = vec!["test".into()];
+    t.store.wf_apply(&[], std::slice::from_ref(&checked)).unwrap();
+    let again = WfRunStart { workflow: "wf-k".into(), task: "again".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let e = t.wfrun_start(&again, "desktop").unwrap_err();
+    assert!(e.code == ErrorCode::InvalidArgs && e.message.contains("s1"), "{e:?}");
+    // the run's own copy of the workflow
+    let db = rusqlite::Connection::open(d.join("host.db")).unwrap();
+    assert_eq!(db.execute(r#"UPDATE wf_runs SET snapshot = json_set(snapshot, '$.workflow.stages[0].checks', json('["test"]')) WHERE id = ?1"#, [&r.id]).unwrap(), 1);
+    assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+    assert_eq!(run_state(&t, &r.id), WfState::Failed);
     let _ = std::fs::remove_dir_all(&d);
 }

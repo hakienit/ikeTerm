@@ -32,6 +32,7 @@ pub const DECISION_KINDS: &[&str] = &[
     "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
     "team.saved", "team.deleted", "department.saved", "department.deleted",
     "workflow_use.saved", "workflow_use.deleted",
+    "workflow.checks_removed", "item.closed_unmet",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";

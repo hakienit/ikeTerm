@@ -4,12 +4,36 @@
 //! Every change goes through `library`, one at a time, so a role cannot be deleted while a workflow that uses it is saved. What is sound is
 //! `host/workflow.rs`'s to say. The event log gets ids and counts only: a name or an instruction is the user's own words and stays in the
 //! database.
+use super::items::ItemDecider;
 use super::*;
+use crate::host::audit::{Class, NewRow};
 use crate::host::store::new_id;
 use crate::host::workflow::{self as wf, ROLES_MAX, WORKFLOWS_MAX};
+use crate::lang::tr;
 
 fn bad(message: impl Into<String>) -> ErrorBody {
     err(ErrorCode::InvalidArgs, message)
+}
+
+/// What two workflow names are compared by: not case, and not the joiner and selectors of emoji, which leave two names looking the same.
+fn name_key(name: &str) -> String {
+    name.trim().chars().filter(|c| !matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')).collect::<String>().to_lowercase()
+}
+
+fn changed_on_host() -> ErrorBody {
+    err(ErrorCode::Exists, tr("Bản trên host vừa đổi. Xem lại rồi lưu lại.", "The copy on the host just changed. Look at it again, then save."))
+}
+
+/// How many required checks of `old` are gone in `new`: stage by stage id; a stage that is gone takes all of its own.
+fn checks_gone(old: &Workflow, new: Option<&Workflow>) -> usize {
+    let stays = |stage: &str, check: &String| new.is_some_and(|w| w.stages.iter().any(|s| s.id == stage && s.checks.contains(check)));
+    old.stages.iter().map(|s| s.checks.iter().filter(|c| !stays(&s.id, c)).count()).sum()
+}
+
+/// The row of checks that go away (C10): ids, hashes and a count, no name.
+fn checks_row(old: &Workflow, new: Option<&Workflow>, gone: usize, by: Option<&ItemDecider>) -> NewRow {
+    let hash = |w: &Workflow| serde_json::to_string(w).ok().map(|json| super::api::sha256_hex(&json));
+    NewRow { from_state: hash(old), to_state: new.and_then(hash), outcome: Some(gone.to_string()), ..NewRow::new("workflow.checks_removed", "desktop", by.map(|b| b.id()), "workflow", &old.id) }
 }
 
 impl Tasks {
@@ -74,22 +98,81 @@ impl Tasks {
     }
 
     pub fn workflow_save(&self, w: &Workflow) -> Result<Workflow, ErrorBody> {
+        self.workflow_save_by(w, None)
+    }
+
+    /// `by`: the proven Desktop, named in the row of a required check that goes away.
+    pub fn workflow_save_by(&self, w: &Workflow, by: Option<&ItemDecider>) -> Result<Workflow, ErrorBody> {
+        self.workflow_write(w, &[], None, by).map(|done| done.workflow)
+    }
+
+    /// "Lưu lên host" (13.6): the Roles the host lacks and the workflow, in one transaction, only over the copy the owner was shown.
+    pub fn workflow_put(&self, a: &WorkflowPut, by: Option<&ItemDecider>) -> Result<WorkflowPutOk, ErrorBody> {
+        self.workflow_write(&a.workflow, &a.roles, Some(a.seen.as_ref()), by)
+    }
+
+    /// The one write of a workflow. `seen`: `Some` for a put.
+    fn workflow_write(&self, w: &Workflow, roles: &[Role], seen: Option<Option<&Workflow>>, by: Option<&ItemDecider>) -> Result<WorkflowPutOk, ErrorBody> {
+        for r in roles {
+            wf::validate_role(r).map_err(bad)?;
+        }
+        let stored = || self.store.wf_workflow_get(&w.id).map_err(from_store);
+        // the key's wait (up to 5 s) before the library lock, and only when a required check goes away
+        let signer = stored()?.filter(|old| checks_gone(old, Some(w)) > 0).map(|_| self.audit_signer(Class::Refused)).transpose()?;
         let _one = self.lib();
+        // a key taken away while the key store was waited on writes nothing
+        if let Some(d) = by {
+            self.item_check(d, false)?;
+        }
         self.not_owned(Some(&w.id), None)?;
-        let roles = self.store.wf_roles().map_err(from_store)?;
-        wf::validate_workflow(w, &|id| roles.iter().any(|r| r.id == id)).map_err(bad)?;
+        let old = stored()?;
+        if seen.is_some_and(|seen| old.as_ref() != seen) {
+            return Err(changed_on_host());
+        }
+        let have = self.store.wf_roles().map_err(from_store)?;
+        let used = wf::roles_used(w);
+        let mut named = HashSet::new();
+        let (mut new_roles, mut kept) = (Vec::new(), Vec::new());
+        for r in roles {
+            if !used.contains(&r.id) || !named.insert(r.id.as_str()) {
+                return Err(bad("the roles sent are the ones the workflow uses, each once"));
+            }
+            self.refuse_terminated(&r.id)?;
+            match have.iter().any(|h| h.id == r.id) {
+                true => kept.push(r.id.clone()),
+                false => new_roles.push(Role { builtin: None, ..r.clone() }),
+            }
+        }
+        if have.len() + new_roles.len() > ROLES_MAX {
+            return Err(bad(format!("there are at most {ROLES_MAX} roles")));
+        }
+        wf::validate_workflow(w, &|id| have.iter().chain(&new_roles).any(|r| r.id == id)).map_err(bad)?;
         let all = self.store.wf_workflows().map_err(from_store)?;
         let name = w.name.trim();
-        if all.iter().any(|x| x.id != w.id && x.name.trim().to_lowercase() == name.to_lowercase()) {
+        if all.iter().any(|x| x.id != w.id && name_key(&x.name) == name_key(name)) {
             return Err(err(ErrorCode::Exists, format!("a workflow is named {name} already")));
         }
         if all.len() >= WORKFLOWS_MAX && !all.iter().any(|x| x.id == w.id) {
             return Err(bad(format!("there are at most {WORKFLOWS_MAX} workflows")));
         }
-        let kept = Workflow { name: name.to_string(), ..w.clone() };
-        self.store.wf_apply(&[], std::slice::from_ref(&kept)).map_err(from_store)?;
-        self.logged("workflow.saved", json!({ "workflow": kept.id, "stages": kept.stages.len() }));
-        Ok(kept)
+        let kept_workflow = Workflow { name: name.to_string(), ..w.clone() };
+        let gone = old.as_ref().map_or(0, |o| checks_gone(o, Some(&kept_workflow)));
+        let row = old.as_ref().filter(|_| gone > 0).map(|o| checks_row(o, Some(&kept_workflow), gone, by));
+        let recorded = match (&row, &signer) {
+            (Some(row), Some(s)) => Some((row, s)),
+            // the check was added meanwhile: the save is asked again, with the key
+            (Some(_), None) => return Err(changed_on_host()),
+            _ => None,
+        };
+        self.store.wf_apply_recorded(&new_roles, std::slice::from_ref(&kept_workflow), recorded).map_err(from_store)?;
+        if let Some(s) = &signer {
+            self.audit_flush(s);
+        }
+        for r in &new_roles {
+            self.logged("role.saved", json!({ "role": r.id }));
+        }
+        self.logged("workflow.saved", json!({ "workflow": kept_workflow.id, "stages": kept_workflow.stages.len() }));
+        Ok(WorkflowPutOk { workflow: kept_workflow, added: new_roles.into_iter().map(|r| r.id).collect(), kept })
     }
 
     pub fn workflow_get(&self, id: &str) -> Result<Workflow, ErrorBody> {
@@ -103,10 +186,38 @@ impl Tasks {
     }
 
     pub fn workflow_delete(&self, id: &str) -> Result<(), ErrorBody> {
+        self.workflow_delete_by(id, None)
+    }
+
+    /// The row of a delete that takes required checks with it. One this host cannot read may have any: its row says `unreadable`. A store
+    /// that cannot be read is an error, never "no checks".
+    fn delete_row(&self, id: &str, by: Option<&ItemDecider>) -> Result<Option<NewRow>, ErrorBody> {
+        let Some(json) = self.store.wf_workflow_json(id).map_err(from_store)? else { return Ok(None) };
+        Ok(match serde_json::from_str::<Workflow>(&json) {
+            Ok(w) => Some(checks_gone(&w, None)).filter(|gone| *gone > 0).map(|gone| checks_row(&w, None, gone, by)),
+            Err(_) => Some(NewRow { from_state: Some(super::api::sha256_hex(&json)), outcome: Some("unreadable".into()), ..NewRow::new("workflow.checks_removed", "desktop", by.map(|b| b.id()), "workflow", id) }),
+        })
+    }
+
+    /// A workflow with required checks goes away recorded (C10).
+    pub fn workflow_delete_by(&self, id: &str, by: Option<&ItemDecider>) -> Result<(), ErrorBody> {
+        let signer = self.delete_row(id, by)?.map(|_| self.audit_signer(Class::Refused)).transpose()?;
         let _one = self.lib();
+        if let Some(d) = by {
+            self.item_check(d, false)?;
+        }
         self.not_owned(Some(id), None)?;
-        if !self.store.wf_workflow_delete(id).map_err(from_store)? {
+        let row = self.delete_row(id, by)?;
+        let recorded = match (&row, &signer) {
+            (Some(row), Some(s)) => Some((row, s)),
+            (Some(_), None) => return Err(changed_on_host()),
+            _ => None,
+        };
+        if !self.store.wf_workflow_delete_recorded(id, recorded).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no workflow {id}")));
+        }
+        if let Some(s) = &signer {
+            self.audit_flush(s);
         }
         self.logged("workflow.deleted", json!({ "workflow": id }));
         Ok(())
@@ -262,7 +373,7 @@ impl Tasks {
         let mut wids = HashSet::new();
         for w in &fi.workflows {
             wf::validate_workflow(w, &exists).map_err(|e| bad(format!("workflow {}: {e}", w.id)))?;
-            if !wids.insert(w.id.as_str()) || !names.insert(w.name.trim().to_lowercase()) {
+            if !wids.insert(w.id.as_str()) || !names.insert(name_key(&w.name)) {
                 return Err(bad(format!("the workflow {} has an id or a name that another has", w.id)));
             }
         }
@@ -317,7 +428,7 @@ fn prepare_import(b: &WorkflowBundle, have: &[Role], all: &[Workflow]) -> Result
     if all.len() >= WORKFLOWS_MAX {
         return Err(bad(format!("there are at most {WORKFLOWS_MAX} workflows")));
     }
-    let taken = |n: &str| all.iter().any(|x| x.name.trim().to_lowercase() == n.to_lowercase());
+    let taken = |n: &str| all.iter().any(|x| name_key(&x.name) == name_key(n));
     let base: String = w.name.trim().chars().take(100).collect();
     let mut name = base.clone();
     let mut n = 1;
@@ -333,3 +444,21 @@ fn prepare_import(b: &WorkflowBundle, have: &[Role], all: &[Workflow]) -> Result
     Ok((w, new_roles))
 }
 
+
+#[cfg(test)]
+mod gone_tests {
+    use super::*;
+
+    /// A stage renamed or moved keeps its checks; one that is gone takes them all.
+    #[test]
+    fn a_check_is_gone_by_the_id_of_its_stage() {
+        let of = |stages: &[(&str, &str, &[&str])]| -> Workflow {
+            let stages: Vec<Value> = stages.iter().map(|(id, name, checks)| json!({ "id": id, "name": name, "arrangement": "sequence", "mode": "auto", "steps": [], "checks": checks })).collect();
+            serde_json::from_value(json!({ "id": "w", "name": "w", "stages": stages })).unwrap()
+        };
+        let old = of(&[("a", "A", &["test", "lint"]), ("b", "B", &["e2e"])]);
+        assert_eq!(checks_gone(&old, Some(&of(&[("b", "B", &["e2e"]), ("a", "Renamed", &["lint", "test"])]))), 0);
+        assert_eq!(checks_gone(&old, Some(&of(&[("a", "A", &["test", "new"]), ("c", "B", &["e2e"])]))), 2);
+        assert_eq!(checks_gone(&old, None), 3);
+    }
+}
