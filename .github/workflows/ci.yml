@@ -75,27 +75,13 @@ jobs:
         run: |
           sudo apt-get install -y bubblewrap socat ripgrep
           sudo mkdir -p /nix/store /nix/var/nix/profiles /usr/local/var/one # so that the check fence really has them to mount or to empty
-          # a filter that matches no test is green, so the number that passed is looked for: a new test means a new number here
-          check_fence() {
-            r=0
-            env "$@" timeout -k 5 300 cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture fence_linux_ > check-fence.log 2>&1 || r=$?
-            cat check-fence.log
-            [ "$r" = 0 ] && grep -q "^test result: ok. 2 passed" check-fence.log
-          }
+          . scripts/check-fence.sh
           npm install -g @anthropic-ai/sandbox-runtime@0.0.83
           cargo test --manifest-path src-tauri/Cargo.toml --lib the_host_says_fenced_only_when_the_sandbox_holds -- --ignored --nocapture a_fenced_run_reads_no_home_file_off_the_list
           check_fence
-          [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1 ]
-          # Ubuntu 26.04 brings the profile with `apparmor`; 24.04 keeps it among the extra ones
-          if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
-            sudo apt-get install -y apparmor-profiles
-            sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
-          fi
-          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          load_bwrap_profile
           check_fence IKT_FENCE_MUST=1
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          # the sysctl alone is not enough: this profile puts what runs inside bubblewrap in `unpriv_bwrap`, which refuses the nested namespace
-          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          open_user_namespaces
           IKT_FENCE_MUST=1 cargo test --manifest-path src-tauri/Cargo.toml --lib the_host_says_fenced_only_when_the_sandbox_holds -- --ignored --nocapture a_fenced_run_reads_no_home_file_off_the_list
           check_fence IKT_FENCE_MUST=1
       # Shortcuts, terminal pictures and output on a real Mac platform. The whole e2e is the job `e2e`.

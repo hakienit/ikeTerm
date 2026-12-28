@@ -1,7 +1,7 @@
 //! The proxy of a check (V4-2, IKE-412; `docs/v4-quality-gates-spec.md` 10.2, Network): the one way out of a fenced check. It takes
 //! `CONNECT` to port 443 of a domain a run may reach and nothing else, looks the name up once, and dials the very address it judged. It
-//! lives as long as its value: dropped, it takes no more and cuts what it holds. The Linux proxy carrier is not built yet: nothing takes
-//! the proxy's socket into the fence, so a check there has no network path.
+//! lives as long as its value: dropped, it takes no more and cuts what it holds. The Linux proxy carrier (`command_fence`,
+//! `socat`) is not used on Linux yet, so a check there has no network path.
 
 #[cfg(any(unix, test))]
 use std::net::{IpAddr, Ipv4Addr};
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub enum Way {
     /// macOS: this port of `127.0.0.1`.
     Port(u16),
-    /// Linux: this unix socket in the check's temporary folder. Nothing carries it to a port inside the fence yet.
+    /// Linux: this unix socket in the check's temporary folder, carried to a port inside the fence by `socat`; not used on Linux yet.
     Socket(PathBuf),
 }
 
@@ -212,8 +212,7 @@ mod server {
 
     impl Proxy {
         /// The proxy of one check: for the `domains` a run may reach, its socket in the check's temporary folder `tmp` (Linux), its port none
-        /// of `typed` (macOS). The Linux runner must not call this before the carrier design is read: the socket lies in the check's own
-        /// folder, so a check could use it directly for the listed domains.
+        /// of `typed` (macOS). The socket lies in the check's temporary folder.
         pub fn start(domains: &[String], tmp: &Path, typed: &[u16]) -> Result<Proxy, String> {
             let socket = cfg!(target_os = "linux").then(|| tmp.join("proxy.sock"));
             Proxy::with(domains, socket, typed, LIMITS, Out::real())
@@ -432,3 +431,8 @@ mod server {
 #[cfg(test)]
 #[path = "command_proxy_tests.rs"]
 mod tests;
+
+/// The carrier with the real `bwrap` and `socat`: here, where a test can give the proxy a stand-in for the lookup and the dial.
+#[cfg(all(test, unix))]
+#[path = "command_carrier_tests.rs"]
+mod carrier_tests;

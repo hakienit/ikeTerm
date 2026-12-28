@@ -22,6 +22,14 @@ pub const MIN_PORT: u16 = 1024;
 /// The fixed text that runs first inside the fence: one byte to the descriptor of the start mark, which is closed, then the program from
 /// the arguments. No text of the owner is part of it.
 const MARK: &str = r#"printf . >&3 && exec 3>&- && exec "$@""#;
+/// Linux: in front of the start mark, when the fence has a way to the proxy. `"$1"` is the real path of the check's temporary folder, `"$2"`
+/// that of `socat`, `"$3"` the port. `socat` listens on the port inside the fence and carries each connection to `proxy.sock` in that
+/// folder; the rest of the line runs only once the proxy itself has answered there.
+const CARRY: &str = r#"(cd "$1" && { "$2" -t 300 "TCP4-LISTEN:$3,bind=127.0.0.1,fork" UNIX-CONNECT:proxy.sock </dev/null >/dev/null 2>&1 3>&- & }) &&
+case "$(printf 'CONNECT 127.0.0.1:443 HTTP/1.1\r\n\r\n' | "$2" -t 5 -T 5 - "TCP4:127.0.0.1:$3,retry=50,interval=0.1" 2>/dev/null 3>&-)" in
+"HTTP/1.1 403 "*) shift 3 && exec "$@" ;;
+*) exit 1 ;;
+esac"#;
 #[cfg(unix)]
 const MARK_FD: i32 = 3;
 /// The descriptor `bwrap` reads its filter from.
@@ -76,6 +84,8 @@ pub struct Fence {
     pub absent: Vec<PathBuf>,
     /// Linux: what `bwrap` reads at `FILTER_FD`.
     pub filter: Option<Vec<u8>>,
+    /// Linux: the real path of `socat` and of the check's temporary folder, when a way to the proxy can be made. `None`: there is none.
+    pub carrier: Option<(PathBuf, PathBuf)>,
 }
 
 pub(super) fn refuse(why: &str) -> String {
@@ -279,14 +289,34 @@ enum Mount {
     Hidden,
 }
 
-/// The `bwrap` fence (Linux): only what is mounted is there. A check has a network of its own, so typed ports open nothing.
+/// Tests: the fence of `bwrap_over` over the system folders.
+#[cfg(test)]
 pub fn bwrap(lists: &Lists, folder: &Path) -> Result<Fence, String> {
-    bwrap_over(lists, folder, &SYSTEM, &EMPTY)
+    bwrap_over(lists, folder, &SYSTEM, &EMPTY).map(|(fence, _)| fence)
 }
 
+/// What is seen at `path`: the last mount of it or of a folder above it.
+fn seen(mounts: &[(PathBuf, Mount)], path: &Path) -> Option<Mount> {
+    mounts.iter().rev().find(|(p, _)| path.starts_with(p)).map(|(_, m)| *m)
+}
+
+/// Whether `socat` can carry the check's proxy into a fence with these `mounts`; both paths are real ones. `socat` is in a folder that is
+/// read only, not merely at a name shut in a written one. And the folder that holds the temporary folder `tmp` is not mounted from the
+/// host, so that no temporary folder beside it is there.
+fn carried(mounts: &[(PathBuf, Mount)], socat: &Path, tmp: &Path) -> bool {
+    seen(mounts, socat) == Some(Mount::Read) && tmp.parent().is_some_and(|up| matches!(seen(mounts, up), None | Some(Mount::Hidden)))
+}
+
+/// The port of the way in, inside the fence: `47821`, or the next that is not typed.
+fn carrier_port(typed: &[u16]) -> u16 {
+    (47821..=u16::MAX).find(|port| !typed.contains(port)).unwrap_or(47821)
+}
+
+/// The `bwrap` fence (Linux): only what is mounted is there. A check has a network of its own, so typed ports open nothing.
+///
 /// `bwrap` over the `system` folders, with the `empty` ones shown empty, as a folder of `deny_read` is, wherever one of those folders has
-/// them.
-fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> Result<Fence, String> {
+/// them. With the fence, its mounts in their order.
+fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> Result<(Fence, Vec<(PathBuf, Mount)>), String> {
     let mut lists = lists.clone();
     // by real paths: a link may show one in a second system folder, or lead it out of all of them
     for held in empty.iter().filter_map(|p| std::fs::canonicalize(p).ok()) {
@@ -303,8 +333,7 @@ fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> 
     let mut done: Vec<(PathBuf, Mount)> = vec![];
     let (mut absent, mut hidden): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
     for (path, mount) in all {
-        // what is seen at `path` now: the last mount of it or of a folder above it
-        let now = done.iter().rev().find(|(p, _)| path.starts_with(p)).map(|(_, m)| *m);
+        let now = seen(&done, &path);
         let flag = match (mount, now) {
             (Mount::Read, None | Some(Mount::Hidden)) => Some("--ro-bind-try"),
             // also inside a written folder: a mount point stays where it is
@@ -352,7 +381,7 @@ fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> 
         args.extend(["--remount-ro".into(), at.into()]);
     }
     args.extend(["--chdir".into(), folder.into(), "--".into()]);
-    Ok(Fence { program: "bwrap".into(), args, absent, filter: None })
+    Ok((Fence { program: "bwrap".into(), args, absent, filter: None, carrier: None }, done))
 }
 
 /// Whether a Linux is the one inside Windows: `release` is the name of its kernel, `marks` whether what only that one has is there.
@@ -390,10 +419,13 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
             return Err(refuse(why));
         }
         let folder = std::fs::canonicalize(&run.folder).map_err(|e| refuse(&e.to_string()))?;
-        let mut fence = bwrap(&lists, &folder)?;
+        let (mut fence, mounts) = bwrap_over(&lists, &folder, &SYSTEM, &EMPTY)?;
         // on the login PATH, which a run gets too, and never inside the folder that is fenced
         fence.program = find_program("bwrap", &clean_path(&folder), &folder).map_err(|e| refuse(&e))?;
         fence.filter = Some(filter(std::env::consts::ARCH).ok_or_else(|| refuse("this system is not supported yet"))?);
+        // looked for as `bwrap` is; without it the check is fenced all the same, with no network
+        let socat = find_program("socat", &clean_path(&folder), &folder).ok().and_then(|p| std::fs::canonicalize(p).ok());
+        fence.carrier = socat.zip(std::fs::canonicalize(tmp).ok()).filter(|(socat, tmp)| carried(&mounts, socat, tmp));
         Ok(fence)
     } else {
         Err(refuse("this system has no fence"))
@@ -402,18 +434,34 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
 
 impl Fence {
     /// Opens the way to the check's proxy and gives the port of `127.0.0.1` to tell the check (`command_proxy::env`). macOS: one rule
-    /// out to that port, none of `typed`; no bind and nothing in; the last argument is the profile. The Linux proxy carrier is not built
-    /// yet: an error there, the fence is as it was, and the check has no network path.
+    /// out to that port, none of `typed`; no bind and nothing in; the last argument is the profile. Linux: with a `carrier`, its text goes
+    /// behind the `--` and carries the proxy's socket to a port inside; not used on Linux yet. An error leaves the fence as it was.
     #[cfg_attr(not(unix), allow(dead_code))] // only a unix check reaches a proxy
     pub fn reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String> {
         let port = match way {
             Way::Port(port) if !typed.contains(port) => *port,
             Way::Port(_) => return Err(refuse("the proxy's port is one of the typed ones")),
-            Way::Socket(_) => return Err(refuse("nothing takes the proxy's socket into the fence yet")),
+            // asks the `carrier`, not the system
+            Way::Socket(path) => {
+                let (socat, tmp) = self.carrier.clone().ok_or_else(|| refuse("nothing takes the proxy's socket into the fence"))?;
+                if *path != tmp.join("proxy.sock") {
+                    return Err(refuse("the proxy's socket is not in the check's temporary folder"));
+                }
+                let port = carrier_port(typed);
+                let carry: [OsString; 7] = ["/bin/sh".into(), "-c".into(), CARRY.into(), "sh".into(), tmp.into(), socat.into(), port.to_string().into()];
+                self.args.extend(carry);
+                return Ok(port);
+            }
         };
         let profile = self.args.last_mut().filter(|_| cfg!(target_os = "macos")).ok_or_else(|| refuse("this system has no way to a proxy"))?;
         profile.push(format!("(allow network-outbound (remote ip \"localhost:{port}\"))\n"));
         Ok(port)
+    }
+
+    /// Whether a proxy would be of use: macOS always, Linux with a `carrier`.
+    #[cfg_attr(not(unix), allow(dead_code))] // only a unix check reaches a proxy
+    pub fn has_way(&self) -> bool {
+        cfg!(target_os = "macos") || self.carrier.is_some()
     }
 
     /// `argv` behind the fence, after the start mark. Start it with `spawn`: without it the mark has no descriptor.
@@ -485,6 +533,14 @@ pub fn spawn(cmd: &mut Command, filter: Option<&[u8]>) -> std::io::Result<(std::
     let child = cmd.spawn()?;
     drop(write);
     Ok((child, read))
+}
+
+/// Tests: an executable stand-in at `at`, written by a child process: Linux refuses to start a file that a child of another test still holds
+/// open to write.
+#[cfg(all(unix, test))]
+pub fn stand_in(at: &Path, body: &str) {
+    let write = r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#;
+    assert!(Command::new("/bin/sh").args(["-c", write, "sh", body]).arg(at).status().unwrap().success());
 }
 
 /// Tests: whether `bwrap` starts here. With `IKT_FENCE_MUST=1` a machine where it does not fails the test.

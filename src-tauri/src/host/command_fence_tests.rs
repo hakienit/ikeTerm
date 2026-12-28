@@ -336,7 +336,7 @@ fn bwrap_shows_an_empty_local_var() {
     fs::create_dir_all(&var).unwrap();
     fs::write(var.join("x"), "x").unwrap();
     let (usr, var) = (usr.to_str().unwrap(), var.to_str().unwrap());
-    let make = || words(&bwrap_over(&Lists::default(), Path::new("/h/w"), &[usr], &[var]).unwrap());
+    let make = || words(&bwrap_over(&Lists::default(), Path::new("/h/w"), &[usr], &[var]).unwrap().0);
     let all = make();
     let pair = |flag: &str, path: &str| all.windows(2).position(|w| w == [flag, path]).unwrap_or_else(|| panic!("{flag} {path} {all:?}"));
     let last_mount = all.iter().rposition(|a| ["--ro-bind-try", "--bind-try", "--ro-bind", "--tmpfs"].contains(&a.as_str())).unwrap();
@@ -359,7 +359,7 @@ fn bwrap_shows_the_local_var_empty_where_a_system_folder_has_it() {
     let emptied = |system: &[&str], var: &str| {
         let system: Vec<String> = system.iter().map(|p| at(p)).collect();
         let system: Vec<&str> = system.iter().map(String::as_str).collect();
-        let all = words(&bwrap_over(&Lists::default(), Path::new("/h/w"), &system, &[&at(var)]).unwrap());
+        let all = words(&bwrap_over(&Lists::default(), Path::new("/h/w"), &system, &[&at(var)]).unwrap().0);
         let mut got: Vec<String> = all.windows(2).filter(|w| w[0] == "--tmpfs" && w[1] != "/tmp").map(|w| w[1].clone()).collect();
         got.sort();
         got
@@ -391,7 +391,7 @@ fn bwrap_reads_a_listed_folder_inside_the_empty_local_var() {
     fs::create_dir_all(var.join("other")).unwrap();
     let lists = Lists { allow_read: vec![keep.clone()], ..Lists::default() };
     let (usr, var, keep) = (usr.to_str().unwrap(), var.to_str().unwrap(), keep.to_str().unwrap());
-    let all = words(&bwrap_over(&lists, Path::new("/h/w"), &[usr], &[var]).unwrap());
+    let all = words(&bwrap_over(&lists, Path::new("/h/w"), &[usr], &[var]).unwrap().0);
     let pair = |flag: &str, path: &str| all.windows(2).position(|w| w == [flag, path]).unwrap_or_else(|| panic!("{flag} {path} {all:?}"));
     assert!(pair("--tmpfs", var) < pair("--ro-bind-try", keep) && pair("--ro-bind-try", keep) < pair("--remount-ro", var), "{all:?}");
     assert!(!all.iter().any(|a| a.ends_with("other")), "{all:?}");
@@ -428,7 +428,7 @@ fn the_way_to_the_proxy_is_one_rule_out() {
     let was: Vec<std::ffi::OsString> = ["-D", "P0=/h", "-p", "(version 1)\n(deny default)\n"].map(Into::into).to_vec();
     let mac = cfg!(target_os = "macos");
     let mut fence = Fence { program: "/usr/bin/sandbox-exec".into(), args: was.clone(), ..Default::default() };
-    // a port that is typed, and a socket nothing takes into the fence yet: refused, and no rule
+    // a port that is typed, and a socket with nothing to carry it: refused, and no rule
     assert!(fence.reach_proxy(&Way::Port(4000), &[3000, 4000]).is_err());
     assert!(fence.reach_proxy(&Way::Socket("/t/proxy.sock".into()), &[]).is_err());
     assert_eq!(fence.args, was);
@@ -748,4 +748,159 @@ fn fence_linux_starts_nothing_without_its_filter() {
     let ours = filter(std::env::consts::ARCH).expect("NOT MEASURED: no filter for this processor");
     let (marked, code) = fenced(&folder, Some(&ours), &argv);
     assert!(marked && code == Some(0) && ran.exists(), "NOT MEASURED: the same fence with its filter does not start: {marked} {code:?}");
+}
+
+#[test]
+fn the_way_in_counts_socat_only_where_it_is_read_only_and_the_temporary_folders_are_not_shown() {
+    let mounts: Vec<(PathBuf, Mount)> = [
+        ("/usr", Mount::Read),
+        ("/opt", Mount::Read),
+        ("/nix/store", Mount::Read),
+        ("/h/w", Mount::Write),
+        ("/usr/local/var", Mount::Hidden),
+        ("/h/w/shut", Mount::Shut),
+        ("/h/gone", Mount::Hidden),
+    ]
+    .map(|(p, m)| (PathBuf::from(p), m))
+    .to_vec();
+    let counts = |socat: &str, tmp: &str| carried(&mounts, Path::new(socat), Path::new(tmp));
+    for socat in ["/usr/bin/socat1", "/nix/store/abc-socat/bin/socat"] {
+        assert!(counts(socat, "/tmp/check"), "{socat}");
+    }
+    // not shown, emptied, written, and a shut name in a written folder
+    for socat in ["/snap/bin/socat", "/usr/local/var/socat", "/h/w/socat", "/h/w/shut/socat"] {
+        assert!(!counts(socat, "/tmp/check"), "{socat}");
+    }
+    // the folder that holds the temporary folder: mounted from the host in either way, no way in
+    for (tmp, way) in [("/tmp/check", true), ("/var/tmp/check", true), ("/h/gone/check", true), ("/opt/tmp/check", false), ("/h/w/tmp/check", false), ("/h/w/shut/check", false)] {
+        assert_eq!(counts("/usr/bin/socat1", tmp), way, "{tmp}");
+    }
+}
+
+#[test]
+fn the_port_of_the_way_in_is_the_first_not_typed() {
+    assert_eq!((carrier_port(&[]), carrier_port(&[47821]), carrier_port(&[3000, 47822])), (47821, 47822, 47821));
+    let twenty: Vec<u16> = (47821..47841).collect();
+    assert_eq!(carrier_port(&twenty), 47841);
+}
+
+#[test]
+fn a_socket_is_carried_only_from_the_checks_temporary_folder() {
+    let (socat, tmp) = (PathBuf::from("/usr/bin/socat1"), PathBuf::from("/tmp/check"));
+    let fence = |carrier| Fence { args: vec!["--".into()], carrier, ..Default::default() };
+    let with = || fence(Some((socat.clone(), tmp.clone())));
+    let socket = Way::Socket(tmp.join("proxy.sock"));
+    for (typed, port) in [(&[][..], "47821"), (&[47821][..], "47822")] {
+        let mut made = with();
+        assert!(made.has_way());
+        assert_eq!(made.reach_proxy(&socket, typed).map(|p| p.to_string()).as_deref(), Ok(port));
+        assert_eq!(words(&made), ["--", "/bin/sh", "-c", CARRY, "sh", "/tmp/check", "/usr/bin/socat1", port]);
+    }
+    let refused = |mut made: Fence, way: Way| {
+        assert!(made.reach_proxy(&way, &[]).is_err(), "{way:?}");
+        assert_eq!(words(&made), ["--"], "{way:?}");
+    };
+    refused(fence(None), socket);
+    refused(with(), Way::Socket("/tmp/other/proxy.sock".into()));
+    refused(with(), Way::Socket(tmp.join("other.sock")));
+    assert_eq!(fence(None).has_way(), cfg!(target_os = "macos"));
+}
+
+/// The start of a program behind the way in, with a stand-in for `socat` and no fence around it.
+#[cfg(unix)]
+fn behind(at: &Path, socat: Option<PathBuf>, argv: &[&str]) -> Command {
+    let carrier = socat.map(|socat| (socat, at.to_path_buf()));
+    let mut fence = Fence { program: "/usr/bin/env".into(), carrier, ..Default::default() };
+    if fence.carrier.is_some() {
+        fence.reach_proxy(&Way::Socket(at.join("proxy.sock")), &[]).unwrap();
+    }
+    fence.command(&argv.iter().map(OsString::from).collect::<Vec<_>>())
+}
+
+/// What the stand-in answers as the client: the second argument of the listener is `300`.
+#[cfg(unix)]
+const ANSWERS_403: &str = "[ \"$2\" = 300 ] && exit 0\ncat >/dev/null\nprintf 'HTTP/1.1 403 Forbidden\\r\\n\\r\\n'";
+
+#[cfg(unix)]
+#[test]
+fn the_program_behind_the_way_in_is_started_as_without_it() {
+    use std::process::Stdio;
+    let t = temp("carry");
+    let (socat, report) = (t.0.join("socat"), t.0.join("report.sh"));
+    stand_in(&socat, ANSWERS_403);
+    // its folder, arguments, input, umask, the signals it ignores, its descriptors and its environment
+    let says = r#"pwd; printf '[%s]' "$0" "$@"; echo; cat; umask
+perl -e 'print join(",", grep { ($SIG{$_} // "") eq "IGNORE" } sort keys %SIG), "\n"'
+for fd in 3 4 5 6 7 8 9; do [ -e /dev/fd/$fd ] && printf 'fd%s ' $fd; done; echo
+env | grep -v '^_=' | sort"#;
+    fs::write(&report, says).unwrap();
+    let run = |socat: Option<PathBuf>| {
+        let mut cmd = behind(&t.0, socat, &["/bin/sh", report.to_str().unwrap(), "a b", "c'd", ""]);
+        // an environment of the test's own, which a failure may print; with names the text could have taken for its own
+        cmd.env_clear().env("PATH", "/usr/bin:/bin").env("c", "1").env("p", "2").current_dir(&t.0).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let (mut child, mark) = spawn(&mut cmd, None).unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"typed\n").unwrap();
+        let marked = started(mark);
+        (marked, String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned())
+    };
+    let (direct, carried) = (run(None), run(Some(socat.clone())));
+    assert!(direct.0 && ["typed", "[a b][c'd][]", "\nc=1\n", "\np=2\n"].iter().all(|w| direct.1.contains(w)), "{direct:?}");
+    assert_eq!(carried, direct);
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_runs_unless_the_answer_comes_through_the_way_in() {
+    let t = temp("answers");
+    let cases = [
+        ("answers", ANSWERS_403, true),
+        ("ends", "exit 0", false),
+        ("another-answer", "[ \"$2\" = 300 ] && exit 0\ncat >/dev/null\nprintf 'HTTP/1.1 200 OK\\r\\n\\r\\n'", false),
+        ("says-nothing", "cat >/dev/null", false),
+        // it holds no descriptor of the mark
+        ("writes-the-mark", "printf . >&3", false),
+    ];
+    for (name, body, runs) in cases {
+        let (socat, ran) = (t.0.join(name), t.0.join(format!("{name}.ran")));
+        stand_in(&socat, body);
+        let mut cmd = behind(&t.0, Some(socat), &["/usr/bin/touch", ran.to_str().unwrap()]);
+        let (mut child, mark) = spawn(&mut cmd, None).unwrap();
+        let marked = started(mark);
+        child.wait().unwrap();
+        assert_eq!((marked, ran.exists()), (runs, runs), "{name}");
+    }
+}
+
+/// Linux looks for `socat` as it looks for `bwrap`, and takes it only where the fence shows it.
+#[cfg(unix)]
+#[test]
+fn a_socat_the_fence_does_not_show_gives_no_way_and_a_fence_all_the_same() {
+    use std::os::unix::fs::symlink;
+    // only Linux looks
+    if !cfg!(target_os = "linux") || never().is_some() {
+        return;
+    }
+    let t = temp("socat-elsewhere");
+    let root = fs::canonicalize(&t.0).unwrap();
+    let (home, data, tmp, bin) = (root.join("home"), root.join("data"), root.join("tmp"), root.join("bin"));
+    let folder = home.join("work");
+    for dir in [&folder, &data, &tmp, &bin] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // on the path the test gives: a `bwrap` that is never started, and a `socat` that is a link
+    fs::write(bin.join("bwrap"), "").unwrap();
+    let elsewhere = root.join("elsewhere");
+    fs::write(&elsewhere, "").unwrap();
+    crate::git::hardened::TEST_SEAM.lock().unwrap_or_else(|e| e.into_inner()).push((root.clone(), bin.clone(), vec![]));
+    let run = RunFolders { folder, git_common: None, account: None, home: Some(home), path: vec![], host_env: vec![], go_cache: None };
+    let carrier = |to: &Path| {
+        let _ = fs::remove_file(bin.join("socat"));
+        symlink(to, bin.join("socat")).unwrap();
+        fence(&data, &run, &state(false, None), &tmp, &[]).map(|f| f.carrier)
+    };
+    let (unshown, shown) = (carrier(&elsewhere), carrier(Path::new("/usr/bin/env")));
+    crate::git::hardened::TEST_SEAM.lock().unwrap_or_else(|e| e.into_inner()).retain(|(at, ..)| *at != root);
+    assert_eq!(unshown, Ok(None));
+    // the control: the same link, to a program that is shown
+    assert_eq!(shown, Ok(Some((fs::canonicalize("/usr/bin/env").unwrap(), tmp))));
 }

@@ -1,0 +1,42 @@
+# The fence of a check on arm64 Linux (IKE-412). By hand: CI tries it on x86_64 at every push, and the system call numbers of this processor
+# are others. Start it on a pushed commit when the fence, its filter or its proxy changed: gh workflow run fence-arm64.yml --ref main
+name: Check fence on arm64 Linux
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  fence:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev bubblewrap socat
+          uname -rm; bwrap --version; sysctl kernel.apparmor_restrict_unprivileged_userns
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib command_
+        timeout-minutes: 30
+      - name: The check fence in three states of the machine
+        timeout-minutes: 10
+        run: |
+          sudo mkdir -p /nix/store /nix/var/nix/profiles /usr/local/var/one # so that the check fence really has them to mount or to empty
+          . scripts/check-fence.sh
+          # as installed: 24.04 does not let bubblewrap start, so there the tests say that they were skipped
+          check_fence
+          load_bwrap_profile
+          check_fence IKT_FENCE_MUST=1
+          open_user_namespaces
+          check_fence IKT_FENCE_MUST=1

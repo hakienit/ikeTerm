@@ -314,6 +314,100 @@ mod started {
     }
 
     #[test]
+    fn a_way_in_that_never_answers_leaves_the_command_not_run() {
+        let t = temp("carry-hangs");
+        let (socat, hanging) = (t.0.join("socat"), t.0.join("hanging"));
+        command_fence::stand_in(&socat, &format!("[ \"$2\" = 300 ] && exit 0\ntouch '{}'\nexec sleep 30", hanging.display()));
+        let mut j = job(&t, "touch ran");
+        let fenced = |_: &sandbox::RunFolders, tmp: &Path| {
+            Ok(Fence { program: "/usr/bin/env".into(), carrier: Some((socat.clone(), tmp.to_path_buf())), ..Default::default() })
+        };
+        let reaching = |fence: &mut Fence, _: &sandbox::RunFolders, tmp: &Path| {
+            let way = crate::host::command_proxy::Way::Socket(tmp.join("proxy.sock"));
+            fence.reach_proxy(&way, &[]).map(|port| (Box::new(()) as Box<dyn std::any::Any>, port))
+        };
+        // "Dừng", once it hangs
+        let press = Arc::new(AtomicBool::new(false));
+        let presser = std::thread::spawn({
+            let (press, hanging) = (press.clone(), hanging.clone());
+            move || {
+                assert!((0..2000).any(|_| {
+                    std::thread::sleep(Duration::from_millis(10));
+                    hanging.exists()
+                }));
+                press.store(true, Ordering::SeqCst);
+            }
+        });
+        let done = j.run_with(true, &press, &fenced, &reaching);
+        presser.join().unwrap();
+        assert_eq!(done.ended, Ended::Stopped);
+        // and by the time limit: no mark has come
+        j.limit = Duration::from_secs(2);
+        let done = j.run_with(true, &AtomicBool::new(false), &fenced, &reaching);
+        assert!(matches!(done.ended, Ended::NoFence(_)), "{:?}", done.ended);
+        assert!(!t.0.join("work/ran").exists());
+    }
+
+    /// Linux makes the proxy's socket as the proxy starts, so in a folder that is not there it cannot start: the answer shows it was not tried.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn with_no_way_in_no_proxy_is_started() {
+        let t = temp("no-way");
+        let (folder, data, st) = (t.0.join("work"), t.0.join("data"), state());
+        let check = Check { data: &data, folder: &folder, git_common: None, argv: &[], fence: Some(&st), ports: &[], env_extra: &[], limit: Duration::ZERO };
+        // with a home, the run's domains can be read: without the guard the proxy would be tried
+        let home = Some(t.0.join("home"));
+        let run = sandbox::RunFolders { folder: folder.clone(), git_common: None, account: None, home, path: vec![], host_env: vec![], go_cache: None };
+        let said = way_out(&check, &mut Fence::default(), &run, &t.0.join("gone")).err();
+        assert_eq!(said, Some(command_fence::refuse("this system has no way to a proxy")));
+    }
+
+    /// The run with the real fence of this machine, and the way out as `way_out` makes it.
+    fn run_carried(j: &Job) -> Done {
+        let (folder, data, st) = (j.t.0.join("work"), j.t.0.join("data"), state());
+        let check = Check { data: &data, folder: &folder, git_common: None, argv: &j.argv, fence: Some(&st), ports: &j.ports, env_extra: &[], limit: j.limit };
+        let fencing = |run: &sandbox::RunFolders, tmp: &Path| command_fence::fence(&data, run, &st, tmp, &j.ports);
+        let reaching = |fence: &mut Fence, run: &sandbox::RunFolders, tmp: &Path| way_out(&check, fence, run, tmp);
+        run_with(&check, &AtomicBool::new(false), j.timing, &fencing, &reaching)
+    }
+
+    /// Says the variables of a proxy and whether the socket is there.
+    const PROXY_SEEN: &str = "env | grep -i '_proxy='\n[ -e \"$TMPDIR/proxy.sock\" ] && echo SOCKET";
+
+    #[test]
+    #[ignore = "starts the real `bwrap` of this Linux machine"]
+    fn carrier_missing_leaves_the_fence_and_no_network() {
+        if !command_fence::bwrap_starts() {
+            return;
+        }
+        let t = temp("carrier-missing");
+        // on the path the test gives, `socat` leads to a file the fence does not show
+        let bin = t.0.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(t.0.join("elsewhere"), "").unwrap();
+        std::os::unix::fs::symlink(t.0.join("elsewhere"), bin.join("socat")).unwrap();
+        crate::git::hardened::TEST_SEAM.lock().unwrap_or_else(|e| e.into_inner()).push((t.0.clone(), bin, vec![]));
+        let done = run_carried(&job(&t, &format!("{PROXY_SEEN}\nexit 7")));
+        crate::git::hardened::TEST_SEAM.lock().unwrap_or_else(|e| e.into_inner()).retain(|(root, ..)| *root != t.0);
+        assert_eq!((&done.ended, done.fenced, done.no_network, text(&done).as_str()), (&Ended::Exited(Some(7)), true, true, ""));
+    }
+
+    #[test]
+    #[ignore = "starts the real `bwrap` and `socat` of this Linux machine"]
+    fn carrier_is_used_by_the_runner() {
+        if !command_fence::bwrap_starts() {
+            return;
+        }
+        let t = temp("carrier-used");
+        // the proxy refuses an address written as numbers, before any lookup: no internet is needed
+        let ask = "printf 'CONNECT 127.0.0.1:443 HTTP/1.1\\r\\n\\r\\n' | socat -t 2 - \"TCP4:${HTTPS_PROXY#http://}\" | head -n 1";
+        let done = run_carried(&job(&t, &format!("{PROXY_SEEN}\n{ask}\nexit 6")));
+        assert_eq!((&done.ended, done.fenced, done.no_network), (&Ended::Exited(Some(6)), true, false), "NOT MEASURED or failed: {}", text(&done));
+        let said = text(&done);
+        assert!(["HTTPS_PROXY=http://127.0.0.1:47821", "SOCKET\n", "HTTP/1.1 403"].iter().all(|w| said.contains(w)), "{said}");
+    }
+
+    #[test]
     fn with_no_fence_or_no_start_mark_the_command_does_not_run() {
         let t = temp("nofence");
         let mut j = job(&t, "touch ran");
