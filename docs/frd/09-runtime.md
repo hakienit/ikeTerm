@@ -6,7 +6,7 @@ Runtime là hợp đồng để giao tác vụ cho tác tử (Claude Code hiện
 
 - Tác vụ chạy dưới host, trả kết quả có cấu trúc (tóm tắt, findings, trace).
 - Kế hoạch do tác tử đề xuất, host kiểm và chạy, người dùng duyệt mỗi cổng.
-- Quy trình (workflow) là tác vụ gốc có danh sách chặng; mỗi chặng có danh sách bước (hàng sắp hay song song), vòng sửa, cổng. Chạy được bắt đầu từ Desktop.
+- Quy trình (workflow) là tác vụ gốc có danh sách giai đoạn; mỗi giai đoạn có danh sách bước (hàng sắp hay song song), vòng sửa, cổng. Chạy được bắt đầu từ Desktop.
 
 ## Phạm vi
 
@@ -18,8 +18,8 @@ Trong phạm vi:
 - Orchestrator: máy trạng thái cho kế hoạch và quy trình, chạy các bước theo phụ thuộc.
 - Hợp đồng giao việc (Grant): mức trần quyền, giới hạn, danh sách thư mục cho Task.
 - Cổng (Gate): điểm dừng để người dùng duyệt hoặc bác: trước chạy (before_run) hoặc sau kết quả (after_result).
-- Vòng sửa: fixer nhận blocker và high finding, sửa, chặng chạy lại tối đa N vòng.
-- Chặng thủ công: host không chạy bước, chờ người dùng bấm Đã xong.
+- Vòng sửa: fixer nhận blocker và high finding, sửa, giai đoạn chạy lại tối đa N vòng.
+- Giai đoạn thủ công: host không chạy bước, chờ người dùng bấm Đã xong.
 - Trace: nhánh, commit, MR, liveTest, báo cáo từ từng bước, gộp theo thứ tự.
 
 Ngoài phạm vi:
@@ -34,11 +34,11 @@ Ngoài phạm vi:
 - **Tác vụ (Task)**: công việc cần làm, chứa prompt, thư mục, repo, Grant (nếu có) và người quyết.
 - **Thực thi (Execution)**: một lần chạy một Task, chứa runtime, chế độ (headless/interactive), model, quyền, giới hạn, trạng thái, kết quả.
 - **Hợp đồng (Grant)**: mức trần cho một Task: runtime nào, chế độ nào, quyền, giới hạn, danh sách thư mục, cổng bắt buộc.
-- **Cổng (Gate)**: điểm dừng. `before_run`: trước Execution đầu. `after_result`: sau Execution thành công. `stage`: sau chặng chạy. Trạng thái: `pending`, `approved`, `rejected`.
+- **Cổng (Gate)**: điểm dừng. `before_run`: trước Execution đầu. `after_result`: sau Execution thành công. `stage`: sau giai đoạn chạy. Trạng thái: `pending`, `approved`, `rejected`.
 - **Kế hoạch (Plan)**: dữ liệu: danh sách bước (khoá, tiêu đề, lời, phụ thuộc, cổng). Do tác tử đề xuất qua Execution headless.
-- **Quy trình (Workflow)**: tên, mô tả, danh sách chặng (arrangement, mode, bước, vòng sửa, cổng). Dữ liệu thuần, không có mã, lưu trong host.
-- **Chặng (Stage)**: danh sách bước tuần tự hoặc song song (tối đa N cùng lúc). Có vòng sửa và cổng.
-- **Vòng sửa (FixLoop)**: vai fixer nhận blocker và high, sửa, chặng chạy lại. Tối đa N vòng (vòng 0 là lần chạy đầu).
+- **Quy trình (Workflow)**: tên, mô tả, danh sách giai đoạn (arrangement, mode, bước, vòng sửa, cổng). Dữ liệu thuần, không có mã, lưu trong host.
+- **Giai đoạn (Stage)**: danh sách bước tuần tự hoặc song song (tối đa N cùng lúc). Có vòng sửa và cổng.
+- **Vòng sửa (FixLoop)**: vai fixer nhận blocker và high, sửa, giai đoạn chạy lại. Tối đa N vòng (vòng 0 là lần chạy đầu).
 - **Lần chạy (WorkflowRun)**: một lần chạy quy trình cho một việc (tác vụ gốc, ticket, repo, thư mục).
 - **Vai (Role)**: hướng dẫn, đầu vào, đầu ra, khi nào xong, MCP nên/không dùng, kỹ năng. Dữ liệu, không mã.
 
@@ -104,18 +104,18 @@ Ngoài phạm vi:
 
 - Lệnh `wfrun.start` Desktop gọi: quy trình, việc (prompt), ticket, thư mục, vai → agent của repo, tuỳ chọn chạy (runtime, model, env, quyền, giới hạn).
 - Task gốc chứa việc, ticket, repo, thư mục, Grant từ quy trình.
-- Mỗi chặng có trạng thái: `pending`, `running`, `succeeded`, `failed`, `defects_left` (hết vòng còn blocker), `cancelled`.
-- Mỗi bước của chặng là Task con; nếu chặng có vòng sửa, bước fixer là Task với `step_key = ".fix"` (không bao giờ trùng khoá bước của workflow).
-- Chặng thủ công (`manual`): host không chạy gì, chờ Desktop bấm `wfrun.stage_done` (xong hay không xong).
-- Cổng chặng: host tạo Gate loại `stage` khi chặng có nhãn, chờ Desktop `gate.decide`.
+- Mỗi giai đoạn có trạng thái: `pending`, `running`, `succeeded`, `failed`, `defects_left` (hết vòng còn blocker), `cancelled`.
+- Mỗi bước của giai đoạn là Task con; nếu giai đoạn có vòng sửa, bước fixer là Task với `step_key = ".fix"` (không bao giờ trùng khoá bước của workflow).
+- Giai đoạn thủ công (`manual`): host không chạy gì, chờ Desktop bấm `wfrun.stage_done` (xong hay không xong).
+- Cổng giai đoạn: host tạo Gate loại `stage` khi giai đoạn có nhãn, chờ Desktop `gate.decide`.
 - Lệnh `wfrun.get`, `wfrun.list`, `wfrun.cancel`, `wfrun.stage_done` và `wfrun.resume` (hai lệnh sau chỉ Desktop).
 - AC:
   - Lần chạy tuân theo Grant và cổng: `the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that_waits`.
-  - Fixer nhận blocker và high, sửa, chặng chạy lại: `blocker_and_high_findings_go_to_the_fixer_and_the_steps_run_again_in_the_next_round`.
-  - Chặng thủ công chờ người dùng: `a_manual_stage_runs_nothing_and_waits_for_the_desktop_to_say_it_is_done`.
-  - Chặng có vòng sửa kể cả Task của các vòng trước và của fixer (IKE-389): `a_stage_of_a_fix_loop_lists_the_tasks_of_its_earlier_rounds_and_its_fixers`, `a_working_fixer_is_listed_and_one_that_ran_again_is_listed_once`.
-  - Chặng chạy theo thứ tự, bước trong chặng tuần tự chạy lần lượt, trace được gộp: `stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged`.
-  - Chặng song song không chạy quá số bước cùng lúc nó cho phép: `no_more_steps_run_at_once_than_the_stage_allows`.
+  - Fixer nhận blocker và high, sửa, giai đoạn chạy lại: `blocker_and_high_findings_go_to_the_fixer_and_the_steps_run_again_in_the_next_round`.
+  - Giai đoạn thủ công chờ người dùng: `a_manual_stage_runs_nothing_and_waits_for_the_desktop_to_say_it_is_done`.
+  - Giai đoạn có vòng sửa kể cả Task của các vòng trước và của fixer (IKE-389): `a_stage_of_a_fix_loop_lists_the_tasks_of_its_earlier_rounds_and_its_fixers`, `a_working_fixer_is_listed_and_one_that_ran_again_is_listed_once`.
+  - Giai đoạn chạy theo thứ tự, bước trong giai đoạn tuần tự chạy lần lượt, trace được gộp: `stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged`.
+  - Giai đoạn song song không chạy quá số bước cùng lúc nó cho phép: `no_more_steps_run_at_once_than_the_stage_allows`.
 
 ### FR-RT7. Người quyết
 
@@ -159,10 +159,10 @@ Ngoài phạm vi:
 ### FR-RT12. Các lệnh lần chạy
 
 - `wfrun.start` — chạy Workflow (Desktop only).
-- `wfrun.get` — lấy WorkflowRun (kèm chặng, bước, trace; chặng có vòng sửa kèm `loopTasks`: Task của các vòng trước và của fixer).
-- `wfrun.list` — danh sách WorkflowRun (không mang chặng).
+- `wfrun.get` — lấy WorkflowRun (kèm giai đoạn, bước, trace; giai đoạn có vòng sửa kèm `loopTasks`: Task của các vòng trước và của fixer).
+- `wfrun.list` — danh sách WorkflowRun (không mang giai đoạn).
 - `wfrun.cancel` — hủy WorkflowRun.
-- `wfrun.stage_done` — đánh dấu chặng thủ công xong (Desktop only).
+- `wfrun.stage_done` — đánh dấu giai đoạn thủ công xong (Desktop only).
 - `wfrun.resume` — cho lần chạy hỏng hay đã hủy chạy tiếp từ bước hỏng (Desktop only, cap `wfrun.resume`).
 - `eval.stats` — số liệu các lần chạy headless host còn giữ, theo quy trình, vai hay model (Desktop only, cap `eval.stats`, FR-RT16).
 - `note.list`, `note.add`, `note.update`, `note.delete` — ghi chú host giữ cho mỗi repo (Desktop only, cap `notes`, FR-RT17).
@@ -177,17 +177,17 @@ Ngoài phạm vi:
 ### FR-RT14. Chạy tiếp lần chạy hỏng
 
 - Lần chạy `failed` hay `cancelled` chạy tiếp được, dù hỏng vì host khởi động lại, bước lỗi, hết lượt hay hết giờ, hay bị hủy.
-- Các chặng đã `succeeded` giữ nguyên, kết quả vẫn là đầu vào của chặng sau.
-- Từ chặng đầu tiên chưa xong, mọi bước chưa `succeeded` chạy lại. Bước đã có Task được thêm một Execution mới của chính Task đó: phiên mới, cùng prompt. Fixer của vòng đang dở cũng vậy.
+- Các giai đoạn đã `succeeded` giữ nguyên, kết quả vẫn là đầu vào của giai đoạn sau.
+- Từ giai đoạn đầu tiên chưa xong, mọi bước chưa `succeeded` chạy lại. Bước đã có Task được thêm một Execution mới của chính Task đó: phiên mới, cùng prompt. Fixer của vòng đang dở cũng vậy.
 - Task của bước bị hủy cùng lần chạy được mở lại.
 - Bước chạy như lần chạy đã ghi: workflow và role lúc bắt đầu, quyền, giới hạn, model, effort, runtime, số bước cùng lúc, agent của repo. Extension của workflow được kiểm lại theo hiện tại; extension đã gỡ hay đổi thì từ chối.
-- Cổng chặng mà host đóng khi lần chạy dừng được hỏi lại. Cổng người dùng đã duyệt giữ nguyên.
+- Cổng giai đoạn mà host đóng khi lần chạy dừng được hỏi lại. Cổng người dùng đã duyệt giữ nguyên; riêng giai đoạn có kiểm tra mà chưa xong thì cổng đã duyệt được hỏi lại sau khi kiểm tra chạy lại, trừ cổng đẩy code đang đẩy hoặc đã đẩy.
 - Từ chối, kèm lý do:
   - lần chạy bắt đầu với biến môi trường (đặt hay bỏ) hay account (host không giữ chúng, kể cả tên biến);
   - lần chạy từ trước khi host ghi cách chạy;
   - lần chạy dừng vì người dùng từ chối cổng, hay còn blocker sau vòng sửa;
   - lần chạy còn bước đang dừng dở.
-- Mỗi lần chạy tiếp ghi sự kiện `wfrun.resumed` kèm chặng chạy tiếp. Chỉ Desktop gọi được lệnh này.
+- Mỗi lần chạy tiếp ghi sự kiện `wfrun.resumed` kèm giai đoạn chạy tiếp. Chỉ Desktop gọi được lệnh này.
 - AC:
   - Lần chạy hỏng chạy tiếp từ bước hỏng, cùng Task với Execution thứ hai, chỉ từ Desktop và chỉ một lần: `a_failed_run_goes_on_from_its_failed_step_as_a_new_execution_of_the_same_task_and_only_from_the_desktop`.
   - Lần chạy mất do host khởi động lại hay bị hủy chạy tiếp được, Task bị hủy mở lại: `a_run_lost_to_a_restart_or_cancelled_goes_on_and_its_cancelled_step_is_the_users_work_again`.
@@ -218,7 +218,7 @@ Ngoài phạm vi:
 
 - Lệnh `eval.stats { days, by }`: các lần chạy headless bắt đầu trong 7, 30 hay 90 ngày qua, nhóm theo quy trình, vai hay model. Chỉ Desktop gọi.
 - Số liệu lấy từ dữ liệu host đã giữ, không tạo lần chạy nào. Lần chạy interactive và terminal không được tính.
-- Task thường và bước của Plan là một nhóm. Vai lấy theo id, tên theo bản quy trình mà lần chạy đã giữ. Lần chạy của fixer thuộc vai fixer của chặng.
+- Task thường và bước của Plan là một nhóm. Vai lấy theo id, tên theo bản quy trình mà lần chạy đã giữ. Lần chạy của fixer thuộc vai fixer của giai đoạn.
 - Model là model đã chọn khi chạy. Host ghi model mỗi lần chạy, `default` khi không chọn. Bước cũ lấy model từ cách chạy của lần chạy quy trình. Lần chạy từ trước khi host ghi model là `unknown`.
 - Mỗi nhóm có: số lần chạy; số thành công, hỏng, hủy, hết hạn mức, mất; tổng chi phí và số lần có chi phí; tổng lượt; tổng thời gian của lần chạy đã kết thúc; số lần của fixer; số lần chạy lại một Task đã chạy; findings theo mức của các bước thành công (mọi vòng); ba công cụ bị từ chối nhiều nhất. Nhóm theo quy trình có thêm số lần chạy quy trình bắt đầu trong khoảng và số đã xong.
 - Tỷ lệ xong = thành công / đã kết thúc. Đã kết thúc gồm thành công, hỏng, hủy, hết hạn mức và mất. Lần chạy đang chạy chỉ được tính vào số lần chạy.
@@ -226,7 +226,7 @@ Ngoài phạm vi:
 - Kết quả của các bước chỉ được đọc vài cái mỗi lần, để không giữ cơ sở dữ liệu và bộ nhớ lâu.
 - AC:
   - Lần chạy được đếm theo cách kết thúc, lần chạy đang chạy chỉ là một lần chạy: `runs_are_counted_by_how_they_ended_and_a_run_going_counts_only_as_a_run`.
-  - Fixer thuộc vai của chặng, vai mang tên lần chạy đã giữ: `a_fixer_is_its_stages_role_and_a_role_is_named_as_the_run_kept_it`.
+  - Fixer thuộc vai của giai đoạn, vai mang tên lần chạy đã giữ: `a_fixer_is_its_stages_role_and_a_role_is_named_as_the_run_kept_it`.
   - Model là model đã chọn, lần chạy cũ là không rõ: `the_model_is_the_one_asked_and_a_run_from_before_the_host_kept_it_is_unknown`.
   - Findings đếm theo mức: `findings_are_counted_by_severity_and_an_answer_that_is_not_one_adds_nothing`.
   - Host đếm lần chạy headless theo quy trình, vai và model, chỉ cho Desktop: `the_evaluations_count_a_hosts_headless_runs_by_workflow_role_and_model_for_the_desktop_only`.

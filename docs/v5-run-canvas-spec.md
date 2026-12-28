@@ -184,7 +184,7 @@ Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, 
 - **AC33.** Saving is refused for a condition that names a node that does not exist or is not before it. Check: a Rust test.
 - **AC34.** Two runs that differ only in the text of findings give the same result. Check: a Rust test with a canary phrase in one run's findings.
 - **AC35.** A stage that has an approval, a push, a manual wait or required checks takes no condition at all. The host refuses it when the workflow is saved, also when the approval or the check is added to a stage that has a condition, and again when a run starts. So no condition, whatever it reads, takes away a decision of the owner or a check. Check: a Rust test of the refusal, a table of the four kinds, at the save and at the start (the stored record changed under the host).
-- **AC69.** An approval names each stage that a condition passed over since the approval before it: "Đã bỏ qua: {chặng} (điều kiện không đúng)". It stands on the approval itself, wherever it can be decided, so the owner sees that a review was skipped before he approves. Check: a Rust test of the gate's answer; Playwright.
+- **AC69.** An approval names each stage that a condition passed over since the approval before it: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)". It stands on the approval itself, wherever it can be decided, so the owner sees that a review was skipped before he approves. Check: a Rust test of the gate's answer; Playwright.
 - **AC36.** `{{prev}}` after a skipped node is the nearest earlier node that ran. Check: a Rust test.
 - **AC37.** A resume does not evaluate a stored condition again. Check: a Rust test.
 - **AC38.** A workflow that gains a condition leaves the old list: an old Desktop does not see it, and every stage-chain workflow without one works there as today. Check: a protocol test with an old client's types, before and after a condition is saved.
@@ -298,14 +298,14 @@ The analyst's open points were answered from the code (section 11). What is left
 The questions stay as they were asked, with the options that were not taken. Each says which criteria it changes; the recommendations are the analyst's, and in Q8 the architect's.
 
 **Q1. Chỉnh điều kiện và chính sách thử lại ở đâu? (đổi AC29, AC39; thêm V5-E nếu chọn c)**
-- (a) Thêm ô vào trình sửa chặng hiện có trong Cài đặt; trình dựng sơ đồ kéo thả để sau. **Khuyến nghị:** đủ để dùng cả hai thứ, ít việc nhất. Quy trình có điều kiện hoặc thử lại thành bản ghi đồ thị riêng: nó biến mất khỏi danh sách của bản ikeTerm cũ (các quy trình khác vẫn như cũ), và trình sửa báo trước khi lưu.
+- (a) Thêm ô vào trình sửa giai đoạn hiện có trong Cài đặt; trình dựng sơ đồ kéo thả để sau. **Khuyến nghị:** đủ để dùng cả hai thứ, ít việc nhất. Quy trình có điều kiện hoặc thử lại thành bản ghi đồ thị riêng: nó biến mất khỏi danh sách của bản ikeTerm cũ (các quy trình khác vẫn như cũ), và trình sửa báo trước khi lưu.
 - (b) Chỉ nhập bằng JSON, chưa có ô nào trên màn hình. Rẻ hơn, nhưng khó dùng.
 - (c) Làm luôn trình dựng sơ đồ kéo thả (thêm bước V5-E, cỡ L). Đầy đủ nhất, kéo dài V5b nhiều.
 
-**Q2. Điều kiện của chặng được đọc gì? (đổi AC30, AC34)**
-- (a) Chỉ điều host tự biết: trạng thái của chặng trước, số lỗi theo mức (chặn, cao...), kết quả của một kiểm tra (V4). **Khuyến nghị:** chữ do agent viết không bao giờ lái được điều kiện.
+**Q2. Điều kiện của giai đoạn được đọc gì? (đổi AC30, AC34)**
+- (a) Chỉ điều host tự biết: trạng thái của giai đoạn trước, số lỗi theo mức (chặn, cao...), kết quả của một kiểm tra (V4). **Khuyến nghị:** chữ do agent viết không bao giờ lái được điều kiện.
 - (b) Như (a), thêm so khớp chữ trong tóm tắt của agent. Linh hoạt hơn, nhưng agent hoặc nội dung ticket có thể cố ý đổi kết quả.
-- (c) Chỉ trạng thái của chặng trước. Đơn giản nhất, ít dùng được.
+- (c) Chỉ trạng thái của giai đoạn trước. Đơn giản nhất, ít dùng được.
 
 **Q3. So sánh hai lần chạy thế nào? (đổi AC53, AC54, AC56)**
 - (a) Hai lần chạy của cùng một quy trình trên cùng một host; so số liệu và trạng thái từng nút, không so chữ. **Khuyến nghị:** chữ ra khác nhau mỗi lần nên diff chữ ít giá trị, lại đưa văn bản riêng tư lên một màn hình nữa.

@@ -26,11 +26,11 @@ Ngoài phạm vi:
 
 ## Thuật ngữ
 
-- **Workflow (v2):** tên, mô tả, danh sách chặng, danh sách role dùng.
-- **Chặng:** tuần tự hoặc song song, chạy các bước, có vòng sửa và cổng tuỳ chọn.
+- **Workflow (v2):** tên, mô tả, danh sách giai đoạn, danh sách role dùng.
+- **Giai đoạn:** tuần tự hoặc song song, chạy các bước, có vòng sửa và cổng tuỳ chọn.
 - **Role:** hướng dẫn, đầu vào, đầu ra, khi xong, model, effort, MCP, skill.
-- **Gate:** cổng chặng chờ người duyệt; hoặc cổng riêng của bước trong luật gate repo.
-- **Vòng sửa:** nếu còn lỗi sau một chặng, chạy lại với sự trợ giúp của role fixer.
+- **Gate:** cổng giai đoạn chờ người duyệt; hoặc cổng riêng của bước trong luật gate repo.
+- **Vòng sửa:** nếu còn lỗi sau một giai đoạn, chạy lại với sự trợ giúp của role fixer.
 
 ## Yêu cầu của host
 
@@ -43,7 +43,7 @@ Host lưu workflow và role trong `host.db` (bảng `wf_roles`, `wf_workflows`).
 - `role.delete` `{id}`: xoá role, nếu workflow dùng thì lỗi (chặn phụ thuộc).
 - `workflow.save` `{id, name, ...}`: tạo hoặc cập nhật workflow.
 - `workflow.get` `{id}`: lấy workflow đầy đủ, kèm role dùng.
-- `workflow.list` `{}`: liệt kê workflow (tóm tắt: số chặng, số bước).
+- `workflow.list` `{}`: liệt kê workflow (tóm tắt: số giai đoạn, số bước).
 - `workflow.delete` `{id}`: xoá workflow.
 - `workflow.export` `{id}`: xuất workflow + role dùng thành JSON.
 - `workflow.import` `{version, roles, workflow}`: nhập JSON (kiểm hợp lệ, từ chối nếu có lỗi).
@@ -68,7 +68,7 @@ Host lưu workflow và role trong `host.db` (bảng `wf_roles`, `wf_workflows`).
 - Danh sách role: tối đa 64 role.
 - Danh sách workflow: tối đa 200 workflow.
 - Một role: tối đa 12 KiB (hướng dẫn 8 KiB).
-- Một workflow: tối đa 30 chặng, 20 bước mỗi chặng, 8 KiB việc của bước, 256 KiB tổng.
+- Một workflow: tối đa 30 giai đoạn, 20 bước mỗi giai đoạn, 8 KiB việc của bước, 256 KiB tổng.
 - Vòng sửa: 1 đến 5 lần.
 
 ## Yêu cầu theo flow
@@ -109,10 +109,10 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Hiện cảnh báo và cho đổi cách gửi việc.
 - Test e2e: `a repo whose hooks police Workflow gets the task as plain text for its lead, and the user can flip that`
 
-**A6. Chạy workflow của repo**
+**A6. Chạy quy trình của repo**
 
 - Khi: Nút "Chạy…" (Repo › Workflows)
-- Kết quả: Nút "Chạy…" mở hộp Chạy workflow. Trước A6 chỉ workflow của repo (Thư viện) có nút này; workflow của ikeTerm chỉ chạy từ Agents › Chạy workflow.
+- Kết quả: Nút "Chạy…" mở hộp Chạy quy trình. Trước A6 chỉ workflow của repo (Thư viện) có nút này; workflow của ikeTerm chỉ chạy từ Agents › Chạy quy trình.
 - Test e2e: `the agent library lists a repo's workflows and runs one in a new worktree with the standard prompt`
 
 **A7. Báo lỗi trong thư viện**
@@ -133,9 +133,9 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Chỉ form config được theo dõi. Nháp role/workflow/luật gate mất không hỏi. Esc trong ô nhập cũng rời trang.
 - Test e2e: `every way of leaving an unsaved role, workflow or gate rule asks first, and Esc in a field only leaves the field`
 
-### FR-B. Workflow của ikeTerm
+### FR-B. Quy trình của ikeTerm
 
-**B1. Chọn workflow**
+**B1. Chọn quy trình**
 
 - Khi: ikeTerm › Workflows, bấm dòng
 - Kết quả: Bấm dòng khác bỏ nháp đang sửa không hỏi.
@@ -143,8 +143,8 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 **B2. Tạo workflow**
 
-- Khi: "+ Workflow mới"
-- Kết quả: Tạo workflow một chặng trống, role là role đầu. Không kiểm tra trùng tên. Không có role thì bước mang role rỗng.
+- Khi: "+ Quy trình mới"
+- Kết quả: Tạo workflow một giai đoạn trống, role là role đầu. Không kiểm tra trùng tên. Không có role thì bước mang role rỗng.
 - Test e2e: `a workflow is stages of steps; an unsound one cannot be saved, and a sound one is`
 
 **B3. Sửa tên và mô tả**
@@ -155,20 +155,20 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 **B4. Kiểm tra workflow**
 
-- Khi: Tự động; danh sách lỗi; "Lưu workflow" tắt khi lỗi
-- Kết quả: Bắt chặng trống, bước thiếu role, vòng sửa sai. Biến {{…}} lạ trong việc của bước hiện dòng cảnh báo vàng ngay dưới ô, không chặn lưu.
+- Khi: Tự động; danh sách lỗi; "Lưu quy trình" tắt khi lỗi
+- Kết quả: Bắt giai đoạn trống, bước thiếu role, vòng sửa sai. Biến {{…}} lạ trong việc của bước hiện dòng cảnh báo vàng ngay dưới ô, không chặn lưu.
 - Test e2e: `a workflow is stages of steps; an unsound one cannot be saved, and a sound one is`
 
-**B5. Lưu workflow**
+**B5. Lưu quy trình**
 
-- Khi: "Lưu workflow"
+- Khi: "Lưu quy trình"
 - Kết quả: Ghi lại cả framework.json. Mỗi lần lưu áp thay đổi lên bản mới nhất, nối tiếp nhau, nên hai lần lưu nhanh đều vào. Lưu đợi đọc xong file. File hỏng thì được cất sang framework.broken-\<giờ\>.json, mục Framework báo đỏ đường dẫn bản cất và dùng bộ mẫu; không cất được thì Framework không lưu.
 - Test e2e: `two framework saves in a row both land: the second builds on the first`; `a damaged framework.json is set aside with a note, never overwritten`
 
 **B6. Huỷ sửa**
 
 - Khi: "Hủy"
-- Kết quả: "Hủy" (chỉ hiện khi có thay đổi) đưa workflow đã có về bản đã lưu và vẫn mở nó. Workflow mới thì "Hủy" đóng form.
+- Kết quả: "Hủy" (chỉ hiện khi có thay đổi) đưa workflow đã có về bản đã lưu và vẫn mở nó. Quy trình mới thì "Hủy" đóng form.
 - Test e2e: `Hủy on a saved workflow brings back the saved version and keeps it open`
 
 **B7. Nhân đôi workflow**
@@ -212,7 +212,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **C3. Sửa các trường của role**
 
 - Khi: Tên, Mô tả, Chỉ dẫn, Đầu vào, Đầu ra, Tiêu chí xong, Model, Effort, MCP nên dùng, MCP không dùng, Từ khoá
-- Kết quả: Đầu vào, Đầu ra, Tiêu chí xong của role đi vào prompt mỗi bước chạy role (script chặng: "Inputs you get / Outputs you give / Done when"; chặng thủ công: "Đầu vào / Đầu ra / Xong khi"). MCP không dùng chọn bằng chip như MCP nên dùng, và có cả trong prompt chặng thủ công.
+- Kết quả: Đầu vào, Đầu ra, Tiêu chí xong của role đi vào prompt mỗi bước chạy role (script giai đoạn: "Inputs you get / Outputs you give / Done when"; giai đoạn thủ công: "Đầu vào / Đầu ra / Xong khi"). MCP không dùng chọn bằng chip như MCP nên dùng, và có cả trong prompt giai đoạn thủ công.
 - Test e2e: không có riêng: sửa các trường kiểm tra của role chưa được test riêng.
 
 **C4. Lưu / huỷ / nhân đôi / xoá role**
@@ -227,41 +227,41 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Gắn skill ikeTerm hoặc global. Skill đã gắn mà không còn trong thư viện hiện chữ đỏ, kèm "(không còn)" và lời nhắc "Không còn trong thư viện. Bấm để bỏ."
 - Test e2e: `a role's skill that is no longer in the library shows in red as gone, and a click drops it`
 
-### FR-D. Chặng và bước
+### FR-D. Giai đoạn và bước
 
-**D1. Thêm chặng**
+**D1. Thêm giai đoạn**
 
-- Khi: Biểu mẫu: "+ Thêm chặng"; Sơ đồ: "+ Thêm chặng:" + nút theo role
-- Kết quả: Biểu mẫu và Sơ đồ cùng một thanh "+ Thêm chặng:" theo role, đặt trên cả hai cách xem. Chặng mới có một bước chạy role đã chọn; ở Sơ đồ chặng mới được mở bên cạnh.
+- Khi: Biểu mẫu: "+ Thêm giai đoạn"; Sơ đồ: "+ Thêm giai đoạn:" + nút theo role
+- Kết quả: Biểu mẫu và Sơ đồ cùng một thanh "+ Thêm giai đoạn:" theo role, đặt trên cả hai cách xem. Giai đoạn mới có một bước chạy role đã chọn; ở Sơ đồ giai đoạn mới được mở bên cạnh.
 - Test e2e: `both ways of editing add a stage the same way: pick its role, and the stage runs it`
 
-**D2. Tên chặng, cách chạy bước, khi chạy**
+**D2. Tên giai đoạn, cách chạy bước, khi chạy**
 
-- Khi: "Tên chặng", "Cách chạy các bước" (Tuần tự/Song song), "Khi chạy" (Tự động/Chờ tôi bấm chạy)
+- Khi: "Tên giai đoạn", "Cách chạy các bước" (Tuần tự/Song song), "Khi chạy" (Tự động/Chờ tôi bấm chạy)
 - Kết quả: Sửa trên nháp.
 - Test e2e: `a stage runs its steps at once and waits for the user when asked`; `a workflow is stages of steps; an unsound one cannot be saved, and a sound one is`
 
-**D3. Đổi thứ tự chặng bằng nút**
+**D3. Đổi thứ tự giai đoạn bằng nút**
 
 - Khi: "Lên" / "Xuống"
-- Kết quả: "Lên" / "Xuống" đổi chỗ chặng; một hàm moveStage dùng chung cho Biểu mẫu và Sơ đồ.
+- Kết quả: "Lên" / "Xuống" đổi chỗ giai đoạn; một hàm moveStage dùng chung cho Biểu mẫu và Sơ đồ.
 - Test e2e: `the diagram and the form edit one workflow: a change in either shows in the other`
 
 **D4. Kéo nút sơ đồ để đổi thứ tự**
 
-- Khi: Kéo nút chặng lên/xuống (bỏ qua dưới 24px)
+- Khi: Kéo nút giai đoạn lên/xuống (bỏ qua dưới 24px)
 - Kết quả: Đổi thứ tự khi thả.
 - Test e2e: `dragging a stage node down the diagram reorders the stages`
 
-**D5. Chọn chặng trong sơ đồ**
+**D5. Chọn giai đoạn trong sơ đồ**
 
 - Khi: Bấm nút; bấm nền để bỏ chọn
-- Kết quả: Mở ngăn sửa chặng.
+- Kết quả: Mở ngăn sửa giai đoạn.
 - Test e2e: `the diagram and the form edit one workflow: a change in either shows in the other`
 
-**D6. Xoá chặng**
+**D6. Xoá giai đoạn**
 
-- Khi: "Xoá" (Xoá chặng n)
+- Khi: "Xoá" (Xoá giai đoạn n)
 - Kết quả: Xoá ngay trong nháp, không hỏi.
 - Test e2e: `a stage is deleted from the draft without a question, and Hủy brings it back`
 
@@ -277,10 +277,10 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Vòng sửa: người sửa và số vòng (1–5). Người sửa đã bị xoá hiện "?" như bước, kèm lỗi "Vòng sửa dùng người sửa không tồn tại".
 - Test e2e: `a fix loop takes its fixer and rounds, and a fixer that is gone shows ?`
 
-**D9. Gate sau chặng**
+**D9. Gate sau giai đoạn**
 
-- Khi: Ô "Gate sau chặng (để trống nếu không dừng)"
-- Kết quả: Ô "Dừng duyệt sau chặng (để trống nếu không dừng)" của workflow ikeTerm; phần E đổi tên thành "Luật gate của repo".
+- Khi: Ô "Gate sau giai đoạn (để trống nếu không dừng)"
+- Kết quả: Ô "Dừng duyệt sau giai đoạn (để trống nếu không dừng)" của workflow ikeTerm; phần E đổi tên thành "Luật gate của repo".
 - Test e2e: `a stage's stop for approval and a repo's gate rules are named apart`
 
 ### FR-E. Luật gate (workflow của repo)
@@ -288,7 +288,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **E1. Thêm luật gate**
 
 - Khi: Repo › Workflows › chi tiết › "+ Thêm luật"
-- Kết quả: Luật gắn theo tên workflow. Luật của repo này mà workflow không còn (đổi tên hoặc xoá) hiện riêng trong khung vàng "Luật của workflow không còn trong repo", mỗi luật có "Gắn vào {workflow đang chọn}" và "Xoá".
+- Kết quả: Luật gắn theo tên workflow. Luật của repo này mà workflow không còn (đổi tên hoặc xoá) hiện riêng trong khung vàng "Luật của quy trình không còn trong repo", mỗi luật có "Gắn vào {workflow đang chọn}" và "Xoá".
 - Test e2e: `a rule whose workflow the repo no longer has shows apart, to attach to a workflow or delete`
 
 **E2. Nút hành động của luật**
@@ -305,7 +305,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 **E4. Áp dụng cho mọi repo**
 
-- Khi: Ô "Áp dụng cho mọi repo có workflow cùng tên"
+- Khi: Ô "Áp dụng cho mọi repo có quy trình cùng tên"
 - Kết quả: Bỏ chọn "Áp dụng cho mọi repo" trên luật đang là của mọi repo thì hỏi "Luật này sẽ chỉ còn cho repo {repo}; các repo khác không còn luật này. Tiếp tục?"; chọn Hủy thì giữ nguyên.
 - Test e2e: `narrowing a rule of every repo to this repo asks first`
 

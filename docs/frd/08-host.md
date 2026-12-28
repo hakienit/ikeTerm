@@ -34,7 +34,7 @@ Trong phạm vi:
 - Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; lưu, đọc, dọn, xóa và công tắc (FR-H21).
 - Danh sách lệnh kiểm tra của repo và việc duyệt: lệnh `check.list` và `check.save`, năng lực `checks`, bước kho 41; chưa chạy lệnh nào (FR-H22).
 - Điều trang Việc và Task view cần để hiện kết quả kiểm tra: năng lực `checks.run`, lệnh `check.run`, `check.stop`, `check.results` và sự kiện đẩy của chúng; chưa làm (FR-H22, cuối mục).
-- Điều V4-4 đến V4-6 cần từ host: lệnh `check.get` (một lần kiểm tra theo mã), `check.unmet` (kiểm tra còn thiếu của một Việc), `workflow.put` (lưu một quy trình lên host, có hoặc không kèm kiểm tra của chặng), bước kho 43; chưa dùng hết (IKE-438, spec `docs/v4-quality-gates-spec.md` mục 11 đến 15).
+- Điều V4-4 đến V4-6 cần từ host: lệnh `check.get` (một lần kiểm tra theo mã), `check.unmet` (kiểm tra còn thiếu của một Việc), `workflow.put` (lưu một quy trình lên host, có hoặc không kèm kiểm tra của giai đoạn), bước kho 43; chưa dùng hết (IKE-438, spec `docs/v4-quality-gates-spec.md` mục 11 đến 15).
 
 Ngoài phạm vi:
 
@@ -465,7 +465,7 @@ Spec: `docs/v1-5-board-actions-spec.md` mục 3.4, 5 (AC24 đến AC32, AC42) v�
 - `wfrun.start` nhận thêm trường tùy chọn `item` (mã Việc), bỏ khỏi JSON khi không có, nên host cũ vẫn nhận lệnh không mang mã. Host có hành vi này thì nêu năng lực `wfrun.item` trong `hello`; `host_status` trả `itemStart` đúng khi host của máy này có quy trình và nêu năng lực đó.
 - Chỉ kết nối đã chứng minh khóa Desktop được chấp nhận mới mang mã Việc. Mọi đường khác bắt đầu lần chạy (monitor, phản ứng của tiện ích, điện thoại, `api.request_approve`) bị từ chối khi có mã: `Forbidden` "chỉ Desktop đã được chấp nhận mới giao được Việc", riêng `api.request_approve` là `InvalidArgs` "một yêu cầu không mang Việc", trước khi yêu cầu bị đọc hay chuyển.
 - Dưới khóa bắt đầu, host kiểm Việc (có, có repo, ở Chưa giao, Đang làm hay Chờ duyệt; cùng lời với lệnh nối, FR-H8) rồi tạo lần chạy và nối gốc của nó vào Việc trong cùng một giao dịch: dòng kiểm toán `item.linked` đứng trước dòng `wfrun.started`, nên `audit.list` theo Việc trả cả hai. Bị từ chối thì không tạo gì. `task.created` của gốc không mang `corr`; `item.linked` và mọi sự kiện `wfrun.*`, `task.*` sau đó mang id Việc.
-- Việc bị đóng ngay sau lần bắt đầu và trước lượt đầu của lần chạy: bước đầu bị G6 từ chối, lần chạy hỏng. Chặng đầu thủ công thì lần chạy còn `running` tới khi bạn hành động; luật đóng Việc của V1-1 không đổi (PM chấp nhận, 2026-12-13).
+- Việc bị đóng ngay sau lần bắt đầu và trước lượt đầu của lần chạy: bước đầu bị G6 từ chối, lần chạy hỏng. Giai đoạn đầu thủ công thì lần chạy còn `running` tới khi bạn hành động; luật đóng Việc của V1-1 không đổi (PM chấp nhận, 2026-12-13).
 - Lớp Tauri không gửi khung nào cho lần bắt đầu có mã tới host khác máy này hay host thiếu năng lực (lời: thoát ikeTerm và đợi host cũ tự dừng), và từ chối `api_request_approve` có mã.
 
 - AC (mỗi dòng nêu tiêu chí của `docs/v1-5-board-actions-spec.md` mục 5 và test thật của nó):

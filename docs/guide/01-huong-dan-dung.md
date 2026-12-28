@@ -45,7 +45,7 @@ Nút Terminal | Agents trên thanh trên mở trang Agents.
 
 - Board xếp mọi session Claude theo cột trạng thái. Danh sách xếp theo repo.
 - Bấm một session để xem flow của nó: các bước, ai gửi gì cho ai, vòng sửa và kiểm.
-- Task là việc giao cho host. Một task chạy một workflow; cổng duyệt giữa các chặng chờ bạn quyết định.
+- Task là việc giao cho host. Một task chạy một workflow; cổng duyệt giữa các giai đoạn chờ bạn quyết định.
 - Dòng thời gian của host liệt kê mọi sự kiện, kèm chi phí theo ngày.
 
 Từ ngữ (bảng đầy đủ ở phần "Từ vựng" của trang Kiến trúc):
@@ -60,9 +60,9 @@ Xem FRD Agents và FRD Runtime và điều phối.
 
 Cài đặt › Framework là nơi tạo workflow.
 
-- Workflow gồm các chặng. Mỗi chặng có bước chạy lần lượt hoặc song song, có thể có vòng sửa.
+- Workflow gồm các giai đoạn. Mỗi giai đoạn có bước chạy lần lượt hoặc song song, có thể có vòng sửa.
 - Role là vai của agent: tên và chỉ dẫn. Mỗi bước gán một role.
-- Cổng duyệt dừng workflow giữa hai chặng cho tới khi bạn duyệt.
+- Cổng duyệt dừng workflow giữa hai giai đoạn cho tới khi bạn duyệt.
 - Thư viện chứa workflow, role, skill và rule của ikeTerm, của repo và của máy.
 
 Xem FRD Framework.
@@ -85,7 +85,7 @@ Panel Monitor (nút nhịp tim trên thanh trên) theo dõi CI, issue, lỗi, fi
 - Hộp thoại theo bước chọn repo, loại, công cụ, tham số, đích và cách gửi, rồi chạy thử một lần.
 - Lần chạy đầu chỉ ghi mốc. Mỗi thay đổi sau đó thành một sự kiện.
 - Sự kiện vào tab Claude, hoặc chờ trong hộp thư. Văn bản từ ngoài luôn được bọc như dữ liệu, không phải lệnh.
-- Chọn "Chạy ở" một host để monitor chạy cả khi app đóng. Khi đó mỗi thay đổi thành một đề xuất chạy workflow, hoặc chạy ngay theo quy tắc tự chạy bạn đã duyệt.
+- Chọn "Chạy ở" một host để monitor chạy cả khi app đóng. Khi đó mỗi thay đổi thành một đề xuất chạy quy trình, hoặc chạy ngay theo quy tắc tự chạy bạn đã duyệt.
 - Monitor trên host có thể được webhook của GitHub hoặc Linear đánh thức.
 
 Xem FRD Monitor.

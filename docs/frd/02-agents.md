@@ -108,7 +108,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **B4. Xếp session vào cột**
 
 - Khi: Tự động (Board)
-- Kết quả: 4 cột: Cần bạn (chờ bạn, gate, job lỗi hoặc chờ duyệt, job chờ chặng thủ công) / Đang chạy (busy, shell, phiên nền) / Chờ review (rảnh, worktree còn file chưa commit hoặc commit chưa push) / Xong (rảnh sạch, đã thoát). Tab đã thoát có chấm đỏ và nhãn Đã thoát. Trong cột, chờ lâu nhất đứng đầu.
+- Kết quả: 4 cột: Cần bạn (chờ bạn, gate, job lỗi hoặc chờ duyệt, job chờ giai đoạn thủ công) / Đang chạy (busy, shell, phiên nền) / Chờ review (rảnh, worktree còn file chưa commit hoặc commit chưa push) / Xong (rảnh sạch, đã thoát). Tab đã thoát có chấm đỏ và nhãn Đã thoát. Trong cột, chờ lâu nhất đứng đầu.
 - Test e2e: `the Agents board sorts sessions into four state columns, with --bg sessions and the worktree's changes to review`; `the board puts a job waiting for its manual stage in Cần bạn, and an exited tab in Xong with a red dot and its label`
 
 **B5. Nội dung card Board**
@@ -174,7 +174,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **B15. Trạng thái trống**
 
 - Khi: Repo chưa có tab Claude / chưa có tab nào
-- Kết quả: Khi chưa có tab Claude hay phiên nền nào: tiêu đề "Chưa có agent nào", lời dẫn, nút chính "Chạy workflow" (mở hộp chạy workflow trên repo đang chọn), và lối sang Việc, Chất lượng. Màn trống chỉ hiện ở Board và Danh sách, không lộ màn trống của Terminal bên dưới.
+- Kết quả: Khi chưa có tab Claude hay phiên nền nào: tiêu đề "Chưa có agent nào", lời dẫn, nút chính "Chạy quy trình" (mở hộp chạy quy trình trên repo đang chọn), và lối sang Việc, Chất lượng. Màn trống chỉ hiện ở Board và Danh sách, không lộ màn trống của Terminal bên dưới.
 - Test e2e: `with no tab open, the Agents view shows only its own empty state, not the terminal one under it`
 
 ### FR-F. Flow của một session
@@ -187,8 +187,8 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 **F2. Chọn nguồn của các cột**
 
-- Khi: Nút Theo prompt / tên lần chạy workflow
-- Kết quả: Mặc định: lần chạy đang chạy, rồi lần mới nhất, rồi Theo prompt. Lần chạy do job ikeTerm sinh có tên "Job: \<workflow\> · chặng N".
+- Khi: Nút Theo prompt / tên lần chạy quy trình
+- Kết quả: Mặc định: lần chạy đang chạy, rồi lần mới nhất, rồi Theo prompt. Lần chạy do job ikeTerm sinh có tên "Job: \<workflow\> · giai đoạn N".
 - Test e2e: `a session's flow follows its repo's Workflow run, else its prompts, and the side panel chats with the agent`
 
 **F3. Cột phase và card agent**
@@ -288,57 +288,57 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **J3. Thanh tiến độ của job**
 
 - Khi: Card hoặc dòng của tab chạy job
-- Kết quả: Thanh các chặng với màu theo trạng thái; nhãn mô tả chặng hiện tại; chip mã ticket.
+- Kết quả: Thanh các giai đoạn với màu theo trạng thái; nhãn mô tả giai đoạn hiện tại; chip mã ticket.
 - Test e2e: `an ikeTerm workflow starts as a job: its first script is written, and the prompt that names it is typed, not sent`
 
 **J4. Duyệt gate của job**
 
-- Khi: Nút trên card job khi chặng dừng ở gate
-- Kết quả: Tùy trạng thái có: "Duyệt, chạy chặng N…" (ghi script chặng sau, chỉ gõ prompt), "Duyệt, nhờ tab Claude làm chặng N…", "Duyệt, tôi tự làm chặng N", "Duyệt, đóng job", "Chạy lại chặng N…" (còn lỗi nặng), "Từ chối…".
+- Khi: Nút trên card job khi giai đoạn dừng ở gate
+- Kết quả: Tùy trạng thái có: "Duyệt, chạy giai đoạn N…" (ghi script giai đoạn sau, chỉ gõ prompt), "Duyệt, nhờ tab Claude làm giai đoạn N…", "Duyệt, tôi tự làm giai đoạn N", "Duyệt, đóng job", "Chạy lại giai đoạn N…" (còn lỗi nặng), "Từ chối…".
 - Test e2e: `a job at its gate waits in Cần bạn; approving writes the next stage's script with the earlier result, and only types the prompt`
 
-**J5. Chặng lỗi**
+**J5. Giai đoạn lỗi**
 
-- Khi: Chặng kết thúc FAILED
-- Kết quả: Chỉ có nút "Chạy lại chặng N…". Job tính là lỗi trong Chất lượng.
-- Test e2e: `a job whose stage failed waits in Cần bạn with only Chạy lại chặng N…, and it counts as failed in Chất lượng`
+- Khi: Giai đoạn kết thúc FAILED
+- Kết quả: Chỉ có nút "Chạy lại giai đoạn N…". Job tính là lỗi trong Chất lượng.
+- Test e2e: `a job whose stage failed waits in Cần bạn with only Chạy lại giai đoạn N…, and it counts as failed in Chất lượng`
 
-**J6. Chặng thủ công**
+**J6. Giai đoạn thủ công**
 
-- Khi: Chặng khai là thủ công
-- Kết quả: Nút "Nhờ tab Claude làm chặng N…" và "Đánh dấu chặng N xong".
+- Khi: Giai đoạn khai là thủ công
+- Kết quả: Nút "Nhờ tab Claude làm giai đoạn N…" và "Đánh dấu giai đoạn N xong".
 - Test e2e: `a job's manual stage is marked done by the user, and the job's flow shows every stage`
 
 **J7. Đóng job**
 
-- Khi: Nút "Đóng job" khi mọi chặng xong
+- Khi: Nút "Đóng job" khi mọi giai đoạn xong
 - Kết quả: Đóng job, từ đó xem trong Chất lượng. Đóng ticket là việc riêng (Q7).
 - Test e2e: `closing a ticket: the prompt is only typed; ikeTerm's own way needs a passing live test, shows the exact action, and runs nothing until confirmed`
 
 **J8. Xem job**
 
 - Khi: Nút Xem job
-- Kết quả: Mở flow của tab với các chặng của job làm cột.
+- Kết quả: Mở flow của tab với các giai đoạn của job làm cột.
 - Test e2e: `a job's manual stage is marked done by the user, and the job's flow shows every stage`
 
-### FR-W. Chạy workflow
+### FR-W. Chạy quy trình
 
-**W1. Mở hộp Chạy workflow**
+**W1. Mở hộp Chạy quy trình**
 
-- Khi: Nút Chạy workflow (thanh trên, Thư viện agent, Thao tác nhanh, New workspace)
+- Khi: Nút Chạy quy trình (thanh trên, Thư viện agent, Thao tác nhanh, New workspace)
 - Kết quả: Mở hộp chọn workflow. Từ Agents view, repo mặc định theo phạm vi đang lọc.
 - Test e2e: `the Agents view's Run workflow button opens the run dialog on the repo`
 
-**W2. Chọn workflow, nơi chạy, cách gửi**
+**W2. Chọn quy trình, nơi chạy, cách gửi**
 
 - Khi: Trong hộp
-- Kết quả: Chọn workflow của repo hoặc của ikeTerm, tab mới (worktree) hay tab sẵn có, Gõ sẵn / Gửi luôn. Prompt luôn hiện để đọc.
+- Kết quả: Chọn quy trình của repo hoặc của ikeTerm, tab mới (worktree) hay tab sẵn có, Gõ sẵn / Gửi luôn. Prompt luôn hiện để đọc.
 - Test e2e: `the agent library lists a repo's workflows and runs one in a new worktree with the standard prompt`
 
-**W3. Workflow của ikeTerm chạy như job**
+**W3. Quy trình của ikeTerm chạy như job**
 
-- Khi: Chọn workflow trong thư viện ikeTerm
-- Kết quả: Sinh script cho chặng tự động (ike-\<job\>-\<n\>), gõ prompt tên script, không gửi. Repo tự điều phối nhận brief cho lead thay vì script.
+- Khi: Chọn quy trình trong thư viện ikeTerm
+- Kết quả: Sinh script cho giai đoạn tự động (ike-\<job\>-\<n\>), gõ prompt tên script, không gửi. Repo tự điều phối nhận brief cho lead thay vì script.
 - Test e2e: `an ikeTerm workflow starts as a job: its first script is written, and the prompt that names it is typed, not sent`
 
 **W4. Nhúng skill của role**
@@ -350,7 +350,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **W5. Lấy ticket vào prompt**
 
 - Khi: Ô Ticket trong hộp
-- Kết quả: Ô Ticket trong hộp Chạy workflow (khi giao từ Việc, hoặc workflow của ikeTerm): "Lấy từ ticket" tra bằng Tích hợp, điền tiêu đề và mô tả vào việc cần làm. Tra không ra thì báo đỏ "Không đọc được ticket này." (hoặc lỗi của lệnh). Mỗi lần tra mới xoá báo lỗi cũ.
+- Kết quả: Ô Ticket trong hộp Chạy quy trình (khi giao từ Việc, hoặc workflow của ikeTerm): "Lấy từ ticket" tra bằng Tích hợp, điền tiêu đề và mô tả vào việc cần làm. Tra không ra thì báo đỏ "Không đọc được ticket này." (hoặc lỗi của lệnh). Mỗi lần tra mới xoá báo lỗi cũ.
 - Test e2e: `in the run dialog a failed ticket lookup says so, and a later good one clears the message`
 
 **W6. Chạy tiếp hoặc chạy lại lần chạy hỏng**
@@ -400,7 +400,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **T5. Giao ticket cho agent**
 
 - Khi: Nút Giao…
-- Kết quả: Mở hộp Chạy workflow với ticket và tên worktree lấy từ ticket. Giao lần hai báo ticket đã giao. Nội dung ticket là chữ người ngoài: chế độ tay luôn hiện prompt, Gửi luôn chỉ khi chọn rõ.
+- Kết quả: Mở hộp Chạy quy trình với ticket và tên worktree lấy từ ticket. Giao lần hai báo ticket đã giao. Nội dung ticket là chữ người ngoài: chế độ tay luôn hiện prompt, Gửi luôn chỉ khi chọn rõ.
 - Test e2e: `a ticket already given says so when it is given again`
 
 **T6. Giao từ Monitor issue**
@@ -496,7 +496,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **T21. Chuyển cột ticket cũ của một repo**
 
 - Khi: Dòng mời chuyển đổi trên bảng Việc của repo còn bộ cột ticket cũ, khi host có cap quy tắc cột
-- Kết quả: Chuyển đổi là một hành động rõ ràng cho mỗi repo, không bao giờ ngầm. Hộp cho thấy từng cột cũ sẽ thành gì: cột của bảng Việc theo vai trò (giữ tên và thứ tự; cột thứ hai cùng vai trò và cột không có vai trò chỉ được liệt kê; trạng thái còn thiếu thêm vào ở dạng ẩn), một quy tắc ứng viên khi cột tự chạy một workflow mà host biết (bạn viết chỉ dẫn, đặt quyền, giới hạn và số lần mỗi giờ, ikeTerm không đoán), hoặc bỏ kèm lý do (workflow host không có, tự chạy bằng lead hay bằng chỉ dẫn gõ vào tab, chặng, số chạy cùng lúc, trạng thái tracker). Xác nhận thì lưu các quy tắc, rồi ghi bộ cột mới cùng việc tắt tự chạy của mọi cột cũ trong một lần lưu tệp, rồi mới gửi lệnh duyệt; lưu tệp hỏng thì không gửi lệnh duyệt nào. Đóng hộp hay từ chối không đổi gì: cấu hình cũ giữ nguyên từng byte. Host có cap thì Desktop không còn chạy bộ đếm cũ theo trạng thái tracker (cả khi host đang tắt hay vừa mất sau khi từng có cap), host không có cap thì bộ đếm cũ chạy như trước. Repo còn cột tự chạy cũ mà chưa có quy tắc được duyệt có một dòng nói bộ đếm cũ không còn chạy và nói nơi làm quy tắc.
+- Kết quả: Chuyển đổi là một hành động rõ ràng cho mỗi repo, không bao giờ ngầm. Hộp cho thấy từng cột cũ sẽ thành gì: cột của bảng Việc theo vai trò (giữ tên và thứ tự; cột thứ hai cùng vai trò và cột không có vai trò chỉ được liệt kê; trạng thái còn thiếu thêm vào ở dạng ẩn), một quy tắc ứng viên khi cột tự chạy một workflow mà host biết (bạn viết chỉ dẫn, đặt quyền, giới hạn và số lần mỗi giờ, ikeTerm không đoán), hoặc bỏ kèm lý do (workflow host không có, tự chạy bằng lead hay bằng chỉ dẫn gõ vào tab, giai đoạn, số chạy cùng lúc, trạng thái tracker). Xác nhận thì lưu các quy tắc, rồi ghi bộ cột mới cùng việc tắt tự chạy của mọi cột cũ trong một lần lưu tệp, rồi mới gửi lệnh duyệt; lưu tệp hỏng thì không gửi lệnh duyệt nào. Đóng hộp hay từ chối không đổi gì: cấu hình cũ giữ nguyên từng byte. Host có cap thì Desktop không còn chạy bộ đếm cũ theo trạng thái tracker (cả khi host đang tắt hay vừa mất sau khi từng có cap), host không có cap thì bộ đếm cũ chạy như trước. Repo còn cột tự chạy cũ mà chưa có quy tắc được duyệt có một dòng nói bộ đếm cũ không còn chạy và nói nơi làm quy tắc.
 - Test e2e: `the conversion dialog opens on the owner's action, changes nothing when closed, and on confirm saves the rules, the set and auto off in one file save before it approves`; `a host with column rules runs no tracker timer: no ticket read for it, no run, no typing, no worktree`; `a host that is down runs no tracker timer, not even after it once listed column rules`; `a host up without column rules still runs the tracker timer: one ticket moved into an auto column is acted on`
 
 **T22. Cột của bảng Việc theo repo**
@@ -610,7 +610,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **T40. Màn Agents giữ quy trình riêng của repo, một câu**
 
 - Khi: Màn Agents, bố cục danh sách hoặc Board
-- Kết quả: Quy trình riêng của repo và các chặng của nó hiện đúng như trước (đầu ra của agentFlow không đổi). Trên các bố cục danh sách và Board có một câu bằng lời của ikeTerm: "Quy trình riêng của repo hiện đúng như repo định nghĩa; ikeTerm không ép trình tự.". Không màn nào của bước này nêu một đường ống cố định, gom lần chạy của host theo phòng ban hay Đội, hay ghép một lần chạy của Claude Code với một cách dùng. Trạng thái trống của hai bố cục này không có câu đó. Luật "không ép trình tự" của 2026-11-25 đã ở PLAN.md mục 6 (dòng 389); bước này không thêm lời nào khác cho luật.
+- Kết quả: Quy trình riêng của repo và các giai đoạn của nó hiện đúng như trước (đầu ra của agentFlow không đổi). Trên các bố cục danh sách và Board có một câu bằng lời của ikeTerm: "Quy trình riêng của repo hiện đúng như repo định nghĩa; ikeTerm không ép trình tự.". Không màn nào của bước này nêu một đường ống cố định, gom lần chạy của host theo phòng ban hay Đội, hay ghép một lần chạy của Claude Code với một cách dùng. Trạng thái trống của hai bố cục này không có câu đó. Luật "không ép trình tự" của 2026-11-25 đã ở PLAN.md mục 6 (dòng 389); bước này không thêm lời nào khác cho luật.
 - Test e2e: `the Agents view keeps each repo's own workflow and says so: ${layout}`
 
 **T41. Không gì khởi chạy từ Bảng agent, không có đọc ngầm**
@@ -636,7 +636,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **Q2. Theo nguyên nhân và theo repo**
 
 - Khi: Hai bảng trong tab
-- Kết quả: Nguyên nhân: ticket mở lại, test live thất bại, chặng FAILED hoặc còn lỗi nặng, bạn từ chối ở gate. Mỗi job tính một lần, ghi nguyên nhân nặng nhất.
+- Kết quả: Nguyên nhân: ticket mở lại, test live thất bại, giai đoạn FAILED hoặc còn lỗi nặng, bạn từ chối ở gate. Mỗi job tính một lần, ghi nguyên nhân nặng nhất.
 - Test e2e: `the Chất lượng tab shows failed jobs over closed jobs in the window, by cause and repo, and says when there are too few jobs`
 
 **Q3. Job lỗi gần đây và danh sách Job**
@@ -648,13 +648,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **Q4. Chuỗi trace 6 mắt**
 
 - Khi: Trong trace của job
-- Kết quả: Ticket, Nhánh/commit, MR, Merge, Test live, Đóng ticket. Mỗi mắt ghi nguồn: chặng báo (result), Monitor tra, hoặc tay.
+- Kết quả: Ticket, Nhánh/commit, MR, Merge, Test live, Đóng ticket. Mỗi mắt ghi nguồn: giai đoạn báo (result), Monitor tra, hoặc tay.
 - Test e2e: `a job's trace shows what the stages reported and what the lookups found, each with its source, and a failed live test counts once`
 
 **Q5. Điền tay khi tra không ra**
 
 - Khi: Nút Dán… và Hỏi tab Claude
-- Kết quả: Dán ticket, MR (số hoặc link) hoặc nhánh khi mắt trống; giá trị dán được kiểm như giá trị chặng báo; MR dán tay thắng MR chặng báo. Hỏi tab Claude gõ sẵn prompt đọc ticket bằng MCP.
+- Kết quả: Dán ticket, MR (số hoặc link) hoặc nhánh khi mắt trống; giá trị dán được kiểm như giá trị giai đoạn báo; MR dán tay thắng MR giai đoạn báo. Hỏi tab Claude gõ sẵn prompt đọc ticket bằng MCP.
 - Test e2e: `what a lookup cannot find is filled in by hand: a pasted merge request, a question to the Claude tab, and the ticket's state`
 
 **Q6. Test live**
@@ -698,7 +698,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **L2. Một hàng chờ đề xuất cho mọi host**
 
 - Khi: Agents › Task, mục đề xuất chờ duyệt
-- Kết quả: Hàng chờ gộp đề xuất từ token API, điện thoại và monitor của mọi host: host của máy này luôn được hỏi, host xa chỉ khi đang kết nối (hàng chờ không tự kết nối lại host bạn đã ngắt). Mỗi dòng nói nguồn (token, điện thoại, monitor tên gì) và host. Duyệt, từ chối, xem chi tiết đều gửi tới host giữ đề xuất; duyệt mở hộp chạy workflow trên đúng host đó. Host không trả lời thì giữ các dòng cũ. Đề xuất mới có thông báo; quy tắc của monitor mở lần chạy và monitor bắt đầu lỗi cũng có thông báo (xem monitor.html H5).
+- Kết quả: Hàng chờ gộp đề xuất từ token API, điện thoại và monitor của mọi host: host của máy này luôn được hỏi, host xa chỉ khi đang kết nối (hàng chờ không tự kết nối lại host bạn đã ngắt). Mỗi dòng nói nguồn (token, điện thoại, monitor tên gì) và host. Duyệt, từ chối, xem chi tiết đều gửi tới host giữ đề xuất; duyệt mở hộp chạy quy trình trên đúng host đó. Host không trả lời thì giữ các dòng cũ. Đề xuất mới có thông báo; quy tắc của monitor mở lần chạy và monitor bắt đầu lỗi cũng có thông báo (xem monitor.html H5).
 - Test e2e: `Agents, Task: a remote host's monitor proposal waits in the same queue, names its host and is decided on that host`
 
 **L3. Xem thay đổi của task rồi tạo PR**
@@ -740,7 +740,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **L9. Đọc bản ghi của một lần chạy, và công tắc lưu bản ghi**
 
 - Khi: Trang Việc, Agents › Task, Agents › Quy trình: nút "Bản ghi"; Cài đặt › Agent, phần của host
-- Kết quả: Lần chạy không có terminal, và mỗi bước của Plan hay quy trình đã có Task, có nút "Bản ghi". Nút mở một hộp thoại: lời của agent, từng lệnh công cụ với kết quả gập bên dưới, công cụ bị từ chối, chỗ thiếu kèm lý do và cách lần chạy kết thúc. Bước mở lần chạy mới nhất và cho chọn các lần khác. Trong Quy trình, chặng có vòng sửa lỗi còn hiện hàng "Người sửa" của vòng đang chạy, và phần gập "Các vòng trước" gồm các bước và người sửa của những vòng đã qua; mỗi hàng mở bản ghi của chính nó. Lần chạy đang đi thì mục mới tự hiện mỗi 3 giây khi hộp đang mở; người đọc ở cuối thì cuộn theo, còn không thì có nút "Có mục mới". Không có bản ghi thì nói lý do. Mọi chữ hiện đúng như agent viết: không thành liên kết, không thành định dạng, ký tự ẩn hiện bằng mã. Hộp luôn nói bản ghi không phải bằng chứng, và nói thêm khi lần chạy không có hàng rào. Trong Cài đặt, mỗi host có công tắc "Lưu bản ghi lần chạy", mặc định bật; tắt thì hỏi trước vì mọi bản ghi trên host đó bị xóa, bật lại không lấy lại được. Lần đầu máy này lưu bản ghi, một thông báo nói điều đó và có lối sang Cài đặt.
+- Kết quả: Lần chạy không có terminal, và mỗi bước của Plan hay quy trình đã có Task, có nút "Bản ghi". Nút mở một hộp thoại: lời của agent, từng lệnh công cụ với kết quả gập bên dưới, công cụ bị từ chối, chỗ thiếu kèm lý do và cách lần chạy kết thúc. Bước mở lần chạy mới nhất và cho chọn các lần khác. Trong Quy trình, giai đoạn có vòng sửa lỗi còn hiện hàng "Người sửa" của vòng đang chạy, và phần gập "Các vòng trước" gồm các bước và người sửa của những vòng đã qua; mỗi hàng mở bản ghi của chính nó. Lần chạy đang đi thì mục mới tự hiện mỗi 3 giây khi hộp đang mở; người đọc ở cuối thì cuộn theo, còn không thì có nút "Có mục mới". Không có bản ghi thì nói lý do. Mọi chữ hiện đúng như agent viết: không thành liên kết, không thành định dạng, ký tự ẩn hiện bằng mã. Hộp luôn nói bản ghi không phải bằng chứng, và nói thêm khi lần chạy không có hàng rào. Trong Cài đặt, mỗi host có công tắc "Lưu bản ghi lần chạy", mặc định bật; tắt thì hỏi trước vì mọi bản ghi trên host đó bị xóa, bật lại không lấy lại được. Lần đầu máy này lưu bản ghi, một thông báo nói điều đó và có lối sang Cài đặt.
 - Test e2e: `AC203: in Task a run without a terminal has Bản ghi; a terminal, an interactive or a run with no mode has none`; `AC203: on the Việc page only a run without a terminal has Bản ghi`; `AC204, AC205: a Plan step reads nothing before the press, then opens its newest run without a terminal and offers each of them`; `AC204: a step of a workflow run opens its record, and the dialog keeps it when the step gets another Task under it`; `AC206: entries show in the order read, each result under its own call, and a kind the app does not know says so`; `AC207: a call's input and result are folded and open to the whole text; an error says Lỗi; a result with no call shows alone`; `AC213: a record of three pages shows every entry with no press, one read out at a time`; `AC214: while the record goes it is read every 3 s after the last entry, past the end of the run, until the state changes`; `AC215: the first read moves nothing; a new entry comes into view only for a reader at the end, else a button goes there`; `AC216, AC217: each state and a reason read as written, and a state the app does not know is not read again`; `AC219: an error on the second page keeps the first, nothing is read until Thử lại, which asks after the last entry`; `AC220: markup, links, addresses, colour sequences and direction characters of a record show as written, and make nothing`; `AC222: a record whose run cannot be read says nothing of the fence`; `AC223: the card shows the picked host's setting as answered, read when it opens and when the host changes`; `AC225: turning records off asks first; Enter, Esc and Không send nothing; confirmed, one keep false goes and the switch waits`; `AC226: an off answered with left does not claim all are gone, one without does, and Xóa lại sends keep false with no question`; `AC230: the first time this machine keeps records one notice says so, takes no focus, and Đã hiểu ends it for good`; `AC231: the button and a fold are reached and pressed by keyboard, and closing returns the focus to the button`; `AC244: while the fixer of a stage works, its row is under the steps and outside the fold, and Bản ghi opens the fixer's record`; `AC245: the rounds before are in a closed fold, each row names the Role or Người sửa and its round and opens its own Task, and nothing is read before a press`; `AC246: a fix loop row of a run on a remote host reads from that host`; `AC247: a round that begins changes neither a closed fold, nor an open one, nor the dialog open on a row, and closing gives the focus back`; `AC247: the fold and its rows work with the keyboard alone`; `AC248: a run with no loopTasks, as an old host answers, shows the stage as before: its steps, no fixer row and no fold`
 
 ### FR-H. Trang chủ
@@ -754,7 +754,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **H2. Cần bạn**
 
 - Khi: Xem phần Cần bạn
-- Kết quả: Mỗi thứ chờ bạn là một hàng: tab mà Board xếp vào Cần bạn, số việc của Monitor, cổng chờ duyệt, Plan chờ duyệt, đề xuất chờ duyệt, lần chạy quy trình có chặng chờ bạn làm hoặc có lượt đẩy code bị chặn, hỏng hay chưa xong. Một lần chạy quy trình chỉ có một hàng và không lặp ở Đang chạy. Hàng của host ghi tên host và hàng rào: có, không có, hoặc chưa đọc được. Host đang dừng việc tự chạy là một hàng chữ, không có nút bật lại.
+- Kết quả: Mỗi thứ chờ bạn là một hàng: tab mà Board xếp vào Cần bạn, số việc của Monitor, cổng chờ duyệt, Plan chờ duyệt, đề xuất chờ duyệt, lần chạy quy trình có giai đoạn chờ bạn làm hoặc có lượt đẩy code bị chặn, hỏng hay chưa xong. Một lần chạy quy trình chỉ có một hàng và không lặp ở Đang chạy. Hàng của host ghi tên host và hàng rào: có, không có, hoặc chưa đọc được. Host đang dừng việc tự chạy là một hàng chữ, không có nút bật lại.
 - Test e2e: `AC7: the tab rows are the tabs of the Board's Cần bạn column, each with its title, repo and why it waits`; `AC8: the Monitor count is one row with the top bar's number, and its Mở opens the Monitor panel`; `AC9: each pending gate is a row; the gates of a run's stages are one row of the run with everything it waits for`; `AC10: each proposed Plan is a row with its Task's title, or its id, and its host`; `AC11: each pending proposal is a row with its origin and host`; `AC12: gate, waiting run, Plan and proposal rows say their host's fence`; `AC12: a fenced host whose next read fails no longer says Có hàng rào`; `AC32: a host whose automatic starts are stopped has a text row under Cần bạn, with Mở and no other button`; `AC39: a run whose manual stage waits is one row of Cần bạn, not also of Đang chạy, and Mở opens it`; `AC40: a run with a push gate blocked, failed or unfinished is under Cần bạn, and back in Đang chạy once pushed`
 
 **H3. Đang chạy, Việc bị kẹt, Vừa xong**

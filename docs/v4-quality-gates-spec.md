@@ -200,7 +200,7 @@ From the contract (10.7), for this screen:
 ### V4-6: "Xong"
 
 - **AC45.** "Xong" on a Việc is refused by the host when a check that counts for it is not "Đạt" for the content now, naming the checks and their states: "Chưa đóng được {key}. Kiểm tra chưa đạt: {name} ({state}), …". "Chưa chạy", "Chờ chạy", "Đang chạy", "Cũ" and every other state refuse; never run is not a pass. The checks that count are the required ones of the list of the newest Lượt giao's folder; when that list requires nothing (none, or optional ones only), those of the Việc's repo, and no result of the folder counts for them. A void list refuses, each required check as "Cũ". Content that cannot be measured refuses. Check: a Rust test for each row of 14.1, by the close and by `check.unmet`, which agree.
-  - Đổi 2026-12-28 (advisor, on the PM's delegation; the PM said yes on 2026-12-28, P14): on a host that runs no checks (Linux until R4b) "Xong" is **not** refused for checks; `check.unmet` answers `[]` and the close goes through, with no `item.closed_unmet` row (14.1).
+  - Đổi 2026-12-28 (advisor, on the PM's delegation; the PM said yes on 2026-12-28, P14): on a host that runs no checks (Linux until R4b) "Xong" is **not** refused for checks; `check.unmet` answers `[]` and the close goes through, with no `item.closed_unmet` row (14.1). Under WSL this has no end date (PM, 2026-12-28).
   - Đổi 2026-12-27: the checks that count now include the Việc's repo (C12, P4, answered yes), and the three refusals above are named; the sentence is 14.2's. The old Desktop's half moved to AC50, which has another check.
 - **AC46.** The app then offers "Đóng dù chưa đạt" with a question naming them; confirmed, the Việc closes, and the names, their states and the Desktop's key are written as audit rows are. Check: Playwright, and a Rust test of the row.
 - **AC47.** A Việc with no Lượt giao, or one whose newest Lượt giao's folder and whose repo have no required check (no approved check, or optional ones only), closes as today; so does one with no repo, when the folder's own list requires nothing. A void list is not "no check": it refuses (AC45). A folder that was removed leaves its last results standing: a required check is met when its newest result is "Đạt" and the only thing that makes it "Cũ" is that the content cannot be measured; one with no result is never run, and is refused. Check: a Rust test, the removed folder with a list for the Việc's repo, with none, and with a Việc that has no repo.
@@ -231,6 +231,7 @@ From the contract (10.7), for this screen:
 - **AC63.** The question of "Lưu và duyệt" on a host that can fence ends with the network line of 10.7, chosen by `canFence` and `canRun`: "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt." when both are true; "Lệnh kiểm tra chạy trong hàng rào và không có mạng." when `canFence` is true and `canRun` is false; neither line when `canFence` is false, and when the list is being removed. Check: Playwright, `e2e/checks.spec.ts`, the mocked host reporting each of the three cases.
   - Đổi 2026-12-28: chosen by `canFence` and `canRun`; before, by "what the host reports of its way to the proxy".
 - **AC64.** When the row of a stage's check turns from "Đang chạy" to "Không đạt" (and on any other change of its state), the host emits `wfrun.updated` for that run to **every** client of the run, also one that never asked `check.results`; a `wfrun.get` after it shows the stage's `checks` in the new state. Check: a Rust test in the host's engine tests with two clients, one of which asked nothing. (Đổi 2026-12-28, new: the page listens to this event only, 13.5.)
+- **AC65.** After "Hủy" of a Việc, a notice "Đã hủy {key}" stays for 30 seconds, and for another 30 while the pointer or the keyboard focus is on it. Its button gives the Việc back to "Chưa giao": "Hoàn tác" when it was there before, "Mở lại" when it was in "Đang làm" or "Chờ duyệt". There is no button from "Chờ xếp", and none while a rule of the column "Chưa giao" would start work or the rules are not known. The button starts no work and queues no check. A press on a notice leaves an open dialog, what is typed in it and the focus as they are. When the Việc has moved again, the notice goes, or the host refuses the press. Check: Playwright. (IKE-448; the PM chose the notice with "Hoàn tác" on 2026-12-28, the button rules are the EM's.)
 
 ## 7. Out of scope
 
@@ -1014,7 +1015,7 @@ At most 10 names, each 1 to 40 characters on one line, no hidden character, no t
 
 Đổi 2026-12-27 (R8 as built, r8d): stage check names are compared **exactly**, in the order and with the case as sent, everywhere: the two copies of a workflow, and a name against the list. A name with a space at its start or its end is refused by the host; the editor trims what the owner types. This replaces the sentence above about matching ignoring case. The PM decided "exact" on 2026-12-28 (P10). Any check of the list can be named; the list's "bắt buộc" is about "Xong" only. A manual stage can require checks too.
 
-**Only a run on a host enforces them.** A workflow sent to a Claude tab is run by that tab. The run dialog then says: "Tab Claude không tự chạy kiểm tra của chặng: {names}. Muốn chặng chờ kiểm tra, hãy chạy trên host." The run is not refused (P2).
+**Only a run on a host enforces them.** A workflow sent to a Claude tab is run by that tab. The run dialog then says: "Tab Claude không tự chạy kiểm tra của giai đoạn: {names}. Muốn giai đoạn chờ kiểm tra, hãy chạy trên host." The run is not refused (P2).
 
 ### 13.2 What the engine does
 
@@ -1034,7 +1035,7 @@ A check that rewrites its own files ends "Cũ" each time, so its stage fails and
 - **A sub-task the owner approved** is its own Task, not one of the run: a cancel or a stop of the run does not end it. It works in the folder of the step that proposed it, so while it goes the checks of the run's stage wait for it and the run's push is refused, as for any other work in that folder.
 - **Cancel and the checks.** It stops the rows this stage asked itself and nobody pressed (`own`, and `pressed` not set). A row it joined, or one the owner pressed since, goes on.
 - **Restart.** A run does not go on after a restart, as today. Its waiting checks stay, and run when 12.2 and 12.4 let them, so "Chạy tiếp" finds the results there are.
-- **"Chạy tiếp"** clears the stored answer and starts at 1. No step that succeeded runs. A "Đạt" that still counts is not run a second time. The button reads "Chạy tiếp từ bước hỏng"; for a run that failed on checks the page writes "Chạy lại kiểm tra của chặng" (P3).
+- **"Chạy tiếp"** clears the stored answer and starts at 1. No step that succeeded runs. A "Đạt" that still counts is not run a second time. The button reads "Chạy tiếp từ bước hỏng"; for a run that failed on checks the page writes "Chạy lại kiểm tra giai đoạn" (P3).
 - No button and no command skips a check inside a run (AC42).
 
 ### 13.3 The fixer
@@ -1087,10 +1088,11 @@ The value of `checks` is JSON:
 { rows: { name: string; id?: string; own?: true; state?: string; exitCode?: number; flagged?: string[]; fenced?: false }[];
   fix?: number;                       // the number of the fixer made for this answer
   start?: string;                     // the content stamp when the stage first asked, after its steps
+  startFlagged?: boolean;             // whether a file of AC24 was among the changed ones at `start`
   changed?: "files" | "deciding" }    // set with the answer, after a check fixer ran (13.9)
 ```
 
-`state` is set once, at 13.2.3. "Chạy tiếp" clears `rows` and `fix` and keeps `start` and `changed`. A reader ignores a key it does not know.
+`state` is set once, at 13.2.3. "Chạy tiếp" clears `rows`, `fix` and `note` and keeps `start`, `startFlagged` and `changed`. For a stage whose approved push gate is pushing, or has `pushed`, it clears nothing and keeps the gate, and the stage only finishes the push or the pull request; any other approved gate of a stage with checks that has not ended is dropped, and asked again after the checks (đổi 2026-12-29). `start` is measured only for a stage with a fix loop. A reader ignores a key it does not know.
 
 Weighed against a table and a `run_id` on `check_runs`: the column goes with its run when the run is deleted, and the pruning of 10.6 stays as it is. Its cost: the output of a run's check is gone when 10.6 prunes the row. The name, the state word and the exit code stay.
 
@@ -1188,8 +1190,8 @@ Both take `hostId` and answer errors as `HostError { code, message }`. Only a pr
 
 - With an unsaved edit the button is off, with "Lưu quy trình trước khi lưu lên host." (Đổi 2026-12-28: "quy trình", not "workflow")
 - Đổi 2026-12-28: the button is also off while the workflow has a local problem: a hidden character, an unsaved edit or an invalid check name. The sentence that says why is "Sửa lỗi của quy trình trước khi lưu lên host." (the unsaved-edit sentence above stays for an unsaved edit alone).
-- Đổi 2026-12-28: a workflow left out of a hand-over to a host that does not take stage checks (the host lists no `workflow.checks`) is named by the sentence "Chưa chuyển lên host vì host chưa nhận chặng có kiểm tra: {names}." Nothing is wrong in the workflow; the host is too old to take it.
-- The question names the host and lists what changes: name, description, stages added, removed, moved and changed. **A check taken away has a line of its own:** "Chặng {stage} không còn cần kiểm tra {name}." It names the roles that will be added and those that stay as the host has them. It ends with: "Quy tắc tự động đang dùng quy trình này phải được duyệt lại. Lần chạy đang đi giữ bản cũ."
+- Đổi 2026-12-28: a workflow left out of a hand-over to a host that does not take stage checks (the host lists no `workflow.checks`) is named by the sentence "Chưa chuyển lên host vì host chưa nhận giai đoạn có kiểm tra: {names}." Nothing is wrong in the workflow; the host is too old to take it.
+- The question names the host and lists what changes: name, description, stages added, removed, moved and changed. **A check taken away has a line of its own:** "Giai đoạn {stage} không còn cần kiểm tra {name}." It names the roles that will be added and those that stay as the host has them. It ends with: "Quy tắc tự động đang dùng quy trình này phải được duyệt lại. Lần chạy đang đi giữ bản cũ."
 - "Giống" compares what `hostImport` would send with what the host has. `hostImport` gets `checks`, only when there are any.
 - Saving in Cài đặt still sends nothing to a host.
 - **The first import** (`framework.import`, for a host with no workflow) stays. To a host without the cap `workflow.checks` (Đổi 2026-12-27: it was `workflow.put`), the forward leaves out each workflow that has a stage with checks, and sends the rest: one unknown field would refuse the whole import. The checks are not cut out of the workflow, since it would then run without them. The editor shows that workflow as `host_too_old`, and after an update as "chưa có quy trình này".
@@ -1205,7 +1207,7 @@ Both take `hostId` and answer errors as `HostError { code, message }`. Only a pr
 
 ### 13.7 The editor's field and the run's view
 
-- In a stage, under "Vòng sửa": "Cần kiểm tra đạt", names as removable chips and a field to add one. It suggests the names of the check lists of this machine's host; any name can be typed, because a workflow is for every repo. Under it: "Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không chặng thất bại."
+- In a stage, under "Vòng sửa": "Cần kiểm tra đạt", names as removable chips and a field to add one. It suggests the names of the check lists of this machine's host; any name can be typed, because a workflow is for every repo. Under it: "Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không giai đoạn thất bại."
 - In "Quy trình" a stage has a list of its checks: name, state word, exit code, and the output on opening. With `run: null`: "Đầu ra không còn được giữ." The fixer Tasks of `checkFixes` stand beside the rows of the fix loop, as "Sửa kiểm tra {n}".
 - "Trang chủ" adds to a failed run's note: "Kiểm tra chưa đạt: {names}", from `failedChecks`.
 
@@ -1232,7 +1234,7 @@ Both take `hostId` and answer errors as `HostError { code, message }`. Only a pr
 
 ### 13.9 The gates of a stage with checks
 
-**The note** (C9). When a check fixer ran and the content at the answer is not the one of `start`, the stage's `changed` is set: `deciding` when a file of AC24 is among the changed ones (`flagged` of that measurement is not empty), else `files`. `flagged` covers the whole work, the steps' part too, so it can say `deciding` for a file only a step changed: the safe side. `Gate.checkFix` is read from it with the gate, by one SQL fragment for every reader of gates. Weighed against a column on `gates`: it could come apart from the stage's row, and a gate goes with its run anyway.
+**The note** (C9). When a check fixer ran and the content at the answer is not the one of `start`, the stage's `changed` is set: `deciding` when a file of AC24 is among the changed ones (`flagged` of that measurement is not empty) or was at `start` (`startFlagged`), else `files`. `flagged` covers the whole work, the steps' part too, so it can say `deciding` for a file only a step changed: the safe side. `Gate.checkFix` is read from it with the gate, by one SQL fragment for every reader of gates. Weighed against a column on `gates`: it could come apart from the stage's row, and a gate goes with its run anyway.
 
 Wherever a gate can be approved, the phone too, it says: "Người sửa đã đổi tệp sau khi các bước chạy xong." With `deciding` also: "Trong các tệp đã đổi có tệp quyết định kiểm tra chạy gì."
 
@@ -1257,6 +1259,8 @@ Wherever a gate can be approved, the phone too, it says: "Người sửa đã đ
 ### 14.1 One question, two callers
 
 Đổi 2026-12-28 (**a decision of the advisor on the PM's delegation that CHANGES an agreed criterion: the PM said yes on 2026-12-28, P14**): **a host that runs no checks (today Linux, until R4b) does not hold "Xong" for them.** `check.unmet` answers the empty list, and `item.close` closes as it did before checks. The host still lists `item.close_unmet`, and no `item.closed_unmet` row is written. This changes AC45 and AC47. Why: no check can run there, so a phone could never close such a Việc, and the Desktop would have to override every time. It ends when the host runs checks. A Linux release ships the Linux sentence of AC54 in the same release, so that the owner can see that checks do not run. This empty answer is **not** a pass for a stage (13.5: a stage's checks are refused on such a host, `checks_not_run`, as before).
+
+On Linux under WSL it has no end date (PM, 2026-12-28): checks stay off there after they come to the rest of Linux, and "Xong" keeps closing as it did before checks.
 
 ```rust
 /// The checks that do not count as "Đạt" now, in the list's order. `names`: a stage's; None: the ones the list requires.
@@ -1467,12 +1471,12 @@ Security read the folded text on 2026-12-27; its additions are in 12.1, 12.2, 12
 
 - **P1.** After a workflow run's checks have used the last round, "Chạy tiếp" runs the checks and gives no new round. Recommended: keep it so; the owner fixes by hand, then goes on.
 - **P2.** A workflow with required checks sent to a Claude tab: **(a)** a line says they are not enforced there (recommended, built so); (b) refuse to send it.
-- **P3.** The words of 12.4, 13.6, 13.7 and 14.2, and "Chạy lại kiểm tra của chặng" as the button of a run that failed on checks.
+- **P3.** The words of 12.4, 13.6, 13.7 and 14.2, and "Chạy lại kiểm tra giai đoạn" as the button of a run that failed on checks.
 - **P4. Answered: yes** (security's C12, taken by the EM, 2026-12-27; the PM may revert it). A worktree that was removed with a required check not "Đạt" or never run: "Xong" needs "Đóng dù chưa đạt", since nothing can run there (14.1). The same for a folder that is there and whose own list requires nothing, so also for a Lượt giao linked from another repo without a required check. From the phone it is refused.
 - **P5. Answered 2026-12-28: kept as written; the PM reviews the effect on the real UI at the QA round.** The narrowings C3, C5 and C7 of 15.2 (C12 is P4). What the owner will notice: on a machine that lost its fence, checks wait for a press or a new approval; in the repo's own folder the first run of the preparing command is a press, and again when its row was pruned (30 days).
 - **P6. The new sentences are listed below in one place, for the PM to review on the real UI at the QA round (decided 2026-12-28).** They are in 12.2 (no fence, nobody pressed, fence off, a restart), 12.4, 13.2 (the preparing command never ran in the repo's folder), 13.9 (the note of a gate and `blocked`), 10.7 and 11.6.
 
-  Sentences already on main keep their built text in this table, with "chặng", until IKE-451 changes the table and the code together to "giai đoạn" (Đổi 2026-12-28). Sentences not built yet are written with "giai đoạn".
+  A stage is "giai đoạn" and a workflow "quy trình" in every sentence of this table and of the app (IKE-451, đổi 2026-12-29).
 
   | Where | Sentence |
   | ----- | -------- |
@@ -1488,7 +1492,7 @@ Security read the folded text on 2026-12-27; its additions are in 12.1, 12.2, 12
   | 10.7, network line, without | Lệnh kiểm tra chạy trong hàng rào và không có mạng. |
   | 10.7, a Linux host without `checks.run` | Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này. |
   | 13.6, "Lưu lên host" is off for a local problem (Đổi 2026-12-28) | Sửa lỗi của quy trình trước khi lưu lên host. |
-  | 13.6, a workflow left out of a hand-over to a host without `workflow.checks` (Đổi 2026-12-28) | Chưa chuyển lên host vì host chưa nhận chặng có kiểm tra: {names}. |
+  | 13.6, a workflow left out of a hand-over to a host without `workflow.checks` (Đổi 2026-12-28) | Chưa chuyển lên host vì host chưa nhận giai đoạn có kiểm tra: {names}. |
   | 11.6, a list void by `network` | Danh sách được duyệt trước khi lệnh kiểm tra có quy định về mạng. Xem lại rồi duyệt lại. |
 
   Added 2026-12-28 (Đổi 2026-12-28), from R9, R12, F4 and F5:
@@ -1504,7 +1508,7 @@ Security read the folded text on 2026-12-27; its additions are in 12.1, 12.2, 12
   | 13.5 (F4), an output not kept | Đầu ra không còn được giữ. |
   | 13.9 (F4), the note on a gate, first line | Người sửa đã đổi tệp sau khi các bước chạy xong. |
   | 13.9 (F4), the note on a gate, second line | Trong các tệp đã đổi có tệp quyết định kiểm tra chạy gì. |
-  | 13.5 (F4), a button | Chạy lại kiểm tra của chặng |
+  | 13.5 (F4), a button | Chạy lại kiểm tra giai đoạn |
   | 13.5 (F4), a stage that failed on checks | Kiểm tra chưa đạt: {names} |
   | 14.2 (F5), the question | Đóng {key} dù chưa đạt? |
   | 14.2 (F5), the button | Đóng dù chưa đạt |
@@ -1521,7 +1525,7 @@ Security read the folded text on 2026-12-27; its additions are in 12.1, 12.2, 12
   | 14.2 (R11), the phone, code `closing` | Đang đóng một Việc. Thử lại sau một chút. |
   | 14.2 (R11), a client that is not the Desktop sends `unmet` | chỉ đóng dù kiểm tra chưa đạt được trong ikeTerm |
   | 14.2 (R11), `unmet` over its limits | danh sách kiểm tra gửi kèm lệnh đóng không hợp lệ |
-  | 13.5 (F4), the dialog that runs a stage's checks again, first line | Các bước đã xong không chạy lại. Host chạy lại những kiểm tra của chặng chưa được tính là đạt; nếu chặng có vòng sửa, người sửa có thể đổi tệp trong thư mục. |
+  | 13.5 (F4), the dialog that runs a stage's checks again, first line | Các bước đã xong không chạy lại. Host chạy lại những kiểm tra của giai đoạn chưa được tính là đạt; nếu giai đoạn có vòng sửa, người sửa có thể đổi tệp trong thư mục. |
   | 13.5 (F4), the same dialog, second line | Nếu một lần chạy khác đang dùng cùng thư mục, hai lần chạy có thể ghi đè lên nhau. |
 - **P14. A host that runs no checks does not hold "Xong"** (**decided, option (a), by the PM on 2026-12-28**; first by the advisor on the PM's delegation; it **changes AC45 and AC47**, the PM said yes on 2026-12-28). Reason: no check can run on such a host (today Linux, until R4b), so a phone could never close such a Việc and the Desktop would override every time. It ends when the host runs checks, and a Linux release ships AC54's Linux sentence in the same release. Options: **(a)** as decided: closes as before checks (recommended); **(b)** keep the hold, so the owner closes each Việc with "Đóng dù chưa đạt" on the Desktop, never from the phone; **(c)** do not release on Linux until R4b.
 - **P13. Decided 2026-12-28** (the advisor, on the PM's delegation; not open for the PM). The audit row of a list that is not the approved one: `to_state` is the `list_hash` of the list row that was read; `from_state` is the fixed word `not_local` for a folder that is not a full local path with a readable list, and `unreadable` for a body that cannot be read (14.3). Options weighed and not taken: fixed words `void` and `changed` in `to_state`; one word `void`; `folder` instead of `not_local`.

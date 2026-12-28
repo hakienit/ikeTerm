@@ -54,7 +54,7 @@ Một Desktop nói chuyện được với nhiều host: host của máy này, v
 - `src-tauri/src/host/runtime/` chạy `claude` CLI, có hoặc không có terminal.
 - Mỗi lần chạy nằm trong hàng rào (sandbox) của Claude Code. Hàng rào chặn đọc và sửa tệp của host, và chỉ cho gọi tên miền được phép.
 - Trên Windows, chỉ quy tắc Read và Edit của Claude Code có hiệu lực; Bash không bị rào. Người dùng có thể bắt host từ chối mọi lần chạy không có hàng rào.
-- `src-tauri/src/host/tasks/`: task, lần chạy, plan, workflow nhiều chặng, cổng duyệt, monitor, webhook, API, bot và trang điện thoại.
+- `src-tauri/src/host/tasks/`: task, lần chạy, plan, workflow nhiều giai đoạn, cổng duyệt, monitor, webhook, API, bot và trang điện thoại.
 
 ### Mặt ra ngoài
 
@@ -70,12 +70,12 @@ Một Desktop nói chuyện được với nhiều host: host của máy này, v
 4. Output về Desktop qua sự kiện; xterm.js vẽ nó.
 5. Desktop đóng thì session vẫn sống. Desktop mở lại thì gửi `attach` và nhận lại bộ đệm.
 
-## Một lần chạy workflow
+## Một lần chạy quy trình
 
 1. Desktop gửi `wfrun.start` với workflow, thư mục và việc cần làm.
-2. Host tạo một task gốc và một lần chạy workflow. Lần chạy giữ bản chụp của workflow và các role lúc bắt đầu, nên sửa workflow sau đó không đổi lần chạy này.
-3. Host chạy từng chặng. Mỗi bước là một lần chạy `claude` trong hàng rào.
-4. Cổng duyệt giữa hai chặng chờ người dùng: Desktop gửi `gate.decide`, hoặc người dùng duyệt trên trang điện thoại.
+2. Host tạo một task gốc và một lần chạy quy trình. Lần chạy giữ bản chụp của workflow và các role lúc bắt đầu, nên sửa workflow sau đó không đổi lần chạy này.
+3. Host chạy từng giai đoạn. Mỗi bước là một lần chạy `claude` trong hàng rào.
+4. Cổng duyệt giữa hai giai đoạn chờ người dùng: Desktop gửi `gate.decide`, hoặc người dùng duyệt trên trang điện thoại.
 5. Mọi bước ghi vào `host.db` và nhật ký. Trang Agents đọc chúng để vẽ flow và dòng thời gian.
 
 ## Từ vựng
@@ -104,7 +104,7 @@ Cách viết: kiểu Rust và TypeScript là `Tên` kèm tệp; các thứ khác
 | **host id (ổn định)** | không có | Id của một host, tạo một lần cho mỗi thư mục dữ liệu, giữ qua các lần khởi động. Chỉ để nhận ra host trong nhật ký; không phải bí mật và không hiện trên UI. | `host_uid` ở `HostInfo.host_uid` (`host_proto/auth.rs`), `EventLog.host_uid` (`host/eventlog.rs`); tên trong `host.json` và dòng nhật ký là `field:hostUid`; tệp `host.uid` (`UID_FILE` trong `host/lifecycle.rs`); `Hello.host_uid` (`host_proto/msg.rs`). Không có bảng. | không có | **host id**; viết `host_uid`, không viết `host` hay `hostId` (xem bảng xung đột) |
 | **repo id** | không có | Id ổn định của một repo: URL của `origin` đã chuẩn hóa; không có `origin` thì đường dẫn của worktree chính. Tính mỗi lần cần, không lưu. Từ V1-1 một Việc trả nó như nhãn (`WorkItem.repo_id`, tính lúc đọc từ đường dẫn của worktree chính); không bao giờ là phạm vi quyền. | `fn:repo_id` (`host/repoid.rs`). Không có bảng, không có trường, không có lệnh wire. | "repo" | **repo id** (UI vẫn gọi là "repo") |
 | **audit record** | không có | Bản ghi chỉ thêm, không sửa, của các quyết định (Việc, cổng duyệt, Plan, quyết định của lần chạy quy trình): mỗi dòng nối với dòng trước bằng một mã ký bằng khóa trong Keychain đăng nhập (chỉ macOS trong V1-2), ghi cùng giao dịch với trạng thái nó đổi. Không có chữ của Việc, không có bí mật. Giữ một năm, tách khỏi nhật ký sự kiện (30 ngày). Máy không có kho khóa vẫn ghi, đánh dấu không chống sửa. | `table:audit_log` (`host/store/audit.rs`); `wire:audit.list`, `wire:audit.verify`; `cap:audit`; `event:audit.head`, `event:audit.prune_refused`; kiểu `AuditEntry`, `AuditList`, `AuditVerifyOk` (`host_proto/audit.rs`). | không có | **nhật ký kiểm toán** (UI chưa có; V1-4 vẽ màn hình) |
-| workflow run (từ phụ) | Workflow Execution | Một lần chạy của một workflow: các chặng, bước và cổng duyệt; nó giữ một execution làm gốc. | `WorkflowRun` (`host_proto/workflow.rs`); `table:wf_runs`, `table:wf_run_stages`, `table:wf_run_steps`; `wire:wfrun.start`; `RunLink`. | "Quy trình {id}", "lần chạy quy trình" | **lần chạy quy trình** (giữ) |
+| workflow run (từ phụ) | Workflow Execution | Một lần chạy của một workflow: các giai đoạn, bước và cổng duyệt; nó giữ một execution làm gốc. | `WorkflowRun` (`host_proto/workflow.rs`); `table:wf_runs`, `table:wf_run_stages`, `table:wf_run_steps`; `wire:wfrun.start`; `RunLink`. | "Quy trình {id}", "lần chạy quy trình" | **lần chạy quy trình** (giữ) |
 | run (từ phụ) | không có | Không phải từ được định nghĩa. Ở đây "run" chỉ là động từ hoặc một phần của "workflow run"; danh từ cho một đơn vị việc của agent là **attempt**. | `RunMode`, `RunState`, `RunOutcome`, `RunPhase`, `RunStage`, `RunStep`, `RunTrace` đặt tên cho các phần của một attempt hay của một workflow run, và giữ tên. | "lần chạy" | **lần chạy** chỉ cho attempt; workflow run là "lần chạy quy trình" |
 | task (từ phụ) | không có | Viết hoa "Task" chỉ cho `Task` của host; Task của v3.0 luôn là "work item". | xem bảng xung đột | "Task", "Việc" | work item là **Việc**, `Task` của host là **Lượt giao** |
 
@@ -144,7 +144,7 @@ Mỗi dòng nhật ký mới là `{ v, id, seq, ts, host, hostUid, session, type
 | `execution.dispatched` | chưa có | Host tự bắt đầu lần chạy; không có bước giao riêng. |
 | `execution.started` | `event:execution.started`, `event:execution.running` | |
 | `execution.output` | chưa có, cố ý | Nhật ký không bao giờ chứa output; output nằm ở bộ đệm của phiên terminal. |
-| `execution.waiting` | `event:execution.state` | Với giai đoạn `waiting`; chỉ lần chạy có terminal hoặc hook báo. |
+| `execution.waiting` | `event:execution.state` | Với trạng thái `waiting`; chỉ lần chạy có terminal hoặc hook báo. |
 | `execution.failed` | `event:execution.exited`, `event:execution.lost` | Một kind kết thúc, kết quả nằm trong `data`. |
 | `execution.completed` | `event:execution.exited` | Như trên. |
 | `workflow.node.started` | `event:wfrun.step` | Một kind, trạng thái nằm trong `data`. |
