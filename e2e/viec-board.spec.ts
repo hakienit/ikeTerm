@@ -1586,3 +1586,159 @@ test("a detail read after a write from the card menu shows the new status, not t
   await page.waitForTimeout(3000);
   await expect(detail).toContainText("Chờ duyệt");
 });
+
+// IKE-448: "Hủy" in a card's menu stays immediate; the button of its notice is "Mở lại", named "Hoàn tác" where it goes back to where the Việc was.
+const notice = (page: Page, text: string) => page.locator("#toasts").getByRole("status").filter({ hasText: text });
+const undo = (page: Page, key: string) => notice(page, `Đã hủy ${key}`).getByRole("button", { name: "Hoàn tác" });
+const moveArgsSent = async (page: Page) => (await calls(page, /^host_item_move$/)).map(argsOf);
+
+test("IKE-448: Hủy is immediate, its notice takes no focus, and Hoàn tác is reached by keyboard and reopens into Chưa giao", async ({ page, browserName }) => {
+  await openViec(page, { viec: { cards: [card("wi-a", "todo")] } });
+  await menu(page, "VIEC-A", "Hủy");
+  await expect(notice(page, "Đã hủy VIEC-A")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("#toasts :focus")).toHaveCount(0);
+  const button = undo(page, "VIEC-A");
+  for (let i = 0; i < 80 && !(await button.evaluate((b) => b === document.activeElement)); i++)
+    await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(notice(page, "Đã hủy VIEC-A")).toHaveCount(0);
+  await expect(col(page, "todo").locator('[data-id="wi-a"]')).toBeVisible();
+  expect(await moveArgsSent(page)).toEqual([
+    { id: "wi-a", to: "cancelled", shownStatus: "todo", shownRev: 1 },
+    { id: "wi-a", to: "todo", shownStatus: "cancelled", shownRev: 2 },
+  ]);
+});
+
+test("IKE-448: a refused Hủy raises no notice; a refused Hoàn tác says the host's sentence and forces nothing", async ({ page }) => {
+  await openViec(page, { viec: { cards: [card("wi-a", "todo")], fail: { host_item_move: { code: "exists", message: "Việc đã đổi; hãy xem lại" } } } });
+  await menu(page, "VIEC-A", "Hủy");
+  await expect(page.getByTestId("viec-refusal")).toContainText("Việc đã đổi");
+  await expect(notice(page, "Đã hủy VIEC-A")).toHaveCount(0);
+  await menu(page, "VIEC-A", "Hủy");
+  await expect(undo(page, "VIEC-A")).toBeVisible();
+  await page.evaluate(() => ((window as any).__fake.state.viec.fail = { host_item_move: { code: "exists", message: "Việc này đã mở lại rồi" } }));
+  await undo(page, "VIEC-A").click();
+  await expect(page.locator("#toasts").getByRole("alert")).toContainText("Việc này đã mở lại rồi");
+  await expect(notice(page, "Đã hủy VIEC-A")).toHaveCount(0);
+  expect(await moveArgsSent(page)).toHaveLength(3);
+});
+
+test("IKE-448: two cancels keep two notices; the same Việc cancelled again keeps the newer one", async ({ page }) => {
+  await openViec(page, { viec: { cards: [card("wi-a", "todo"), card("wi-d", "todo")] } });
+  await toggle(view(page), "Đã hủy").click();
+  await menu(page, "VIEC-A", "Hủy");
+  await expect(undo(page, "VIEC-A")).toBeVisible();
+  await menu(page, "VIEC-D", "Hủy");
+  await expect(undo(page, "VIEC-D")).toBeVisible();
+  await expect(undo(page, "VIEC-A")).toBeVisible();
+  // reopened by the menu while the first notice stands, then cancelled again
+  await menu(page, "VIEC-A", "Mở lại");
+  await expect(col(page, "todo").locator('[data-id="wi-a"]')).toBeVisible();
+  // it has moved again: its notice goes, the other stays
+  await expect(notice(page, "Đã hủy VIEC-A")).toHaveCount(0);
+  await expect(undo(page, "VIEC-D")).toBeVisible();
+  await menu(page, "VIEC-A", "Hủy");
+  await expect.poll(async () => (await moveArgsSent(page)).length).toBe(4);
+  await expect(notice(page, "Đã hủy VIEC-A")).toHaveCount(1);
+  await undo(page, "VIEC-A").click();
+  await expect.poll(async () => (await moveArgsSent(page)).at(-1)).toEqual({ id: "wi-a", to: "todo", shownStatus: "cancelled", shownRev: 4 });
+  await expect(undo(page, "VIEC-D")).toBeVisible();
+});
+
+for (const [from, name] of [
+  ["todo", "Hoàn tác"],
+  ["doing", "Mở lại"],
+  ["review", "Mở lại"],
+  ["backlog", null],
+] as const)
+  test(`IKE-448: the notice of a Việc cancelled from ${from} has ${name ?? "no button"}`, async ({ page }) => {
+    await openViec(page, { viec: { cards: [card("wi-a", from)] } });
+    if (from === "backlog") await toggle(view(page), "Cột Chờ xếp").click();
+    await menu(page, "VIEC-A", "Hủy");
+    const said = notice(page, "Đã hủy VIEC-A");
+    await expect(said).toBeVisible();
+    // the other button closes the notice
+    await expect(said.getByRole("button")).toHaveCount(name ? 2 : 1);
+    if (!name) return;
+    await said.getByRole("button", { name, exact: true }).click();
+    await expect.poll(async () => (await moveArgsSent(page)).at(-1)).toEqual({ id: "wi-a", to: "todo", shownStatus: "cancelled", shownRev: 2 });
+  });
+
+test("IKE-448: no button where a rule of Chưa giao would start work; a rule that is not armed leaves it", async ({ page }) => {
+  const rule = (repo: string, state: string) => ({ repo, status: "todo", workflow: "fix", prompt: "p", rule: "r", state });
+  await openViec(page, {
+    viec: { cards: [card("wi-a", "todo", { repo: "/r/app" }), card("wi-o", "todo", { repo: "/r/other" })] },
+    columnRules: true,
+    rules: [rule("/r/app", "armed"), rule("/r/other", "waiting")],
+    recent: ["/r/app", "/r/other"],
+  } as any);
+  await expect.poll(async () => (await calls(page, /^host_column_rule_list$/)).length).toBeGreaterThan(0);
+  await menu(page, "VIEC-A", "Hủy");
+  await expect(notice(page, "Đã hủy VIEC-A")).toBeVisible();
+  await expect(notice(page, "Đã hủy VIEC-A").getByRole("button")).toHaveCount(1);
+  await menu(page, "VIEC-O", "Hủy");
+  await expect(undo(page, "VIEC-O")).toBeVisible();
+});
+
+test("IKE-448: no button while the rules of a host that has them are not read, and one once they are", async ({ page }) => {
+  await openViec(page, {
+    viec: { cards: [card("wi-a", "todo", { repo: "/r/app" }), card("wi-o", "todo", { repo: "/r/app" })] },
+    columnRules: true,
+    rules: [],
+    ruleListFail: { code: "internal", message: "boom" },
+    recent: ["/r/app"],
+  } as any);
+  await expect.poll(async () => (await calls(page, /^host_column_rule_list$/)).length).toBeGreaterThan(0);
+  await menu(page, "VIEC-A", "Hủy");
+  await expect(notice(page, "Đã hủy VIEC-A")).toBeVisible();
+  await expect(notice(page, "Đã hủy VIEC-A").getByRole("button")).toHaveCount(1);
+  await page.evaluate(() => ((window as any).__fake.state.ruleListFail = null));
+  const before = (await calls(page, /^host_column_rule_list$/)).length;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(async () => (await calls(page, /^host_column_rule_list$/)).length).toBeGreaterThan(before);
+  await menu(page, "VIEC-O", "Hủy");
+  await expect(undo(page, "VIEC-O")).toBeVisible();
+});
+
+for (const by of ["the focus", "the pointer"] as const)
+  test(`IKE-448: the 30 seconds do not run out while ${by} is on the notice's button`, async ({ page }) => {
+    await page.clock.install();
+    await openViec(page, { viec: { cards: [card("wi-a", "todo")] } });
+    await menu(page, "VIEC-A", "Hủy");
+    const button = undo(page, "VIEC-A");
+    await (by === "the focus" ? button.focus() : button.hover());
+    await page.clock.runFor(65_000);
+    await expect(button).toBeVisible();
+    await (by === "the focus" ? button.blur() : page.mouse.move(0, 0));
+    await page.clock.runFor(31_000);
+    await expect(notice(page, "Đã hủy VIEC-A")).toHaveCount(0);
+  });
+
+test("IKE-448: a press on a notice leaves an open dialog and what is typed in it", async ({ page }) => {
+  await openViec(page, { viec: { cards: [card("wi-a", "todo"), card("wi-d", "todo")] } });
+  await menu(page, "VIEC-A", "Hủy");
+  await menu(page, "VIEC-D", "Hủy");
+  await expect(undo(page, "VIEC-D")).toBeVisible();
+  await view(page).getByRole("button", { name: "Việc mới…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Tiêu đề").fill("Đang gõ dở");
+  // what closes on a press outside listens on the document: a dialog and a menu for these two, the Agents drawer and the quota box for one each
+  await page.evaluate(() => {
+    const heard: string[] = ((window as any).__heard = []);
+    for (const type of ["pointerdown", "mousedown"]) document.addEventListener(type, () => heard.push(type));
+  });
+  // a modal dialog hides the rest from the accessibility tree, the notices with it: found by the page's own marks
+  const under = (key: string) => page.locator("#toasts [data-toast]").filter({ hasText: `Đã hủy ${key}` });
+  await under("VIEC-A").locator("button", { hasText: "Hoàn tác" }).click();
+  await expect.poll(async () => (await moveArgsSent(page)).length).toBe(3);
+  // the caret has not moved: what is typed next follows what was typed
+  await page.keyboard.type(" một");
+  await expect(dialog.getByLabel("Tiêu đề")).toHaveValue("Đang gõ dở một");
+  await under("VIEC-D").locator('button[aria-label="Đóng"]').click();
+  await expect(under("VIEC-D")).toHaveCount(0);
+  await page.keyboard.type(" hai");
+  await expect(dialog.getByLabel("Tiêu đề")).toHaveValue("Đang gõ dở một hai");
+  expect(await page.evaluate(() => (window as any).__heard)).toEqual([]);
+});

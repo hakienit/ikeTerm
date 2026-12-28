@@ -25,19 +25,29 @@ function dismiss(id: number) {
   }
 }
 
+/** The pointer or the focus is on the toast (never under node). */
+const held = (id: number) => !!globalThis.document?.querySelector(`[data-toast="${id}"]:is(:hover, :focus-within)`);
+
 function show(kind: ToastKind, message: string, opts: Options = {}): number {
   // The same message already on screen is not repeated (a poll that keeps failing, a double click).
   const same = list.find((t) => t.kind === kind && t.message === message);
-  if (same) return same.id;
+  // with a button on either, the newer one wins: the older button would act on what stood then
+  if (same && !opts.action && !same.action) return same.id;
+  if (same) dismiss(same.id);
   const id = nextId++;
   list = [...list, { id, kind, message, ...(opts.action && { action: opts.action }) }];
-  while (list.length > MAX) dismiss(list[0].id);
+  // over the limit: the oldest that leaves by itself goes; one that stays until closed only when there is no other (the new one has no timer yet).
+  // Never the one the person is on.
+  while (list.length > MAX) {
+    const free = list.filter((t) => !held(t.id));
+    dismiss((free.find((t) => timers.has(t.id)) ?? free[0]).id);
+  }
   const life = opts.life ?? LIFETIME[kind];
-  if (life !== null)
-    timers.set(
-      id,
-      setTimeout(() => dismiss(id), life),
-    );
+  if (life !== null) {
+    // a button the person is on does not leave from under them: looked at again after another life
+    const end = () => void (opts.action && held(id) ? timers.set(id, setTimeout(end, life)) : dismiss(id));
+    timers.set(id, setTimeout(end, life));
+  }
   emit();
   return id;
 }

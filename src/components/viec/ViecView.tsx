@@ -23,6 +23,7 @@ import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words"
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
 import { visible } from "@/lib/transcript";
+import { toast } from "@/lib/toast";
 import { useAskWhenClear } from "@/lib/useAskWhenClear";
 import { itemBlock, itemClose, itemMove, itemUnmet, openLink, useViecBoard, useViecCaps, type ViecPrefs } from "@/lib/useViec";
 import {
@@ -31,6 +32,7 @@ import {
   actionFor,
   asHostError,
   blockArgs,
+  cancelButton,
   type CheckUnmet,
   closeArgs,
   filterCards,
@@ -252,6 +254,30 @@ function Toggle({ on, onChange, name }: { on: boolean; onChange: (v: boolean) =>
   );
 }
 
+/** "Hủy" is immediate, and this says so, with the button of `cancelButton`: "Mở lại" on the Việc as the cancel left it, so one that moved on since is
+ * refused by the host. Outside the screen, which may be gone by the press: the host's sentence is a toast, not the board's line. */
+const cancelNotices = new Map<string, number>(); // by Việc: the toast to take away once it has moved again
+function cancelNotice(item: WorkItem, button: ReturnType<typeof cancelButton>, after: (id?: string) => void) {
+  const said = tr("Đã hủy {key}", { key: item.key });
+  if (!button) return void cancelNotices.set(item.id, toast.info(said));
+  const id = toast.info(said, {
+    // long enough to reach it by keyboard; it also stays while the focus or the pointer is on it (toast.ts)
+    life: 30_000,
+    action: {
+      label: button === "undo" ? tr("Hoàn tác") : tr("Mở lại"),
+      run: () =>
+        void itemMove(moveArgs(item, "todo")).then(
+          () => after(item.id),
+          (e) => {
+            toast.error(visible(asHostError(e).message));
+            after();
+          },
+        ),
+    },
+  });
+  cancelNotices.set(item.id, id);
+}
+
 type Dlg =
   { kind: "give"; card: ItemCard } | { kind: "create" } | { kind: "edit"; id: string } | { kind: "block"; item: WorkItem } | { kind: "detail"; card: ItemCard };
 
@@ -335,7 +361,19 @@ export function ViecView({
       // the one question on leaving Chờ xếp (Q39 a): the rules are read again as it opens
       rulesApi.reload();
       setLeave({ card: c, back: from, busy: false });
-    } else void run(it.id, () => itemMove(moveArgs(it, a.to)));
+    } else
+      void run(it.id, () => itemMove(moveArgs(it, a.to))).then((done) => {
+        if (!done) return;
+        toast.dismiss(cancelNotices.get(it.id) ?? 0); // it has moved again: what was said of a cancel is old
+        if (a.to !== "cancelled") return;
+        // by a fresh read of the rules, taken when "Hủy" was pressed: rules not read, or failed, may hold one that would start work
+        const rule = ruleState(rulesApi.settled ? rulesApi.rules : null, { repo: it.repo, noCap: rulesApi.noCap });
+        const mayStart = rule === "armed" || (columnCap && rule === "unknown");
+        cancelNotice(done.item, cancelButton(it.status, mayStart), (id) => {
+          board.afterWrite(id);
+          rulesApi.reload();
+        });
+      });
   }
   /** "Xong" (V4 14.2). Refused for a required check: the host is asked which, and the owner whether to close all the same. */
   async function close(card: ItemCard, back: HTMLElement | null, agreed?: CheckUnmet[]) {

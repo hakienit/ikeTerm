@@ -18,7 +18,18 @@ const LOOK: Record<ToastKind, { icon: typeof Info; className: string }> = {
 export function Toaster({ children }: { children?: ReactNode }) {
   const list = useSyncExternalStore(toasts.subscribe, toasts.get);
   return (
-    <div id="toasts" className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(420px,calc(100vw-32px))] flex-col items-stretch gap-2">
+    <div
+      id="toasts"
+      className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(420px,calc(100vw-32px))] flex-col items-stretch gap-2"
+      // A press here is not a press "outside": whatever closes on one of those (a dialog with what is typed in it, a menu, a drawer) listens on the
+      // document, and this keeps the press from reaching it. Not by asking the dialog who was pressed: it asks after the click, and the button is gone.
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        // nor does a press on a button here move the focus: the caret stays in the field being typed in
+        if ((e.target as Element).closest("button")) e.preventDefault();
+      }}
+    >
       <UpdateCard />
       {children}
       {list.map((t) => {
@@ -28,6 +39,7 @@ export function Toaster({ children }: { children?: ReactNode }) {
             key={t.id}
             role={t.kind === "error" ? "alert" : "status"}
             data-kind={t.kind}
+            data-toast={t.id}
             className="pointer-events-auto flex animate-in items-start gap-2 py-2 pr-1.5 pl-3 text-sm fade-in slide-in-from-bottom-2"
           >
             <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", className)} />

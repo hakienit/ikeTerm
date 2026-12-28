@@ -710,7 +710,8 @@ async function tabTo(page: Page, target: Locator, key: "Tab" | "Shift+Tab" = "Ta
   await expect(target).toBeVisible();
   for (let i = 0; i < 150; i++) {
     if (await target.evaluate((e) => e === document.activeElement)) return;
-    await page.keyboard.press(key);
+    // WebKit's plain Tab passes over every button (Safari's default)
+    await page.keyboard.press(page.context().browser()?.browserType().name() === "webkit" ? `Alt+${key}` : key);
   }
   await expect(target).toBeFocused();
 }
@@ -1023,14 +1024,46 @@ test("a refusal with nothing to name shows the host's sentence and no question",
   await expect(question(page)).toHaveCount(0);
 });
 
-test("Chạy kiểm tra is offered for a folder with a required check, runs the whole list, and opens the Việc", async ({ page }) => {
+const NO_FENCE = "Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.";
+
+test("Chạy kiểm tra is offered for a folder with a required check, runs only the required ones, and opens the Việc", async ({ page }) => {
   await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
   await pressDone(page);
-  await question(page).getByRole("button", { name: "Chạy kiểm tra" }).click();
+  const run = question(page).getByRole("button", { name: "Chạy kiểm tra" });
+  await expect(run).toBeVisible();
+  // a host that fences: nothing is added
+  await expect(question(page)).not.toContainText(NO_FENCE);
+  await expect(run).not.toHaveAttribute("aria-describedby");
+  await run.click();
   await expect(page.getByTestId("viec-detail")).toBeVisible();
   await expect(question(page)).toHaveCount(0);
-  expect(await argsOf(page, "host_check_run")).toEqual([{ folder: FOLDER, item: "wi-a" }]);
+  // "build" is on the list and not required
+  expect(await argsOf(page, "host_check_run")).toEqual([{ folder: FOLDER, names: ["typecheck", "test", "lint"], item: "wi-a" }]);
   expect(await closes(page)).toEqual([undefined]);
+});
+
+test("a host with no fence is said so beside Chạy kiểm tra, before the press", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET), checkLists: { local: { canFence: false, lists: [], results: { [FOLDER]: mixed() } } } }));
+  await pressDone(page);
+  const run = question(page).getByRole("button", { name: "Chạy kiểm tra" });
+  await expect(question(page).getByRole("alert")).toHaveText(NO_FENCE);
+  await expect(run).toHaveAccessibleDescription(NO_FENCE);
+  await expect(question(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+  expect(await callsTo(page, "host_check_run")).toHaveLength(0);
+});
+
+// without the host's word on the fence the warning cannot be given, so the press is not offered
+test("Chạy kiểm tra is not offered while the host does not say whether it fences, and comes once a later read says", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await refuseCalls(page, "host_check_list", "args", "no answer");
+  await pressDone(page);
+  await expect.poll(() => reads(page)).toBeGreaterThan(0);
+  // the refusal is not in the mock's call list; give the button the time it would take to come
+  await page.waitForTimeout(500);
+  await expect(question(page).getByRole("button", { name: "Chạy kiểm tra" })).toHaveCount(0);
+  await refuseCalls(page, "host_check_list", "args", null);
+  await pushChecks(page, FOLDER);
+  await expect(question(page).getByRole("button", { name: "Chạy kiểm tra" })).toBeVisible();
 });
 
 for (const [what, answer] of [

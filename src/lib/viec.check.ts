@@ -4,6 +4,7 @@ import {
   ITEM_STATUSES,
   STATUS_WORD,
   actionFor,
+  cancelButton,
   asHostError,
   blockArgs,
   blockProblem,
@@ -103,6 +104,17 @@ eq(
   ITEM_STATUSES.filter((s) => actionFor(s, "backlog")),
   [],
   "nothing moves into Chờ xếp",
+);
+// the button of the notice after "Hủy": an undo only from Chưa giao, none from Chờ xếp or where a rule of Chưa giao would start work
+eq(
+  (["todo", "doing", "review", "backlog"] as const).map((s) => [cancelButton(s, false), cancelButton(s, true)]),
+  [
+    ["undo", null],
+    ["reopen", null],
+    ["reopen", null],
+    [null, null],
+  ],
+  "cancel button",
 );
 
 // board columns (Q7 b), filters

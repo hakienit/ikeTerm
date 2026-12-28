@@ -1028,6 +1028,8 @@ export const en: Record<string, string> = {
     "These required checks have not passed. You can close anyway, and their names are recorded.",
   "Đóng dù chưa đạt": "Close anyway",
   "Đang đóng…": "Closing…",
+  "Đã hủy {key}": "Cancelled {key}",
+  "Hoàn tác": "Undo",
   "Chưa lưu gì, đang chờ hỏi bạn": "Nothing saved yet: waiting to ask you",
   "Chưa đóng, đang chờ hỏi bạn": "Not closed yet: waiting to ask you",
   "Kiểm tra chưa đạt đã đổi từ lúc hỏi. Xem lại trước khi đóng.": "The checks that have not passed changed since you were asked. Look again before you close.",

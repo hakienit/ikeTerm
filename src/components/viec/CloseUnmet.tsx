@@ -1,18 +1,20 @@
 // "Đóng dù chưa đạt" (V4-6, AC46): the question after a "Xong" the host refused for a required check. The names and states are the host's
 // (`check.unmet`), each a JSX text child. "Hủy" comes first in the page, so it has the focus and Enter never confirms. Closing starts no check;
-// "Chạy kiểm tra" does, only when the owner presses it. It is offered only while the folder of the newest Lượt giao has a required check, and,
-// as the button on the Việc, it runs every check of the approved list, the optional ones too.
-import { useEffect, useRef } from "react";
-import { Play } from "lucide-react";
+// "Chạy kiểm tra" does, only when the owner presses it. It is offered only while the folder of the newest Lượt giao has a required check, and it
+// runs the required checks of the approved list, no other (the button on the Việc runs the whole list). A host with no fence is said so above it,
+// so it is offered only once the host has said which it is.
+import { useEffect, useId, useRef } from "react";
+import { Play, ShieldOff } from "lucide-react";
 import { LOOK } from "@/components/ChecksPart";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { anyOpen, canRunRequired, STATE_WORD, visibleCommand, type RowState } from "@/lib/checks";
+import { anyOpen, canRunRequired, requiredNames, STATE_WORD, visibleCommand, type RowState } from "@/lib/checks";
 import { tr } from "@/lib/i18n";
 import { heldFocus } from "@/lib/useAskWhenClear";
 import { visible } from "@/lib/transcript";
-import { useChecks } from "@/lib/useChecks";
+import { useCanFence, useChecks } from "@/lib/useChecks";
 import type { ItemCard } from "@/lib/viec";
 import { LOCAL_HOST } from "@/lib/workflows";
 import type { CheckUnmet } from "@/types";
@@ -102,7 +104,10 @@ function RunRequired({ task, item, off, busy, onRan }: { task: string; item: str
     asking.current = true;
     return () => void (asking.current = false);
   }, []);
-  if (!c.results || !canRunRequired(c.results)) return null;
+  const canFence = useCanFence(LOCAL_HOST, c.results?.list?.repo ?? null, c.readAt);
+  const warning = useId();
+  if (!c.results || !canRunRequired(c.results) || canFence === null) return null;
+  const required = requiredNames(c.results);
   return (
     <>
       {c.problem && (
@@ -110,11 +115,21 @@ function RunRequired({ task, item, off, busy, onRan }: { task: string; item: str
           {tr("Không xếp được kiểm tra: {why}", { why: visible(c.problem.why) })}
         </p>
       )}
+      {!canFence && (
+        // above the buttons in both layouts: the narrow footer is stacked in reverse
+        <Alert variant="warning" className="order-last sm:order-first">
+          <ShieldOff aria-hidden="true" />
+          <AlertDescription id={warning} className="text-xs">
+            {tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}
+          </AlertDescription>
+        </Alert>
+      )}
       <Button
         type="button"
         variant="outline"
+        aria-describedby={canFence ? undefined : warning}
         disabled={off || busy || c.sending || anyOpen(c.results)}
-        onClick={() => void c.run().then((took) => took && asking.current && onRan())}
+        onClick={() => void c.run(required).then((took) => took && asking.current && onRan())}
       >
         <Play data-icon="inline-start" />
         {tr("Chạy kiểm tra")}

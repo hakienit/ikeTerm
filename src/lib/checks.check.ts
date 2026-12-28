@@ -25,6 +25,7 @@ import {
   ago,
   anyOpen,
   canRunRequired,
+  requiredNames,
   changedWords,
   checksGate,
   duration,
@@ -421,6 +422,10 @@ eq(
   [true, false, false, false, false],
   "only a list that can run and requires a check",
 );
+// only the required names of the approved list go to the host
+const listed = (required: boolean, name: string) => ({ name, command: `npm run ${name}`, minutes: 5, required });
+const mixed = { ...wire.results.approved.list!, checks: [listed(true, "test"), listed(false, "lint"), listed(true, "e2e")] };
+eq([requiredNames(results({ list: mixed })), requiredNames(results({ list: null }))], [["test", "e2e"], []], "required names");
 eq(fillResults(results({ folderGone: true, unmeasured: "x" })), results({ folderGone: true, unmeasured: "x" }), "answer");
 
 // ports of a check (10.7): typed by any separator, sent by number and sorted, left out when there is none

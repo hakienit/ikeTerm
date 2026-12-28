@@ -253,6 +253,11 @@ export function actionFor(from: ItemStatus, to: ItemStatus): { kind: "move"; to:
   return ok ? { kind: "move", to: to as ItemTarget } : null;
 }
 
+/** The button of the notice after "Hủy"; its move is always to Chưa giao. An undo only for a Việc that was in Chưa giao. None from Chờ xếp, where a
+ * reopen would pass its question over, and none where a rule of Chưa giao would, or might, start work. */
+export const cancelButton = (from: ItemStatus, mayStart: boolean): "undo" | "reopen" | null =>
+  mayStart || from === "backlog" ? null : from === "todo" ? "undo" : "reopen";
+
 /** Whether the host takes a link to this Việc: it must be in Chưa giao, Đang làm or Chờ duyệt and have a repo (`store/items.rs` link rules). */
 export const canLinkTo = (item: Pick<WorkItem, "status" | "repo">): boolean =>
   (item.status === "todo" || item.status === "doing" || item.status === "review") && !!item.repo;

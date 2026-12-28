@@ -26,4 +26,36 @@ eq(toasts.get()[0].action?.label, "undo", "the action is kept on the toast");
 toast.act(act);
 eq([ran, toasts.get().length], [1, 0], "act runs the action and closes the toast");
 toasts.clear();
+// the same words raised again with a button: one toast, and its button is the newer one
+const first = toast.info("cancelled", { action: { label: "undo", run: () => (ran = 10) } });
+const second = toast.info("cancelled", { action: { label: "undo", run: () => (ran = 20) } });
+eq([first === second, toasts.get().length], [false, 1], "the newer replaces the older");
+toast.act(second);
+eq(ran, 20, "the newer button runs");
+toasts.clear();
+// and one with no button replaces one with a button: the old button does not stay under the new words
+toast.info("cancelled", { action: { label: "undo", run: () => ran++ } });
+toast.info("cancelled");
+eq(
+  toasts.get().map((t) => t.action?.label),
+  [undefined],
+  "the older button is gone",
+);
+toasts.clear();
+// over the limit an error that stays until closed outlives the ones that leave by themselves
+toast.error("kept");
+for (let i = 0; i < 6; i++) toast.success(`s${i}`);
+eq(shown(), ["error:kept", "success:s2", "success:s3", "success:s4", "success:s5"], "the oldest passing one leaves first");
+toasts.clear();
+for (let i = 0; i < 5; i++) toast.error(`e${i}`);
+toast.success("new");
+eq(shown(), ["error:e1", "error:e2", "error:e3", "error:e4", "success:new"], "only errors before it: the oldest of them leaves");
+toasts.clear();
+// nor does the limit take the one the person is on (the page says which; node has no page, so one is made here)
+const on = toast.info("on it", { action: { label: "undo", run: () => ran++ } });
+(globalThis as { document?: unknown }).document = { querySelector: (s: string) => (s.includes(`[data-toast="${on}"]`) ? {} : null) };
+for (let i = 0; i < 6; i++) toast.success(`h${i}`);
+eq(shown(), ["info:on it", "success:h2", "success:h3", "success:h4", "success:h5"], "the held one stays");
+delete (globalThis as { document?: unknown }).document;
+toasts.clear();
 console.log("toast ok");

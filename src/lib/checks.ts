@@ -305,7 +305,9 @@ export const anyOpen = (r: CheckResults): boolean => isOpen(r.prepare) || r.chec
 export const runLocked = (r: CheckResults): boolean => !!r.folderGone || r.list?.state === "void";
 
 /** "Chạy kiểm tra" beside the question of "Đóng dù chưa đạt" (V4 14.2): the folder is there, and its list stands and requires a check. */
-export const canRunRequired = (r: CheckResults): boolean => !!r.list && !runLocked(r) && r.checks.some((c) => c.required);
+export const canRunRequired = (r: CheckResults): boolean => !runLocked(r) && r.checks.some((c) => c.required) && requiredNames(r).length > 0;
+/** What that press sends: the required checks of the approved list, so never a name that is not on it (nor the list's own row). */
+export const requiredNames = (r: CheckResults): string[] => (r.list?.checks ?? []).filter((c) => c.required).map((c) => c.name);
 
 /** The header's badge: something goes, this many required checks are not "Đạt", all of them are, or nothing to say. */
 export function headline(r: CheckResults): { kind: "open" } | { kind: "unmet"; count: number } | { kind: "met" } | null {

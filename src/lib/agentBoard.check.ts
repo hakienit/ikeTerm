@@ -592,6 +592,7 @@ const MOUNTS: Record<string, Pins> = {
     imports: [
       "react",
       "@/components/ChecksPart",
+      "@/components/ui/alert",
       "@/components/ui/badge",
       "@/components/ui/button",
       "@/components/ui/dialog",
@@ -705,6 +706,7 @@ const MOUNTS: Record<string, Pins> = {
       "@/lib/columnRules",
       "@/lib/framework",
       "@/lib/i18n",
+      "@/lib/toast",
       "@/lib/trace",
       "@/lib/transcript",
       "@/lib/useAskWhenClear",
@@ -1093,7 +1095,7 @@ eq(scan(read(WRAPPER), WRAPPER, "wrapper"), [], `Gate C scan of ${WRAPPER}`);
 for (const [f, pins] of Object.entries(MOUNTS)) eq(scan(read(f), f, "mount", pins), [], `Gate C scan of ${f}`);
 // V4 14.2: closing never starts a check. The dialog starts one in one place, the click of its own button
 const dialog = code(read(CLOSE_UNMET));
-eq([dialog.match(/\.run\b/g)?.length, /onClick=\{\(\) => void c\.run\(\)/.test(dialog)], [1, true], "CloseUnmet starts checks only from its button");
+eq([dialog.match(/\.run\b/g)?.length, /onClick=\{\(\) => void c\.run\(required\)/.test(dialog)], [1, true], "CloseUnmet starts checks only from its button");
 // ChecksPart.tsx also exports the part that starts checks: the dialog takes its table of looks and nothing else
 eq(dialog.match(/^import [^;]*ChecksPart[^;]*;/gm), ['import { LOOK } from "@/components/ChecksPart";'], "CloseUnmet takes only LOOK from ChecksPart");
 const agentsFiles = walk("src/components/agents/");
