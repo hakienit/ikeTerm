@@ -8,16 +8,11 @@ use super::items::ItemDecider;
 use super::*;
 use crate::host::audit::{Class, NewRow};
 use crate::host::store::new_id;
-use crate::host::workflow::{self as wf, ROLES_MAX, WORKFLOWS_MAX};
+use crate::host::workflow::{self as wf, name_key, ROLES_MAX, WORKFLOWS_MAX};
 use crate::lang::tr;
 
 fn bad(message: impl Into<String>) -> ErrorBody {
     err(ErrorCode::InvalidArgs, message)
-}
-
-/// What two workflow names are compared by: not case, and not the joiner and selectors of emoji, which leave two names looking the same.
-fn name_key(name: &str) -> String {
-    name.trim().chars().filter(|c| !matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')).collect::<String>().to_lowercase()
 }
 
 fn changed_on_host() -> ErrorBody {

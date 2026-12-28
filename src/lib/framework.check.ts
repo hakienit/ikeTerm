@@ -119,6 +119,11 @@ eq(workflowProblems(wf([stage()], { name: " " }), roles).length, 1, "no name");
 eq(workflowProblems(wf([stage({ steps: [] })]), roles).length, 1, "a stage without steps");
 eq(workflowProblems(wf([stage({ steps: [{ id: "p", role: "ghost", task: "x" }] })]), roles).length, 1, "a step names a role that does not exist");
 eq(workflowProblems(wf([stage({ name: "A" }), stage({ id: "s2", name: "a" })]), roles).length, 1, "two stages with one name");
+eq(
+  workflowProblems(wf([stage({ name: "\u2699" }), stage({ id: "s2", name: "\u2699\ufe0f" })]), roles).length,
+  1,
+  "an emoji selector does not make another stage name",
+);
 eq(workflowProblems(wf([stage({ fixLoop: { fixer: "ghost", max: 2 } })]), roles).length, 1, "a fix loop with an unknown fixer");
 eq(workflowProblems(wf([stage({ fixLoop: { fixer: "dev", max: 0 } })]), roles).length, 1, "a fix loop of zero rounds");
 eq(workflowProblems(wf([stage({ fixLoop: { fixer: "dev", max: 9 } })]), roles).length, 1, "a fix loop over five rounds");

@@ -352,7 +352,7 @@ impl Tasks {
         }
         // nothing is stored of an answer made from what is no more there: a row asked, a list approved again or withdrawn, a folder replaced
         if !self.checks_same(&measured).map_err(|e| e.message)? || self.list_for(folder).map_err(|e| e.message)?.as_ref() != Some(list) || made_now(folder) != Ok(folder_made.clone()) {
-            return Err("what the checks were measured on has changed".into());
+            return Ok(false);
         }
         let unmet = &measured.unmet;
         let state_of = |name: &str| unmet.iter().find(|u| u.name == name).map(|u| u.state.as_str());

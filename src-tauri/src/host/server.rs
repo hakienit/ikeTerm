@@ -374,8 +374,8 @@ impl Server {
                     }
                     if super::runs_checks() {
                         caps.push(CAP_CHECKS_RUN.to_string());
-            // the engine runs the checks of a stage: only then may a workflow with them be sent here (13.6)
-            caps.push(CAP_WORKFLOW_CHECKS.to_string());
+                        // the engine runs the checks of a stage: only then may a workflow with them be sent here (13.6)
+                        caps.push(CAP_WORKFLOW_CHECKS.to_string());
                     }
                     // every host has it: the last of the list
                     caps.push(CAP_LANGUAGE.to_string());

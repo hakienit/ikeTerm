@@ -134,7 +134,7 @@ export function clearName(name: string): boolean {
   });
 }
 
-/** What the host compares two workflow names by (`name_key`): not case, and not an emoji's joiner and selectors. */
+/** What the host compares two workflow or stage names by (`name_key`): not case, and not an emoji's joiner and selectors. */
 export const nameKey = (name: string): string =>
   name
     .trim()
@@ -166,7 +166,7 @@ export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[
   if (wf.stages.length === 0) out.push(say("Quy trình chưa có giai đoạn nào."));
   const seen = new Set<string>();
   for (const s of wf.stages) {
-    const key = s.name.trim().toLowerCase();
+    const key = nameKey(s.name);
     if (key === "") out.push(say("Có giai đoạn chưa có tên."));
     else if (seen.has(key)) out.push(`${say("Hai giai đoạn trùng tên")}: ${s.name}`);
     seen.add(key);

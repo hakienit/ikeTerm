@@ -3435,6 +3435,7 @@ fn an_answer_is_not_stored_when_what_it_was_measured_on_changed_meanwhile() {
         *c.t.check_work.hook.lock().unwrap() = Some(("answering", Box::new(move || change(&t, &d, &repo, &shared))));
         let r = c.begin("wf", "desktop");
         assert_eq!(ended(&c.t, &r.id).state, WfState::Failed, "{name}: {:?}", c.stage(&r.id));
+        assert!(events_of(&c.t.log, "wfrun.checks_failed").is_empty(), "{name}: asked again, which is no failure");
     }
 }
 
@@ -3761,11 +3762,16 @@ fn a_gate_says_that_a_check_fixer_changed_files() {
 
 #[test]
 fn a_stage_that_ran_no_check_fixer_has_no_note() {
-    let c = checked("note-no-fixer", &["test"], false);
-    c.flow("wf", &["test"], Some(1), "Review");
-    let r = c.begin("wf", "desktop");
-    wait_for("the gate", || c.t.store.gate_stage_get(&r.id, "s1").unwrap().is_some());
-    assert!(c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap().check_fix.is_none());
+    // the content at the start is kept for the note of a fixer: with no fix loop it is not measured, and there is no note either
+    for (name, fix) in [("note-no-fixer", Some(1)), ("note-no-loop", None)] {
+        let c = checked(name, &["test"], false);
+        c.flow("wf", &["test"], fix, "Review");
+        let r = c.begin("wf", "desktop");
+        wait_for("the gate", || c.t.store.gate_stage_get(&r.id, "s1").unwrap().is_some());
+        assert!(c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap().check_fix.is_none(), "{name}");
+        let kept: bool = c.t.store.conn_for_tests().query_row("SELECT json_extract(checks, '$.start') IS NOT NULL FROM wf_run_stages", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, fix.is_some(), "{name}");
+    }
 }
 
 /// An approval of a stage that had not ended when its run did counts no more; one whose push is going stays, for its result.

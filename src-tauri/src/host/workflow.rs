@@ -65,6 +65,12 @@ fn clear_name(s: &str) -> bool {
     true
 }
 
+/// What two names of workflows, or of the stages of one, are compared by: not case, and not the joiner and selectors of emoji, which
+/// leave two names looking the same.
+pub(crate) fn name_key(name: &str) -> String {
+    name.trim().chars().filter(|c| !matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')).collect::<String>().to_lowercase()
+}
+
 /// An id: letters, digits, `-` and `_`.
 pub fn plain_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= ID_MAX && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -156,7 +162,7 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
         if s.name.trim().is_empty() || s.name.chars().count() > NAME_MAX || !clear_name(&s.name) {
             return Err(format!("the name of stage {} is 1 to {NAME_MAX} characters on one line, with no hidden character", s.id));
         }
-        if !stage_names.insert(s.name.trim().to_lowercase()) {
+        if !stage_names.insert(name_key(&s.name)) {
             return Err(format!("two stages are named {}", s.name.trim()));
         }
         if s.steps.is_empty() || s.steps.len() > STEPS_MAX {
@@ -539,6 +545,15 @@ pub(crate) mod tests {
             w.stages.push(s);
         };
         assert!(bad(&two).contains("two stages are named"), "names are the same without case and edge spaces");
+        // one emoji with and without its selector
+        let looks = |w: &mut Workflow| {
+            let mut s = w.stages[0].clone();
+            s.id = "s2".into();
+            w.stages[0].name = "Ship \u{2699}".into();
+            s.name = "Ship \u{2699}\u{fe0f}".into();
+            w.stages.push(s);
+        };
+        assert!(bad(&looks).contains("two stages are named"), "two names that look the same are one");
         let dup_step = |w: &mut Workflow| {
             let p = w.stages[0].steps[0].clone();
             w.stages[0].steps.push(p);
