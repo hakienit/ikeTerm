@@ -72,9 +72,9 @@ type Props = {
 };
 
 /** A native webview can only sit above the app's HTML, so it hides while a dialog or menu is open. */
-export function useOverlayOpen() {
+export function useOverlayOpen(selector = `${OVERLAY_ROLES}, [data-covers-webview]`) {
   // `data-covers-webview`: a surface that must stay visible and clickable while it is up, such as the update card while it downloads
-  const query = () => !!document.querySelector(`${OVERLAY_ROLES}, [data-covers-webview]`);
+  const query = () => !!document.querySelector(selector);
   const [open, setOpen] = useState(query);
   useEffect(() => {
     const mo = new MutationObserver(() => setOpen(query()));

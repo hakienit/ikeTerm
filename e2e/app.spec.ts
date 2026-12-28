@@ -6060,6 +6060,8 @@ test("the board puts a job waiting for its manual stage in Cần bạn, and an e
   // the job's stage 4 is manual and waits for the user to do it
   await expect(column("Cần bạn").getByTestId("agent-card")).toHaveCount(1, { timeout: 8000 });
   await expect(column("Cần bạn")).toContainText("Đánh dấu giai đoạn 4 xong");
+  // the chip may be cut: it holds its whole line
+  await expect(column("Cần bạn").getByTitle(/^Giai đoạn 4 là việc của bạn: /)).toBeVisible({ timeout: 2000 });
   const exited = column("Xong").getByTestId("agent-card");
   await expect(exited).toHaveCount(1);
   await expect(exited).toContainText("Đã thoát");

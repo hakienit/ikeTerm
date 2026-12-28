@@ -1,6 +1,7 @@
 // The one-time notice that this machine now keeps records of runs (docs/v3-home-operations-spec.md 4G.9, IKE-388). A card beside the update card,
 // not a toast and not a question: it has two buttons, stays until one is pressed and takes no focus.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useOverlayOpen } from "@/components/BrowserPanel";
 import { Button } from "@/components/ui/button";
 import { Floating } from "@/components/ui/floating";
 import { tr } from "@/lib/i18n";
@@ -31,6 +32,24 @@ export function markRecordsTold(): void {
   subs.forEach((f) => f());
 }
 
+/** Settings would open behind a dialog, so under one there is no button: the card names the path. Watches the page only while the card shows. */
+function OpenSettings({ onOpen }: { onOpen: () => void }) {
+  if (useOverlayOpen('[role="dialog"], [role="alertdialog"]')) return null;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        markRecordsTold();
+        onOpen();
+      }}
+    >
+      {tr("Mở Cài đặt")}
+    </Button>
+  );
+}
+
 export function RecordsNotice({ ask, epoch, onOpen }: { ask: boolean; epoch: number; onOpen: () => void }) {
   const known = useSyncExternalStore(subscribe, told);
   const [keeps, setKeeps] = useState(false);
@@ -52,17 +71,7 @@ export function RecordsNotice({ ask, epoch, onOpen }: { ask: boolean; epoch: num
       <p>{tr("ikeTerm giờ lưu bản ghi các lần chạy không có terminal trên máy này.")}</p>
       <p className="text-xs text-muted-foreground">{tr("Cài đặt › Agent › Lưu bản ghi lần chạy")}</p>
       <div className="flex justify-end gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            markRecordsTold();
-            onOpen();
-          }}
-        >
-          {tr("Mở Cài đặt")}
-        </Button>
+        <OpenSettings onOpen={onOpen} />
         <Button type="button" size="sm" onClick={markRecordsTold}>
           {tr("Đã hiểu")}
         </Button>

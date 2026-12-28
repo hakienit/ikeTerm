@@ -1209,6 +1209,21 @@ test("AC230: the first time this machine keeps records one notice says so, takes
   await expect(notice(page)).toHaveCount(0);
 });
 
+test("AC230: under an open dialog the notice offers no Mở Cài đặt, and offers it again once the dialog is closed", async ({ page }) => {
+  await boot(page, { records: { local: {} } }, { told: false });
+  // not by role: a modal dialog hides the rest of the page from it
+  const buttons = notice(page).locator("button");
+  await expect(buttons).toHaveText(["Mở Cài đặt", "Đã hiểu"]);
+  await page.getByRole("button", { name: "Nhảy tới tab, phiên…" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(buttons).toHaveText(["Đã hiểu"], { timeout: 2000 });
+  await expect(notice(page)).toContainText("Cài đặt › Agent › Lưu bản ghi lần chạy");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(buttons).toHaveText(["Mở Cài đặt", "Đã hiểu"]);
+  expect(await toldFlag(page)).toBeNull();
+});
+
 test("AC230: Mở Cài đặt opens Settings at Agent and the notice does not come back", async ({ page }) => {
   await boot(page, { records: { local: {} } }, { told: false });
   await notice(page).getByRole("button", { name: "Mở Cài đặt" }).click();

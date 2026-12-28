@@ -422,9 +422,11 @@ export function WorkflowRunsView({
               <p className="py-8 text-center text-sm text-muted-foreground">{tr("Chọn một lần chạy để xem các giai đoạn.")}</p>
             ) : (
               <>
-                <div className="flex items-start gap-3">
-                  <div className="min-w-0">
-                    <h2 className="text-base font-semibold">{run.name}</h2>
+                <div className="flex flex-wrap items-start gap-3">
+                  <div className="min-w-0 flex-1 basis-32">
+                    <h2 className="truncate text-base font-semibold" title={run.name}>
+                      {run.name}
+                    </h2>
                     <p className="text-xs text-muted-foreground">
                       {several && `${hostName(run.hostId)} · `}
                       {run.ticket && `${run.ticket} · `}
@@ -442,7 +444,7 @@ export function WorkflowRunsView({
                     </Button>
                   )}
                   {run.state !== "running" && (
-                    <span className="ml-auto flex shrink-0 gap-1.5">
+                    <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                       {resumable(run) && (
                         <Button size="sm" onClick={() => setResuming(run)}>
                           {run.failedChecks?.length ? tr("Chạy lại kiểm tra giai đoạn") : tr("Chạy tiếp từ bước hỏng")}

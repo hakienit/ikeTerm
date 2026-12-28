@@ -699,6 +699,7 @@ export function AgentsBoard(props: Props) {
           <span className="relative z-10 grid gap-1.5 pt-1">
             <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption)">
               <span
+                title={jobLabel(jv)}
                 className={cn(
                   "max-w-full truncate rounded-full border px-2 py-0.5",
                   needsYouJob(jv) ? "border-state-waiting/40 bg-state-waiting/14 text-state-waiting" : "text-muted-foreground",

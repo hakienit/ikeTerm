@@ -885,3 +885,34 @@ test("the question of a run that failed on checks speaks of checks, not of a fai
   await expect(dialog).toContainText("hai lần chạy có thể ghi đè lên nhau");
   await expect(dialog).not.toContainText("đánh dấu xong");
 });
+
+test("at the smallest window the buttons of a run stay inside it, clear of the title, and a long title shortens", async ({ page }) => {
+  const long = "Ship the export of every report to the new storage before the release";
+  const failed = (name: string, id: string) => ({
+    ...run(name, [checked([{ name: "test", state: "failed", id: "ck-1" }])]),
+    id,
+    state: "failed",
+    failedChecks: ["test"],
+    settings: { runtime: "claude" },
+  });
+  const view = await openRun(page, [], { wfRuns: [failed("Ship it", "wr-1"), failed(long, "wr-2"), { ...run(long), id: "wr-3" }] } as any);
+  await page.setViewportSize({ width: 920, height: 560 });
+  for (const [id, name, buttons] of [
+    ["wr-1", "Ship it", ["Chạy lại kiểm tra giai đoạn", "Chạy lại từ đầu", "Xóa lần chạy"]],
+    ["wr-2", long, ["Chạy lại kiểm tra giai đoạn", "Chạy lại từ đầu", "Xóa lần chạy"]],
+    ["wr-3", long, ["Hủy lần chạy"]],
+  ] as const) {
+    await view.getByTestId(`run-${id}`).click();
+    const title = view.getByRole("heading", { level: 2 });
+    await expect(title).toHaveText(name);
+    await expect(title).toHaveAttribute("title", name);
+    expect(await title.evaluate((e) => e.scrollWidth > e.clientWidth), `${id}: only the long title is cut`).toBe(name === long);
+    const head = (await title.boundingBox())!;
+    for (const label of buttons) {
+      const box = (await view.getByRole("button", { name: label, exact: true }).boundingBox())!;
+      expect(box.x + box.width, `${id}: ${label} is inside the window`).toBeLessThanOrEqual(920);
+      const apart = box.x >= head.x + head.width || box.x + box.width <= head.x || box.y >= head.y + head.height || box.y + box.height <= head.y;
+      expect(apart, `${id}: ${label} is clear of the title`).toBe(true);
+    }
+  }
+});
