@@ -93,6 +93,10 @@ The EM consults the advisor before a design, before a commit and before closing 
 
 Say which suites were not run. `npm run check` and the full e2e run belong to CI.
 
+Waiting for a long check: one background call and its completion notice, or an end marker in the log (`test=0`) with a deadline.
+Never `while pgrep -f '<script>'`: the waiting shells carry that text themselves, match each other and never end. Before
+reporting, an agent ends its waiters and servers and removes its own scratch worktrees and cross-target build output.
+
 ## How this team grows
 
 - A procedure the EM or an agent does the same way twice becomes a skill (`/learn`). A finding or a failed check that

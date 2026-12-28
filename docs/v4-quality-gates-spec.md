@@ -230,7 +230,7 @@ From the contract (10.7), for this screen:
 - **AC62.** The card in Cài đặt follows the host. On a host that lists `checks.run`, a saved list reads "Đã duyệt." and neither it nor the question of "Lưu và duyệt" holds "chưa chạy kiểm tra"; on a host that lists `checks` only, the card shows AC10's sentence. The network line of that question is AC63's. Check: Playwright, `e2e/checks.spec.ts`.
 - **AC63.** The question of "Lưu và duyệt" on a host that can fence ends with the network line of 10.7, chosen by `canFence` and `canRun`: "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt." when both are true; "Lệnh kiểm tra chạy trong hàng rào và không có mạng." when `canFence` is true and `canRun` is false; neither line when `canFence` is false, and when the list is being removed. Check: Playwright, `e2e/checks.spec.ts`, the mocked host reporting each of the three cases.
   - Đổi 2026-12-28: chosen by `canFence` and `canRun`; before, by "what the host reports of its way to the proxy".
-- **AC64.** When the row of a stage's check turns from "Đang chạy" to "Không đạt" (and on any other change of its state), the host emits `wfrun.updated` for that run to **every** client of the run, also one that never asked `check.results`, with the stage's `checks` showing the new state. Check: a Rust test in the host's engine tests with two clients, one of which asked nothing. (Đổi 2026-12-28, new: the page listens to this event only, 13.5.)
+- **AC64.** When the row of a stage's check turns from "Đang chạy" to "Không đạt" (and on any other change of its state), the host emits `wfrun.updated` for that run to **every** client of the run, also one that never asked `check.results`; a `wfrun.get` after it shows the stage's `checks` in the new state. Check: a Rust test in the host's engine tests with two clients, one of which asked nothing. (Đổi 2026-12-28, new: the page listens to this event only, 13.5.)
 
 ## 7. Out of scope
 
@@ -1119,7 +1119,7 @@ It is a proven Desktop's only (`Need::Desktop`), as `check.results`, and has the
 
 **A host that runs no checks** (Đổi 2026-12-28, R10; 14.1). The empty answer of `check.unmet` there means "Xong" is not held, never "the stage's checks passed". The stage gate needs its own rule for such a host: a stage that has checks is refused there, `checks_not_run`, as before, and nothing reads the empty answer as a pass.
 
-**What the page hears** (Đổi 2026-12-28, R10). `Event::Checks` (10.6) goes only to a connection that asked `check.results` of that folder, and the run's view has not asked. So **the host pushes `wfrun.updated` for the run whenever the row of one of its stage's checks changes state**, to every client of that run, with the stage's `checks` as they are then. F4 listens to `wfrun.updated` only, and not to `Event::Checks`. AC64 checks it.
+**What the page hears** (Đổi 2026-12-28, R10). `Event::Checks` (10.6) goes only to a connection that asked `check.results` of that folder, and the run's view has not asked. So **the host pushes `wfrun.updated` for the run whenever the row of one of its stage's checks changes state**, to every client of that run. The push itself carries no stage and no check name (EM, 2026-12-28): the page reads `wfrun.get` on it, which only a proven Desktop may ask. F4 listens to `wfrun.updated` only, and not to `Event::Checks`. AC64 checks it.
 
 There is no new state word for a stage or a run. An older client ignores the three fields and sees a stage that is `running`, then `failed` with its note (AC44).
 
