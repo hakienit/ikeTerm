@@ -269,7 +269,8 @@ fn run_with(check: &Check, stop: &AtomicBool, timing: Timing, fencing: &Fencing,
     cmd.current_dir(check.folder).stdin(Stdio::null());
 
     let (absent, filter) = fence.map(|f| (f.absent, f.filter)).unwrap_or_default();
-    let (ended, output, left) = supervise(check, cmd, &absent, filter.as_deref(), stop, timing);
+    let folders: Vec<&Path> = std::iter::once(&tmp).chain(&go).map(|f| f.0.as_path()).collect();
+    let (ended, output, left) = supervise(check, cmd, (&absent, &folders), filter.as_deref(), stop, timing);
 
     remove_mount_points(absent.iter());
     drop(proxy);
@@ -328,8 +329,10 @@ fn collect(mut from: std::io::PipeReader) -> std::io::Result<(Arc<Mutex<Sink>>, 
     Ok((sink, hear))
 }
 
-/// Starts `cmd`, waits for it under the time limit and `stop`, and ends it with all it started.
-fn supervise(check: &Check, mut cmd: Command, absent: &[PathBuf], filter: Option<&[u8]>, stop: &AtomicBool, timing: Timing) -> (Ended, Output, Option<Left>) {
+/// Starts `cmd`, waits for it under the time limit and `stop`, and ends it with all it started. `of_run` is what its note names: the
+/// mount points it may leave and its private folders.
+fn supervise(check: &Check, mut cmd: Command, of_run: (&[PathBuf], &[&Path]), filter: Option<&[u8]>, stop: &AtomicBool, timing: Timing) -> (Ended, Output, Option<Left>) {
+    let (absent, folders) = of_run;
     let fenced = check.fence.is_some();
     // what the system says of a start that fails: of the fence's program when fenced
     let failed = |e: std::io::Error| (if fenced { Ended::NoFence(command_fence::refuse(&e.to_string())) } else { Ended::NotStarted(e.to_string()) }, Output::default(), None);
@@ -353,7 +356,7 @@ fn supervise(check: &Check, mut cmd: Command, absent: &[PathBuf], filter: Option
         Ok(s) => s,
         Err(e) => return failed(e),
     };
-    let note = write_note(check.data, started.child.id(), absent);
+    let note = write_note(check.data, started.child.id(), absent, folders);
     let (sink, ended) = match collect(read) {
         Ok(c) => c,
         Err(e) => {
@@ -504,7 +507,7 @@ impl Running {
     fn old(&mut self, note: Option<PathBuf>, absent: &[PathBuf]) -> Old {
         let strays = std::mem::take(&mut self.strays);
         // its own group, started by this host: known
-        Old { at: note, absent: absent.to_vec(), leader: self.child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays, legacy: None }
+        Old { at: note, absent: absent.to_vec(), folders: vec![], leader: self.child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays, legacy: None }
     }
 }
 
@@ -744,13 +747,14 @@ fn notes(data: &Path) -> PathBuf {
     data.join("check-runs")
 }
 
-/// Writes the note of one running check, with the names it may leave as mount points. `None`: there is none, and a host that dies
-/// now leaves what it started.
+/// Writes the note of one running check, with the names it may leave as mount points and its private folders. `None`: there is
+/// none, and a host that dies now leaves what it started.
 #[cfg(unix)]
-fn write_note(data: &Path, leader: u32, absent: &[PathBuf]) -> Option<PathBuf> {
+fn write_note(data: &Path, leader: u32, absent: &[PathBuf], folders: &[&Path]) -> Option<PathBuf> {
     let at = notes(data).join(format!("{leader}.json"));
     let absent: Vec<_> = absent.iter().map(|p| p.to_string_lossy()).collect();
-    note_down(&at, leader, serde_json::json!({ "absent": absent })).then_some(at)
+    let folders: Vec<_> = folders.iter().map(|p| p.to_string_lossy()).collect();
+    note_down(&at, leader, serde_json::json!({ "absent": absent, "folders": folders })).then_some(at)
 }
 
 /// What a note with no start time in it is read with. It is no process's start time, so its group reads "not known".
@@ -778,7 +782,7 @@ pub fn write_run_note(at: &Path, leader: u32, execution: &str) {
 
 /// Windows writes none: the job of a dead host ends its processes.
 #[cfg(not(unix))]
-fn write_note(_: &Path, _: u32, _: &[PathBuf]) -> Option<PathBuf> {
+fn write_note(_: &Path, _: u32, _: &[PathBuf], _: &[&Path]) -> Option<PathBuf> {
     None
 }
 
@@ -835,6 +839,12 @@ fn booted() -> Option<SystemTime> {
 #[cfg(unix)]
 const NOT_KNOWN_FOR: Duration = Duration::from_secs(10 * 60);
 
+/// A name this host gives a check's temporary folder, or its Go cache.
+#[cfg(unix)]
+fn private_name(name: &str) -> bool {
+    name.strip_prefix("iketerm-check-").is_some_and(|r| r.len() == 16 && r.bytes().all(|b| b.is_ascii_hexdigit())) || (name.starts_with("iketerm-go-") && name.ends_with("-check"))
+}
+
 /// Checks that are over, or whose host died, with something of them maybe still there (12.4). `look` is asked again, every 10 s, until it
 /// says nothing is left. A host that starts makes one with `find`, before it starts a check, so its own are never among those notes. On
 /// Windows the job of a dead host ended its processes, and there is no note.
@@ -858,6 +868,9 @@ struct Old {
     at: Option<PathBuf>,
     /// The names that may be left as mount points.
     absent: Vec<PathBuf>,
+    /// The private folders of a check of a host that died, as its note names them; none for a check of this host, which removes its own.
+    #[cfg(unix)]
+    folders: Vec<PathBuf>,
     #[cfg(unix)]
     leader: u32,
     /// Of the first process; empty for a check of this host.
@@ -954,11 +967,37 @@ impl Left {
 }
 
 impl Old {
-    /// What goes with a check that is gone: its mount points and its note.
+    /// What goes with a check that is gone: its mount points, its private folders and its note.
     fn forget(&self) {
         remove_mount_points(self.absent.iter());
+        #[cfg(unix)]
+        self.remove_folders();
         if let Some(at) = &self.at {
             let _ = std::fs::remove_file(at);
+        }
+    }
+
+    /// Removes the noted private folders, each only when it is a folder (no link) of this user, directly under the temporary folder,
+    /// with a name this host gives, and nothing is in the check's process group.
+    #[cfg(unix)]
+    fn remove_folders(&self) {
+        let now = boot_id();
+        let restarted = self.boot.is_some() && now.is_some() && self.boot != now;
+        if self.folders.is_empty() || !(restarted || empty(self.leader)) {
+            return;
+        }
+        let Ok(temp) = std::fs::canonicalize(std::env::temp_dir()) else { return };
+        // SAFETY: a plain call.
+        let me = unsafe { libc::geteuid() };
+        for noted in &self.folders {
+            let Some(name) = noted.file_name().and_then(|n| n.to_str()).filter(|n| private_name(n)) else { continue };
+            if noted.parent().and_then(|up| std::fs::canonicalize(up).ok()).as_ref() != Some(&temp) {
+                continue;
+            }
+            let at = temp.join(name);
+            if at.symlink_metadata().is_ok_and(|m| m.is_dir() && std::os::unix::fs::MetadataExt::uid(&m) == me) {
+                let _ = std::fs::remove_dir_all(&at);
+            }
         }
     }
 
@@ -973,7 +1012,8 @@ impl Old {
         let leader = note["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 1 && *p <= i32::MAX as u32)?;
         let started = note["startedAt"].as_str().map(|s| if s.is_empty() { UNTIMED } else { s })?.to_owned();
         let absent = note["absent"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).filter(|p| p.is_absolute()).collect();
-        Some(Old { at: Some(at.to_path_buf()), absent, leader, started, boot: note["boot"].as_str().map(String::from), known: false, said: false, strays: vec![], legacy: None })
+        let folders = note["folders"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+        Some(Old { at: Some(at.to_path_buf()), absent, folders, leader, started, boot: note["boot"].as_str().map(String::from), known: false, said: false, strays: vec![], legacy: None })
     }
 
     /// Whether nothing of this check is left to wait for. Another start of the machine than the noted one, a group with no member and a

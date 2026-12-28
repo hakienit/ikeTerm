@@ -503,7 +503,7 @@ mod started {
         let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
         let strays = processes().unwrap().into_iter().filter(|p| p.pid == child.id()).collect();
         // it leads no group, so the group of its number is empty
-        let mut old = Old { at: None, absent: vec![], leader: child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays, legacy: None };
+        let mut old = Old { at: None, absent: vec![], folders: vec![], leader: child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays, legacy: None };
         assert!(!old.gone(Duration::ZERO), "it was there as it was looked at");
         assert!(!child.wait().unwrap().success());
         assert!(old.gone(Duration::ZERO));
@@ -590,6 +590,85 @@ mod started {
         leader.wait().unwrap();
         assert!(alive(&child));
         assert!(looked_to_the_end(&mut left, &t) && goes(&child));
+    }
+
+    /// A folder of the given name directly under the temporary folder, with a file in it.
+    fn under_temp(name: &str) -> Temp {
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("kept"), "x").unwrap();
+        Temp(fs::canonicalize(dir).unwrap())
+    }
+
+    /// A name as the host gives a check's temporary folder; `n` keeps the tests apart.
+    fn private(n: u64) -> String {
+        format!("iketerm-check-{:016x}", (n << 32) | u64::from(std::process::id()))
+    }
+
+    #[test]
+    fn the_private_folders_of_a_check_whose_host_ended_are_removed_by_the_next_and_no_other_folder() {
+        let t = temp("left-folders");
+        let data = t.0.join("data");
+        // the note of a run names its own temporary folder
+        let mut j = job(&t, "echo \"$TMPDIR\"");
+        j.timing = Timing { gone: |_| false, settle: Duration::from_millis(30), ..FAST };
+        let done = j.run();
+        let note = fs::read_dir(data.join("check-runs")).unwrap().next().unwrap().unwrap().path();
+        let note: serde_json::Value = serde_json::from_slice(&fs::read(note).unwrap()).unwrap();
+        assert_eq!(note["folders"], serde_json::json!([text(&done).trim()]));
+        fs::remove_dir_all(data.join("check-runs")).unwrap();
+
+        // a host that ended without cleaning, and the folder of another host that runs
+        let (own, cache, other) = (under_temp(&private(1)), under_temp(&format!("iketerm-go-{}-0-check", std::process::id())), under_temp(&private(2)));
+        write_note(&data, 0x7FFF_FFF0, &[], &[&own.0, &cache.0]).expect("a note");
+        assert!(Left::find(&data).look(Instant::now()));
+        assert!(!own.0.exists() && !cache.0.exists() && other.0.join("kept").exists());
+        assert_eq!(left_notes(&t), 0);
+
+        // after another start of the machine, whoever holds the number now
+        let own = under_temp(&private(3));
+        noted(&t, "a.json", &serde_json::json!({ "pid": std::process::id(), "startedAt": "then", "boot": "another", "folders": [own.0] }).to_string());
+        assert!(Left::find(&data).look(Instant::now()));
+        assert!(!own.0.exists());
+    }
+
+    #[test]
+    fn a_noted_path_that_is_not_a_private_folder_of_a_check_is_left_as_it_is() {
+        let t = temp("changed-note");
+        let data = t.0.join("data");
+        // our name but not directly under the temporary folder; directly there under another name; a link; a file
+        let deep = t.0.join(private(4));
+        fs::create_dir_all(&deep).unwrap();
+        // the folder of that name under the temporary folder is not the noted one
+        let namesake = under_temp(&private(4));
+        let named = under_temp(&format!("iketerm-other-{}", std::process::id()));
+        let target = under_temp(&format!("iketerm-target-{}", std::process::id()));
+        let link = Temp(std::env::temp_dir().join(private(5)));
+        let _ = fs::remove_file(&link.0);
+        std::os::unix::fs::symlink(&target.0, &link.0).unwrap();
+        let file = Temp(std::env::temp_dir().join(private(6)));
+        fs::write(&file.0, "x").unwrap();
+        write_note(&data, 0x7FFF_FFF0, &[], &[&deep, &named.0, &link.0, &file.0]).expect("a note");
+        assert!(Left::find(&data).look(Instant::now()));
+        assert!(deep.exists() && namesake.0.join("kept").exists() && named.0.join("kept").exists() && target.0.join("kept").exists() && link.0.is_symlink() && file.0.exists());
+        let _ = (fs::remove_file(&link.0), fs::remove_file(&file.0));
+    }
+
+    #[test]
+    fn a_private_folder_stays_while_something_is_in_the_group_of_its_check() {
+        let t = temp("folder-held");
+        let data = t.0.join("data");
+        let own = under_temp(&private(7));
+        // the first process is gone and was never seen: the group is not known, and is waited for no more after a while
+        let (mut leader, child) = group(&t);
+        noted(&t, "a.json", &serde_json::json!({ "pid": leader.id(), "startedAt": "then", "boot": boot_id(), "folders": [own.0] }).to_string());
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        let mut left = Left::find(&data);
+        assert!(left.look(left.since + Duration::from_secs(600)), "waited for no more");
+        let stayed = own.0.join("kept").exists() && alive(&child);
+        kill_group(leader.id());
+        assert!(stayed);
     }
 
     /// An agent note as a version before notes named the start of the machine wrote it, `written` seconds after 1970 when given.
@@ -735,7 +814,7 @@ mod started {
     fn what_is_collected_below_a_left_agent_never_holds_this_process() {
         let parent = std::os::unix::process::parent_id();
         assert!(processes().unwrap().iter().any(|p| p.pid == parent), "there to be looked below");
-        let mut old = Old { at: None, absent: vec![], leader: parent, started: String::new(), boot: boot_id(), known: true, said: false, strays: vec![], legacy: None };
+        let mut old = Old { at: None, absent: vec![], folders: vec![], leader: parent, started: String::new(), boot: boot_id(), known: true, said: false, strays: vec![], legacy: None };
         old.find_strays();
         assert!(!old.strays.iter().any(|p| p.pid == std::process::id()));
     }
@@ -757,7 +836,7 @@ mod started {
     fn a_check_note_is_written_also_when_the_start_time_cannot_be_read() {
         let t = temp("check-untimed");
         // no process has this number
-        let at = write_note(&t.0.join("data"), 0x7FFF_FFF0, &[]).expect("a note");
+        let at = write_note(&t.0.join("data"), 0x7FFF_FFF0, &[], &[]).expect("a note");
         let note: serde_json::Value = serde_json::from_slice(&fs::read(at).unwrap()).unwrap();
         assert_eq!((note["pid"].as_u64(), note["startedAt"].as_str()), (Some(0x7FFF_FFF0), Some("")));
         fs::remove_dir_all(t.0.join("data/check-runs")).unwrap();
