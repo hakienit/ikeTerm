@@ -29,11 +29,12 @@ use super::column_rules::RuleLink;
 use super::switch::{stop_cause, StopCause};
 use crate::lang::tr;
 use crate::host::workflow::{self as wf};
-#[cfg(test)]
 use crate::host::workflow::CHECK_FIXER;
 pub(super) use crate::host::workflow::FIXER;
 use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
+
+mod stage_checks;
 
 pub(super) const TASK_MAX: usize = 16 * 1024;
 const TICKET_MAX: usize = 200;
@@ -423,8 +424,10 @@ impl Tasks {
     /// never built without the check. `cwd` is `a.cwd`: the folder the words of the request are judged against.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_ctx(&self, a: &WfRunStart, workflow: Workflow, roles: Vec<Role>, job: &str, ticket: &str, now: &BTreeMap<String, Option<AgentNow>>, check: &[String], at: At) -> Result<RunCtx, CtxError> {
-        // the one way every start and every "Chạy tiếp" goes (R10 removes this line)
-        wf::checks_not_run(&workflow).map_err(|m| CtxError::from(bad(m)))?;
+        // the one way every start and every "Chạy tiếp" goes: where no check runs, a stage must never read checked
+        if self.checks_off() {
+            wf::checks_not_run(&workflow).map_err(|m| CtxError::from(bad(m)))?;
+        }
         // a workflow that came with an extension runs within what the user approved for it
         let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
         if let Some(ext) = &ext {
@@ -624,13 +627,16 @@ impl Tasks {
         // The Tasks to run again: of the steps that did not succeed, and the fixer of the round, unless what it gave holds. None may be going:
         // a cancelled run's processes may still be going away.
         let mut retry = vec![];
+        // any Execution of the run, a check fixer's too: two agents must not write in one folder. A check still being stopped too: the stage
+        // would join it and read it as stopped.
+        if self.store.run_going(id).map_err(from_store)? || self.stage_checks_stopping(id).map_err(from_store)? {
+            return Err(err(ErrorCode::Exists, "a step of this run is still stopping: try again in a moment"));
+        }
+        // a check fixer is never run again: its checks are asked again, and it has used its round
         for st in &run.stages[si..] {
             let fixer = self.store.task_of_run_step(id, &st.id, FIXER, st.round).map_err(from_store)?;
             let steps = st.steps.iter().filter(|p| p.state != StepState::Succeeded).filter_map(|p| p.task.as_deref().and_then(|t| self.task(t).ok()));
             for t in steps.chain(fixer) {
-                if self.store.executions_of(&t.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
-                    return Err(err(ErrorCode::Exists, "a step of this run is still stopping: try again in a moment"));
-                }
                 if !(t.observed == TaskObserved::Succeeded && self.answer_of(&t.id).is_ok()) {
                     retry.push(t);
                 }
@@ -712,14 +718,23 @@ impl Tasks {
         }
         self.wf_runs.lock().unwrap().remove(id);
         self.kick_settled(id);
-        self.place_drop(&places::Of::Run(id.to_string()));
+        self.place_forget(&places::Of::Run(id.to_string()));
+        // the stop ends the rows itself, with its reason, so that a run that joined one asks again after the re-arm
+        if !by_stop {
+            for raw in self.store.stage_checks_of_run(id).unwrap_or_default() {
+                for row in stage_checks::own_rows(&raw) {
+                    self.check_cancel(&row);
+                }
+            }
+        }
         let _ = self.store.gates_settle_run(id);
         let run = match before {
             Some(run) => Some(run),
             None => self.wfrun_get(id).ok(),
         };
         // What the clean-up could not do: a step Task that is not read or not cancelled may still have its agent going, so such a run is counted
-        // FAILED by the sweep and not ended (S-M1). It is logged, and a second stop goes through `cancel_task` again.
+        // FAILED by the sweep and not ended (S-M1). It is logged, and a second stop goes through `cancel_task` again for a Task with a live
+        // agent.
         let mut left = 0u32;
         let Some(run) = run else {
             // an unreadable row: the run is ended and the steps cannot be read, so the Tasks of its steps are cancelled by id alone
@@ -834,16 +849,6 @@ impl Tasks {
         }
     }
 
-    /// Makes and runs a check fixer's Task of the run's first stage under `number`, as the engine starts a step.
-    #[cfg(test)]
-    pub(super) fn launch_check_fixer_for_tests(&self, run_id: &str, number: u32) {
-        let run = self.wfrun_get(run_id).unwrap();
-        let root = self.task(&run.task_id).unwrap();
-        let ctx = self.wf_runs.lock().unwrap().get(run_id).cloned().unwrap();
-        let stage = RunStage { round: number, ..run.stages[0].clone() };
-        let _ = self.launch_task(&root, &run, &ctx, &stage, CHECK_FIXER, "fixer", "Fix the checks", "");
-    }
-
     /// Deletes the ended runs past the newest `RUNS_KEPT`. The log gets a count, never what a run held.
     pub(super) fn prune_runs(&self) {
         let one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
@@ -867,6 +872,8 @@ impl Tasks {
     /// One pass over a run. See the module.
     pub(super) fn engine_pass(&self, run_id: &str) {
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        self.check_work.passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Tests: a run a test is setting up by SQL is left alone by the engine until the test lets it go (no pass may read a half-made state)
         #[cfg(test)]
         if PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r == run_id) {
@@ -1129,14 +1136,29 @@ impl Tasks {
         }
     }
 
-    /// The steps are done (and fixed): the stage ends, after its gate if it has one.
+    /// The steps are done (and fixed): the stage ends, after its checks and then its gate if it has them.
     #[allow(clippy::too_many_arguments)]
     fn finish_stage(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize, def: &Stage, trace: &mut RunTrace, results: &[Option<StepResult>]) -> Flow {
         for r in results.iter().flatten() {
             steprun::merge_trace(trace, &r.trace);
         }
-        let _ = self.store.wfrun_trace_set(&run.id, trace);
         let sid = stages[si].id.clone();
+        // what the check fixers did is said after what the steps said
+        for number in 0..self.check_fixers(&run.id, &sid) {
+            if let Ok(Some(t)) = self.store.task_of_run_step(&run.id, &sid, CHECK_FIXER, number)
+                && of_task(&t) == StepState::Succeeded
+                && let Ok(r) = self.answer_of(&t.id)
+            {
+                steprun::merge_trace(trace, &r.trace);
+            }
+        }
+        let _ = self.store.wfrun_trace_set(&run.id, trace);
+        // before the approval and the push gate: neither is made until every required check passed
+        if !def.checks.is_empty()
+            && let Some(flow) = self.stage_checks_pass(root, run, stages, si, def)
+        {
+            return flow;
+        }
         // a stage with `push` ends in a push gate, which the label names; built off the pass (IKE-273)
         if def.push {
             let note = match self.store.gate_stage_get(&run.id, &sid) {
@@ -1215,6 +1237,10 @@ impl Tasks {
         }
         if run.stages[si].state != StepState::Running {
             return Err(bad(format!("stage {} is not waiting for you ({})", a.stage, run.stages[si].state.as_str())));
+        }
+        // done already, and its checks going: a run that is not wanted is cancelled
+        if ctx.workflow.stages.iter().any(|s| s.id == a.stage && !s.checks.is_empty()) && run.stages[si].steps.iter().all(|p| p.state == StepState::Succeeded) {
+            return Err(bad(format!("stage {} is not waiting for you (its checks)", a.stage)));
         }
         let root = self.task(&run.task_id)?;
         let (state, why) = if a.ok { (StepState::Succeeded, note.unwrap_or(BY_HAND)) } else { (StepState::Failed, "the user said the stage failed") };
@@ -1383,7 +1409,7 @@ impl Tasks {
                     g.gates.retain(|k| *k != GateKind::BeforeRun);
                     g
                 });
-                let what = match (step_id == FIXER, round) {
+                let what = match (wf::is_fixer_step(step_id), round) {
                     (true, r) => format!(" (fix {})", r + 1),
                     (false, 0) => String::new(),
                     (false, r) => format!(" (round {})", r + 1),
@@ -1445,6 +1471,20 @@ impl Tasks {
         }
     }
 
+    /// One push to every client: the run's root Task and the run as given.
+    fn send_run(&self, kind: &str, task: &Task, summary: WorkflowRun) {
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: None, run: Some(Box::new(summary)) };
+        self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
+    }
+
+    /// `wfrun.updated`: what a stage shows of its checks or check fixers changed, and `wfrun.get` has it. A push alone, with no stages and
+    /// no trace: no log line and no reaction. `failedChecks` of a run that failed is cut for who may not have the names (`server.rs`).
+    pub(super) fn push_run(&self, id: &str) {
+        let Ok(run) = self.wfrun_get(id) else { return };
+        let Ok(root) = self.task(&run.task_id) else { return };
+        self.send_run("wfrun.updated", &root, WorkflowRun { stages: vec![], trace: Default::default(), ..run });
+    }
+
     /// Log and push one change of a run. The log holds ids, states and the stage and step ids (plain characters), never a prompt, an answer
     /// or a note. The push carries the run without its stages.
     pub(super) fn announce_run(&self, kind: &str, task: &Task, run: &WorkflowRun, at: Option<(&str, Option<&str>, StepState)>, cause: Option<&str>) {
@@ -1462,8 +1502,7 @@ impl Tasks {
         // (a report, branch names), and `wfrun.get` has it
         let summary = WorkflowRun { stages: vec![], trace: Default::default(), ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };
         let by_switch = summary.end_reason.as_deref() == Some(STOP_REASON);
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: None, run: Some(Box::new(summary)) };
-        self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
+        self.send_run(kind, task, summary);
         // V1-7: what the reactor needs to leave the stop's events alone: `endReason` is the run's own (the kill switch ended it); it goes to
         // modules, not to the log. The `stopped` stamp is put on by `reaction` itself.
         if by_switch {

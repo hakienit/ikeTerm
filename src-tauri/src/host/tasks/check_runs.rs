@@ -62,6 +62,8 @@ pub(super) struct Work {
     restart_due: Mutex<bool>,
     /// One decision at a time measures a folder (14.1). ponytail: an entry stays for each folder ever asked about.
     turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The stages of runs whose checks a job asks or answers now.
+    pub(super) stages: Mutex<HashSet<(String, String)>>,
     /// Held while the host's "a check waits" is written.
     flag: Mutex<()>,
     /// Tests: this host stands for one that runs no checks. The crate's tests run them on every system.
@@ -72,6 +74,9 @@ pub(super) struct Work {
     /// Tests: how often a content was measured.
     #[cfg(test)]
     pub(super) measures: std::sync::atomic::AtomicUsize,
+    /// Tests: the passes of the engine.
+    #[cfg(test)]
+    pub(super) passes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(super) hook: Mutex<Option<Hook>>,
     /// Tests only: the folder and `by` of each ended work that asked for checks.
@@ -123,7 +128,7 @@ enum Went {
     Stuck,
 }
 
-fn full_local(path: &str) -> bool {
+pub(super) fn full_local(path: &str) -> bool {
     repoid::path_ok(path) && Path::new(path).is_absolute()
 }
 
@@ -187,7 +192,7 @@ fn pressed_for(row: &CheckRunRow, approved: Option<&str>) -> bool {
 }
 
 /// The proof for the repo's own folder (12.1): the preparing command passed there from a press.
-fn proven(rows: &[CheckRunRow], command: &str, folder_made: &Option<String>) -> bool {
+pub(super) fn proven(rows: &[CheckRunRow], command: &str, folder_made: &Option<String>) -> bool {
     rows.iter().any(|r| r.name.is_empty() && r.command == command && r.folder_made == *folder_made && r.state == "passed" && r.pressed)
 }
 
@@ -408,7 +413,7 @@ impl Tasks {
     }
 
     /// The list a folder comes under.
-    fn list_for(&self, folder: &str) -> Result<Option<CheckRow>, ErrorBody> {
+    pub(super) fn list_for(&self, folder: &str) -> Result<Option<CheckRow>, ErrorBody> {
         Ok(self.list_read(folder).map_err(from_store)?.2)
     }
 
@@ -557,7 +562,7 @@ impl Tasks {
     }
 
     /// The row of this check in this folder that waits or runs, made when there is none (`true`).
-    fn queue_check(&self, new: &CheckRunRow) -> Result<(CheckRunRow, bool), ErrorBody> {
+    pub(super) fn queue_check(&self, new: &CheckRunRow) -> Result<(CheckRunRow, bool), ErrorBody> {
         let (row, made) = self.store.check_run_add(new).map_err(from_store)?;
         if made {
             {
@@ -704,7 +709,7 @@ impl Tasks {
     }
 
     #[cfg(test)]
-    fn at(&self, point: &str) {
+    pub(super) fn at(&self, point: &str) {
         let due = self.check_work.hook.lock().unwrap().take_if(|due| due.0 == point);
         if let Some((_, run)) = due {
             run();
@@ -1158,6 +1163,9 @@ impl Tasks {
         }
 
         // asked again: the measure took time
+        if !same_folder(&row) {
+            return self.check_refused(row, "folder");
+        }
         if self.checks_closed() {
             return Went::Stuck;
         }
@@ -1201,7 +1209,10 @@ impl Tasks {
             let written = self.store.check_run_update(&back, "running");
             *now = None;
             drop(now);
+            let id = back.id.clone();
             self.check_wrote(back, written);
+            // back in line: the stages that show it say so
+            self.check_moved(&id);
             return if stopped { Went::Moved } else { Went::Waits("run") };
         }
         self.check_work.waits.lock().unwrap().remove(&row.id);
@@ -1212,6 +1223,7 @@ impl Tasks {
         self.host.run_started();
         self.check_log("check.started", &running);
         self.checks_push(&running.folder);
+        self.check_moved(&running.id);
 
         let done = self.run_check(
             &Check {
@@ -1345,12 +1357,57 @@ impl Tasks {
         self.check_work.ports.lock().unwrap().remove(&row.id);
         self.check_log("check.ended", row);
         self.checks_push(&row.folder);
+        self.check_moved(&row.id);
         // one of a list that is no more did not run: what waits asks for the one there is now
         // one that was lost with its host runs again
         // one the stop for all automatic work ended refuses nothing: each check that waited meets the start gate by its own `by`
         if row.name.is_empty() && !matches!(row.state.as_str(), "passed" | "lost") && !matches!(row.reason.as_deref(), Some("gone" | "stop")) {
             self.refuse_unprepared(&row.folder);
         }
+    }
+
+    /// The state of a row changed: every client of a run whose stage shows it hears, and the run is looked at again.
+    fn check_moved(&self, id: &str) {
+        match self.store.runs_showing_check(id) {
+            Ok(runs) => {
+                for run in runs {
+                    self.push_run(&run);
+                    self.kick_run(&run);
+                }
+            }
+            // which runs show it cannot be read: each open one is looked at again, since this may be its only wake
+            Err(_) => {
+                for run in self.store.wfruns_open().unwrap_or_default() {
+                    self.kick_run(&run);
+                }
+            }
+        }
+    }
+
+    /// A row a stage made itself and nobody pressed for is ended, one that goes told to stop: its run was cancelled, or it could not be
+    /// written down. The stop for all automatic work ends its own rows (`check_sweep`). A row that cannot be written stays.
+    pub(super) fn check_cancel(&self, id: &str) {
+        // held over the read and the write, as in `check_stop`
+        let now = self.check_work.now.lock().unwrap();
+        let Ok(Some(row)) = self.store.check_run(id) else { return };
+        if row.pressed {
+            return;
+        }
+        if row.state == "waiting" {
+            let stopped = CheckRunRow { state: "stopped".into(), ended_at: Some(now_iso()), ..row };
+            if self.store.check_run_update(&stopped, "waiting") == Ok(true) {
+                drop(now);
+                self.check_ended(&stopped);
+                self.checks_wake();
+            }
+        } else if let Some(run) = now.as_ref().filter(|run| run.id == id) {
+            run.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether the row goes and was told to end.
+    pub(super) fn check_stopping(&self, id: &str) -> bool {
+        self.check_work.now.lock().unwrap().as_ref().is_some_and(|run| run.id == id && run.stop.load(Ordering::SeqCst))
     }
 
     /// Refuses the checks that wait in `folder` for a preparing command that will not pass.

@@ -109,6 +109,11 @@ const UNMET_STATES: [(&str, &str, &str); 10] = [
     ("stale", "Cũ", "Out of date"),
 ];
 
+/// What the owner reads for a check's state; a state with no word of its own reads as it is.
+pub(super) fn state_word(state: &str, vi: bool) -> &str {
+    UNMET_STATES.iter().find(|s| s.0 == state).map_or(state, |s| if vi { s.1 } else { s.2 })
+}
+
 /// The refusal of "Xong" for checks that do not pass. A list that cannot be read has the empty name.
 fn unmet_refused(key: &str, unmet: &[CheckUnmet]) -> ErrorBody {
     let names = |vi: bool| {
@@ -118,8 +123,7 @@ fn unmet_refused(key: &str, unmet: &[CheckUnmet]) -> ErrorBody {
                 "" => "check list",
                 name => name,
             };
-            let state = UNMET_STATES.iter().find(|s| s.0 == u.state).map_or(u.state.as_str(), |s| if vi { s.1 } else { s.2 });
-            format!("{name} ({state})")
+            format!("{name} ({})", state_word(&u.state, vi))
         };
         unmet.iter().map(one).collect::<Vec<_>>().join(", ")
     };

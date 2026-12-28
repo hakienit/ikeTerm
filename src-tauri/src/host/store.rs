@@ -3,6 +3,7 @@
 //!
 //! The event log stays the audit trail; the caller writes the database first, then the log.
 use crate::host::time::now_iso;
+use crate::host::workflow::{CHECK_FIXER, FIXER};
 use crate::host_proto::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -833,9 +834,9 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
         )
         .map_err(db_err)?;
     // the rest of the stage's fix loop (IKE-389): the steps of the rounds before, and every fixer (`engine::FIXER`), which is no step
-    let mut loops = c.prepare("SELECT run_step, run_round, id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND (run_step = '.fix' OR run_round < ?3) AND run_step <> '.checkfix' ORDER BY run_round, rowid").map_err(db_err)?;
+    let mut loops = c.prepare(&format!("SELECT run_step, run_round, id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND (run_step = '{FIXER}' OR run_round < ?3) AND run_step <> '{CHECK_FIXER}' ORDER BY run_round, rowid")).map_err(db_err)?;
     // a check fixer (V4-4) has its own numbers and does not move the round
-    let mut fixers = c.prepare("SELECT id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND run_step = '.checkfix' ORDER BY run_round, rowid").map_err(db_err)?;
+    let mut fixers = c.prepare(&format!("SELECT id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND run_step = '{CHECK_FIXER}' ORDER BY run_round, rowid")).map_err(db_err)?;
     let heads = stages
         .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?, r.get::<_, Option<String>>(6)?)))
         .map_err(db_err)?
@@ -1868,6 +1869,12 @@ impl Store {
         c.query_row(&format!("{TASK_SELECT} WHERE run_id = ?1 AND run_stage = ?2 AND run_step = ?3 AND run_round = ?4"), params![run, stage, step, round], task_row).optional().map_err(db_err)
     }
 
+    /// Whether any Execution of the run is starting or running, found by the run and not by a step's name.
+    pub fn run_going(&self, run: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id = e.task_id WHERE t.run_id = ?1 AND e.observed IN ('starting', 'running'))", [run], |r| r.get(0)).map_err(db_err)
+    }
+
     /// The fix loop goes on to its next round: the stage's round goes up and its steps are `pending` again, together or not at all.
     pub fn wfstage_next_round(&self, run: &str, stage: &str) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap();
@@ -2040,6 +2047,8 @@ impl Store {
         }
         for st in stages {
             tx.execute("UPDATE wf_run_stages SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2", params![id, st]).map_err(db_err)?;
+            // the answer of its checks goes: they are asked again (what else the text holds stays)
+            tx.execute("UPDATE wf_run_stages SET checks = json_remove(checks, '$.rows', '$.fix', '$.note') WHERE run_id = ?1 AND stage = ?2 AND json_valid(checks)", params![id, st]).map_err(db_err)?;
             tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2 AND state != 'succeeded'", params![id, st]).map_err(db_err)?;
         }
         tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
@@ -2840,6 +2849,7 @@ mod tests {
         ("host/store.rs", "wfstage_next_round", "the fix loop of a stage goes on: the engine's"),
         ("host/store.rs", "delete_run", "W6 body, built on a table name (`format!`): the audited `wfrun_delete` and the host's retention `wfruns_prune` (kind O) share it"),
         ("host/store/items.rs", "item_pr_keep_in", "D-H (IKE-308): the pull request address a deleted run leaves on its Việc; written only from `delete_run`, no status, revision or decider"),
+    ("host/store/checks.rs", "stage_checks_put", "the engine records what a stage asked of its checks; no state, decider or approval changes"),
     ];
 
     /// The writers that make their audit row in the same transaction: `(file, function)`. `wfrun_cancel_marked` is on the list with one exception by

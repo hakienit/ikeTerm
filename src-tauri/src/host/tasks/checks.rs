@@ -281,7 +281,7 @@ pub(super) fn view(row: CheckRow, fenced: bool) -> CheckList {
 }
 
 impl Tasks {
-    fn can_fence(&self) -> bool {
+    pub(super) fn can_fence(&self) -> bool {
         sandbox::fences(&sandbox::check_state(self.store.dir()))
     }
 

@@ -59,6 +59,43 @@ pub(super) fn stage_failed(text: Option<String>) -> Vec<String> {
     asked(text).into_iter().filter(|a| a.state.as_deref() != Some("passed")).map(|a| a.name).collect()
 }
 
+impl Store {
+    /// What a stage of a run asked of its checks, as it is stored.
+    pub(in crate::host) fn stage_checks_text(&self, run: &str, stage: &str) -> Result<Option<String>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT checks FROM wf_run_stages WHERE run_id = ?1 AND stage = ?2", [run, stage], |r| r.get(0)).optional().map(Option::flatten).map_err(db_err)
+    }
+
+    /// Writes it over the text `was`, while the run is running; `false`: one of the two is no more so, and nothing changed.
+    pub(in crate::host) fn stage_checks_put(&self, run: &str, stage: &str, was: Option<&str>, now: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE wf_run_stages SET checks = ?4 WHERE run_id = ?1 AND stage = ?2 AND checks IS ?3 AND EXISTS (SELECT 1 FROM wf_runs WHERE id = ?1 AND state = 'running')",
+            params![run, stage, was, now],
+        )
+        .map(|n| n == 1)
+        .map_err(db_err)
+    }
+
+    /// The stored texts of the stages of a run.
+    pub(in crate::host) fn stage_checks_of_run(&self, run: &str) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT checks FROM wf_run_stages WHERE run_id = ?1 AND checks IS NOT NULL ORDER BY ord").map_err(db_err)?;
+        let rows = st.query_map([run], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// The runs with a stage that shows the check run `id` as it stands: asked by it and not answered.
+    pub(in crate::host) fn runs_showing_check(&self, id: &str) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT DISTINCT s.run_id FROM wf_run_stages s, json_each(CASE WHEN json_valid(s.checks) THEN s.checks ELSE '{}' END, '$.rows') r WHERE json_extract(r.value, '$.id') = ?1 AND json_extract(r.value, '$.state') IS NULL")
+            .map_err(db_err)?;
+        let rows = st.query_map([id], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+}
+
 /// One run as it is stored.
 #[derive(Clone, Default, PartialEq)]
 pub(in crate::host) struct CheckRunRow {

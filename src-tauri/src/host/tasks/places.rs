@@ -303,12 +303,6 @@ impl Tasks {
         self.places_later();
     }
 
-    /// A run ended: it waits for no place any more, also when no pass can read it to say so.
-    pub(super) fn place_drop(&self, of: &Of) {
-        self.places.line().retain(|e| &e.of != of);
-        self.places_later();
-    }
-
     pub(super) fn place_guard(&self, of: Of) -> PlaceGuard<'_> {
         if let Some(e) = self.places.line().iter_mut().find(|e| e.of == of) {
             e.asked = false;

@@ -1626,29 +1626,22 @@ fn the_end_of_a_run_leaves_no_task_of_it_open_and_no_place_waited_for() {
     // by the owner's cancel, by the stop, and by the stop when the run's row cannot be read
     for (name, stop, unread) in [("end-cancel", false, false), ("end-stop", true, false), ("end-unread", true, true)] {
         let r = rig(name);
-        r.limit(Some(2));
-        r.flow("wf", Arrangement::Sequence, &[("a", "work")], Some(FixLoop { fixer: "fixer".into(), max: 2 }));
+        r.limit(Some(1));
+        r.flow("wf", Arrangement::Parallel, &[("a", "work"), ("b", "work")], Some(FixLoop { fixer: "fixer".into(), max: 2 }));
         let (run, of) = r.run("wf", "rule:hm-1");
         r.nth(0);
-        // no pass of the run from here on: one would drop the entry below, which the engine does not ask for yet
-        super::engine::PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).push(run.clone());
-        drop(r.t.sched.lock().unwrap_or_else(|e| e.into_inner()));
-        // a check fixer of an earlier number that is going, and one that was made and waits for a place
-        r.t.launch_check_fixer_for_tests(&run, 0);
-        r.nth(1);
-        r.t.launch_check_fixer_for_tests(&run, 1);
         r.waits(&[&of]);
-        let tasks = || -> Vec<(String, u32, String)> {
-            let c = r.t.store.conn_for_tests();
-            let mut st = c.prepare("SELECT run_step, run_round, observed FROM tasks WHERE run_id = ?1 ORDER BY run_step, run_round").unwrap();
-            st.query_map([&run], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap().map(Result::unwrap).collect()
+        // Tasks of no step, found by the run alone: a check fixer made and never started, and a fixer that ended, which stays as it ended
+        let plant = |id: &str, step: &str, observed: &str| {
+            r.t.store.conn_for_tests().execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, run_id, run_stage, run_step, run_round) VALUES (?1, 't', 'p', '/', 'active', ?2, 'x', 'x', ?3, 's1', ?4, 0)", [id, observed, &run, step]).unwrap();
         };
-        let waiting = r.t.store.task_of_run_step(&run, "s1", ".checkfix", 1).unwrap().unwrap();
-        assert_eq!((waiting.observed, r.t.get(&waiting.id).unwrap().executions.len()), (TaskObserved::New, 0), "{name}");
-        // its Role is found (the fix loop's fixer, which has no definition here); a step no stage and no fixer has is an error
-        assert_eq!(r.t.subtask_role(&json!({ "run": run, "task": waiting.id })), Ok(None), "{name}: a check fixer's Role is found");
-        // one that has ended stays as it ended
-        r.t.store.conn_for_tests().execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, run_id, run_stage, run_step, run_round) VALUES ('tk-failed', 't', 'p', '/', 'active', 'failed', 'x', 'x', ?1, 's1', '.fix', 0)", [&run]).unwrap();
+        plant("tk-check", ".checkfix", "new");
+        plant("tk-failed", ".fix", "failed");
+        let tasks = || -> Vec<(String, String)> {
+            let c = r.t.store.conn_for_tests();
+            let mut st = c.prepare("SELECT run_step, observed FROM tasks WHERE run_id = ?1 ORDER BY run_step").unwrap();
+            st.query_map([&run], |x| Ok((x.get(0)?, x.get(1)?))).unwrap().map(Result::unwrap).collect()
+        };
         if unread {
             r.t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = 'bad' WHERE id = ?1", [&run]).unwrap();
             assert!(r.t.wfrun_get(&run).is_err());
@@ -1659,14 +1652,13 @@ fn the_end_of_a_run_leaves_no_task_of_it_open_and_no_place_waited_for() {
         } else {
             r.t.wfrun_cancel(&run).unwrap();
         }
-        let want = [(".checkfix", 0, "cancelled"), (".checkfix", 1, "cancelled"), (".fix", 0, "failed"), ("a", 0, "cancelled")];
-        assert_eq!(tasks(), want.map(|(s, n, o)| (s.to_string(), n, o.to_string())), "{name}");
+        let want = [(".checkfix", "cancelled"), (".fix", "failed"), ("a", "cancelled"), ("b", "cancelled")];
+        assert_eq!(tasks(), want.map(|(s, o)| (s.to_string(), o.to_string())), "{name}");
         r.waits(&[]);
         wait_for("no agent of the run left", || r.t.store.task_ids_open_of_run(&run).unwrap().is_empty() && r.t.store.headless_going().unwrap() == 0);
         if stop {
             r.t.automatic_rearm("desktop").unwrap();
         }
-        assert_eq!(r.started(), 2, "{name}: what waited never started");
-        super::engine::PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != run);
+        assert_eq!(r.started(), 1, "{name}: what waited never started");
     }
 }

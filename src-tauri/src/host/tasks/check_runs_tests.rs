@@ -625,6 +625,29 @@ fn a_worktree_runs_under_the_workspaces_folder_and_nowhere_else() {
     assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref()), ("refused", Some("folder")));
 }
 
+#[cfg(unix)] // NTFS gives a folder made again under the same name its old creation time back
+#[test]
+fn a_folder_replaced_while_it_was_measured_runs_nothing() {
+    let r = rig("replaced-measured");
+    one(&r);
+    let id = press(&r).id;
+    // where the system gives no creation time, one folder is not told from another
+    if row(&r, &id).folder_made.is_none() {
+        return;
+    }
+    let (repo, moved) = (std::path::PathBuf::from(&r.repo), r.d.join("moved"));
+    at(&r, "measured", move |_| {
+        std::fs::rename(&repo, &moved).unwrap();
+        std::fs::create_dir(&repo).unwrap();
+        for e in std::fs::read_dir(&moved).unwrap().map(Result::unwrap) {
+            std::fs::rename(e.path(), repo.join(e.file_name())).unwrap();
+        }
+    });
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref()), ("refused", Some("folder")));
+    assert!(ran(&r).is_empty());
+}
+
 #[test]
 fn a_folder_that_is_gone_keeps_its_last_results_and_runs_nothing() {
     let r = rig("gone");

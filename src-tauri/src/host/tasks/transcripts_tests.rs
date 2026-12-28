@@ -1147,7 +1147,8 @@ fn a_record_stopped_by_a_failed_write_keeps_its_files_over_a_pass_and_loses_them
     for _ in 0..9 {
         rec.said(big());
     }
-    until("the failed write", || r.state(&id).as_deref() == Some("failed"));
+    // the writer changes the row first and the mark right after it
+    until("the failed write", || r.state(&id).as_deref() == Some("failed") && rec.mark() == STAY);
     assert_eq!((rec.mark(), r.says(&id).0), (STAY, S::Incomplete), "while the run goes");
     assert_eq!(r.pass(), 0);
     assert_eq!(r.files(&id), 2);

@@ -2789,10 +2789,11 @@ fn a_working_fixer_is_listed_and_one_that_ran_again_is_listed_once() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// R8: refuse a workflow with stage checks at start and at resume. R10 removes this test with `wf::checks_not_run`.
+/// A host that runs no checks refuses a workflow with stage checks at start and at resume: a stage must never read checked there.
 #[test]
 fn a_workflow_with_stage_checks_is_not_started_and_a_run_that_kept_them_does_not_go_on() {
     let (t, _, d) = flaky("stage-checks");
+    t.check_work.off.store(true, Ordering::SeqCst);
     let plain = save(&t, "wf-k", vec![stage("s1", Arrangement::Sequence, &[("a", "flaky", "work")])]);
     let r = begin(&t, &d, "wf-k");
     assert_eq!(ended(&t, &r.id).state, WfState::Failed);
@@ -2809,4 +2810,894 @@ fn a_workflow_with_stage_checks_is_not_started_and_a_run_that_kept_them_does_not
     assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
     assert_eq!(run_state(&t, &r.id), WfState::Failed);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+// ---- the required checks of a stage (13.2, 13.3) ----
+
+use super::switch::Stopper;
+use std::sync::atomic::AtomicU32;
+use crate::host::command_run::{Check, Done as CheckDone, Ended, Output};
+
+/// Steps answer at once, the first `findings` of them with a finding. A check fixer and a Task "own" are held while `hold` says so, and a
+/// cancel does not end a held run: the test does.
+struct Staged {
+    seen: Arc<Mutex<Vec<RunRequest>>>,
+    findings: Arc<AtomicU32>,
+    hold: Arc<AtomicBool>,
+    held: Arc<Mutex<Vec<Arc<dyn RunSink>>>>,
+}
+
+const CHECK_FIX: &str = "did not pass (fix";
+
+impl RuntimeAdapter for Staged {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+    fn caps(&self) -> AdapterCaps {
+        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
+    }
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        let found = !req.prompt.contains(CHECK_FIX) && !req.prompt.contains("You are FIXER") && self.findings.load(Ordering::SeqCst) > 0 && self.findings.fetch_sub(1, Ordering::SeqCst) > 0;
+        let held = req.prompt.contains("an owner's own") || (req.prompt.contains(CHECK_FIX) && self.hold.load(Ordering::SeqCst));
+        self.seen.lock().unwrap().push(req);
+        sink.event(RunEvent::Started { runtime_session: None, version: None });
+        if held {
+            self.held.lock().unwrap().push(sink);
+        } else {
+            let findings: &[(&str, &str)] = if found { &[("high", "a bug")] } else { &[] };
+            sink.event(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(answer("done", findings, json!({}))), exit_code: None });
+        }
+        Ok(Arc::new(Done))
+    }
+}
+
+/// What the hosts over one folder share.
+#[derive(Clone)]
+struct Shared {
+    seen: Arc<Mutex<Vec<RunRequest>>>,
+    findings: Arc<AtomicU32>,
+    /// What the next commands exit with; none left, 0; below 0, the command runs out of time.
+    codes: Arc<Mutex<std::collections::VecDeque<i32>>>,
+    /// While set, a command goes until it is told to stop.
+    hold_checks: Arc<AtomicBool>,
+    /// While set too, one told to stop goes on.
+    linger: Arc<AtomicBool>,
+    hold_fixer: Arc<AtomicBool>,
+    held: Arc<Mutex<Vec<Arc<dyn RunSink>>>>,
+    keys: crate::host::audit::KeySource,
+}
+
+/// A run's folder that is a git repo with an approved list, on a machine that cannot fence, a runner that is stood in for, and the worker.
+struct Checked {
+    t: Arc<Tasks>,
+    d: std::path::PathBuf,
+    repo: std::path::PathBuf,
+    shared: Shared,
+}
+
+impl std::ops::Deref for Checked {
+    type Target = Shared;
+    fn deref(&self) -> &Shared {
+        &self.shared
+    }
+}
+
+impl Drop for Checked {
+    fn drop(&mut self) {
+        self.linger.store(false, Ordering::SeqCst);
+        self.hold_checks.store(false, Ordering::SeqCst);
+        self.release();
+        self.t.cancel_all_runs();
+        crate::host::runtime::claude::sandbox::reading_for_tests(&self.d, None, false);
+        let _ = std::fs::remove_dir_all(&self.d);
+    }
+}
+
+/// A host over the store in `d`; `events` names its log.
+fn host_over(d: &std::path::Path, events: &str, s: &Shared) -> Arc<Tasks> {
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Staged { seen: s.seen.clone(), findings: s.findings.clone(), hold: s.hold_fixer.clone(), held: s.held.clone() }));
+    let t = Tasks::with_registry(Store::open(d).unwrap(), EventLog::open(&d.join(events), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.audit_source_for_tests(s.keys.clone());
+    t.records_knows(|| Ok(Vec::<String>::new().into_iter().collect()));
+    let (next, hold, linger) = (s.codes.clone(), s.hold_checks.clone(), s.linger.clone());
+    *t.check_work.runner.lock().unwrap() = Some(Arc::new(move |_: &Check, stop: &AtomicBool| {
+        while hold.load(Ordering::SeqCst) && (linger.load(Ordering::SeqCst) || !stop.load(Ordering::SeqCst)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let code = next.lock().unwrap().pop_front().unwrap_or(0);
+        let window = format!("SAW-{code} \u{1b}[31mred\u{1b}[0m\n").into_bytes();
+        let ended = match () {
+            _ if stop.load(Ordering::SeqCst) => Ended::Stopped,
+            _ if code < 0 => Ended::TimedOut,
+            _ => Ended::Exited(Some(code)),
+        };
+        CheckDone { ended, fenced: false, no_network: false, output: Output { hash: Some("h".into()), bytes: window.len() as u64, window }, left: None }
+    }));
+    t
+}
+
+/// `checks`: the names of the approved list, `?` before one that is not required.
+fn checked(name: &str, checks: &[&str], prepare: bool) -> Checked {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-checked-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let work = d.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git").arg("-C").arg(&work).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]).args(args).env_remove("GIT_DIR").output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("a.txt"), "one\n").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "one"]);
+    let repo = crate::host::repoid::main_worktree(&work).unwrap();
+    let shared = Shared { seen: Default::default(), findings: Default::default(), codes: Default::default(), hold_checks: Default::default(), linger: Default::default(), hold_fixer: Default::default(), held: Default::default(), keys: crate::host::audit::KeySource::Mem(crate::host::audit::MemKeys::new()) };
+    let t = host_over(&d, "events", &shared);
+    unfenced(&d);
+    crate::host::runtime::claude::sandbox::reading_for_tests(&d, Some(Some("windows")), true);
+    seed(&t);
+    t.role_save(&Role { id: "fixer".into(), name: "Fixer".into(), instruction: "You are FIXER.".into(), ..Default::default() }).unwrap();
+
+    let list: Vec<String> = checks.iter().map(|n| (n.trim_start_matches('?'), !n.starts_with('?'))).map(|(n, required)| format!(r#"{{"name":"{n}","command":"npm run {n}","args":["npm","run","{n}"],"minutes":1,"required":{required}}}"#)).collect();
+    let prepare = if prepare { r#"{"command":"npm ci","args":["npm","ci"]}"# } else { "null" };
+    let body = format!(r#"{{"checks":[{}],"prepare":{prepare}}}"#, list.join(","));
+    let made = super::checks::made(&repo).unwrap();
+    let hash = super::checks::list_hash(&repo, made.as_deref(), false, &body).unwrap();
+    let made = made.map_or("NULL".into(), |m| format!("'{m}'"));
+    t.store.conn_for_tests().execute_batch(&format!("INSERT INTO check_lists VALUES ('cl-1', '{repo}', {made}, '{body}', 0, '{hash}', 'by', 't', NULL)")).unwrap();
+    t.checks_start();
+    Checked { t, repo: repo.into(), d, shared }
+}
+
+impl Checked {
+    /// A workflow of one stage with one step, saved as something else wrote it: no host takes stage checks from a client yet.
+    fn flow(&self, id: &str, checks: &[&str], fix: Option<u32>, gate: &str) {
+        let mut s = stage("s1", Arrangement::Sequence, &[("a", "dev", "work")]);
+        s.checks = checks.iter().map(|c| (*c).into()).collect();
+        s.fix_loop = fix.map(|max| FixLoop { fixer: "fixer".into(), max });
+        s.gate = gate.into();
+        let w = Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![s], builtin: None };
+        self.t.store.wf_apply(&[], std::slice::from_ref(&w)).unwrap();
+    }
+
+    fn begin(&self, id: &str, by: &str) -> WorkflowRun {
+        start_with(&self.t, &self.repo, id, by).unwrap()
+    }
+
+    fn stage(&self, run: &str) -> RunStage {
+        self.t.wfrun_get(run).unwrap().stages.remove(0)
+    }
+
+    fn states(&self, run: &str) -> Vec<(String, String)> {
+        self.stage(run).checks.into_iter().map(|c| (c.name, c.state)).collect()
+    }
+
+    fn wait_states(&self, run: &str, want: &[(&str, &str)]) {
+        let want: Vec<(String, String)> = want.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        wait_for(&format!("the checks to read {want:?}"), || self.states(run) == want);
+    }
+
+    fn check_fixers(&self) -> Vec<RunRequest> {
+        self.seen.lock().unwrap().iter().filter(|r| r.prompt.contains(CHECK_FIX)).cloned().collect()
+    }
+
+    fn step_runs(&self) -> usize {
+        self.seen.lock().unwrap().iter().filter(|r| !r.prompt.contains(CHECK_FIX) && !r.prompt.contains("You are FIXER") && !r.prompt.contains("an owner's own")).count()
+    }
+
+    fn rows(&self) -> usize {
+        self.t.store.check_runs_of(&self.repo.to_string_lossy()).unwrap().len()
+    }
+
+    /// Ends every held run as cancelled.
+    fn release(&self) {
+        let held: Vec<_> = self.held.lock().unwrap().drain(..).collect();
+        for sink in held {
+            sink.event(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, exit_code: None });
+        }
+    }
+}
+
+#[test]
+fn the_required_checks_run_after_the_steps_and_before_the_stage_gate_is_made() {
+    let c = checked("gate", &["test"], false);
+    c.flow("wf", &["test"], None, "Review");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    assert_eq!(c.stage(&r.id).state, StepState::Running);
+    assert!(c.t.gate_list(&GateList::default()).unwrap().is_empty(), "no gate while a check runs");
+    c.hold_checks.store(false, Ordering::SeqCst);
+    let gate = open_gate(&c.t, &r.task_id);
+    c.wait_states(&r.id, &[("test", "passed")]);
+    c.t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done);
+    assert_eq!((c.rows(), c.check_fixers().len(), c.stage(&r.id).check_fixes.len()), (1, 0, 0), "approved, not run again");
+}
+
+#[test]
+fn a_row_that_ends_while_its_stage_is_still_asking_is_read_again_before_the_stage_is_answered() {
+    let c = checked("ends-asking", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    let t = c.t.clone();
+    // the runner is awake for something else: it takes the row at once
+    *c.t.check_work.hook.lock().unwrap() = Some((
+        "asked",
+        Box::new(move || {
+            t.checks_wake();
+            wait_for("the row to end", || t.store.check_runs_open().unwrap().is_empty());
+        }),
+    ));
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    assert_eq!(c.states(&r.id), [("test".to_string(), "passed".to_string())]);
+}
+
+#[test]
+fn a_check_that_does_not_pass_goes_to_the_check_fixer_and_the_checks_are_asked_again() {
+    let c = checked("fixer", &["test", "lint"], false);
+    c.flow("wf", &["test", "lint"], Some(1), "");
+    c.codes.lock().unwrap().push_back(1);
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    let st = c.stage(&r.id);
+    assert_eq!((st.check_fixes.len(), st.loop_tasks.len(), st.round), (1, 0, 0));
+    assert!(st.checks.iter().all(|x| x.state == "passed"), "{:?}", st.checks);
+    let fixers = c.check_fixers();
+    assert_eq!(fixers.len(), 1);
+    let prompt = &fixers[0].prompt;
+    assert!(prompt.contains("Check test: Fail, exit code 1\nCommand: npm run test\n") && prompt.contains("SAW-1 ") && prompt.contains("[31mred") && !prompt.contains('\u{1b}') && !prompt.contains("Check lint"), "{prompt}");
+    assert_eq!((prompt.matches("--- host: end of the task ---").count(), c.step_runs()), (1, 1));
+    let task = c.t.task(&st.check_fixes[0]).unwrap();
+    assert!(task.title.ends_with("Fixer (fix 1)"), "{}", task.title);
+    // "lint" passed on the content the fixer left unchanged and is not run a second time
+    assert_eq!(c.rows(), 3);
+    let def: AgentDefSave = serde_json::from_value(json!({ "role": "fixer", "version": 0, "limits": { "runtime": "fake" } })).unwrap();
+    let desk = super::items::test_desktop(&c.d);
+    c.t.agent_def_save(&def, &desk).unwrap();
+    assert_eq!(c.t.subtask_role(&json!({ "run": r.id, "task": task.id })), Ok(Some("fixer".into())), "it works as the fix loop's fixer");
+}
+
+#[test]
+fn without_a_round_left_the_run_fails_and_names_the_check_and_going_on_runs_the_checks_alone() {
+    let c = checked("left", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "Review");
+    c.codes.lock().unwrap().extend([1, 1]);
+    let r = c.begin("wf", "desktop");
+    let run = ended(&c.t, &r.id);
+    let st = c.stage(&r.id);
+    assert_eq!((run.state, st.state, run.failed_checks, st.check_fixes.len()), (WfState::Failed, StepState::Failed, vec!["test".to_string()], 1));
+    let note = st.note.unwrap();
+    assert!(note.contains("test (Không đạt)") || note.contains("test (Fail)"), "{note}");
+    assert!(c.t.gate_list(&GateList::default()).unwrap().is_empty());
+    c.t.wfrun_resume(&r.id, "desktop").unwrap();
+    open_gate(&c.t, &r.task_id);
+    c.wait_states(&r.id, &[("test", "passed")]);
+    assert_eq!((c.step_runs(), c.check_fixers().len(), c.rows()), (1, 1, 3), "no step and no new fixer");
+
+    // no fix loop: the first failure fails the run
+    c.flow("wf-plain", &["test"], None, "");
+    std::fs::write(c.repo.join("a.txt"), "two\n").unwrap();
+    c.codes.lock().unwrap().push_back(1);
+    let r = c.begin("wf-plain", "desktop");
+    assert_eq!((ended(&c.t, &r.id).state, c.check_fixers().len()), (WfState::Failed, 1));
+}
+
+#[test]
+fn the_rounds_for_findings_and_the_check_fixers_share_one_budget() {
+    for (max, fixed_checks) in [(2u32, 1usize), (1, 0)] {
+        let c = checked(&format!("budget-{max}"), &["test"], false);
+        c.flow("wf", &["test"], Some(max), "");
+        c.findings.store(1, Ordering::SeqCst);
+        c.codes.lock().unwrap().extend([1, 1, 1]);
+        let r = c.begin("wf", "desktop");
+        assert_eq!(ended(&c.t, &r.id).state, WfState::Failed);
+        let st = c.stage(&r.id);
+        assert_eq!((st.round, st.check_fixes.len(), c.check_fixers().len(), st.state), (1, fixed_checks, fixed_checks, StepState::Failed), "max {max}");
+    }
+}
+
+#[test]
+fn what_cannot_be_fixed_fails_the_stage_with_no_fixer() {
+    let c = checked("unfixable", &["test"], false);
+    // a check the approved list does not have
+    c.flow("wf-missing", &["test", "e2e"], Some(2), "");
+    let r = c.begin("wf-missing", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed);
+    let note = c.stage(&r.id).note.unwrap();
+    assert!(note.contains("e2e") && (note.starts_with("Giai đoạn cần kiểm tra e2e mà repo chưa duyệt") || note.contains("has not approved")), "{note}");
+    assert_eq!((c.states(&r.id), c.rows()), (vec![("test".to_string(), "never".to_string()), ("e2e".to_string(), "never".to_string())], 0));
+    // the owner's "Dừng"
+    c.flow("wf", &["test"], Some(2), "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    let row = c.stage(&r.id).checks[0].id.clone().unwrap();
+    c.t.check_stop(&IdRef { id: row }, &super::items::test_desktop(&c.d)).unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed);
+    assert_eq!((c.states(&r.id), c.check_fixers().len()), (vec![("test".to_string(), "stopped".to_string())], 0));
+}
+
+#[test]
+fn in_the_repos_own_folder_a_stage_asks_nothing_until_the_setup_passed_there_from_a_press() {
+    let c = checked("prepare", &["test"], true);
+    c.flow("wf", &["test"], None, "");
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed);
+    let note = c.stage(&r.id).note.unwrap();
+    assert!(note.contains("Lệnh chuẩn bị chưa chạy lần nào") || note.contains("setup command has never run"), "{note}");
+    assert_eq!(c.rows(), 0);
+    let folder = c.repo.to_string_lossy().into_owned();
+    c.t.check_run(&CheckRunArgs { folder: folder.clone(), ..Default::default() }, &super::items::test_desktop(&c.d)).unwrap();
+    wait_for("the pressed runs", || c.t.check_states_for_tests(&folder) == ["passed", "passed"]);
+    c.t.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done);
+    assert_eq!(c.rows(), 2, "a pass that still counts is not run again");
+}
+
+#[test]
+fn a_cancel_ends_the_rows_its_stage_asked_and_leaves_one_the_owner_pressed() {
+    for press in [false, true] {
+        let c = checked(&format!("cancel-rows-{press}"), &["test", "lint"], false);
+        c.flow("wf", &["test", "lint"], None, "");
+        c.hold_checks.store(true, Ordering::SeqCst);
+        let r = c.begin("wf", "desktop");
+        c.wait_states(&r.id, &[("test", "running"), ("lint", "waiting")]);
+        let folder = c.repo.to_string_lossy().into_owned();
+        if press {
+            c.t.check_run(&CheckRunArgs { folder: folder.clone(), names: Some(vec!["lint".into()]), ..Default::default() }, &super::items::test_desktop(&c.d)).unwrap();
+        }
+        c.t.wfrun_cancel(&r.id).unwrap();
+        wait_for("the stage's own to stop", || c.states(&r.id)[0].1 == "stopped");
+        c.hold_checks.store(false, Ordering::SeqCst);
+        let want = if press { "passed" } else { "stopped" };
+        wait_for("the other row to end", || c.states(&r.id)[1].1 == want);
+    }
+}
+
+/// The `wfrun.updated` a client heard since it was last read, once nothing more comes.
+fn updated(rx: &std::sync::mpsc::Receiver<Event>) -> Vec<WorkflowRun> {
+    let mut wait = Duration::from_secs(10);
+    std::iter::from_fn(|| rx.recv_timeout(std::mem::replace(&mut wait, Duration::from_millis(500))).ok())
+        .filter_map(|e| match e {
+            Event::TaskEvent { kind, run: Some(run), .. } if kind == "wfrun.updated" => Some(*run),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An owner's own Lượt giao in `folder`, held until released.
+fn own_run(t: &Tasks, folder: &std::path::Path) {
+    let own = t.create(&NewTask { title: "Own".into(), prompt: "an owner's own".into(), cwd: folder.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    t.start(&ExecutionStart { task: own.id, runtime: Some("fake".into()), ..Default::default() }).unwrap();
+}
+
+#[test]
+fn every_client_hears_wfrun_updated_when_the_row_of_a_stage_check_changes_state() {
+    let c = checked("push", &["test", "lint"], false);
+    c.flow("wf", &["test", "lint"], None, "");
+    let (first, second) = (c.t.watch(), c.t.watch());
+    let heard = |what: &str| {
+        for rx in [&first, &second] {
+            let got = updated(rx);
+            assert!(!got.is_empty(), "{what}");
+            assert!(got.iter().all(|run| run.stages.is_empty()), "no stage and no check's name in the push");
+        }
+    };
+    let end_oldest = || c.held.lock().unwrap().remove(0).event(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, exit_code: None });
+    // the rows wait: the owner's own works in the folder
+    own_run(&c.t, &c.repo);
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "waiting"), ("lint", "waiting")]);
+    heard("asked");
+    // another of the owner's starts as the first row is about to: it goes back in line
+    let repo = c.repo.clone();
+    let (at, t) = (c.t.clone(), c.t.clone());
+    *at.check_work.hook.lock().unwrap() = Some(("taken", Box::new(move || own_run(&t, &repo))));
+    end_oldest();
+    wait_for("the second of the owner's", || c.held.lock().unwrap().len() == 1);
+    heard("back in line");
+    assert_eq!(c.states(&r.id)[0].1, "waiting");
+    end_oldest();
+    c.wait_states(&r.id, &[("test", "running"), ("lint", "waiting")]);
+    heard("started");
+    // a row ends while the stage is not answered: nothing else says it
+    let lint = c.stage(&r.id).checks[1].id.clone().unwrap();
+    c.t.check_stop(&IdRef { id: lint }, &super::items::test_desktop(&c.d)).unwrap();
+    heard("ended");
+}
+
+#[test]
+fn a_cancel_ends_at_once_a_row_of_its_stage_that_still_waits() {
+    let c = checked("cancel-waiting", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    own_run(&c.t, &c.repo);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "waiting")]);
+    c.t.wfrun_cancel(&r.id).unwrap();
+    // nothing has looked at the row since: the owner's own still works in the folder
+    assert_eq!(c.states(&r.id), [("test".to_string(), "stopped".to_string())]);
+}
+
+#[test]
+fn a_row_a_stage_joined_is_not_ended_by_its_cancel_and_one_by_hand_is_not_ended_by_the_stop() {
+    for stop in [false, true] {
+        let c = checked(&format!("joined-{stop}"), &["test"], false);
+        c.flow("wf", &["test"], None, "");
+        // both ask while the row waits for an owner's own Lượt giao: a Lượt that goes beside a check would leave its pass "Cũ"
+        own_run(&c.t, &c.repo);
+        c.hold_checks.store(true, Ordering::SeqCst);
+        let maker = c.begin("wf", "rule:hm-1");
+        c.wait_states(&maker.id, &[("test", "waiting")]);
+        let joiner = c.begin("wf", "desktop");
+        c.wait_states(&joiner.id, &[("test", "waiting")]);
+        assert_eq!(c.rows(), 1);
+        c.release();
+        c.wait_states(&maker.id, &[("test", "running")]);
+        // the stop ends the run that made the row, which a run by hand now waits for; the owner's cancel ends the run that joined it
+        let left = if stop {
+            c.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+            &joiner
+        } else {
+            c.t.wfrun_cancel(&joiner.id).unwrap();
+            &maker
+        };
+        c.hold_checks.store(false, Ordering::SeqCst);
+        assert_eq!(ended(&c.t, &left.id).state, WfState::Done, "stop {stop}: {:?}", c.stage(&left.id));
+        assert_eq!(c.rows(), 1);
+    }
+}
+
+#[test]
+fn a_manual_stage_asks_its_checks_when_the_owner_closes_it_and_no_fixer_answers_them() {
+    let c = checked("manual", &["test"], false);
+    let mut s = stage("s1", Arrangement::Sequence, &[("a", "dev", "work")]);
+    (s.mode, s.checks, s.fix_loop) = (StageMode::Manual, vec!["test".into()], Some(FixLoop { fixer: "fixer".into(), max: 2 }));
+    let w = Workflow { id: "wf".into(), name: "Flow".into(), description: String::new(), stages: vec![s], builtin: None };
+    c.t.store.wf_apply(&[], std::slice::from_ref(&w)).unwrap();
+    let r = c.begin("wf", "desktop");
+    wait_for("the stage to wait for the owner", || c.stage(&r.id).state == StepState::Running);
+    c.t.engine_pass(&r.id);
+    assert_eq!(c.rows(), 0, "no check before the owner closed it");
+    let done = WfStageDone { id: r.id.clone(), stage: "s1".into(), ok: true, note: None };
+    c.hold_checks.store(true, Ordering::SeqCst);
+    c.codes.lock().unwrap().push_back(1);
+    c.t.wfrun_stage_done(&done, CLIENT_DESKTOP).unwrap();
+    c.wait_states(&r.id, &[("test", "running")]);
+    let e = c.t.wfrun_stage_done(&done, CLIENT_DESKTOP).unwrap_err();
+    assert!(e.message.contains("not waiting for you"), "{}", e.message);
+    c.hold_checks.store(false, Ordering::SeqCst);
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed);
+    assert_eq!((c.check_fixers().len(), c.states(&r.id)), (0, vec![("test".to_string(), "failed".to_string())]));
+    c.t.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+}
+
+#[test]
+fn a_host_that_stops_running_checks_fails_the_stage_that_waits_for_one() {
+    let c = checked("off", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    c.t.check_work.off.store(true, Ordering::SeqCst);
+    c.hold_checks.store(false, Ordering::SeqCst);
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed);
+    assert_eq!(c.stage(&r.id).state, StepState::Failed);
+}
+
+#[test]
+fn a_run_goes_on_after_its_check_fixer_was_cancelled_but_not_while_it_is_still_stopping() {
+    let c = checked("resume", &["test"], false);
+    c.flow("wf", &["test"], Some(2), "");
+    c.codes.lock().unwrap().push_back(1);
+    c.hold_fixer.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    wait_for("the check fixer to go", || c.held.lock().unwrap().len() == 1);
+    c.t.wfrun_cancel(&r.id).unwrap();
+    let e = c.t.wfrun_resume(&r.id, "desktop").unwrap_err();
+    assert_eq!((e.code, e.message.contains("still stopping")), (ErrorCode::Exists, true), "{}", e.message);
+    c.release();
+    wait_for("the fixer to have stopped", || !c.t.store.run_going(&r.id).unwrap());
+    // one that is only starting counts the same
+    let fixer = c.stage(&r.id).check_fixes.remove(0);
+    let set = |state: &str| c.t.store.conn_for_tests().execute("UPDATE executions SET observed = ?1 WHERE task_id = ?2", [state, &fixer]).unwrap();
+    assert_eq!(set("starting"), 1);
+    assert!(c.t.wfrun_resume(&r.id, "desktop").unwrap_err().message.contains("still stopping"));
+    set("exited");
+    c.hold_fixer.store(false, Ordering::SeqCst);
+    c.t.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    assert_eq!((c.stage(&r.id).check_fixes.len(), c.check_fixers().len()), (1, 1), "the old one is not started again");
+}
+
+/// Limit 2 and an owner's own run take both places, then the limit goes to 1: the check fixer is made and waits for a place.
+fn fixer_waiting(c: &Checked, by: &str) -> (WorkflowRun, String) {
+    let desk = super::items::test_desktop(&c.d);
+    c.t.place_limit(Some(2), &desk).unwrap();
+    c.hold_checks.store(true, Ordering::SeqCst);
+    c.codes.lock().unwrap().push_back(1);
+    let r = c.begin("wf", by);
+    c.wait_states(&r.id, &[("test", "running")]);
+    let own = c.t.create(&NewTask { title: "Own".into(), prompt: "an owner's own".into(), cwd: c.d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let own = c.t.start(&ExecutionStart { task: own.id, runtime: Some("fake".into()), ..Default::default() }).unwrap().id;
+    c.t.place_limit(Some(1), &desk).unwrap();
+    c.hold_checks.store(false, Ordering::SeqCst);
+    wait_for("the check fixer to stand in line", || c.stage(&r.id).check_fixes.len() == 1 && c.t.places.line_for_tests() == [super::places::Of::Run(r.id.clone())]);
+    assert_eq!(c.check_fixers().len(), 0);
+    (r, own)
+}
+
+#[test]
+fn a_waiting_check_fixer_keeps_its_place_and_starts_when_one_is_free() {
+    let c = checked("line", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "");
+    let (r, _) = fixer_waiting(&c, "desktop");
+    for _ in 0..3 {
+        c.t.engine_pass(&r.id);
+    }
+    assert_eq!(c.t.places.line_for_tests(), [super::places::Of::Run(r.id.clone())]);
+    c.release();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    assert_eq!(c.check_fixers().len(), 1);
+}
+
+#[test]
+fn a_cancel_or_the_stop_ends_a_check_fixer_that_waits_or_goes_and_the_rearm_goes_through() {
+    for (waits, stop) in [(true, false), (true, true), (false, false), (false, true)] {
+        let c = checked(&format!("end-fixer-{waits}-{stop}"), &["test"], false);
+        c.flow("wf", &["test"], Some(1), "");
+        let by = if stop { "rule:hm-1" } else { "desktop" };
+        let r = if waits {
+            fixer_waiting(&c, by).0
+        } else {
+            c.hold_fixer.store(true, Ordering::SeqCst);
+            c.codes.lock().unwrap().push_back(1);
+            let r = c.begin("wf", by);
+            wait_for("the check fixer to go", || c.held.lock().unwrap().len() == 1);
+            r
+        };
+        let fixer = c.stage(&r.id).check_fixes.remove(0);
+        if stop {
+            c.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+        } else {
+            c.t.wfrun_cancel(&r.id).unwrap();
+        }
+        assert_eq!(c.t.task(&fixer).unwrap().observed, TaskObserved::Cancelled, "waits {waits}, stop {stop}");
+        assert!(c.t.places.line_for_tests().is_empty());
+        c.release();
+        wait_for("no agent of the run left", || !c.t.store.run_going(&r.id).unwrap());
+        if stop {
+            c.t.automatic_rearm("desktop").unwrap();
+        }
+        assert_eq!(c.check_fixers().len(), usize::from(!waits), "what waited never started");
+    }
+}
+
+#[test]
+fn after_the_rearm_the_checks_the_stop_ended_are_asked_again_for_a_linked_run() {
+    let c = checked("rearm", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "rule:hm-1");
+    c.wait_states(&r.id, &[("test", "running")]);
+    link_to_item(&c.t, &c.d, &r.task_id);
+    let first = c.stage(&r.id).checks[0].id.clone();
+    c.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+    wait_for("the stop to end the row", || c.states(&r.id)[0].1 == "stopped");
+    c.t.engine_pass(&r.id);
+    assert_eq!((run_state(&c.t, &r.id), c.rows()), (WfState::Running, 1), "paused: nothing is asked and nothing fails");
+    c.hold_checks.store(false, Ordering::SeqCst);
+    c.t.automatic_rearm("desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    assert!(c.rows() == 2 && c.stage(&r.id).checks[0].id != first);
+}
+
+#[test]
+fn an_answer_is_not_stored_when_what_it_was_measured_on_changed_meanwhile() {
+    let _fast = super::switch::KickBase::set(20);
+    type Change = fn(&Arc<Tasks>, &std::path::Path, &std::path::Path, &Shared);
+    let press: Change = |t, d, repo, s| {
+        s.codes.lock().unwrap().push_back(1);
+        t.check_run(&CheckRunArgs { folder: repo.to_string_lossy().into(), names: Some(vec!["test".into()]), ..Default::default() }, &super::items::test_desktop(d)).unwrap();
+    };
+    let approved_anew: Change = |t, d, repo, _| {
+        let new = CheckDef { name: "test".into(), command: "npm run other".into(), minutes: 1, required: true, local_ports: vec![] };
+        t.check_save(&CheckSave { repo: repo.to_string_lossy().into(), checks: vec![new], prepare: None, can_fence: t.can_fence() }, &super::items::test_desktop(d)).unwrap();
+    };
+    let withdrawn: Change = |t, _, _, _| {
+        t.store.conn_for_tests().execute_batch("UPDATE check_lists SET approved_hash = NULL").unwrap();
+    };
+    let replaced: Change = |_, d, repo, _| {
+        let moved = d.join("moved");
+        std::fs::rename(repo, &moved).unwrap();
+        std::fs::create_dir(repo).unwrap();
+        for e in std::fs::read_dir(&moved).unwrap().map(Result::unwrap) {
+            std::fs::rename(e.path(), repo.join(e.file_name())).unwrap();
+        }
+    };
+    let mut changes = vec![("press", press), ("approval", approved_anew), ("withdrawn", withdrawn)];
+    // NTFS gives a folder made again under the same name its old creation time back
+    if cfg!(unix) {
+        changes.push(("folder", replaced));
+    }
+    for (name, change) in changes {
+        let c = checked(&format!("meanwhile-{name}"), &["test"], false);
+        // where the system gives no creation time, one folder is not told from another
+        if name == "folder" && super::checks::made_now(&c.repo.to_string_lossy()) == Ok(None) {
+            continue;
+        }
+        c.flow("wf", &["test"], None, "");
+        let (t, d, repo, shared) = (c.t.clone(), c.d.clone(), c.repo.clone(), c.shared.clone());
+        *c.t.check_work.hook.lock().unwrap() = Some(("answering", Box::new(move || change(&t, &d, &repo, &shared))));
+        let r = c.begin("wf", "desktop");
+        assert_eq!(ended(&c.t, &r.id).state, WfState::Failed, "{name}: {:?}", c.stage(&r.id));
+    }
+}
+
+#[test]
+fn a_list_approved_anew_before_its_checks_are_asked_runs_only_the_new_command() {
+    let _fast = super::switch::KickBase::set(20);
+    let c = checked("listed", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    let (t, d, repo) = (c.t.clone(), c.d.clone(), c.repo.to_string_lossy().into_owned());
+    *c.t.check_work.hook.lock().unwrap() = Some(("listed", Box::new(move || {
+        let new = CheckDef { name: "test".into(), command: "npm run other".into(), minutes: 1, required: true, local_ports: vec![] };
+        t.check_save(&CheckSave { repo, checks: vec![new], prepare: None, can_fence: t.can_fence() }, &super::items::test_desktop(&d)).unwrap();
+    })));
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    let rows = c.t.store.check_runs_of(&c.repo.to_string_lossy()).unwrap();
+    assert_eq!(rows.iter().map(|r| r.command.as_str()).collect::<Vec<_>>(), ["npm run other"]);
+}
+
+/// No Lượt kiểm tra of the folder waits or runs, and every one but the newest was told to stop.
+fn only_the_last_row_ran(c: &Checked) -> bool {
+    let rows = c.t.store.check_runs_of(&c.repo.to_string_lossy()).unwrap();
+    rows.len() > 1 && rows[0].state == "passed" && rows[1..].iter().all(|r| r.state == "stopped")
+}
+
+#[test]
+fn a_store_that_takes_no_answer_ends_the_rows_it_made_and_the_stage_is_asked_again() {
+    let _fast = super::switch::KickBase::set(20);
+    let c = checked("no-write", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.t.store.conn_for_tests().execute_batch("CREATE TRIGGER no_write BEFORE UPDATE OF checks ON wf_run_stages BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+    let r = c.begin("wf", "desktop");
+    wait_for("a row to be ended", || c.t.store.check_runs_of(&c.repo.to_string_lossy()).unwrap().iter().any(|r| r.state == "stopped"));
+    assert_eq!(run_state(&c.t, &r.id), WfState::Running);
+    c.t.store.conn_for_tests().execute_batch("DROP TRIGGER no_write").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    assert!(only_the_last_row_ran(&c), "{:?}", c.t.store.check_runs_of(&c.repo.to_string_lossy()).unwrap().iter().map(|r| r.state.clone()).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_row_queued_before_another_could_not_be_is_run_all_the_same() {
+    let _fast = super::switch::KickBase::set(20);
+    let c = checked("half", &["test", "lint"], false);
+    c.flow("wf", &["test", "lint"], None, "");
+    c.t.store.conn_for_tests().execute_batch("CREATE TRIGGER no_lint BEFORE INSERT ON check_runs WHEN NEW.name = 'lint' BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+    let r = c.begin("wf", "desktop");
+    // what was queued runs; the one that could not be asked has no row to show
+    c.wait_states(&r.id, &[("test", "passed")]);
+    c.t.store.conn_for_tests().execute_batch("DROP TRIGGER no_lint").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    assert_eq!(c.rows(), 2);
+}
+
+#[test]
+fn a_run_cancelled_and_continued_while_its_answer_is_measured_is_answered() {
+    let _fast = super::switch::KickBase::set(20);
+    let c = checked("continued", &["test"], false);
+    c.flow("wf", &["test"], None, "Review");
+    let t = c.t.clone();
+    let r = {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        *c.t.check_work.hook.lock().unwrap() = Some(("answering", Box::new(move || {
+            let id = rx.recv().unwrap();
+            t.wfrun_cancel(&id).unwrap();
+            t.wfrun_resume(&id, "desktop").unwrap();
+            // the pass the resume asked for comes while this job is still here: it starts no second one
+            t.engine_pass(&id);
+        })));
+        let r = c.begin("wf", "desktop");
+        tx.send(r.id.clone()).unwrap();
+        r
+    };
+    open_gate(&c.t, &r.task_id);
+    c.wait_states(&r.id, &[("test", "passed")]);
+    assert_eq!(c.rows(), 1);
+}
+
+/// No job asks or answers, and no delayed pass is asked for: a job that wrote nothing would have left one.
+fn no_pass_is_owed(t: &Tasks, run: &str) -> bool {
+    t.check_work.stages.lock().unwrap().is_empty() && !t.switch.kicks.lock().unwrap().contains_key(run)
+}
+
+#[test]
+fn a_stage_that_waits_and_a_job_that_wrote_nothing_ask_for_no_endless_passes() {
+    let _fast = super::switch::KickBase::set(20);
+    let c = checked("passes", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    // a row that goes: no pass starts a job
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    wait_for("the job that asked to be gone", || c.t.check_work.stages.lock().unwrap().is_empty());
+    for _ in 0..3 {
+        c.t.engine_pass(&r.id);
+        wait_for("its job to be gone", || c.t.check_work.stages.lock().unwrap().is_empty());
+    }
+    assert!(no_pass_is_owed(&c.t, &r.id));
+    // an answer for a run that ended meanwhile: one delayed pass, which forgets the run
+    let (t, id) = (c.t.clone(), r.id.clone());
+    *c.t.check_work.hook.lock().unwrap() = Some(("answering", Box::new(move || {
+        t.wfrun_cancel(&id).unwrap();
+    })));
+    c.hold_checks.store(false, Ordering::SeqCst);
+    wait_for("the run to be cancelled", || run_state(&c.t, &r.id) == WfState::Cancelled);
+    wait_for("nothing to be owed", || no_pass_is_owed(&c.t, &r.id));
+}
+
+#[test]
+fn a_run_does_not_go_on_while_a_check_of_it_is_still_being_stopped() {
+    let c = checked("killing", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    c.linger.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    c.t.wfrun_cancel(&r.id).unwrap();
+    let e = c.t.wfrun_resume(&r.id, "desktop").unwrap_err();
+    assert_eq!((e.code, e.message.contains("still stopping")), (ErrorCode::Exists, true), "{}", e.message);
+    c.linger.store(false, Ordering::SeqCst);
+    c.wait_states(&r.id, &[("test", "stopped")]);
+    c.hold_checks.store(false, Ordering::SeqCst);
+    c.t.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+}
+
+#[test]
+fn a_linked_run_that_joined_a_row_the_stop_ended_asks_again_after_the_rearm() {
+    let c = checked("stop-joined", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    own_run(&c.t, &c.repo);
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let maker = c.begin("wf", "rule:hm-1");
+    c.wait_states(&maker.id, &[("test", "waiting")]);
+    let linked = c.begin("wf", "rule:hm-1");
+    link_to_item(&c.t, &c.d, &linked.task_id);
+    c.wait_states(&linked.id, &[("test", "waiting")]);
+    c.release();
+    c.wait_states(&linked.id, &[("test", "running")]);
+    let out = c.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+    assert_eq!((out.state.ended, run_state(&c.t, &maker.id)), (2, WfState::Cancelled), "the run that made the row, and the row");
+    c.wait_states(&linked.id, &[("test", "stopped")]);
+    c.hold_checks.store(false, Ordering::SeqCst);
+    c.t.automatic_rearm("desktop").unwrap();
+    assert_eq!(ended(&c.t, &linked.id).state, WfState::Done, "{:?}", c.stage(&linked.id));
+}
+
+#[test]
+fn a_restart_fails_the_run_that_was_in_its_checks_and_going_on_asks_them_again() {
+    let c = checked("restart-checks", &["test", "lint"], false);
+    c.flow("wf", &["test", "lint"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running"), ("lint", "waiting")]);
+    let mut next_shared = c.shared.clone();
+    next_shared.hold_checks = Default::default();
+    let next = host_over(&c.d, "events2", &next_shared);
+    next.reconcile();
+    next.checks_take_over();
+    assert_eq!(run_state(&next, &r.id), WfState::Failed, "it does not go on by itself");
+    let states = || next.wfrun_get(&r.id).unwrap().stages.remove(0).checks.into_iter().map(|c| c.state).collect::<Vec<_>>();
+    assert_eq!(states(), ["lost", "waiting"], "what waited stays");
+    next.checks_start();
+    next.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&next, &r.id).state, WfState::Done, "{:?}", states());
+    next.cancel_all_runs();
+}
+
+#[test]
+fn a_restart_during_a_check_fixer_fails_the_run_and_going_on_asks_the_checks_again_with_no_new_fixer() {
+    let c = checked("restart-fixer", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "");
+    c.codes.lock().unwrap().push_back(1);
+    c.hold_fixer.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    wait_for("the check fixer to go", || c.held.lock().unwrap().len() == 1);
+    let next = host_over(&c.d, "events2", &c.shared);
+    next.reconcile();
+    next.checks_take_over();
+    assert_eq!(run_state(&next, &r.id), WfState::Failed);
+    next.checks_start();
+    next.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&next, &r.id).state, WfState::Done);
+    assert_eq!((c.check_fixers().len(), next.wfrun_get(&r.id).unwrap().stages[0].check_fixes.len()), (1, 1));
+    next.cancel_all_runs();
+}
+
+#[test]
+fn a_check_that_ran_out_of_time_goes_to_the_check_fixer_too() {
+    let c = checked("timeout", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "");
+    c.codes.lock().unwrap().push_back(-1);
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+    let prompt = c.check_fixers()[0].prompt.clone();
+    assert!(prompt.contains("Check test: ") && !prompt.contains("exit code") && c.check_fixers().len() == 1, "{prompt}");
+}
+
+#[test]
+fn a_check_that_is_not_required_holds_the_stage_that_names_it() {
+    let c = checked("optional", &["?test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.codes.lock().unwrap().push_back(1);
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed, "{:?}", c.stage(&r.id));
+    assert_eq!(c.states(&r.id), [("test".to_string(), "failed".to_string())]);
+}
+
+#[test]
+fn a_second_stage_that_names_the_same_check_takes_the_pass_that_still_counts() {
+    let c = checked("same-name", &["test"], false);
+    let stages = ["s1", "s2"].map(|id| {
+        let mut s = stage(id, Arrangement::Sequence, &[("a", "dev", "work")]);
+        s.checks = vec!["test".into()];
+        s
+    });
+    let w = Workflow { id: "wf".into(), name: "Flow".into(), description: String::new(), stages: stages.into(), builtin: None };
+    c.t.store.wf_apply(&[], std::slice::from_ref(&w)).unwrap();
+    let r = c.begin("wf", "desktop");
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done);
+    let got = c.t.wfrun_get(&r.id).unwrap();
+    assert!(got.stages.iter().all(|s| s.checks[0].state == "passed") && got.stages[0].checks[0].id == got.stages[1].checks[0].id, "{:?}", got.stages);
+    assert_eq!(c.rows(), 1);
+}
+
+#[test]
+fn a_check_fixer_that_is_made_is_said_to_the_clients() {
+    let c = checked("fixer-push", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "");
+    c.codes.lock().unwrap().push_back(1);
+    c.hold_fixer.store(true, Ordering::SeqCst);
+    let rx = c.t.watch();
+    let (tx, id) = std::sync::mpsc::channel::<String>();
+    // the engine leaves the run alone once the answer is stored, until what was said before is read
+    let t = c.t.clone();
+    *c.t.check_work.hook.lock().unwrap() = Some(("answering", Box::new(move || pause_run(&t, &id.recv().unwrap()))));
+    let r = c.begin("wf", "desktop");
+    tx.send(r.id.clone()).unwrap();
+    // stored, not only read off the ended row: the pause is set before the store
+    wait_for("the answer to be stored", || c.t.store.stage_checks_text(&r.id, "s1").unwrap().is_some_and(|t| t.contains(r#""state""#)));
+    updated(&rx);
+    assert_eq!(c.stage(&r.id).check_fixes.len(), 0);
+    resume_run(&r.id);
+    c.t.engine_pass(&r.id);
+    wait_for("the check fixer to go", || c.held.lock().unwrap().len() == 1);
+    assert_eq!((updated(&rx).len(), c.stage(&r.id).check_fixes.len()), (1, 1));
+}
+
+#[test]
+fn a_row_the_stage_made_stays_its_own_when_the_one_it_was_measured_against_ended_meanwhile() {
+    let c = checked("own-kept", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let folder = c.repo.to_string_lossy().into_owned();
+    c.t.check_run(&CheckRunArgs { folder: folder.clone(), ..Default::default() }, &super::items::test_desktop(&c.d)).unwrap();
+    wait_for("the pressed row to go", || c.t.check_states_for_tests(&folder) == ["running"]);
+    // it goes while it is measured, and has ended by the time the stage asks: the stage makes a row of its own
+    let (t, hold) = (c.t.clone(), c.hold_checks.clone());
+    *c.t.check_work.hook.lock().unwrap() = Some(("compared", Box::new(move || {
+        hold.store(false, Ordering::SeqCst);
+        wait_for("the pressed row to end", || t.store.check_runs_open().unwrap().is_empty());
+        hold.store(true, Ordering::SeqCst);
+    })));
+    let r = c.begin("wf", "desktop");
+    wait_for("the stage's own row to go", || c.rows() == 2 && c.states(&r.id) == [("test".to_string(), "running".to_string())]);
+    c.t.wfrun_cancel(&r.id).unwrap();
+    c.wait_states(&r.id, &[("test", "stopped")]);
 }
