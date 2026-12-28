@@ -23,6 +23,7 @@ import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words"
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
 import { visible } from "@/lib/transcript";
+import { useAskWhenClear } from "@/lib/useAskWhenClear";
 import { itemBlock, itemClose, itemMove, itemUnmet, openLink, useViecBoard, useViecCaps, type ViecPrefs } from "@/lib/useViec";
 import {
   ITEM_STATUSES,
@@ -75,6 +76,8 @@ function ViecCard({
   act,
   onOpenPr,
   closing,
+  waits,
+  held,
 }: {
   c: ItemCard;
   off: boolean;
@@ -83,6 +86,9 @@ function ViecCard({
   onOpenPr: (url: string) => void;
   /** The Việc whose "Xong" is going: the host measures the folder first, which can take a while. */
   closing: string | null;
+  /** The Việc whose question about unmet checks is not on screen yet. */
+  waits: string | null;
+  held: boolean;
 }) {
   const it = c.item;
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
@@ -135,7 +141,7 @@ function ViecCard({
             {targets.map(({ to, a }) => (
               <DropdownMenuItem
                 key={to}
-                disabled={off || (a.kind === "close" && closing !== null)}
+                disabled={off || (a.kind === "close" && (closing !== null || waits !== null))}
                 onSelect={() => act(a.kind === "close" ? { kind: "close" } : { kind: "move", to: a.to }, c, trigger)}
               >
                 {a.kind === "close"
@@ -181,6 +187,11 @@ function ViecCard({
       {closing === it.id && (
         <span role="status" className="text-(length:--text-caption) text-muted-foreground">
           {tr("Đang đóng…")}
+        </span>
+      )}
+      {held && waits === it.id && (
+        <span role="status" className="text-(length:--text-caption) text-muted-foreground">
+          {tr("Chưa đóng, đang chờ hỏi bạn")}
         </span>
       )}
       <span data-testid="viec-newest" className="text-(length:--text-caption) break-words text-muted-foreground">
@@ -377,8 +388,12 @@ export function ViecView({
   // the column rules (V1-8): only on a host that lists the cap, and written only with one repo picked; under "Mọi repo" the headers are read-only
   const ruleUi = columnCap && !rulesApi.noCap;
   const writable = ruleUi && prefs.repo !== "";
-  // a dialog is open. The answer to "Xong" can take long, and its question waits for this to be gone: it never takes a dialog's place
-  const covered = !!dlg || !!leave || (writable && !!(ruleDlg || converting));
+  // "Xong" can take long to be answered: its question waits for whatever was opened meanwhile, here or around the board; Settings makes the shell inert
+  const { now: asksNow, held } = useAskWhenClear(!!unmet, "[data-app-shell][inert]");
+  // one still waiting is dropped once its Việc was closed, changed or taken off the board elsewhere: it is no longer what "Xong" was pressed on
+  const live = unmet && board.cards.find((c) => c.item.id === unmet.card.item.id)?.item;
+  if (!asksNow && unmet && (live ? live.rev !== unmet.card.item.rev || live.status !== unmet.card.item.status : board.current)) setUnmet(null);
+  const waits = unmet && !asksNow ? unmet.card.item.id : null;
   const rules: ColumnRule[] = rulesApi.rules ?? [];
   const stripRules = writable ? hiddenRules(rules, columns) : [];
   const retire = rulesApi.old.some((c) => c.auto)
@@ -439,7 +454,7 @@ export function ViecView({
       </div>
     ) : null;
   const card = (c: ItemCard, showStatus: boolean) => (
-    <ViecCard key={c.item.id} c={c} off={off} showStatus={showStatus} act={act} onOpenPr={openPr} closing={closing} />
+    <ViecCard key={c.item.id} c={c} off={off} showStatus={showStatus} act={act} onOpenPr={openPr} closing={closing} waits={waits} held={held} />
   );
 
   return (
@@ -672,7 +687,7 @@ export function ViecView({
           returnTo={leave.back}
         />
       )}
-      {unmet && !covered && (
+      {unmet && asksNow && (
         <CloseUnmet
           key={unmet.n}
           card={liveCard(board.cards, unmet.card)}

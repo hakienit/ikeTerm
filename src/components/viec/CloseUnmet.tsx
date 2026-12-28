@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { anyOpen, canRunRequired, STATE_WORD, visibleCommand, type RowState } from "@/lib/checks";
 import { tr } from "@/lib/i18n";
+import { heldFocus } from "@/lib/useAskWhenClear";
 import { visible } from "@/lib/transcript";
 import { useChecks } from "@/lib/useChecks";
 import type { ItemCard } from "@/lib/viec";
@@ -40,15 +41,19 @@ export function CloseUnmet({
   onRan: () => void;
   returnTo?: HTMLElement | null;
 }) {
+  // not always the card: Tab out of a field opens this from a button beside the field, and a next key must not land on the card's menu
+  const had = useRef<Element | null>(null);
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onCancel()}>
       <DialogContent
         showCloseButton={false}
         data-testid="close-unmet-dialog"
+        onOpenAutoFocus={() => (had.current = document.activeElement)}
         onCloseAutoFocus={(e) => {
-          if (returnTo?.isConnected) {
+          const back = heldFocus(had.current) ?? returnTo;
+          if (back?.isConnected) {
             e.preventDefault();
-            returnTo.focus();
+            back.focus();
           }
         }}
       >

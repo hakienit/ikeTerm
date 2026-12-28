@@ -1088,12 +1088,29 @@ test("the question waits while another dialog is open, and never takes its place
   await page.getByRole("button", { name: "Việc mới…" }).click();
   const form = page.getByTestId("viec-form");
   await form.getByLabel("Tiêu đề").fill("Typed while it waits");
+  // no field focused: the dialog itself is what the question waits for
+  await form.getByRole("button", { name: "Hủy", exact: true }).focus();
   await page.evaluate(() => (window as any).__release());
   await expect.poll(async () => (await callsTo(page, "host_check_unmet")).length).toBeGreaterThan(0);
   await page.waitForTimeout(200);
   await expect(question(page)).toHaveCount(0);
   await expect(form.getByLabel("Tiêu đề")).toHaveValue("Typed while it waits");
   await form.getByRole("button", { name: "Hủy", exact: true }).click();
+  await expect(question(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+});
+
+test("the question waits while Settings is open over the board", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await hold(page, "host_item_close");
+  await pressDone(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await expect(settings).toBeVisible();
+  await page.evaluate(() => (window as any).__release());
+  await expect.poll(async () => (await callsTo(page, "host_check_unmet")).length).toBeGreaterThan(0);
+  await page.waitForTimeout(200);
+  await expect(question(page)).toHaveCount(0);
+  await settings.getByRole("button", { name: "Quay lại" }).click();
   await expect(question(page).getByRole("button", { name: "Hủy" })).toBeFocused();
 });
 

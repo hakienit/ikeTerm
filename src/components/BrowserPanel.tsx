@@ -8,6 +8,7 @@ import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { useListeningPorts } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
+import { OVERLAY_ROLES } from "@/lib/useAskWhenClear";
 
 const TABS_KEY = "iketerm.browserTabs";
 
@@ -73,7 +74,7 @@ type Props = {
 /** A native webview can only sit above the app's HTML, so it hides while a dialog or menu is open. */
 export function useOverlayOpen() {
   // `data-covers-webview`: a surface that must stay visible and clickable while it is up, such as the update card while it downloads
-  const query = () => !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-covers-webview]');
+  const query = () => !!document.querySelector(`${OVERLAY_ROLES}, [data-covers-webview]`);
   const [open, setOpen] = useState(query);
   useEffect(() => {
     const mo = new MutationObserver(() => setOpen(query()));

@@ -482,6 +482,8 @@ export type Fake = {
   viec?: {
     /** The checks that keep a Việc from "Xong", by its id (V4-6): what `host_check_unmet` answers, and what `host_item_close` refuses over. */
     unmet?: Record<string, { name: string; state: string }[]>;
+    /** V4-6: `host_item_close` answers this many milliseconds late, the time the host takes to measure; what changes meanwhile refuses the close. */
+    closeMs?: number;
     /** ItemCard[]: `host_item_board { status?, limit = 50, before? }` answers the cards of that status, in array order, after the card `before`. V1-8: a card may hold `ruleRefused` (a reason word of `RuleReason`), passed through as it is. */
     cards: any[];
     /** Every board and list page is cut after this many cards, with `next` = the last id. */
@@ -704,6 +706,19 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const c = state.hostCopies?.[a.hostId ?? "local"];
         if (!c) throw err("host_too_old", "host này chưa nhận quy trình");
         return c;
+      };
+      /** V4-6: the words a check's state has in the refusal of "Xong" (`items.rs`, `UNMET_STATES`). */
+      const UNMET_WORDS: Record<string, string> = {
+        never: "Chưa chạy",
+        waiting: "Chờ chạy",
+        running: "Đang chạy",
+        passed: "Đạt",
+        failed: "Không đạt",
+        timeout: "Quá giờ",
+        stopped: "Đã dừng",
+        lost: "Mất liên lạc",
+        refused: "Không chạy",
+        stale: "Cũ",
       };
       /** V4-1: as `placesOf`, for the check lists: the link, then the cap. */
       const checksOf = (a: any) => {
@@ -929,15 +944,40 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           card.item.rev += 1;
           return touched(card);
         },
-        // V4-6 (14.2): refused while a check in `viec.unmet` is not among those the owner agreed to, with the same state
-        host_item_close: (a) => {
+        // V4-6 (14.2), in the host's order (`host/tasks/items.rs`, `item_close_by`): the move, what was sent, the rev, a run that goes; then the
+        // checks (`viec.unmet`, which the test writes), and under the start lock the going run again and what changed while they were measured
+        host_item_close: async (a) => {
           viecGate("host_item_close");
-          const card = cardOf(A(a).id);
-          const left: any[] = state.viec.unmet?.[A(a).id] ?? [];
-          if (left.some((u) => !A(a).unmet?.some((s: any) => s.name === u.name && s.state === u.state)))
-            throw err("gate_required", `Chưa đóng được ${card.item.key}. Kiểm tra chưa đạt: ${left.map((u) => u.name).join(", ")}.`);
-          // under the host's lock, after the checks (14.2): a Việc that changed since it was looked at is not closed
-          if (A(a).shownRev !== card.item.rev || A(a).shownStatus !== card.item.status) throw err("exists", "Việc đã đổi; hãy xem lại");
+          const { id, shownStatus, shownRev, unmet: seen } = A(a);
+          if (shownStatus !== "doing" && shownStatus !== "review") throw err("invalid_args", "Việc không đi từ trạng thái này sang trạng thái kia được");
+          const known = (u: any) => [...u.name].length <= 40 && Object.hasOwn(UNMET_WORDS, u.state);
+          if (seen && (seen.length > 10 || !seen.every(known))) throw err("invalid_args", "danh sách kiểm tra gửi kèm lệnh đóng không hợp lệ");
+          const changed = () => err("exists", "Việc đã đổi; hãy xem lại");
+          const stopFirst = () => {
+            const runs = [cardOf(id).newest?.execution, ...(state.viec.details?.[id]?.runs ?? [])];
+            if (runs.some((r: any) => r?.observed === "starting" || r?.observed === "running")) throw err("exists", "dừng Lượt giao trước");
+          };
+          // what the write compares (`checks_same`): the newest Lượt giao, the Việc, the rows of that folder, the lists of its repo and the Việc's
+          const now = () => {
+            const { newest, item } = cardOf(id);
+            const local = state.checkLists?.local;
+            const rows = local?.results?.[state.hostTasks?.find((t: any) => t.id === newest?.task)?.cwd];
+            const lists = local?.lists?.filter((l: any) => l.repo === rows?.repo || l.repo === item.repo);
+            return JSON.stringify([newest?.task, item.repo, item.status, item.rev, lists, rows?.checks?.map((c: any) => c.run), rows?.prepare]);
+          };
+          if (shownRev !== cardOf(id).item.rev || shownStatus !== cardOf(id).item.status) throw changed();
+          stopFirst();
+          const before = now();
+          const left: { name: string; state: string }[] = clone(state.viec.unmet?.[id] ?? []);
+          if (state.viec.closeMs) await new Promise((r) => setTimeout(r, state.viec.closeMs));
+          // looked up again: a test may have replaced the cards meanwhile
+          const card = cardOf(id);
+          if (left.some((u) => !seen?.some((s: any) => s.name === u.name && s.state === u.state))) {
+            const names = left.map((u) => `${u.name || "danh sách kiểm tra"} (${UNMET_WORDS[u.state] ?? u.state})`).join(", ");
+            throw err("gate_required", `Chưa đóng được ${card.item.key}. Kiểm tra chưa đạt: ${names}.`);
+          }
+          stopFirst();
+          if (now() !== before) throw changed();
           card.item.status = "done";
           card.item.rev += 1;
           return touched(card);

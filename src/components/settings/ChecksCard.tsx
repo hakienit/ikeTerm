@@ -39,6 +39,7 @@ import { visible } from "@/lib/transcript";
 import { asHostError } from "@/lib/viec";
 import { LOCAL_HOST } from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
+import { heldFocus, useAskWhenClear } from "@/lib/useAskWhenClear";
 import type { CheckList, CheckSave, CheckSaved, HostStatus, RepoScripts } from "@/types";
 
 const KEYWORDS = "check typecheck lint test build duyệt approve kiểm tra";
@@ -224,7 +225,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   const removing = isEmpty(form);
   const canSave = ready && !saving && (unsaved || voided) && !(removing && !stored) && formOk(tr, form);
 
-  const set = (patch: Partial<CheckForm>) => (edits.current++, setForm((f) => ({ ...f, ...patch })), setRefusal(null));
+  const set = (patch: Partial<CheckForm>) => (edits.current++, setAsking(null), setForm((f) => ({ ...f, ...patch })), setRefusal(null));
   const setRow = (id: number, patch: Partial<CheckRow>) => set({ checks: form.checks.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
   function move(i: number, by: -1 | 1) {
     const { id } = form.checks[i];
@@ -307,6 +308,9 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
     }
   }
 
+  // the read before the question takes a moment, and leaving can be asked about meanwhile: one question at a time
+  const { now: asksNow, held } = useAskWhenClear(!!asking);
+  const had = useRef<Element | null>(null);
   const removal = !!asking && !asking.checks.length;
   const network = asking && read.phase === "ready" ? networkLine(asking.canFence, read.canRun) : null;
   return (
@@ -496,6 +500,11 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                 <AlertDescription className="text-xs break-words text-state-error">{refusal}</AlertDescription>
               </Alert>
             )}
+            {held && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {tr("Chưa lưu gì, đang chờ hỏi bạn")}
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -521,7 +530,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                 size="sm"
                 data-testid="checks-discard"
                 disabled={!unsaved || saving || checking}
-                onClick={() => (show(formOf(stored)), setRefusal(null))}
+                onClick={() => (setAsking(null), show(formOf(stored)), setRefusal(null))}
               >
                 {tr("Bỏ thay đổi")}
               </Button>
@@ -532,16 +541,17 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
           </>
         )}
 
-        <Dialog open={!!asking} onOpenChange={(open) => !open && !saving && setAsking(null)}>
+        <Dialog open={asksNow} onOpenChange={(open) => !open && !saving && setAsking(null)}>
           {asking && (
             <DialogContent
               showCloseButton={false}
               data-testid="checks-ask"
               className="sm:max-w-lg"
-              // after a save the button is off: the state line takes the focus
+              onOpenAutoFocus={() => (had.current = document.activeElement)}
+              // back to where the keys were; after a save the button is off: the state line takes the focus
               onCloseAutoFocus={(e) => {
                 e.preventDefault();
-                (saveButton.current && !saveButton.current.disabled ? saveButton.current : state.current)?.focus();
+                (heldFocus(had.current) ?? heldFocus(saveButton.current) ?? state.current)?.focus();
               }}
             >
               <DialogHeader>

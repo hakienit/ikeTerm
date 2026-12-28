@@ -70,6 +70,19 @@ async function addCheck(page: Page, name: string, command: string) {
   return row;
 }
 
+test("AC2: a double press of Lưu và duyệt reads the list once and asks once", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds() } });
+  await addCheck(page, "test", "npm test");
+  await page.evaluate(() => void ((window as any).__fake.state.hostFault = { local: { host_check_list: { delayMs: 500 } } }));
+  const before = await reads(page);
+  await save(page).dblclick();
+  await expect(ask(page)).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(await reads(page)).toBe(before + 1);
+  await expect(ask(page)).toHaveCount(1);
+  expect(await saves(page)).toHaveLength(0);
+});
+
 test("AC1, AC7: the stored list is shown as approved, and every edit of it reads unsaved until discarded", async ({ page }) => {
   const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
   await expect(rows(page)).toHaveCount(2);
@@ -420,6 +433,45 @@ for (const { how, leave } of LEAVES) {
   });
 }
 
+for (const { how, leave } of [{ how: "Quay lại", leave: (page: Page) => page.getByRole("button", { name: "Quay lại" }).click() }, ...LEAVES]) {
+  for (const goes of [false, true])
+    test(`AC7: leaving (${how}) asked about while the host is read is answered first: ${goes ? "leaving asks no approval" : "staying asks it then"}`, async ({
+      page,
+    }) => {
+      const role = { ...SEED_ROLES[0], id: "checker", name: "Kiểm tra viên", builtin: false };
+      const framework = JSON.stringify({ version: 1, roles: [...SEED_ROLES, role], workflows: SEED_WORKFLOWS, bindings: [] });
+      await openCard(page, { checkLists: { local: holds([approved()]) }, framework });
+      await page.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("kiểm tra");
+      await fields(rows(page).nth(0)).command.fill("npx tsc -b");
+      await page.evaluate(() => {
+        const w = window as any;
+        const invoke = w.__TAURI_INTERNALS__.invoke;
+        w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+          c === "host_check_list" ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+      });
+      await save(page).click();
+      await expect(save(page)).toHaveText("Đang đọc…");
+
+      await leave(page);
+      const question = page.locator("[data-confirm]");
+      await expect(question).toContainText("Bỏ thay đổi chưa lưu");
+      await page.evaluate(() => (window as any).__release());
+      await expect(save(page)).toHaveText("Lưu và duyệt");
+      await page.waitForTimeout(200);
+      await expect(ask(page)).toHaveCount(0);
+
+      // cancel is the first button of the in-app confirm, leaving is the last
+      const answer = question.getByRole("button")[goes ? "last" : "first"]();
+      await answer.click();
+      await expect(question).toHaveCount(0);
+      // the search field takes the focus back after its question: the approval one comes once it is left
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      if (!goes) return expect(ask(page)).toContainText("npx tsc -b");
+      await page.waitForTimeout(200);
+      await expect(ask(page)).toHaveCount(0);
+    });
+}
+
 test("AC1: the card reads in English", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
   const card = await openCard(page, { checkLists: { local: holds([approved()]) } }, ["Settings", "Settings sections"]);
@@ -628,6 +680,65 @@ test("AC63: a field edited while the host is read opens no question", async ({ p
   await expect(save(page)).toHaveText("Lưu và duyệt");
   await expect(ask(page)).toBeHidden();
   await expect(minutes).toHaveValue("8");
+});
+
+for (const [then, comes] of [
+  ["left as it is", true],
+  ["edited", false],
+  ["discarded", false],
+] as const)
+  test(`AC63: a question waiting for the focused field to be left, which is then ${then}, ${comes ? "comes" : "is dropped"}`, async ({ page }) => {
+    await openCard(page, { checkLists: { local: holds([approved()]) } });
+    const minutes = fields(rows(page).nth(0)).minutes;
+    await minutes.fill("9");
+    await page.evaluate(() => {
+      const w = window as any;
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+        c === "host_check_list" ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+    });
+    await save(page).click();
+    await minutes.focus();
+    await page.evaluate(() => (window as any).__release());
+    await expect(save(page)).toHaveText("Lưu và duyệt");
+    await page.waitForTimeout(200);
+    await expect(ask(page)).toHaveCount(0);
+    // by keyboard to the next field: between the two nothing is focused for a moment
+    await page.keyboard.press("Shift+Tab");
+    await expect(fields(rows(page).nth(0)).command).toBeFocused();
+    await page.waitForTimeout(200);
+    await expect(ask(page)).toHaveCount(0);
+    if (then === "edited") await minutes.fill("8");
+    if (then === "discarded") await page.getByTestId("checks-discard").click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForTimeout(200);
+    await expect(ask(page)).toHaveCount(comes ? 1 : 0);
+  });
+
+test("AC63: the card says it waits; the question opened from a button beside the field gives the focus back to it", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved()]) } });
+  const minutes = fields(rows(page).nth(0)).minutes;
+  const waiting = page.getByText("Chưa lưu gì, đang chờ hỏi bạn");
+  const next = page.getByRole("button", { name: "Thêm kiểm tra" });
+  await minutes.fill("9");
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+      c === "host_check_list" ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+  });
+  await save(page).click();
+  await minutes.focus();
+  await expect(waiting).toHaveCount(0);
+  await page.evaluate(() => (window as any).__release());
+  await expect(waiting).toBeVisible();
+  await next.focus();
+  await expect(ask(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+  await expect(waiting).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(next).toBeFocused();
+  expect(await saves(page)).toEqual([]);
 });
 
 test("AC54: a Linux host that runs no check says so in its own words after Đã duyệt", async ({ page }) => {
