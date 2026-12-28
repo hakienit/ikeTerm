@@ -5031,4 +5031,52 @@ mod service {
         rig.end();
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// IKE-462: the old `host.json` is read, and the host that took a killed one's place is dialed. The stand-in puts the new file there as the
+    /// old token reaches it: after the client read the file, and, as the real host does, before it answers.
+    #[test]
+    fn a_token_read_before_a_new_host_took_over_is_read_once_more_and_a_wrong_one_stays_refused() {
+        use crate::host_proto::auth::write_host_info;
+        use interprocess::local_socket::traits::{Listener as _, Stream as _};
+        for replaced in [true, false] {
+            let d = dir(if replaced { "replaced" } else { "refused" });
+            let listener = super::super::transport::listen(&d).unwrap();
+            let info = |token: &str| HostInfo { proto: PROTO, pid: 4242, token: token.repeat(32), started_at: "x".into(), version: "0.0.1".into(), host_uid: None };
+            let (old, new) = (info("a"), info("b"));
+            write_host_info(&d, &old).unwrap();
+            let shown: Arc<Mutex<Vec<String>>> = Arc::default();
+            let (heard, at) = (shown.clone(), d.clone());
+            std::thread::spawn(move || {
+                let end = Instant::now() + Duration::from_secs(20);
+                while Instant::now() < end {
+                    let Ok(stream) = listener.accept() else {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    let _ = stream.set_nonblocking(false);
+                    let Ok(Some(Frame::Req(Request { id, cmd: Command::Hello(hello) }))) = read_frame(&mut &stream) else { continue };
+                    heard.lock().unwrap().push(hello.token.clone());
+                    if replaced {
+                        write_host_info(&at, &new).unwrap();
+                    }
+                    let res = if replaced && hello.token == new.token {
+                        Response { id, ok: true, data: Some(serde_json::json!({ "proto": PROTO, "hostVersion": "0.0.1", "pid": 4242, "sessions": [], "caps": [], "runtimes": [] })), error: None }
+                    } else {
+                        Response::from_error(id, ErrorBody { code: ErrorCode::BadToken, message: "the token is not the host's".into(), host_proto: None })
+                    };
+                    let _ = write_frame(&mut &stream, &Frame::Res(res));
+                }
+            });
+            let got = HostClient::connect_within(&d, Duration::from_secs(10)).map(|c| c.hello.pid);
+            let tokens = shown.lock().unwrap().clone();
+            if replaced {
+                assert!(matches!(got, Ok(4242)), "{got:?}");
+                assert_eq!(tokens, [old.token.clone(), "b".repeat(32)]);
+            } else {
+                assert!(matches!(&got, Err(ClientError::Rejected(e)) if e.code == ErrorCode::BadToken), "{got:?}");
+                assert_eq!(tokens, std::slice::from_ref(&old.token), "asked once");
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
 }

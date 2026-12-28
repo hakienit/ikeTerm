@@ -112,10 +112,19 @@ impl HostClient {
     }
 
     /// `connect_within`, saying `client` in the hello. Only `desktop` may decide a Gate: a helper that is not the Desktop says what it is.
+    ///
+    /// A host that took the place of a killed one after `host.json` was read refuses the token read: the file, which that host wrote before it
+    /// answers anyone, is read once more, and a token other than the one shown is tried, once, in the time left.
     pub fn connect_as(dir: &Path, answer_within: Duration, client: &str) -> Result<HostClient, ClientError> {
-        let info = read_host_info(dir).ok_or_else(|| ClientError::NoHost("no host.json".into()))?;
-        let (stream, answer_within) = dial(dir, answer_within)?;
-        let mut c = Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), info.token, answer_within, client)?;
+        let began = Instant::now();
+        let shown = read_host_info(dir).ok_or_else(|| ClientError::NoHost("no host.json".into()))?.token;
+        let mut c = match Self::hello_to(dir, answer_within, shown.clone(), client) {
+            Err(ClientError::Rejected(e)) if e.code == ErrorCode::BadToken => match read_host_info(dir).filter(|new| new.token != shown) {
+                Some(new) => Self::hello_to(dir, answer_within.saturating_sub(began.elapsed()), new.token, client)?,
+                None => return Err(ClientError::Rejected(e)),
+            },
+            first => first?,
+        };
         if client == CLIENT_DESKTOP {
             // the key of this data folder's Desktop, never made here (only the Desktop's start makes it)
             match crate::host_proto::proof::DesktopKey::load(dir, "local") {
@@ -130,8 +139,13 @@ impl HostClient {
     /// The hook of an interactive run: says `hello` with the run's credential as the token (IKE-277). It never reads `host.json`, so it never
     /// holds the host's token; the folder only tells it where the host's socket is.
     pub fn connect_hook(dir: &Path, credential: &str, answer_within: Duration) -> Result<HostClient, ClientError> {
+        Self::hello_to(dir, answer_within, credential.into(), CLIENT_HOOK)
+    }
+
+    /// Dials the socket of `dir` and says `hello` with `token`.
+    fn hello_to(dir: &Path, answer_within: Duration, token: String, client: &str) -> Result<HostClient, ClientError> {
         let (stream, answer_within) = dial(dir, answer_within)?;
-        Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), credential.into(), answer_within, CLIENT_HOOK)
+        Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), token, answer_within, client)
     }
 
     /// Signs the nonce of the hello with `key`, when the host asks for a proof.

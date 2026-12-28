@@ -24,13 +24,14 @@ pub fn run(dir: &Path, exe: &Path) -> i32 {
 fn serve(dir: &Path, exe: &Path) -> Result<(), String> {
     // A host is started when none runs: the connection made here only proves one answers.
     client::ensure_host(dir, exe).map_err(|e| format!("no host: {e:?}"))?;
-    let token = read_host_info(dir).ok_or("no host.json")?.token;
     let stream = std::sync::Arc::new(transport::connect_within(dir, std::time::Duration::from_secs(15)).map_err(|e| e.to_string())?);
 
     let mut stdin = std::io::stdin().lock();
     let Some(Frame::Req(mut hello)) = read_frame(&mut stdin).map_err(|e| format!("{e:?}"))? else {
         return Err("the first frame is not a hello".into());
     };
+    // read after the dial and the Desktop's hello: a host that took another's place meanwhile has written its own token
+    let token = read_host_info(dir).ok_or("no host.json")?.token;
     match &mut hello.cmd {
         Command::Hello(h) => h.token = token,
         _ => return Err("the first frame is not a hello".into()),
