@@ -1680,7 +1680,8 @@ fn sandbox_key(cfg: &SandboxSet, deny_read: Vec<String>, allow_read: Vec<String>
         "enableWeakerNetworkIsolation": true,
         // the host states the file rules outright
         "filesystem": { "disabled": false, "denyRead": deny_read, "allowRead": allow_read, "denyWrite": deny_write, "allowWrite": allow_write },
-        "network": { "allowedDomains": cfg.domains, "strictAllowlist": true },
+        // the engine's default, written out
+        "network": { "allowedDomains": cfg.domains, "strictAllowlist": true, "allowAllUnixSockets": false },
     })
 }
 
@@ -1967,6 +1968,7 @@ mod tests {
         assert_eq!(list(&sb["filesystem"]["allowRead"]), allow_read, "the run's folder; no account folder");
         assert_eq!(list(&sb["filesystem"]["denyWrite"])[0], s(&data));
         assert_eq!(sb["network"]["strictAllowlist"], true);
+        assert_eq!(sb["network"]["allowAllUnixSockets"], false);
         let deny = list(&v["permissions"]["deny"]);
         // also on Windows (IKE-227), in the path form Claude Code matches there
         let rule = rule_path(&data);
@@ -3422,7 +3424,7 @@ mod tests {
         write.push(json!(s(work)));
         let f = d.join(format!("srt-{n}.json"));
         let v = json!({
-            "network": { "allowedDomains": sb["network"]["allowedDomains"], "deniedDomains": [], "allowAllUnixSockets": unix_sockets_open },
+            "network": { "allowedDomains": sb["network"]["allowedDomains"], "deniedDomains": [], "allowAllUnixSockets": if unix_sockets_open { json!(true) } else { sb["network"]["allowAllUnixSockets"].clone() } },
             "filesystem": { "denyRead": sb["filesystem"]["denyRead"], "allowRead": sb["filesystem"]["allowRead"], "denyWrite": sb["filesystem"]["denyWrite"], "allowWrite": write },
             "enableWeakerNetworkIsolation": sb["enableWeakerNetworkIsolation"],
         });
