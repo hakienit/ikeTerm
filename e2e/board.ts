@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, installTauri, type Call, type Fake } from "./mock";
 import { AG, ID, PATH, REPO, STATUS_WORD, WORKFLOWS, argsOf, card, ownName, world, type World } from "./org";
 
@@ -83,7 +84,7 @@ export async function openAgents(page: Page, fake: World, layout: "tasks" | "boa
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length, { timeout: 10_000 }).toBeGreaterThan(0);
   if (claudeTab) {
     // the list and the board of sessions show an empty state until a Claude tab exists
-    await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
+    await page.keyboard.press(`${isMacRun ? "Meta" : "Control"}+t`);
     await page.getByRole("option", { name: "Claude" }).first().click();
   }
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();

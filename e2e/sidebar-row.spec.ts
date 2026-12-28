@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, installTauri, type Fake } from "./mock";
 
 // IKE-399: a worktree's numbers and marks never vanish and are never cut, at any width of the sidebar. The disk size gives way first, as a
@@ -120,7 +121,7 @@ for (const [state, extra] of Object.entries(STATES))
     await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
     const aside = page.locator("aside").first();
     await aside.getByRole("button", { name: NAMES["/r/app"], exact: true }).click();
-    await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
+    await page.keyboard.press(`${isMacRun ? "Meta" : "Control"}+t`);
     await page.getByRole("option", { name: "Claude" }).first().click();
     const numbers = aside.getByTitle("File đã đổi, commit ahead/behind upstream");
     await expect(numbers).toHaveCount(1, { timeout: 10_000 });

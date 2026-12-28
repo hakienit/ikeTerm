@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, emit, finishDownload, installTauri, setFake, type Fake } from "./mock";
 import { newJob } from "../src/lib/jobs";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
@@ -109,7 +110,7 @@ test("Cmd+R reloads the page; the WebView's own right-click menu is gone", async
   expect(await prevented("[role=dialog] textarea, [role=dialog] input")).toBe(false);
   await page.keyboard.press("Escape");
   const reloaded = page.waitForEvent("load");
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+R" : "Control+Shift+R");
+  await page.keyboard.press(isMacRun ? "Meta+R" : "Control+Shift+R");
   await reloaded;
 });
 
@@ -5045,7 +5046,7 @@ test("the sidebar header shows the logo before the name, in the theme's accent c
 
 test("the window-button row stays 48px at every interface scale and density, so the logo lines up with the window buttons", async ({ page }) => {
   await boot(page);
-  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  const mod = isMacRun ? "Meta" : "Control";
   for (const [scale, density] of [
     ["85", "compact"],
     ["125", "spacious"],

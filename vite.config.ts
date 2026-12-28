@@ -19,6 +19,18 @@ export default defineConfig({
       apply: "build",
       closeBundle: () => cpSync("docs/design", "dist/docs/design", { recursive: true }),
     },
+    // Test only: an e2e run on a runner that is not macOS sets IKT_E2E_FAKE_MAC=1, so that the app, which picks its shortcuts from
+    // navigator.platform, reads as on macOS. The dev server only: a build never has it.
+    process.env.IKT_E2E_FAKE_MAC === "1" && {
+      name: "e2e-fake-mac",
+      apply: "serve",
+      transformIndexHtml: {
+        order: "post",
+        handler: () => [
+          { tag: "script", injectTo: "head-prepend", children: 'Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" });' },
+        ],
+      },
+    },
   ],
   resolve: {
     alias: {

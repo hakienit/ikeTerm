@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { en } from "../src/lib/en";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 import { newJob } from "../src/lib/jobs";
@@ -12,7 +13,7 @@ import { card, hostRole, type World } from "./org";
 
 const NOW = new Date("2026-12-23T10:00:00Z");
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+const mod = isMacRun ? "Meta" : "Control";
 
 const EMPTY = {
   need: "Không có gì chờ bạn",

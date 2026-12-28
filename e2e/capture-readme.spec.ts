@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { wfAgent } from "./design-agents";
 import { english, t } from "./design-frame";
 import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
@@ -10,7 +11,7 @@ import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
 test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/assets/readme");
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: "en-US", permissions: ["clipboard-read", "clipboard-write"] });
 const OUT = process.env.OUT ?? "docs/assets/readme";
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+const mod = isMacRun ? "Meta" : "Control";
 
 const REPO = "/Users/you/todo-app";
 const TREES = "/Users/you/iketerm/workspaces/todo-app";

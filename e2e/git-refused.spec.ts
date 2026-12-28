@@ -1,11 +1,12 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { t } from "./design-frame";
 import { callsTo, installTauri, setFake, type Fake } from "./mock";
 
 // IKE-399, AC18 and AC19: what the page shows of a folder git does not read, and of a repo ikeTerm does not fetch by itself.
 // Written from the contract (the table "What is shown"). The sentences are Rust's: the mock hands them over as Rust would.
 
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+const mod = isMacRun ? "Meta" : "Control";
 
 // Stand-ins for Rust's sentences, of about their length: the page shows whatever text comes.
 const PROGRAM =

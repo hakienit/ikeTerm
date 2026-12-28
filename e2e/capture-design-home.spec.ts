@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { bootApp, saveFrame, t } from "./design-frame";
 import { callsTo, stagePushGate, type Fake } from "./mock";
 import { card, hostRole } from "./org";
@@ -96,7 +97,7 @@ async function openFull(page: Page) {
       agents: [{ role: "po", now: "running", going: [{ execution: "ex-1", task: "tk-l1", run: "wr-l", startedAt: ago(12), state: "running" }] }],
     },
   } as Fake);
-  await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
+  await page.keyboard.press(`${isMacRun ? "Meta" : "Control"}+t`);
   await page.getByRole("option", { name: "Claude" }).first().click();
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBe(2);
   await page

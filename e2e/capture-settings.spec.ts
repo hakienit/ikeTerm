@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, installTauri } from "./mock";
 
 /**
@@ -14,7 +15,7 @@ test("m quick action scope", async ({ page }) => {
   await installTauri(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } } as any);
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
-  await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
+  await page.keyboard.press(`${isMacRun ? "Meta" : "Control"}+t`);
   await page.getByRole("option", { name: "Claude" }).first().click();
   await page.getByRole("button", { name: "Thao tác nhanh" }).click();
   const panel = page.getByRole("complementary", { name: "Thao tác nhanh" });

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, emit, installTauri, releaseHost, setFake, type Fake } from "./mock";
 
 /**
@@ -6,7 +7,7 @@ import { callsTo, emit, installTauri, releaseHost, setFake, type Fake } from "./
  * are tried again by themselves. The page's clock stands still from its first line: only `runFor` moves it.
  */
 
-const mod = process.platform === "darwin" ? "Meta" : "Control+Shift";
+const mod = isMacRun ? "Meta" : "Control+Shift";
 const STARTING = "Host đang khởi động, terminal sẽ mở khi host sẵn sàng.";
 const DOWN = "Host không chạy, terminal không mở được: ";
 const AUTO = "Tự khôi phục";

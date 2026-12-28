@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, installTauri, setFake } from "./mock";
 
 /**
@@ -10,7 +11,7 @@ test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/assets/source-
 test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1.5 });
 const OUT = process.env.OUT ?? "docs/assets/source-control";
 const SUF = process.env.SUF ?? "";
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+const mod = isMacRun ? "Meta" : "Control";
 const BRANCHES = { current: "main", local: ["main", "side"], merging: false, upstream: "origin/main", ahead: 1, behind: 2 };
 
 async function changes(page: Page, extra: object = {}) {

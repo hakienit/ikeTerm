@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { callsTo, installTauri, type Fake } from "./mock";
 import { english, saveFrame } from "./design-frame";
 import { en } from "../src/lib/en";
@@ -206,7 +207,7 @@ test("settings.update", async ({ page }) => {
 /** A Claude tab and its Quick Actions panel (the panel needs one). */
 async function quick(page: Page) {
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } } as any);
-  await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
+  await page.keyboard.press(`${isMacRun ? "Meta" : "Control"}+t`);
   await page.getByRole("option", { name: "Claude" }).first().click();
   await page.getByRole("button", { name: t("Thao tác nhanh") }).click();
   const panel = page.getByRole("complementary", { name: t("Thao tác nhanh") });

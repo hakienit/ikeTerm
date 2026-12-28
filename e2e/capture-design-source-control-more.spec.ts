@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isMacRun } from "./mac";
 import { setFake, type Fake } from "./mock";
 import { bootApp, saveFrame, t } from "./design-frame";
 
@@ -10,7 +11,7 @@ import { bootApp, saveFrame, t } from "./design-frame";
 test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/design/frames");
 test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1, locale: "en-US" });
 
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+const mod = isMacRun ? "Meta" : "Control";
 const H = (c: string) => c.repeat(40);
 const panelOf = (page: Page) => page.getByRole("complementary", { name: t("Panel thay đổi") });
 const branchButton = (page: Page) => page.getByRole("button", { name: /^Current branch/ });
