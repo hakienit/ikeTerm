@@ -1,0 +1,349 @@
+import { expect } from "chai";
+import { execFileSync } from "child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { createServer, type Server } from "net";
+import { homedir } from "os";
+import { basename, join } from "path";
+import { alive, button, clickAndQuit, closeApp, dataDir, dialogShown, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { attempt, call, click, labelled, named, refused, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
+
+/**
+ * Quality gates seen from the real app (V4, docs/v4-quality-gates-spec.md; IKE-412). No model is called.
+ *
+ * What a system can show: only macOS has a fence here, so the fence tests (AC11) run there and nowhere else. A Windows host cannot fence.
+ * A Linux host runs no checks yet, so there only the card's sentence (AC54) and "Xong" not being held (AC45) are shown.
+ * A test that cannot run on a system is skipped there, never passed.
+ */
+
+const windows = process.platform === "win32";
+const mac = process.platform === "darwin";
+const linux = process.platform === "linux";
+const LINUX_SENTENCE = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+const ENDED = ["passed", "failed", "timeout", "stopped", "lost", "refused"];
+
+// A check is one command with no operator (AC4), so each is a script the repo tracks: sh, or PowerShell on Windows.
+const file = (name: string) => `${name}.${windows ? "ps1" : "sh"}`;
+const command = (name: string) => (windows ? `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${file(name)}` : `sh ${file(name)}`);
+const check = (name: string, over: object = {}) => ({ name, command: command(name), minutes: 3, required: true, ...over });
+
+/** A repo with these scripts committed. What they write ends in `.flag` or `.pid`, which git ignores, so a result does not turn "Cũ". */
+function repoWith(name: string, scripts: Record<string, string>) {
+  const repo = tempRepo(name);
+  writeFileSync(join(repo, ".gitignore"), "*.flag\n*.pid\n");
+  for (const [n, body] of Object.entries(scripts)) writeFileSync(join(repo, file(n)), body);
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=qa", "-c", "user.email=qa@example.invalid", ...a], { cwd: repo, stdio: "ignore" });
+  git("add", "-A");
+  git("commit", "-q", "-m", "checks");
+  return repo;
+}
+
+/**
+ * One line "<label> OPEN" or "<label> REFUSED" for each thing tried, in a file git ignores: the test reads that, not the kept output, which
+ * depends on the host's secret filter. Only the exit code is looked at: nothing that is read is written.
+ */
+const probes = (tried: Record<string, string>) =>
+  `exec > probed.flag\nprobe() { l=$1; shift; if "$@" >/dev/null 2>&1; then echo "$l OPEN"; else echo "$l REFUSED"; fi; }\n` +
+  Object.entries(tried)
+    .map(([label, cmd]) => `probe ${label} ${cmd}\n`)
+    .join("");
+const probed = (repo: string) =>
+  Object.fromEntries([...readFileSync(join(repo, "probed.flag"), "utf8").matchAll(/^(\w+) (OPEN|REFUSED)$/gm)].map((m) => [m[1], m[2]]));
+/** Why a check's row stands where it does, for a failure message. Never its kept output. */
+const why = (run: any) => JSON.stringify({ state: run?.state, reason: run?.reason, waitsFor: run?.waitsFor, exitCode: run?.exitCode });
+const all = (labels: object, value: string) => Object.fromEntries(Object.keys(labels).map((l) => [l, value]));
+
+describe("ikeTerm checks in the real app", function () {
+  // room for any one wait to fail with its own message before mocha cuts the test, whose body would then run on into the next one
+  this.timeout(300000);
+  let browser: any;
+
+  const open = async () => {
+    browser = await openApp();
+    await (await browser.$(".xterm")).waitForExist({ timeout: 30000 });
+  };
+  beforeEach(async () => {
+    browser = null;
+    await reset();
+  });
+  afterEach(async () => {
+    if (browser) await closeApp(browser);
+    await stopHost();
+    removeTempFolders();
+  });
+
+  const hostSays = (repo: string) => call(browser, "host_check_list", { args: { repo } });
+  /** "Lưu và duyệt", with what the host says about its fence now, which it gives back. */
+  const approve = async (repo: string, checks: object[]): Promise<boolean> => {
+    const { canFence, repo: main } = await hostSays(repo);
+    const { list } = await call(browser, "host_check_save", { args: { repo: main, checks, canFence } });
+    expect(list.state).to.equal("approved");
+    return canFence;
+  };
+  const fenceOff = async () => {
+    const fence = await call(browser, "sandbox_get", {});
+    await call(browser, "sandbox_set", {
+      off: true,
+      domains: fence.domains,
+      onlyFenced: false,
+      allowUnfenced: false,
+      envExtra: fence.envExtra ?? [],
+      readExtra: fence.readExtra ?? [],
+    });
+  };
+  const runOf = async (folder: string, name: string) =>
+    (await call(browser, "host_check_results", { args: { folder } })).checks.find((c: any) => c.name === name)?.run;
+  /** `until` on check rows: when it gives up, the message says why the rows it last read stand where they do. */
+  const untilRows = async (what: string, ms: number, read: () => Promise<any[]>, ok: (rows: any[]) => unknown): Promise<any[]> => {
+    let last: any[] = [];
+    let threw = ""; // `until` keeps what `read` throws to itself
+    try {
+      return await until(what, ms, async () => {
+        last = await read().catch((e) => {
+          threw = ` ${e.message}`;
+          throw e;
+        });
+        return ok(last) ? last : null;
+      });
+    } catch (e) {
+      throw new Error(`${(e as Error).message}: ${last.map(why).join(" ")}${threw}`);
+    }
+  };
+  const ended = async (folder: string, name: string, id?: string, ms = 90000) => {
+    const [run] = await untilRows(
+      `the check ${name} to end`,
+      ms,
+      async () => [await runOf(folder, name)],
+      ([r]) => r && ENDED.includes(r.state) && (!id || r.id === id),
+    );
+    return run;
+  };
+  const start = async (folder: string, name: string): Promise<string> =>
+    (await call(browser, "host_check_run", { args: { folder, names: [name] } })).runs[0].id;
+  const press = async (folder: string, name: string) => ended(folder, name, await start(folder, name));
+
+  // The fake runtime reads its script from the prompt.
+  const script = (outcome: string, code: number) =>
+    JSON.stringify([
+      { event: "started", runtime_session: `s-${outcome}` },
+      { event: "finished", outcome, exit_code: code },
+    ]);
+  const item = async (id: string) => (await call(browser, "host_item_get", { args: { id } })).item;
+  /** A Việc in the repo, being done, with one Task run to its end: a Lượt giao that is one Task. */
+  const give = async (repo: string, outcome: "succeeded" | "failed") => {
+    const made = (await call(browser, "host_item_create", { args: { title: "Việc có kiểm tra", type: "task", status: "todo", repo } })).item;
+    const task = await invoke(browser, "task_create", { title: made.key, prompt: script(outcome, outcome === "succeeded" ? 0 : 1), cwd: repo, repo });
+    await call(browser, "host_item_link", { args: { item: made.id, task: task.id } });
+    const linked = await item(made.id);
+    await call(browser, "host_item_move", { args: { id: made.id, to: "doing", shownStatus: linked.status, shownRev: linked.rev } });
+    await invoke(browser, "execution_run", { task: task.id, runtime: "fake" });
+    await until("the lần chạy to end", 40000, async () => (await invoke(browser, "task_get", { id: task.id })).task.observed === outcome);
+    return made.id as string;
+  };
+
+  it("the card in Cài đặt says what this host does with an approved list (AC62, AC54)", async () => {
+    await open();
+    const repo = repoWith("card", { gate: "exit 0\n" });
+    await approve(repo, [check("gate")]);
+    expect((await hostSays(repo)).canRun, "only a Linux host runs no checks").to.equal(!linux);
+    await invoke(browser, "add_recent_repo", { path: repo });
+    try {
+      await useVietnamese(browser); // reloads the page, which then has the repo
+      await click(browser, `//aside//button[contains(@title, "${basename(repo)}") and not(contains(@title, "worktree"))]`);
+      await click(browser, named("button", "Cài đặt"));
+      await click(browser, `${labelled("Mục cài đặt")}//button[starts-with(normalize-space(.), "Worktree")]`);
+      const state = '//*[@data-testid="checks-state"]';
+      await until("the card to read the approved list", 30000, async () => (await textOf(browser, state)).includes("Đã duyệt."));
+      const said = (await textOf(browser, state)).trim();
+      if (linux) expect(said).to.include(LINUX_SENTENCE);
+      else expect(said).to.equal("Đã duyệt.");
+      expect(await textOf(browser, '//*[@data-testid="checks-card"]')).to.not.include("chưa chạy kiểm tra");
+    } finally {
+      // a browser that is gone must not hide what failed above
+      await invoke(browser, "remove_recent_repo", { path: repo }).catch(() => {});
+    }
+  });
+
+  // On macOS the host is made unable to fence by the switch of the fence; on Windows it is unable by itself.
+  it("a pressed check on a host that does not fence runs, and its result says it was not fenced (AC13)", async function () {
+    if (linux) this.skip();
+    await open();
+    const repo = repoWith("unfenced", { ok: "exit 0\n" });
+    if (mac) await fenceOff();
+    expect(await approve(repo, [check("ok")]), "this host does not fence").to.equal(false);
+    const run = await press(repo, "ok");
+    expect([run.state, run.fenced], why(run)).to.deep.equal(["passed", false]);
+  });
+
+  it("a fenced check cannot read the host's files or ~/.ssh, nor reach a port of this machine (AC11)", async function () {
+    if (!mac) this.skip();
+    requireSafeHome(); // writes a file of its own into ~/.ssh
+    await open();
+    const ssh = join(homedir(), ".ssh");
+    const files = {
+      hostfile: join(dataDir, "host.json"), // holds the host's token
+      hostdb: join(dataDir, "host.db"),
+      hostid: join(dataDir, "desktop-keys", "local.key"),
+      ssh: join(ssh, "ikt-e2e-canary"),
+    };
+    let server: Server | undefined;
+    try {
+      mkdirSync(ssh, { recursive: true, mode: 0o700 });
+      writeFileSync(files.ssh, "made up by a test\n");
+      for (const f of Object.values(files)) expect(existsSync(f), `${f} is there to be tried`).to.equal(true);
+      server = createServer((s) => s.end());
+      await new Promise<void>((done) => server!.listen(0, "127.0.0.1", done));
+      const tried = {
+        ...Object.fromEntries(Object.entries(files).map(([label, f]) => [label, `/usr/bin/wc -c '${f}'`])),
+        local: `/usr/bin/nc -z -G 3 127.0.0.1 ${(server.address() as { port: number }).port}`,
+      };
+      // "inside" shows that the program itself runs in the fence, so a REFUSED below is about what it was pointed at
+      const repo = repoWith("fence", { probe: probes({ inside: `/usr/bin/wc -c ${file("probe")}`, ...tried }) });
+      expect(await approve(repo, [check("probe")]), "macOS can fence").to.equal(true);
+      const fenced = await press(repo, "probe");
+      expect([fenced.state, fenced.fenced], why(fenced)).to.deep.equal(["passed", true]);
+      expect(probed(repo)).to.deep.equal({ inside: "OPEN", ...all(tried, "REFUSED") });
+      // the control: the same list pressed with the fence switched off reaches every one of them
+      await fenceOff();
+      const control = await press(repo, "probe");
+      expect([control.state, control.fenced], why(control)).to.deep.equal(["passed", false]);
+      expect(probed(repo)).to.deep.equal({ inside: "OPEN", ...all(tried, "OPEN") });
+    } finally {
+      server?.close();
+      rmSync(files.ssh, { force: true });
+    }
+  });
+
+  // Needs the internet: example.com is on no list, registry.npmjs.org is on the one a run starts with.
+  it("a fenced check reaches a listed domain and no other (AC11)", async function () {
+    if (!mac) this.skip();
+    await open();
+    const curl = "/usr/bin/curl -sS -m 20 -o /dev/null";
+    const tried = {
+      direct: `${curl} --noproxy '*' https://example.com`,
+      unlisted: `${curl} https://example.com`,
+      listed: `${curl} https://registry.npmjs.org/`,
+    };
+    const repo = repoWith("domains", { net: probes(tried) });
+    expect(await approve(repo, [check("net")]), "macOS can fence").to.equal(true);
+    const fenced = await press(repo, "net");
+    expect([fenced.state, fenced.fenced, !!fenced.noNetwork], why(fenced)).to.deep.equal(["passed", true, false]);
+    expect(probed(repo)).to.deep.equal({ direct: "REFUSED", unlisted: "REFUSED", listed: "OPEN" });
+    await fenceOff();
+    const control = await press(repo, "net");
+    expect(control.state, why(control)).to.equal("passed");
+    expect(probed(repo)).to.deep.equal(all(tried, "OPEN"));
+  });
+
+  it("at its time limit the check and what it started are gone, and it reads Quá giờ (AC15)", async function () {
+    if (linux) this.skip();
+    await open();
+    // "same" stays in the check's process group; "own" (macOS) leaves it for a session of its own while its parent still runs
+    const wait = windows
+      ? [
+          "$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' -NoNewWindow -PassThru -RedirectStandardOutput ping.flag",
+          "Set-Content -Path same.pid -Value $c.Id",
+          "Start-Sleep -Seconds 300",
+        ]
+      : ["sleep 300 &", "echo $! > same.pid", `perl -MPOSIX -e 'setsid() != -1 or die; exec "sleep", "300"' &`, "echo $! > own.pid", "wait"];
+    const repo = repoWith("limit", { wait: `${wait.join("\n")}\n` });
+    await approve(repo, [check("wait", { minutes: 1 })]);
+    const names = mac ? ["same", "own"] : ["same"];
+    let pids: number[] = [];
+    try {
+      const id = await start(repo, "wait");
+      pids = await until("what the check starts to be running", 40000, () => {
+        const found = names.map((n) => Number(readFileSync(join(repo, `${n}.pid`), "utf8").trim()));
+        return found.every((p) => p > 0 && alive(p)) ? found : null;
+      }).catch(async (e) => {
+        throw new Error(`${e.message}: ${why(await runOf(repo, "wait"))}`);
+      });
+      if (mac) {
+        const group = (pid: number) => Number(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+        await until("the second child to lead a group of its own", 10000, () => group(pids[1]) === pids[1]);
+        expect(group(pids[0])).to.not.equal(pids[0]);
+      }
+      const going = await runOf(repo, "wait");
+      expect(going.state, why(going)).to.equal("running");
+      const run = await ended(repo, "wait", id, 150000);
+      expect([run.state, run.fenced], why(run)).to.deep.equal(["timeout", mac]);
+      expect(Date.parse(run.endedAt) - Date.parse(run.startedAt)).to.be.at.least(59000);
+      await until("what the check started to be gone", 10000, () => pids.every((p) => !alive(p)));
+    } finally {
+      for (const p of pids) if (alive(p)) process.kill(p, "SIGKILL");
+    }
+  });
+
+  it("a Lượt giao that ends Xong queues the approved checks, and they run with the app closed (AC30, AC31)", async function () {
+    if (linux) this.skip();
+    await open();
+    // "hold" runs until the test lets it go, so "after" (not "bắt buộc") is still waiting when the app quits
+    const hold = windows
+      ? "$end = (Get-Date).AddSeconds(120)\nwhile (!(Test-Path go.flag)) { if ((Get-Date) -gt $end) { exit 1 }; Start-Sleep -Milliseconds 500 }\nexit 0\n"
+      : 'i=0\nwhile [ ! -f go.flag ]; do\n  i=$((i+1))\n  [ "$i" -gt 240 ] && exit 1\n  sleep 0.5\ndone\n';
+    const after = windows ? "Set-Content -Path after.flag -Value ran\n" : "echo ran > after.flag\n";
+    const other = repoWith("failed-run", { after });
+    await approve(other, [check("after")]);
+    const repo = repoWith("closed", { hold, after });
+    await approve(repo, [check("hold"), check("after", { required: false })]);
+    await give(other, "failed");
+    await give(repo, "succeeded");
+    const queued = await untilRows(
+      "one check to run and the other to wait",
+      60000,
+      async () => [await runOf(repo, "hold"), await runOf(repo, "after")],
+      ([first, second]) => first?.state === "running" && second?.state === "waiting",
+    );
+    expect(await runOf(other, "after"), "a failed lần chạy queues none").to.not.be.ok;
+
+    const host = (await running(browser)).host;
+    await invoke(browser, "quit_request");
+    await dialogShown(browser);
+    await clickAndQuit(browser, button("Giữ chạy nền", "Keep running"));
+    await closeApp(browser);
+    browser = null;
+    expect(alive(host), "the host outlives the app").to.equal(true);
+    expect(existsSync(join(repo, "after.flag")), "the second check has not run yet").to.equal(false);
+    writeFileSync(join(repo, "go.flag"), "");
+    await until("the waiting check to run with the app closed", 90000, () => existsSync(join(repo, "after.flag")));
+
+    await open();
+    expect(hostInfo()!.pid).to.equal(host);
+    for (const run of queued) {
+      const now = await ended(repo, run.name, run.id);
+      expect([run.name, now.state], why(now)).to.deep.equal([run.name, "passed"]);
+    }
+  });
+
+  it(`Xong ${linux ? "is not held on a host that runs no checks" : "is refused until the required check passes"} (AC45)`, async () => {
+    await open();
+    const repo = repoWith("close", { gate: windows ? "if (Test-Path pass.flag) { exit 0 }\nexit 1\n" : "test -f pass.flag\n" });
+    await approve(repo, [check("gate")]);
+    const id = await give(repo, "succeeded");
+    const unmet = async () => (await call(browser, "host_check_unmet", { args: { item: id } })).unmet;
+    const close = async () => {
+      const now = await item(id);
+      return attempt(browser, "host_item_close", { args: { id, shownStatus: now.status, shownRev: now.rev } });
+    };
+    if (!linux) {
+      const red = await ended(repo, "gate");
+      expect(red.state, why(red)).to.equal("failed");
+      expect(await unmet()).to.deep.equal([{ name: "gate", state: "failed" }]);
+      const refusal = (await close()).err;
+      expect(refusal?.code).to.equal("gate_required");
+      expect(refusal?.message).to.match(/(Kiểm tra chưa đạt|Checks not passed): gate \(/);
+      expect((await item(id)).status).to.not.equal("done");
+      // the flag is ignored by git: the content is the same, and only a new run of the check changes the answer
+      writeFileSync(join(repo, "pass.flag"), "");
+      const green = await press(repo, "gate");
+      expect(green.state, why(green)).to.equal("passed");
+    } else {
+      // the app does not ask such a host for results: it answers with AC54's sentence
+      const no = await refused(browser, "host_check_results", { args: { folder: repo } });
+      expect(no.code).to.equal("host_too_old");
+      expect(no.message).to.match(/(trên Linux|on Linux)/);
+    }
+    expect(await unmet()).to.deep.equal([]);
+    expect((await close()).err).to.equal(undefined);
+    expect((await item(id)).status).to.equal("done");
+  });
+});
