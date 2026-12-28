@@ -217,6 +217,22 @@ eq(lists([host({ gates: hundred.slice(1) })]).need.notes, [], "99 pending gates"
 const twice = lists([host({ tasks: [task("x", "succeeded")], running: [task("x", "running", { updatedAt: at(2) })] })]);
 eq([keys(twice.running), keys(twice.done)], [[], ["task-local-x"]], "each Task once, the newest winning");
 
+// AC43: a run that failed on a check names it; no other run does, whatever it carries
+const unmet = lists([
+  host({
+    runs: [
+      run("f", "failed", { failedChecks: ["test", "li\u200dnt"], endedAt: at(1) }),
+      run("g", "failed", { failedChecks: [], endedAt: at(2) }),
+      run("h", "failed", { endedAt: at(3) }),
+      run("i", "done", { failedChecks: ["test"], endedAt: at(4) }),
+    ],
+  }),
+]);
+eq(
+  unmet.done.rows.map((r) => r.note),
+  ["Quy trình · Kiểm tra chưa đạt: test, li⟨U+200D⟩nt", "Quy trình", "Quy trình", "Quy trình"],
+  "the checks a run failed on",
+);
 const full = lists([
   host({
     tasks: [
@@ -618,6 +634,7 @@ const NAMED: Record<string, string[]> = {
   "@/lib/useViec": ["useViecBoard", "useViecCaps", "useViecConsumer"],
   "@/lib/useAgentBoard": ["useAgentActivity", "useHostRoles"],
   "@/components/ConfirmHost": ["confirmDialog"],
+  "@/lib/checks": ["visibleCommand"],
 };
 const CORE = "@tauri-apps/api/core";
 

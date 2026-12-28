@@ -6,6 +6,8 @@ import {
   addCheckProblem,
   checkSuggestions,
   arrived,
+  networkLine,
+  noRunWords,
   fillChecks,
   formOf,
   formOk,
@@ -22,6 +24,7 @@ import {
   voidWhy,
   ago,
   anyOpen,
+  canRunRequired,
   changedWords,
   checksGate,
   duration,
@@ -114,8 +117,33 @@ eq([formOk(tr, formOf(list)), formOk(tr, formOf(null)), formOk(tr, { checks: [],
 const many = (n: number) => ({ checks: Array.from({ length: n }, (_, i) => newRow(`c${i}`, "x")), prepare: "" });
 eq([formOk(tr, many(MAX_CHECKS)), formOk(tr, many(MAX_CHECKS + 1))], [true, false], "ten checks");
 
-eq(fillChecks({ canFence: true, canRun: true, repo: "/r/app", lists: [list] }), { canFence: true, canRun: true, repo: "/r/app", lists: [list] }, "answer");
-eq(fillChecks(undefined), { canFence: false, canRun: false, repo: null, lists: [] }, "no answer");
+eq(
+  fillChecks({ canFence: true, canRun: true, os: "linux", repo: "/r/app", lists: [list] }),
+  { canFence: true, canRun: true, os: "linux", repo: "/r/app", lists: [list] },
+  "answer",
+);
+eq(fillChecks(undefined), { canFence: false, canRun: false, os: null, repo: null, lists: [] }, "no answer");
+eq(fillChecks({ os: null }).os, null, "a host that does not say its system");
+
+// AC54 (10.7): only a Linux host that runs no check has its own words
+const AC10 = "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
+eq(
+  ["linux", "macos", "windows", null, undefined, "Linux"].map(noRunWords),
+  ["Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.", AC10, AC10, AC10, AC10, AC10],
+  "the words for a host that runs no check",
+);
+// AC63: the last line of the approval question
+eq(
+  [networkLine(true, true), networkLine(true, false), networkLine(false, true), networkLine(false, false)],
+  [
+    "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt.",
+    "Lệnh kiểm tra chạy trong hàng rào và không có mạng.",
+    null,
+    null,
+  ],
+  "the network line",
+);
+for (const key of [noRunWords("linux"), noRunWords(null), networkLine(true, true)!, networkLine(true, false)!]) tr(key);
 
 // a save with no answer: the list read again says whether it arrived
 const sent = toSave("/r/app", formOf(list), true);
@@ -306,6 +334,8 @@ eq(notes(tr, run({ state: "refused", message: "Thư mục không còn." }), resu
 eq(notes(tr, run({ state: "failed", exitCode: undefined, message: "Không khởi động được pnpm." }), results())[0].tone, "error", "program");
 eq(said({ fenced: false }), ["Lệnh đã chạy với toàn quyền của bạn trên máy đó."], "unfenced");
 eq(said({ fenced: false, state: "running", endedAt: undefined }), [], "not said of a run that goes");
+eq(said({ state: "stopped", reason: "stop" }), ["Đã dừng cùng mọi việc tự động."], "stopped with all automatic work");
+eq(said({ state: "stopped" }), [], "the owner's own stop says no more than Đã dừng");
 eq(said({ state: "lost" }), ["Host khởi động lại khi lệnh đang chạy. Không tự chạy lại."], "lost");
 eq(said({ flagged: ["package\u200b.json"] }), ["Tác tử đã sửa package⟨U+200B⟩.json: nó quyết định kiểm tra chạy gì."], "flagged");
 
@@ -330,6 +360,11 @@ eq(withRuns(results(), [waiting]).checks[0].run, waiting, "the answer of a press
 eq(withRuns(one(run({ id: "r2", state: "running" })), [waiting]).checks[0].run?.state, "running", "a later read of that run stays");
 eq(withRuns(results(), [run({ id: "p1", name: "", state: "waiting" })]).prepare?.id, "p1", "the preparing command");
 
+eq(
+  ["toString", "constructor"].map((state) => rowState(run({ state: state as CheckRun["state"] }))),
+  ["refused", "refused"],
+  "no inherited name is a state",
+);
 eq(fillResults(undefined), { repo: null, list: null, checks: [], prepare: null }, "no answer");
 
 for (const word of Object.values(STATE_WORD)) tr(word);
@@ -360,7 +395,7 @@ eq(
 );
 eq(
   seen((r) => r.reason),
-  ["approval", "fence", "folder", "gone", "port", "prepare", "program", "unmeasured"],
+  ["approval", "fence", "folder", "gone", "port", "prepare", "program", "stop", "unmeasured"],
   "every reason",
 );
 eq(
@@ -374,6 +409,18 @@ eq(
   "every wait",
 );
 eq([headline(wire.results.approved), runLocked(wire.results.void), runLocked(wire.results.folderGone)], [{ kind: "unmet", count: 1 }, true, true], "results");
+// "Chạy kiểm tra" beside the close question
+eq(
+  [
+    canRunRequired(wire.results.approved),
+    canRunRequired(wire.results.void),
+    canRunRequired(wire.results.folderGone),
+    canRunRequired(wire.results.outsideGit),
+    canRunRequired(results({ checks: [{ name: "test", required: false, run: null }] })),
+  ],
+  [true, false, false, false, false],
+  "only a list that can run and requires a check",
+);
 eq(fillResults(results({ folderGone: true, unmeasured: "x" })), results({ folderGone: true, unmeasured: "x" }), "answer");
 
 // ports of a check (10.7): typed by any separator, sent by number and sorted, left out when there is none

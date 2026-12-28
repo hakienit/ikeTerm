@@ -539,6 +539,7 @@ const START_COMMANDS = [
   "pty_write",
   "worktree_add",
   "worktree_run_check",
+  "host_check_run",
   "job_write_script",
 ];
 const BOARD_CMDS = ["host_agent_def_list", "role_list", "eval_stats", "workflow_get", "host_agent_activity"];
@@ -583,7 +584,27 @@ type Pins = { commands: Record<string, number>; imports: string[]; props?: strin
 const VIEC_GIVE = "src/components/viec/ViecGive.tsx";
 const AGENTS_BOARD = "src/components/AgentsBoard.tsx";
 const VIEC_VIEW = "src/components/viec/ViecView.tsx";
+// V4-6: the question of "Đóng dù chưa đạt" calls no command itself
+const CLOSE_UNMET = "src/components/viec/CloseUnmet.tsx";
 const MOUNTS: Record<string, Pins> = {
+  [CLOSE_UNMET]: {
+    commands: {},
+    imports: [
+      "react",
+      "@/components/ChecksPart",
+      "@/components/ui/badge",
+      "@/components/ui/button",
+      "@/components/ui/dialog",
+      "@/lib/checks",
+      "@/lib/i18n",
+      "@/lib/transcript",
+      "@/lib/useChecks",
+      "@/lib/viec",
+      "@/lib/workflows",
+      "@/types",
+      "lucide-react",
+    ],
+  },
   [VIEC_GIVE]: {
     commands: {
       host_status: 1,
@@ -674,6 +695,7 @@ const MOUNTS: Record<string, Pins> = {
       "@/components/ui/segmented",
       "@/components/ui/switch",
       "@/components/viec/ColumnRuleBox",
+      "@/components/viec/CloseUnmet",
       "@/components/viec/ColumnRulesConvert",
       "@/components/viec/ViecDetail",
       "@/components/viec/ViecDialogs",
@@ -683,6 +705,7 @@ const MOUNTS: Record<string, Pins> = {
       "@/lib/framework",
       "@/lib/i18n",
       "@/lib/trace",
+      "@/lib/transcript",
       "@/lib/useColumnRules",
       "@/lib/useViec",
       "@/lib/utils",
@@ -1066,6 +1089,11 @@ yes(
 for (const f of PURE) eq(scan(read(f), f, "pure"), [], `Gate C scan of ${f}`);
 eq(scan(read(WRAPPER), WRAPPER, "wrapper"), [], `Gate C scan of ${WRAPPER}`);
 for (const [f, pins] of Object.entries(MOUNTS)) eq(scan(read(f), f, "mount", pins), [], `Gate C scan of ${f}`);
+// V4 14.2: closing never starts a check. The dialog starts one in one place, the click of its own button
+const dialog = code(read(CLOSE_UNMET));
+eq([dialog.match(/\.run\b/g)?.length, /onClick=\{\(\) => void c\.run\(\)/.test(dialog)], [1, true], "CloseUnmet starts checks only from its button");
+// ChecksPart.tsx also exports the part that starts checks: the dialog takes its table of looks and nothing else
+eq(dialog.match(/^import [^;]*ChecksPart[^;]*;/gm), ['import { LOOK } from "@/components/ChecksPart";'], "CloseUnmet takes only LOOK from ChecksPart");
 const agentsFiles = walk("src/components/agents/");
 yes(
   agentsFiles.some((f) => f.endsWith("/FlowLines.tsx")),

@@ -7,6 +7,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { tr } from "@/lib/i18n";
 import type { Task } from "@/lib/tasks";
+import type { CheckUnmet } from "@/types";
 import { safeUrl } from "@/lib/trace";
 import {
   ITEM_STATUSES,
@@ -181,6 +182,8 @@ export const itemCreate = (a: ItemCreate) => write<ItemOk>("host_item_create", a
 export const itemEdit = (a: ItemEdit) => write<ItemOk>("host_item_edit", a);
 export const itemMove = (a: ItemMove) => write<ItemOk>("host_item_move", a);
 export const itemClose = (a: ItemClose) => write<ItemOk>("host_item_close", a);
+/** What "Xong" would be refused for now; [] when it would close, and on a host that does not tell (V4 14.2). Not `host_item_*`: an old host must not hide the board. */
+export const itemUnmet = (a: { item: string }) => call<{ unmet: CheckUnmet[] }>("host_check_unmet", a);
 export const itemBlock = (a: { id: string; blocked: boolean; reason?: string }) => write<ItemOk>("host_item_block", a);
 export const itemLink = (a: { item: string; task: string }) => write<ItemOk>("host_item_link", a);
 export const itemUnlink = (a: { task: string }) => write<null>("host_item_unlink", a).then(() => undefined);

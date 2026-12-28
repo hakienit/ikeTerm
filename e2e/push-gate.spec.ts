@@ -686,3 +686,202 @@ test("IKE-373: in Quy trình a slower, older read of the gates never overwrites 
   });
   await expect(error).toContainText("the second try failed");
 });
+
+// V4-5 (AC43): the checks of a stage in the run's view, and the note of a gate whose content a check fixer changed.
+
+const checked = (checks: any[], more: Record<string, unknown> = {}) => ({ ...stage("ship", "Push"), state: "failed", checks, ...more });
+const checkRow = {
+  id: "ck-1",
+  name: "test",
+  command: "npm test",
+  state: "failed",
+  askedAt: "2026-12-10T10:00:00Z",
+  startedAt: "2026-12-10T10:00:00Z",
+  endedAt: "2026-12-10T10:00:05Z",
+  exitCode: 1,
+  output: "1 test failed",
+};
+
+test("a stage lists its checks with their words, and asks the output only when a check is opened", async ({ page }) => {
+  const checks = [
+    { name: "test", state: "failed", id: "ck-1", exitCode: 1, fenced: false, flagged: ["package.json"] },
+    { name: "lint", state: "never" },
+    { name: "build", state: "stale", id: "ck-gone" },
+  ];
+  const view = await openRun(page, [], { checkRunsById: { "ck-1": checkRow }, records: { local: {} } } as any, [
+    checked(checks, { checkFixes: ["tk-f1", "tk-f2"] }),
+  ]);
+  const ship = view.getByTestId("run-stage-ship");
+  const first = ship.getByTestId("stage-check-test");
+  await expect(first).toContainText("Không đạt");
+  await expect(first).toContainText("Mã thoát 1");
+  await expect(first).toContainText("Không rào");
+  await expect(first).toContainText("Tác tử đã sửa package.json: nó quyết định kiểm tra chạy gì.");
+  await expect(ship.getByTestId("stage-check-lint")).toContainText("Chưa chạy");
+  await expect(ship.getByTestId("stage-check-lint").locator("summary")).toHaveCount(0);
+  await expect(ship).toContainText("Sửa kiểm tra 2");
+  expect(await callsTo(page, "host_check_get")).toHaveLength(0);
+
+  // by keyboard
+  await first.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(first.getByRole("group", { name: "Đầu ra" })).toHaveText("1 test failed");
+  await expect(first).toContainText("npm test");
+  // only the opened one (the dev build runs an effect twice)
+  expect([...new Set((await callsTo(page, "host_check_get")).map((c) => c.args.args.id))]).toEqual(["ck-1"]);
+
+  const gone = ship.getByTestId("stage-check-build");
+  await expect(gone).toContainText("Cũ");
+  await gone.locator("summary").click();
+  await expect(gone).toContainText("Đầu ra không còn được giữ.");
+});
+
+test("an output that cannot be read says why and is asked again with Thử lại", async ({ page }) => {
+  const view = await openRun(page, [], { checkRunsById: { "ck-1": checkRow } } as any, [checked([{ name: "test", state: "failed", id: "ck-1" }])]);
+  await refuseCalls(page, "host_check_get", "args", "host went away");
+  const row = view.getByTestId("stage-check-test");
+  await row.locator("summary").click();
+  await expect(row.getByRole("alert")).toContainText("Không đọc được kết quả kiểm tra: host went away");
+  await refuseCalls(page, "host_check_get", "args", null);
+  await row.getByRole("button", { name: "Thử lại" }).click();
+  await expect(row.getByRole("group", { name: "Đầu ra" })).toHaveText("1 test failed");
+});
+
+test("a run without checks draws no check list", async ({ page }) => {
+  const view = await openRun(page, []);
+  await expect(view.getByTestId("run-stage-ship")).toBeVisible();
+  await expect(view.getByRole("list", { name: "Kiểm tra" })).toHaveCount(0);
+});
+
+const FIXED = "Người sửa đã đổi tệp sau khi các bước chạy xong.";
+const DECIDING = "Trong các tệp đã đổi có tệp quyết định kiểm tra chạy gì.";
+
+test("both kinds of gate say that a check fixer changed files, where they are approved", async ({ page }) => {
+  const plain: any = stagePushGate({ id: "gt-2", stage: "check", label: "Approve the build", checkFix: { deciding: true } });
+  delete plain.push;
+  const view = await openRun(page, [stagePushGate({ checkFix: { deciding: false } }), plain], {}, [stage("check", "Check"), stage("ship", "Push")]);
+  const inline = view.getByTestId("run-stage-check").getByTestId("gate-check-fix");
+  await expect(inline).toContainText(FIXED);
+  await expect(inline).toContainText(DECIDING);
+  const dialog = await openDialog(page);
+  await expect(dialog.getByTestId("push-gate-check-fix")).toContainText(FIXED);
+  await expect(dialog.getByTestId("push-gate-check-fix")).not.toContainText(DECIDING);
+});
+
+test("a run that failed on a check offers to run the stage's checks again", async ({ page }) => {
+  const failed = {
+    ...run("Ship it", [checked([{ name: "test", state: "failed", id: "ck-1" }])]),
+    state: "failed",
+    failedChecks: ["test"],
+    settings: { runtime: "claude" },
+  };
+  const view = await openRun(page, [], { wfRuns: [failed] } as any);
+  await expect(view.getByRole("button", { name: "Chạy lại kiểm tra của chặng" })).toBeVisible();
+  await expect(view.getByRole("button", { name: "Chạy tiếp từ bước hỏng" })).toHaveCount(0);
+});
+
+// the host pushes `wfrun.updated` when the row of a stage's check moves (R10)
+const moved = async (page: Page, stages: any[]) => {
+  const next = { ...run("Ship it", stages) };
+  await setFake(page, { wfRuns: [next] } as any);
+  await emit(page, "task-event", { kind: "wfrun.updated", task: {}, execution: null, run: next });
+};
+const one = (state: string) => [checked([{ name: "test", state, id: "ck-1" }], { state: "running" })];
+
+test("a check's word and its open output are read again on wfrun.updated", async ({ page }) => {
+  const view = await openRun(page, [], { checkRunsById: { "ck-1": checkRow } } as any, one("waiting"));
+  const row = view.getByTestId("stage-check-test");
+  await expect(row).toContainText("Chờ chạy");
+  await row.locator("summary").click();
+  await expect(row.getByRole("group", { name: "Đầu ra" })).toHaveText("1 test failed");
+  await setFake(page, { checkRunsById: { "ck-1": { ...checkRow, output: "all passed" } } } as any);
+  await moved(page, one("passed"));
+  await expect(row).toContainText("Đạt");
+  await expect(row.getByRole("group", { name: "Đầu ra" })).toHaveText("all passed");
+});
+
+test("the run is read one at a time, so an older answer never stands over a newer one", async ({ page }) => {
+  const view = await openRun(page, [], {}, one("waiting"));
+  const row = view.getByTestId("stage-check-test");
+  await expect(row).toContainText("Chờ chạy");
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) => {
+      if (c !== "wfrun_get" || w.__late) return invoke(c, a, o);
+      const answer = invoke(c, a, o);
+      return new Promise((done) => (w.__late = () => done(answer)));
+    };
+  });
+  await moved(page, one("waiting"));
+  await expect.poll(() => page.evaluate(() => !!(window as any).__late)).toBe(true);
+  await moved(page, one("running"));
+  await page.waitForTimeout(200);
+  await expect(row).toContainText("Chờ chạy");
+  await page.evaluate(() => (window as any).__late());
+  await expect(row).toContainText("Đang chạy");
+});
+
+test("a host that is gone or stopping is said as not ready, and Thử lại keeps the keyboard in the check", async ({ page }) => {
+  const view = await openRun(page, [], { checkRunsById: { "ck-1": checkRow } } as any, one("failed"));
+  await refuseCalls(page, "host_check_get", "args", { code: "host_stopping", message: "x" } as any);
+  const row = view.getByTestId("stage-check-test");
+  await row.locator("summary").click();
+  await expect(row.getByRole("status")).toContainText("Host chưa sẵn sàng.");
+  await expect(row.getByRole("alert")).toHaveCount(0);
+  await refuseCalls(page, "host_check_get", "args", null);
+  await row.getByRole("button", { name: "Thử lại" }).press("Enter");
+  await expect(row.getByRole("group", { name: "Đầu ra" })).toHaveText("1 test failed");
+  await expect(row.locator("summary")).toBeFocused();
+});
+
+test("a remote host that is not connected is sent no host_check_get", async ({ page }) => {
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [],
+    wfRuns: [],
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: { h1: { workflows: [], runs: [run("Remote run", one("failed"))], gates: [] } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("run-h1/wr-1").click();
+  const row = page.getByTestId("stage-check-test");
+  await expect(row).toBeVisible();
+  await emit(page, "host-state", { hostId: "h1", state: "lost" });
+  await row.locator("summary").click();
+  await expect(row.getByRole("status")).toHaveText("Host chưa sẵn sàng.");
+  expect(await callsTo(page, "host_check_get")).toHaveLength(0);
+});
+
+test("an unknown state word reads as Không chạy, and hidden characters in a name are seen", async ({ page }) => {
+  const view = await openRun(page, [], {}, [
+    checked([
+      { name: "a", state: "toString" },
+      { name: "b", state: "later" },
+      { name: "te\u200dst", state: "failed" },
+    ]),
+  ]);
+  await expect(view.getByTestId("stage-check-a")).toContainText("Không chạy");
+  await expect(view.getByTestId("stage-check-b")).toContainText("Không chạy");
+  await expect(view.getByRole("list", { name: "Kiểm tra" })).toContainText("te⟨U+200D⟩st");
+});
+
+test("Trang chủ names the checks a run failed on, with nothing hidden in them", async ({ page }) => {
+  const failed = { ...run("Ship it"), state: "failed", endedAt: new Date().toISOString(), failedChecks: ["te\u200dst", "lint"] };
+  await boot(page, { hostWorkflows: true, wfWorkflows: [], wfRuns: [failed] } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Trang chủ" }).click();
+  await expect(page.getByText("Quy trình · Kiểm tra chưa đạt: te⟨U+200D⟩st, lint")).toBeVisible();
+});
+
+test("the question of a run that failed on checks speaks of checks, not of a failed step", async ({ page }) => {
+  const manual = { ...checked([{ name: "test", state: "failed" }]), manual: true };
+  const failed = { ...run("Ship it", [manual]), state: "failed", failedChecks: ["test"], settings: { runtime: "claude" } };
+  const view = await openRun(page, [], { wfRuns: [failed] } as any);
+  await view.getByRole("button", { name: "Chạy lại kiểm tra của chặng" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("resume-what")).toContainText("những kiểm tra của chặng chưa được tính là đạt");
+  await expect(dialog).not.toContainText("Bước hỏng");
+  await expect(dialog).toContainText("hai lần chạy có thể ghi đè lên nhau");
+  await expect(dialog).not.toContainText("đánh dấu xong");
+});

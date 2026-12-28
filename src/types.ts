@@ -135,6 +135,8 @@ export type HostStatus = {
   /** The host lists the cap `checks` (V4-1): `null` while there is no host, absent on an older Tauri build. */ checks?: boolean | null;
   /** The host lists the cap `checks.run` (V4-2): `null` while there is no host, absent on a build with no `host_check_*` run commands. */ checksRun?:
     boolean | null;
+  /** This machine's host only: `macos`, `windows` or `linux`; null or absent: not said (10.7). */
+  os?: string | null;
   sessions: HostSession[];
 };
 
@@ -163,14 +165,19 @@ export type CheckList = {
   approvedAt: string;
 };
 /** `repo`: the main worktree the asked folder stands for, the path to save. null when none was asked, or it is in no git repo. */
-/** `canRun`: the asked host runs checks; filled by the app from the host's caps, not on the wire. */
-export type ChecksOk = { canFence: boolean; canRun: boolean; repo: string | null; lists: CheckList[] };
+/**
+ * `canRun`: the asked host runs checks; filled by the app from the host's caps, not on the wire. `os`: the asked host's system
+ * (`ChecksHere.os`), null from a host that does not say it.
+ */
+export type ChecksOk = { canFence: boolean; canRun: boolean; os: string | null; repo: string | null; lists: CheckList[] };
 /** `checks: []` with `prepare: null` removes the list. */
 export type CheckSave = { repo: string; checks: CheckDef[]; prepare: string | null; canFence: boolean };
 export type CheckSaved = { list: CheckList | null };
 
 // Running the checks (V4-2, docs/v4-quality-gates-spec.md 10.7).
 export type CheckState = "waiting" | "running" | "passed" | "failed" | "timeout" | "stopped" | "lost" | "refused";
+/** A required check that is not "Đạt" (`check.unmet`, V4 14.2). `state`: a `CheckState`, "never" or "stale". `name` "": the list cannot be read. */
+export type CheckUnmet = { name: string; state: string };
 /** Why a passed or failed result no longer counts; the first that holds, in this order. */
 export type CheckStale = "approval" | "command" | "self" | "run" | "unmeasured" | "content";
 export type CheckRun = {

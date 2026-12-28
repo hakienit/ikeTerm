@@ -3,6 +3,8 @@
 // returns. docs/v1-4-desktop-board-spec.md 13.2. Pure code (no Tauri, no React): src/lib/viec.check.ts runs it under node.
 // Every user-facing text is in the component; this file returns codes, except the six status words (a key of the English table).
 // the one shape of a line of the host log lives with the timeline that reads it (a type only: erased, so node runs this file without React)
+import type { CheckUnmet } from "../types.ts";
+export type { CheckUnmet };
 import type { LogEvent } from "../components/HostTimelineView.tsx";
 import type { RuleReason } from "./columnRules.ts";
 import type { ExecutionObserved, GateKind, GateState, PlanState, StageState, TaskObserved } from "./tasks.ts";
@@ -204,7 +206,7 @@ export type ItemList = { status?: ItemStatus; parent?: string; limit?: number; b
 export type ItemEvents = { item: string; limit?: number; before?: number }; // cursor: seq
 export type AuditList = { limit?: number; before?: number; item?: string; target?: string; kind?: string }; // cursor: num
 export type ItemMove = { id: string; to: ItemTarget; shownStatus: ItemStatus; shownRev: number };
-export type ItemClose = { id: string; shownStatus: ItemStatus; shownRev: number };
+export type ItemClose = { id: string; shownStatus: ItemStatus; shownRev: number; unmet?: CheckUnmet[] };
 export type ItemBlock = { id: string; blocked: boolean; reason?: string };
 export type ItemLink = { item: string; task: string };
 export type ItemUnlink = { task: string };
@@ -263,7 +265,13 @@ export const moveArgs = (item: Pick<WorkItem, "id" | "status" | "rev">, to: Item
   shownRev: item.rev,
 });
 /** `item.close` args, the same way. */
-export const closeArgs = (item: Pick<WorkItem, "id" | "status" | "rev">): ItemClose => ({ id: item.id, shownStatus: item.status, shownRev: item.rev });
+export const closeArgs = (item: Pick<WorkItem, "id" | "status" | "rev">, unmet?: CheckUnmet[]): ItemClose => ({
+  id: item.id,
+  shownStatus: item.status,
+  shownRev: item.rev,
+  // only what the owner was shown and agreed to, as the host said it (V4 14.2)
+  ...(unmet && { unmet }),
+});
 
 export const TITLE_MAX = 200;
 export const REASON_MAX = 200;

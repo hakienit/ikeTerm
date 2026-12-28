@@ -43,6 +43,15 @@
       "waitsFor": "port",
       "askedAt": "2026-12-27T09:56:00Z"
     },
+    "stoppedBySwitch": {
+      "id": "ck-switch",
+      "name": "lint",
+      "command": "npm run lint",
+      "state": "stopped",
+      "reason": "stop",
+      "askedAt": "2026-12-27T08:00:00Z",
+      "endedAt": "2026-12-27T08:00:04Z"
+    },
     "waitingPlace": {
       "id": "ck-place",
       "name": "test",

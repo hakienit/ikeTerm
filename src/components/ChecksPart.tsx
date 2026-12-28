@@ -1,6 +1,6 @@
 // "Kiểm tra" on a Việc and on a Task (V4-3, AC25 to AC29). Every text from the host is a JSX text child: a command and an output are never markup
 // or a link. A button that is off keeps its focus (`aria-disabled`), and one button per row turns from "Chạy lại" into "Dừng".
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Ban,
   ChevronRight,
@@ -31,6 +31,7 @@ import {
   keptOutput,
   metaLine,
   noNetwork,
+  noRunWords,
   notes,
   OPEN_CHECK_SETTINGS,
   PREPARE_MINUTES,
@@ -49,7 +50,7 @@ import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 import type { CheckResults, CheckRun } from "@/types";
 
-const LOOK: Record<RowState, { tone: "busy" | "error" | "waiting" | "outline"; icon: typeof Ban }> = {
+export const LOOK: Record<RowState, { tone: "busy" | "error" | "waiting" | "outline"; icon: typeof Ban }> = {
   never: { tone: "outline", icon: CircleDashed },
   waiting: { tone: "waiting", icon: Clock },
   running: { tone: "busy", icon: LoaderCircle },
@@ -204,7 +205,7 @@ export function ChecksPart({
   };
 
   const body = () => {
-    if (c.gate === "old") return alert("warning", tr("Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới."));
+    if (c.gate === "old") return alert("warning", c.old.said ? visible(c.old.said) : tr(noRunWords(c.old.os)));
     if (!source) return <p className={muted}>{tr("Việc này chưa có Lượt giao nên chưa có thư mục để kiểm tra. “Xong” không bị chặn.")}</p>;
     const failed = c.error && alert("error", [tr("Không đọc được kết quả kiểm tra: {why}", { why: visible(c.error) }), <span key="r">{retry}</span>]);
     if (!r) {
@@ -304,6 +305,22 @@ export function ChecksPart({
   );
 }
 
+/** The box of a kept output: it takes the focus, so the arrow keys scroll it. */
+export function Output({ text, ref }: { text: string; ref?: Ref<HTMLDivElement> }) {
+  return (
+    <div
+      ref={ref}
+      role="group"
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long output is scrolled with the arrow keys
+      tabIndex={0}
+      aria-label={tr("Đầu ra")}
+      className="max-h-64 overflow-auto rounded-lg bg-muted p-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <pre className="font-mono text-xs break-all whitespace-pre-wrap">{text}</pre>
+    </div>
+  );
+}
+
 /** The command, how it ended and what it said, closed until asked for (AC26). */
 function Result({ run, folder, now }: { run: CheckRun; folder: string; now: number }) {
   const output = useRef<HTMLDivElement>(null);
@@ -334,18 +351,7 @@ function Result({ run, folder, now }: { run: CheckRun; folder: string; now: numb
           {field(tr("Thời gian"), took(tr, run, now) ?? "—")}
         </dl>
         {note && <p className={muted}>{note}</p>}
-        {text !== null && (
-          <div
-            ref={output}
-            role="group"
-            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long output is scrolled with the arrow keys
-            tabIndex={0}
-            aria-label={tr("Đầu ra")}
-            className="max-h-64 overflow-auto rounded-lg bg-muted p-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <pre className="font-mono text-xs break-all whitespace-pre-wrap">{text}</pre>
-          </div>
-        )}
+        {text !== null && <Output ref={output} text={text} />}
       </div>
     </details>
   );

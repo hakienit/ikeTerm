@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
+  networkLine,
+  noRunWords,
   arrived,
   fillChecks,
   formOf,
@@ -157,9 +159,9 @@ type Read =
   | { phase: "old" }
   | { phase: "down" }
   | { phase: "failed"; error: string }
-  | { phase: "ready"; canFence: boolean; canRun: boolean; main: string | null };
+  | { phase: "ready"; canFence: boolean; canRun: boolean; os: string | null; main: string | null };
 
-const oldHost = () => tr("Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.");
+const oldHost = () => tr(noRunWords(null));
 
 /** The list of one host and repo. Mounted again for another one, so nothing of the last one is left. */
 function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLists: (lists: CheckList[]) => void }) {
@@ -170,6 +172,8 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   const [first, setFirst] = useState<CheckForm>(() => formOf(null));
   const [asking, setAsking] = useState<CheckSave | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const edits = useRef(0);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [turn, setTurn] = useState(0);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -197,7 +201,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
         setStored(list);
         show(list ? formOf(list) : suggestion(guess));
         if (all && hostId !== LOCAL_HOST) onLists(all.lists);
-        setRead({ phase: "ready", canFence: (own ?? all)!.canFence, canRun: (own ?? all)!.canRun, main: own?.repo ?? null });
+        setRead({ phase: "ready", canFence: (own ?? all)!.canFence, canRun: (own ?? all)!.canRun, os: (own ?? all)!.os, main: own?.repo ?? null });
       } catch (e) {
         if (!live) return;
         const { code, message } = asHostError(e);
@@ -220,7 +224,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   const removing = isEmpty(form);
   const canSave = ready && !saving && (unsaved || voided) && !(removing && !stored) && formOk(tr, form);
 
-  const set = (patch: Partial<CheckForm>) => (setForm((f) => ({ ...f, ...patch })), setRefusal(null));
+  const set = (patch: Partial<CheckForm>) => (edits.current++, setForm((f) => ({ ...f, ...patch })), setRefusal(null));
   const setRow = (id: number, patch: Partial<CheckRow>) => set({ checks: form.checks.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
   function move(i: number, by: -1 | 1) {
     const { id } = form.checks[i];
@@ -234,7 +238,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
 
   /** A folder can come to be another repo: the next question names what the host says it leads to now. */
   const follow = (now: ReturnType<typeof fillChecks>) =>
-    setRead((r) => (r.phase === "ready" ? { ...r, main: now.repo, canFence: now.canFence, canRun: now.canRun } : r));
+    setRead((r) => (r.phase === "ready" ? { ...r, main: now.repo, canFence: now.canFence, canRun: now.canRun, os: now.os } : r));
 
   function saved(list: CheckList | null) {
     setStored(list);
@@ -247,6 +251,27 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
         (all) => onLists(all.lists),
         () => {},
       );
+  }
+
+  /** Whether the host fences, runs checks and reaches the network can change while the card is open: the question says what a fresh read says.
+   * The folder it names stays the card's, and the host refuses it if it has moved. */
+  async function askToSave() {
+    if (checking) return;
+    setRefusal(null);
+    setChecking(true);
+    const at = edits.current;
+    try {
+      const { canFence, canRun, os } = await fetchList(repo);
+      setRead((r) => (r.phase === "ready" ? { ...r, canFence, canRun, os } : r));
+      // edited while the host answered: what was pressed for is not what stands now
+      if (edits.current === at) setAsking(toSave(target, form, canFence));
+    } catch (e) {
+      const { code, message } = asHostError(e);
+      if (code === "host_too_old") setRead({ phase: "old" });
+      else setRefusal(message);
+    } finally {
+      setChecking(false);
+    }
   }
 
   async function save(sent: CheckSave) {
@@ -283,6 +308,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   }
 
   const removal = !!asking && !asking.checks.length;
+  const network = asking && read.phase === "ready" ? networkLine(asking.canFence, read.canRun) : null;
   return (
     <SettingRow
       title={tr("Lệnh kiểm tra của repo")}
@@ -345,7 +371,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                 <>
                   <ShieldCheck className="size-3.5 shrink-0 text-state-busy" />
                   <span className="text-muted-foreground">
-                    {tr("Đã duyệt")}.{!read.canRun && ` ${oldHost()}`}
+                    {tr("Đã duyệt")}.{!read.canRun && ` ${tr(noRunWords(read.os))}`}
                   </span>
                 </>
               ) : null}
@@ -494,20 +520,13 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                 variant="ghost"
                 size="sm"
                 data-testid="checks-discard"
-                disabled={!unsaved || saving}
+                disabled={!unsaved || saving || checking}
                 onClick={() => (show(formOf(stored)), setRefusal(null))}
               >
                 {tr("Bỏ thay đổi")}
               </Button>
-              <Button
-                ref={saveButton}
-                type="button"
-                size="sm"
-                data-testid="checks-save"
-                disabled={!canSave}
-                onClick={() => (setRefusal(null), setAsking(toSave(target, form, read.canFence)))}
-              >
-                {removing && stored ? tr("Bỏ danh sách") : tr("Lưu và duyệt")}
+              <Button ref={saveButton} type="button" size="sm" data-testid="checks-save" disabled={!canSave} onClick={() => void askToSave()}>
+                {checking ? tr("Đang đọc…") : removing && stored ? tr("Bỏ danh sách") : tr("Lưu và duyệt")}
               </Button>
             </div>
           </>
@@ -567,6 +586,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                       />
                     ))}
                   </ul>
+                  {network && <p className="text-xs text-muted-foreground">{tr(network)}</p>}
                 </>
               )}
               <DialogFooter>

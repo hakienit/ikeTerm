@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
+import { reader } from "@/lib/checks";
 import { decideArgs, heldGates, mergeGates, runPushes, upsertGate } from "@/lib/pushGate";
 import type { Gate, TaskEvent } from "@/lib/tasks";
 import {
@@ -64,12 +65,30 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
   /** What a host takes of the Framework. */
   const taken = useMemo(() => importable(fw), [fw]);
 
+  /** The one reader of the run shown: another run gets its own, so it never waits for a slow one. */
+  const detailReader = useRef<{ key: string; read: (again: boolean) => Promise<void> } | null>(null);
   const loadDetail = useCallback((sel: Sel | null) => {
     if (!sel) return setDetail(null);
-    call<WorkflowRun>(sel.hostId, "wfrun_get", { id: sel.id }).then(
-      (r) => picked.current?.hostId === sel.hostId && picked.current.id === sel.id && setDetail({ ...r, hostId: sel.hostId }),
-      (e) => setError(String(e)),
-    );
+    const key = runKey(sel.hostId, sel.id);
+    if (detailReader.current?.key !== key) {
+      const current = () => detailReader.current === mine && !!picked.current && runKey(picked.current.hostId, picked.current.id) === key;
+      const mine = {
+        key,
+        // one read at a time, so an older answer never overwrites a newer one
+        read: reader(() =>
+          call<WorkflowRun>(sel.hostId, "wfrun_get", { id: sel.id }).then(
+            (r) => {
+              if (current()) setDetail({ ...r, hostId: sel.hostId });
+            },
+            (e) => {
+              if (current()) setError(String(e));
+            },
+          ),
+        ),
+      };
+      detailReader.current = mine;
+    }
+    void detailReader.current.read(true);
   }, []);
   // the pending gates, and the push gates approved with no link yet (pushing or failed, which the user may retry). 15 of the newest, which show the
   // push of a run that has ended (a push gate can hold 16 KiB of text and 100 listed items, and the answer must fit one frame), and the one each

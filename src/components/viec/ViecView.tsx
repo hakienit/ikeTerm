@@ -1,7 +1,7 @@
 // The Việc screen: the board, the list and the backlog of this machine's host (docs/v1-4-desktop-board-spec.md 3.2, 3.3, 13.3). It takes the place of
 // the ticket board on a host that has Việc. Nothing is dragged: every move is by the card's menu and the keyboard. A card moves only when a read
 // of the host answers. Every text from the host is a JSX text child, never markup or a link.
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ExternalLink, MoreHorizontal, Plus, RefreshCw, ScrollText, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -15,19 +15,22 @@ import { usd } from "@/components/HostTimelineView";
 import { ColumnRuleBox } from "@/components/viec/ColumnRuleBox";
 import { ColumnRulesConvert } from "@/components/viec/ColumnRulesConvert";
 import { ViecDetail } from "@/components/viec/ViecDetail";
+import { CloseUnmet } from "@/components/viec/CloseUnmet";
 import { BlockDialog, ViecForm } from "@/components/viec/ViecDialogs";
 import { ViecGive } from "@/components/viec/ViecGive";
 import { LeaveBacklogDialog, type LeaveAnswer } from "@/components/agents/LeaveBacklogDialog";
 import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
-import { itemBlock, itemClose, itemMove, openLink, useViecBoard, useViecCaps, type ViecPrefs } from "@/lib/useViec";
+import { visible } from "@/lib/transcript";
+import { itemBlock, itemClose, itemMove, itemUnmet, openLink, useViecBoard, useViecCaps, type ViecPrefs } from "@/lib/useViec";
 import {
   ITEM_STATUSES,
   STATUS_WORD,
   actionFor,
   asHostError,
   blockArgs,
+  type CheckUnmet,
   closeArgs,
   filterCards,
   moveArgs,
@@ -71,12 +74,15 @@ function ViecCard({
   showStatus,
   act,
   onOpenPr,
+  closing,
 }: {
   c: ItemCard;
   off: boolean;
   showStatus: boolean;
   act: (a: Act, c: ItemCard, from: HTMLElement | null) => void;
   onOpenPr: (url: string) => void;
+  /** The Việc whose "Xong" is going: the host measures the folder first, which can take a while. */
+  closing: string | null;
 }) {
   const it = c.item;
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
@@ -127,7 +133,11 @@ function ViecCard({
               </>
             )}
             {targets.map(({ to, a }) => (
-              <DropdownMenuItem key={to} disabled={off} onSelect={() => act(a.kind === "close" ? { kind: "close" } : { kind: "move", to: a.to }, c, trigger)}>
+              <DropdownMenuItem
+                key={to}
+                disabled={off || (a.kind === "close" && closing !== null)}
+                onSelect={() => act(a.kind === "close" ? { kind: "close" } : { kind: "move", to: a.to }, c, trigger)}
+              >
                 {a.kind === "close"
                   ? tr("Xong")
                   : to === "cancelled"
@@ -166,6 +176,11 @@ function ViecCard({
         <span data-testid="viec-blocked" className="flex min-w-0 items-baseline gap-1.5 text-state-waiting">
           <Badge variant="waiting">{tr("Bị chặn")}</Badge>
           <span className="min-w-0 break-words">{it.blockedReason}</span>
+        </span>
+      )}
+      {closing === it.id && (
+        <span role="status" className="text-(length:--text-caption) text-muted-foreground">
+          {tr("Đang đóng…")}
         </span>
       )}
       <span data-testid="viec-newest" className="text-(length:--text-caption) break-words text-muted-foreground">
@@ -261,6 +276,9 @@ export function ViecView({
   const [refusal, setRefusal] = useState<string | null>(null);
   const [ruleDlg, setRuleDlg] = useState<{ status: RuleStatus; back: HTMLElement | null } | null>(null);
   const [converting, setConverting] = useState<{ back: HTMLElement | null } | null>(null);
+  const [closing, setClosing] = useState<string | null>(null);
+  const [unmet, setUnmet] = useState<{ card: ItemCard; checks: CheckUnmet[]; back: HTMLElement | null; n: number; again: boolean } | null>(null);
+  const asked = useRef(0);
   const [leave, setLeave] = useState<{ card: ItemCard; back: HTMLElement | null; busy: boolean } | null>(null);
 
   const mine = filterCards(board.cards, { repo: prefs.repo || undefined });
@@ -296,12 +314,31 @@ export function ViecView({
     else if (a.kind === "edit") setDlg({ d: { kind: "edit", id: it.id }, back: from });
     else if (a.kind === "block") setDlg({ d: { kind: "block", item: it }, back: from });
     else if (a.kind === "unblock") void run(it.id, () => itemBlock(blockArgs(it.id, false, "")!));
-    else if (a.kind === "close") void run(it.id, () => itemClose(closeArgs(it)));
+    else if (a.kind === "close") void close(c, from);
     else if (leaveAsks(it, it.status, a.to)) {
       // the one question on leaving Chờ xếp (Q39 a): the rules are read again as it opens
       rulesApi.reload();
       setLeave({ card: c, back: from, busy: false });
     } else void run(it.id, () => itemMove(moveArgs(it, a.to)));
+  }
+  /** "Xong" (V4 14.2). Refused for a required check: the host is asked which, and the owner whether to close all the same. */
+  async function close(card: ItemCard, back: HTMLElement | null, agreed?: CheckUnmet[]) {
+    // the card as it was when "Xong" was pressed: a Việc changed while the question stood is refused by the host, not closed unseen
+    const it = card.item;
+    let code = "";
+    setClosing(it.id);
+    const closed = await run(it.id, () =>
+      itemClose(closeArgs(it, agreed)).catch((e) => {
+        code = asHostError(e).code;
+        throw e;
+      }),
+    );
+    const now = closed === null && code === "gate_required" ? await itemUnmet({ item: it.id }).catch(() => null) : null;
+    setClosing(null);
+    // nothing to ask about: the host's sentence, if it gave one, stands on the board
+    if (!now?.unmet.length) return setUnmet(null);
+    setRefusal(null);
+    setUnmet({ card, checks: now.unmet, back, n: ++asked.current, again: !!agreed });
   }
   /** The answer of the question. A refused move opens nothing and makes no give call; "Chuyển và giao…" opens the give dialog only after the move answered and only when `canGive` says so. */
   async function answerLeave(a: LeaveAnswer) {
@@ -340,6 +377,8 @@ export function ViecView({
   // the column rules (V1-8): only on a host that lists the cap, and written only with one repo picked; under "Mọi repo" the headers are read-only
   const ruleUi = columnCap && !rulesApi.noCap;
   const writable = ruleUi && prefs.repo !== "";
+  // a dialog is open. The answer to "Xong" can take long, and its question waits for this to be gone: it never takes a dialog's place
+  const covered = !!dlg || !!leave || (writable && !!(ruleDlg || converting));
   const rules: ColumnRule[] = rulesApi.rules ?? [];
   const stripRules = writable ? hiddenRules(rules, columns) : [];
   const retire = rulesApi.old.some((c) => c.auto)
@@ -399,7 +438,9 @@ export function ViecView({
         </Button>
       </div>
     ) : null;
-  const card = (c: ItemCard, showStatus: boolean) => <ViecCard key={c.item.id} c={c} off={off} showStatus={showStatus} act={act} onOpenPr={openPr} />;
+  const card = (c: ItemCard, showStatus: boolean) => (
+    <ViecCard key={c.item.id} c={c} off={off} showStatus={showStatus} act={act} onOpenPr={openPr} closing={closing} />
+  );
 
   return (
     <section aria-label={tr("Màn hình Việc")} data-testid="viec-view" className="grid min-w-0 gap-2.5">
@@ -475,7 +516,7 @@ export function ViecView({
       {refusal && (
         <Alert variant="error" role="alert" data-testid="viec-refusal">
           <AlertDescription className="flex items-start gap-2 text-state-error">
-            <span className="min-w-0 flex-1 break-words">{refusal}</span>
+            <span className="min-w-0 flex-1 break-words">{visible(refusal)}</span>
             <Button size="xs" variant="ghost" onClick={() => setRefusal(null)}>
               {tr("Đóng")}
             </Button>
@@ -629,6 +670,24 @@ export function ViecView({
           busy={leave.busy}
           onAnswer={(a) => void answerLeave(a)}
           returnTo={leave.back}
+        />
+      )}
+      {unmet && !covered && (
+        <CloseUnmet
+          key={unmet.n}
+          card={liveCard(board.cards, unmet.card)}
+          checks={unmet.checks}
+          again={unmet.again}
+          off={off}
+          busy={closing !== null}
+          onCancel={() => setUnmet(null)}
+          onConfirm={() => void close(unmet.card, unmet.back, unmet.checks)}
+          onRan={() => {
+            // the checks are followed where their rows are
+            setDlg((open) => open ?? { d: { kind: "detail", card: unmet.card }, back: unmet.back });
+            setUnmet(null);
+          }}
+          returnTo={unmet.back}
         />
       )}
       {dlg?.d.kind === "detail" && (

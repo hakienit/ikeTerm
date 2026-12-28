@@ -193,11 +193,11 @@ test("11.3: a refusal keeps what was typed, and a changed fence reads the list a
   await expect(first.command).toHaveValue("npx tsc -b");
   await expect(card.getByText("Chưa lưu").first()).toBeVisible();
 
-  // the fence goes away on the host while the screen still holds `canFence: true`
-  await page.evaluate(() => ((window as any).__fake.state.checkLists.local.canFence = false));
-  const before = await reads(page);
+  // the fence goes away on the host while the question stands with `canFence: true`
   await save(page).click();
   await expect(ask(page)).not.toContainText(NO_FENCE);
+  await page.evaluate(() => ((window as any).__fake.state.checkLists.local.canFence = false));
+  const before = await reads(page);
   await yes(page).click();
   await expect.poll(() => reads(page)).toBeGreaterThan(before);
   await expect(ask(page)).toContainText(NO_FENCE);
@@ -537,4 +537,102 @@ test("10.7: the ports read in English", async ({ page }) => {
   await field.fill("4173");
   await save(page).click();
   await expect(ask(page)).toContainText("opens port 4173");
+});
+
+// ---- AC54, AC63 (10.7): what the card says by the host's system and reach
+
+const LINUX = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+const NET = "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt.";
+const NO_NET = "Lệnh kiểm tra chạy trong hàng rào và không có mạng.";
+
+for (const [what, host, line] of [
+  ["fences and runs", holds([approved()]), NET],
+  ["fences and does not run", { canFence: true, lists: [approved()] }, NO_NET],
+  ["cannot fence", holds([approved()], false), null],
+] as const)
+  test(`AC63: the question of a host that ${what} ends with its network line`, async ({ page }) => {
+    await openCard(page, { checkLists: { local: host } });
+    await fields(rows(page).nth(0)).minutes.fill("9");
+    await save(page).click();
+    await expect(ask(page)).toBeVisible();
+    for (const said of [NET, NO_NET]) await expect(ask(page).getByText(said)).toHaveCount(said === line ? 1 : 0);
+  });
+
+test("AC63: the question of a removal has no network line", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved({ prepare: null, checks: [check("lint", "npm run lint", 7)] })]) } });
+  await rows(page).nth(0).getByRole("button", { name: /^Xóa/ }).click();
+  await save(page).click();
+  await expect(ask(page)).toContainText("Bỏ danh sách kiểm tra");
+  await expect(ask(page)).not.toContainText("hàng rào");
+});
+
+const hostNow = (page: Page, now: Record<string, unknown>) =>
+  page.evaluate((patch) => Object.assign((window as any).__fake.state.checkLists.local, patch), now);
+
+test("AC63: the question says what the host says when Lưu và duyệt is pressed, not when the card opened", async ({ page }) => {
+  await openCard(page, { checkLists: { local: { canFence: false, lists: [approved()] } } });
+  await fields(rows(page).nth(0)).minutes.fill("9");
+  await hostNow(page, { canFence: true, results: {} });
+  await save(page).click();
+  await expect(ask(page).getByText(NET)).toBeVisible();
+  await expect(ask(page).getByText(NO_NET)).toHaveCount(0);
+});
+
+for (const [what, now, line] of [
+  ["runs checks", { results: {} }, NET],
+  ["is a Linux host that runs none", { os: "linux" }, NO_NET],
+] as const)
+  test(`AC63: the question asked again after the fence changed reads a host that ${what}`, async ({ page }) => {
+    await openCard(page, { checkLists: { local: holds([approved()], false) } });
+    await hostNow(page, { results: null });
+    await fields(rows(page).nth(0)).minutes.fill("9");
+    await save(page).click();
+    await expect(ask(page)).not.toContainText("trong hàng rào");
+    await hostNow(page, { canFence: true, ...now });
+    await yes(page).click();
+    await expect(ask(page).getByText(line)).toBeVisible();
+    await ask(page).getByRole("button", { name: "Hủy" }).click();
+    await page.getByTestId("checks-discard").click();
+    await expect(state(page)).toHaveText(line === NET ? APPROVED : `${APPROVED} ${LINUX}`);
+  });
+
+test("AC63: a host that cannot be read when Lưu và duyệt is pressed opens no question and says why", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: holds([approved()]) } });
+  await fields(rows(page).nth(0)).minutes.fill("9");
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+      c === "host_check_list" ? Promise.reject({ code: "no_host", message: "host không trả lời" }) : invoke(c, a, o);
+  });
+  await save(page).click();
+  await expect(card).toContainText("host không trả lời");
+  await expect(ask(page)).toBeHidden();
+  await expect(save(page)).toBeFocused();
+});
+
+test("AC63: a field edited while the host is read opens no question", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved()]) } });
+  const minutes = fields(rows(page).nth(0)).minutes;
+  await minutes.fill("9");
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+      c === "host_check_list" ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+  });
+  await save(page).click();
+  await expect(save(page)).toHaveText("Đang đọc…");
+  await minutes.fill("8");
+  await page.evaluate(() => (window as any).__release());
+  await expect(save(page)).toHaveText("Lưu và duyệt");
+  await expect(ask(page)).toBeHidden();
+  await expect(minutes).toHaveValue("8");
+});
+
+test("AC54: a Linux host that runs no check says so in its own words after Đã duyệt", async ({ page }) => {
+  const card = await openCard(page, { checkLists: { local: { canFence: true, os: "linux", lists: [approved()] } } });
+  await expect(state(page)).toHaveText(`${APPROVED} ${LINUX}`);
+  await expect(card).not.toContainText(OLD_HOST);
+  await expect(card).not.toContainText("linux");
 });

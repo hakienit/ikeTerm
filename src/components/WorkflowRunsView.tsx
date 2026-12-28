@@ -20,6 +20,7 @@ import { stoppedBySwitch, stoppedCount, words as stopWords } from "@/lib/automat
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
+import { CheckFixNote, StageChecks } from "@/components/StageChecks";
 import { PUSH_FOOT, pushOpen, pushStatus } from "@/lib/pushGate";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
 import { useHasRecords } from "@/lib/useTranscript";
@@ -226,7 +227,7 @@ export function WorkflowRunsView({
             </Badge>
           </span>
         </div>
-        {(s.steps.length > 0 || s.note) && (
+        {(s.steps.length > 0 || s.note || (records && !!s.checkFixes?.length)) && (
           <div className="border-t px-2.5 py-1.5">
             {s.steps.map((p) => (
               <div key={p.id} className="flex items-baseline gap-2 py-1 text-xs">
@@ -237,6 +238,18 @@ export function WorkflowRunsView({
               </div>
             ))}
             {loop.now.map(loopRow)}
+            {records &&
+              s.checkFixes?.map((task, i) => {
+                const round = tr("Sửa kiểm tra {n}", { n: i + 1 });
+                return (
+                  <div key={task} className="flex items-baseline gap-2 py-1 text-xs">
+                    <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT.outline)} />
+                    <span className="min-w-28 font-medium">{tr("Người sửa")}</span>
+                    <span className="flex-1 text-muted-foreground">{round}</span>
+                    <RecordButton what={`${tr("Người sửa")} · ${round}`} id={task} onOpen={(el) => openRecord(task, el)} />
+                  </div>
+                );
+              })}
             {loop.before.length > 0 && (
               <Collapsible key={run && runKey(run.hostId, run.id)}>
                 <CollapsibleTrigger
@@ -252,10 +265,19 @@ export function WorkflowRunsView({
             {s.note && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
           </div>
         )}
+        {run && (
+          <StageChecks
+            key={runKey(run.hostId, run.id)}
+            hostId={run.hostId}
+            checks={s.checks}
+            off={w.hosts.find((h) => h.id === run.hostId)?.state.state !== "connected"}
+          />
+        )}
         {gate?.kind === "gate" && (
           <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
             <span>
               {tr("Giai đoạn này cần bạn duyệt trước khi đi tiếp:")} {gate.label && <b>{gate.label}</b>}
+              <CheckFixNote fix={w.gatesOf(run!.hostId).find((g) => g.id === gate.gate)?.checkFix} />
             </span>
             <span className="ml-auto flex gap-1.5">
               <Button size="xs" variant="outline" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, false)}>
@@ -423,7 +445,7 @@ export function WorkflowRunsView({
                     <span className="ml-auto flex shrink-0 gap-1.5">
                       {resumable(run) && (
                         <Button size="sm" onClick={() => setResuming(run)}>
-                          {tr("Chạy tiếp từ bước hỏng")}
+                          {run.failedChecks?.length ? tr("Chạy lại kiểm tra của chặng") : tr("Chạy tiếp từ bước hỏng")}
                         </Button>
                       )}
                       {run.state !== "done" && (
@@ -611,18 +633,24 @@ function ResumeDialog({
         </DialogHeader>
         <div className="grid gap-2.5 text-sm">
           <p data-testid="resume-what">
-            {stage.manual
-              ? tr("Giai đoạn này là bước tay: nó chờ bạn đánh dấu xong một lần nữa.")
-              : steps.length > 0
-                ? tr("Chạy lại, mỗi bước trong một phiên Claude mới với cùng prompt: {roles}.", { roles: steps.map((p) => roleName(p.role)).join(", ") })
-                : tr("Các bước của giai đoạn này đã xong: host làm tiếp phần còn dở, vòng sửa hoặc cổng duyệt.")}
+            {run.failedChecks?.length
+              ? tr(
+                  "Các bước đã xong không chạy lại. Host chạy lại những kiểm tra của chặng chưa được tính là đạt; nếu chặng có vòng sửa, người sửa có thể đổi tệp trong thư mục.",
+                )
+              : stage.manual
+                ? tr("Giai đoạn này là bước tay: nó chờ bạn đánh dấu xong một lần nữa.")
+                : steps.length > 0
+                  ? tr("Chạy lại, mỗi bước trong một phiên Claude mới với cùng prompt: {roles}.", { roles: steps.map((p) => roleName(p.role)).join(", ") })
+                  : tr("Các bước của giai đoạn này đã xong: host làm tiếp phần còn dở, vòng sửa hoặc cổng duyệt.")}
           </p>
           <HowRan s={run.settings} />
           <Alert variant="warning">
             <AlertDescription className="text-xs">
-              {tr(
-                "Bước hỏng có thể đã sửa file trong thư mục. Các thay đổi đó vẫn còn, và bước chạy lại làm việc trên chúng. Nếu một lần chạy khác đang dùng cùng thư mục, hai lần chạy có thể ghi đè lên nhau.",
-              )}
+              {run.failedChecks?.length
+                ? tr("Nếu một lần chạy khác đang dùng cùng thư mục, hai lần chạy có thể ghi đè lên nhau.")
+                : tr(
+                    "Bước hỏng có thể đã sửa file trong thư mục. Các thay đổi đó vẫn còn, và bước chạy lại làm việc trên chúng. Nếu một lần chạy khác đang dùng cùng thư mục, hai lần chạy có thể ghi đè lên nhau.",
+                  )}
             </AlertDescription>
           </Alert>
           <p className="text-xs text-muted-foreground">{tr("Cổng duyệt mà host đóng khi lần chạy dừng sẽ hỏi lại bạn. Cổng bạn đã duyệt giữ nguyên.")}</p>

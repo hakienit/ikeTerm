@@ -15,6 +15,8 @@ export type ChecksSource = { folder: string } | { task: string } | null;
 
 export function useChecks(hostId: string, source: ChecksSource, off: boolean, item?: string) {
   const [gate, setGate] = useState<ChecksGate | null>(null);
+  /** With `gate` "old": this machine's host's system, or what a refusal said (the app chose its words by the asked host's system). */
+  const [old, setOld] = useState<{ os?: string | null; said?: string }>({});
   const [folder, setFolder] = useState<string | null>(null);
   const [results, setResults] = useState<CheckResults | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +37,7 @@ export function useChecks(hostId: string, source: ChecksSource, off: boolean, it
         const status = await invoke<HostStatus>("host_status").catch(() => null);
         const found = checksGate(status, hostId === LOCAL_HOST);
         setGate(found);
+        if (found === "old") setOld({ os: status?.os });
         if (found !== "go" || !source) return;
         at ??= "folder" in source ? source.folder : (await invoke<{ task: Task }>("task_get", { ...hostArgs(hostId), id: source.task })).task.cwd;
         setFolder(at);
@@ -46,6 +49,8 @@ export function useChecks(hostId: string, source: ChecksSource, off: boolean, it
         const found = gateOfError(code);
         if (found) setGate(found);
         else setError(message);
+        // a remote host's age is told only by the refusal: `os` of `host_status` is this machine's
+        if (found === "old") setOld({ said: message });
       } finally {
         setReading(false);
       }
@@ -72,14 +77,16 @@ export function useChecks(hostId: string, source: ChecksSource, off: boolean, it
 
   /** One press at a time; a refusal is said on the part. */
   async function press(stop: boolean, send: () => Promise<void>) {
-    if (busy.current) return;
+    if (busy.current) return false;
     busy.current = true;
     setSending(true);
     setProblem(null);
     try {
       await send();
+      return true;
     } catch (e) {
       setProblem({ stop, why: asHostError(e).message });
+      return false;
     } finally {
       busy.current = false;
       setSending(false);
@@ -88,6 +95,7 @@ export function useChecks(hostId: string, source: ChecksSource, off: boolean, it
 
   return {
     gate: off && gate === "go" ? ("down" as const) : gate,
+    old,
     folder,
     results,
     error,
@@ -99,9 +107,9 @@ export function useChecks(hostId: string, source: ChecksSource, off: boolean, it
       setProblem(null);
       void read(true);
     },
-    /** Without `names` every check; `[""]` is the preparing command. */
+    /** Without `names` every check; `[""]` is the preparing command. True: the host took it. */
     run: (names?: string[]) =>
-      void press(false, async () => {
+      press(false, async () => {
         const answer = await invoke<{ runs?: CheckRun[] }>("host_check_run", {
           ...hostArgs(hostId),
           args: { folder: folderOf(), ...(names && { names }), ...(item && { item }) },

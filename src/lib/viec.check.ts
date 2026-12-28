@@ -143,6 +143,11 @@ eq(filterCards(cards, { need: false }).length, 3, "need false is no filter");
 // AC17 helpers: the status and revision the page showed; `to` is never done
 eq(moveArgs(item({ status: "doing", rev: 7 }), "review"), { id: "wi-1", to: "review", shownStatus: "doing", shownRev: 7 }, "move args");
 eq(closeArgs(item({ status: "review", rev: 9 })), { id: "wi-1", shownStatus: "review", shownRev: 9 }, "close args");
+eq(
+  closeArgs(item({ status: "review", rev: 9 }), [{ name: "", state: "stale" }]),
+  { id: "wi-1", shownStatus: "review", shownRev: 9, unmet: [{ name: "", state: "stale" }] },
+  "close args, with what the owner was shown",
+);
 for (const from of ITEM_STATUSES) for (const to of ITEM_STATUSES) eq((actionFor(from, to) as { to?: string } | null)?.to === "done", false, "to is never done");
 
 // AC21: block reason

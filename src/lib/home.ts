@@ -3,6 +3,7 @@
 // `useHome.ts` sends the cancel.
 import type { AgentActivity, AgentGoing } from "./agentDefs.ts";
 import { bannerShown, words, type AutomaticState, type Tr } from "./automaticStop.ts";
+import { visibleCommand } from "./checks.ts";
 import { GATE_LABEL, gateLabel, rootsOf, shownTasks } from "./hostTasks.ts";
 import { reasonWord, stillWaits, type PlaceRemoved, type Places } from "./places.ts";
 import { heldGates, PUSH_FOOT, pushStatus } from "./pushGate.ts";
@@ -312,7 +313,9 @@ export function homeLists(
       } else if (run.state === "running") {
         running.push({ ...row, ...ofRun(), ...stops("run", run.id), note: tr("Quy trình") + nextWaits((w) => w.run === run.id), at: run.createdAt });
       } else if (run.state !== "cancelled") {
-        done.push({ ...row, note: tr("Quy trình"), at: run.endedAt ?? run.createdAt, outcome: run.state === "done" ? "ok" : "failed" });
+        const names = run.state === "failed" ? (run.failedChecks ?? []).map(visibleCommand).join(", ") : "";
+        const note = names ? `${tr("Quy trình")} · ${tr("Kiểm tra chưa đạt: {names}", { names })}` : tr("Quy trình");
+        done.push({ ...row, note, at: run.endedAt ?? run.createdAt, outcome: run.state === "done" ? "ok" : "failed" });
       }
     }
 

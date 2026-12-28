@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t } from "./design-frame";
-import { callsTo, emit, installTauri, pushChecks, type Fake } from "./mock";
+import { callsTo, emit, installTauri, pushChecks, refuseCalls, type Fake } from "./mock";
 
 // V4-3 / IKE-428: "Kiểm tra" on the Việc page and the Task view (docs/v4-quality-gates-spec.md AC25 to AC29, section 4, 10.7;
 // states and words: docs/ui-sandbox/2026-12-26-checks-on-the-viec.html). Written from the spec before the part exists.
@@ -928,4 +928,223 @@ test("10.7: no way to the network reads in English", async ({ page }) => {
   const part = await openViec(page, world(cutOff()), "en");
   await expect(word(rowOf(part, "test"), "No network")).toBeVisible();
   await expect(rowOf(part, "test")).toContainText("On Linux, install socat with the system's package manager, then run it again.");
+});
+
+// V4-6 (AC45, AC46): "Xong" that the host refuses over a required check, and "Đóng dù chưa đạt".
+
+const UNMET = [
+  { name: "test", state: "failed" },
+  { name: "lint", state: "never" },
+];
+const unmetViec = (unmet: unknown[]) => ({ ...viec(), unmet: { "wi-a": unmet } });
+const pressDone = async (page: Page) => {
+  await page.getByRole("button", { name: "Thao tác của VIEC-A", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Xong", exact: true }).click();
+};
+const question = (page: Page) => page.getByTestId("close-unmet-dialog");
+const CHANGED = "Kiểm tra chưa đạt đã đổi từ lúc hỏi. Xem lại trước khi đóng.";
+/** Keeps the answer of `cmd` back until `__release()`. */
+const hold = (page: Page, cmd: string) =>
+  page.evaluate((name) => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+      c === name ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+  }, cmd);
+const closes = async (page: Page) => (await argsOf(page, "host_item_close")).map((a: any) => a.unmet);
+
+test("a refused Xong asks with the host's names and states; Hủy has the focus, and only Đóng dù chưa đạt closes", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  const ask = question(page);
+  await expect(ask).toContainText("Đóng VIEC-A dù chưa đạt?");
+  await expect(ask.getByRole("listitem")).toHaveText(["Không đạttest", "Chưa chạylint"]);
+  await expect(ask.getByRole("listitem").locator("svg")).toHaveCount(2);
+  await expect(ask.getByRole("button", { name: "Đóng dù chưa đạt" })).toHaveAttribute("data-variant", "destructive");
+  await expect(ask).not.toContainText(CHANGED);
+  await expect(page.getByText("Chưa đóng được")).toHaveCount(0);
+  await expect(ask.getByRole("button", { name: "Hủy" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Thao tác của VIEC-A", exact: true })).toBeFocused();
+  expect(await closes(page)).toEqual([undefined]);
+
+  await pressDone(page);
+  await question(page).getByRole("button", { name: "Đóng dù chưa đạt" }).click();
+  await expect(question(page)).toHaveCount(0);
+  expect((await closes(page)).at(-1)).toEqual(UNMET);
+  expect(await callsTo(page, "host_check_run")).toHaveLength(0);
+});
+
+test("a check that changed while the question stood is asked about again; a list that cannot be read has its own name", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  await expect(question(page)).toContainText("lint");
+  await page.evaluate(() => ((window as any).__fake.state.viec.unmet["wi-a"] = [{ name: "", state: "stale" }]));
+  await question(page).getByRole("button", { name: "Đóng dù chưa đạt" }).click();
+  await expect(question(page).getByRole("listitem")).toHaveText(["Cũdanh sách kiểm tra"]);
+  // a new question: "Hủy" has the focus again, so a held Enter closes nothing over names not read
+  await page.waitForTimeout(100);
+  await expect(question(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+  await expect(question(page)).toContainText(CHANGED);
+  await question(page).getByRole("button", { name: "Đóng dù chưa đạt" }).click();
+  await expect(question(page)).toHaveCount(0);
+  expect((await closes(page)).at(-1)).toEqual([{ name: "", state: "stale" }]);
+});
+
+test("a Việc changed while the question stood is not closed by it", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  await expect(question(page)).toBeVisible();
+  // edited elsewhere, and the board has read it
+  await page.evaluate(() => {
+    const item = (window as any).__fake.state.viec.cards[0].item;
+    item.title = "Title edited elsewhere";
+    item.status = "todo";
+    item.rev += 1;
+  });
+  await page.clock.runFor(10_500);
+  await expect(page.getByTestId("viec-card")).toContainText("Title edited elsewhere");
+  await question(page).getByRole("button", { name: "Đóng dù chưa đạt" }).click();
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.getByTestId("viec-refusal")).toContainText("Việc đã đổi; hãy xem lại");
+  expect((await argsOf(page, "host_item_close")).map((a: any) => [a.shownStatus, a.shownRev])).toEqual([
+    ["doing", 1],
+    ["doing", 1],
+  ]);
+});
+
+test("a refusal with nothing to name shows the host's sentence and no question", async ({ page }) => {
+  const message = "Chưa đóng được VIEC-A.\u202e";
+  await boot(page, world(mixed(), { viec: { ...viec(), fail: { host_item_close: { code: "gate_required", message } } } }));
+  await pressDone(page);
+  await expect(page.getByTestId("viec-refusal")).toContainText("Chưa đóng được VIEC-A.⟨U+202E⟩");
+  await expect(question(page)).toHaveCount(0);
+});
+
+test("Chạy kiểm tra is offered for a folder with a required check, runs the whole list, and opens the Việc", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  await question(page).getByRole("button", { name: "Chạy kiểm tra" }).click();
+  await expect(page.getByTestId("viec-detail")).toBeVisible();
+  await expect(question(page)).toHaveCount(0);
+  expect(await argsOf(page, "host_check_run")).toEqual([{ folder: FOLDER, item: "wi-a" }]);
+  expect(await closes(page)).toEqual([undefined]);
+});
+
+for (const [what, answer] of [
+  ["the folder is gone", results([["test", row("test", "failed")]], { folderGone: true })],
+  ["no check is required", results([["test", row("test", "failed"), false]])],
+] as const)
+  test(`Chạy kiểm tra is not offered when ${what}`, async ({ page }) => {
+    await boot(page, world(answer, { viec: unmetViec(UNMET) }));
+    await pressDone(page);
+    await expect(question(page)).toBeVisible();
+    await expect.poll(() => reads(page)).toBeGreaterThan(0);
+    await expect(question(page).getByRole("button", { name: "Chạy kiểm tra" })).toHaveCount(0);
+  });
+
+test("Chạy kiểm tra that the host refuses says why and leaves the question; it is off while a check goes", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await refuseCalls(page, "host_check_run", "args", "no room");
+  await pressDone(page);
+  const run = question(page).getByRole("button", { name: "Chạy kiểm tra" });
+  await run.click();
+  await expect(question(page).getByRole("alert")).toContainText("Không xếp được kiểm tra: no room");
+  await expect(question(page)).toBeVisible();
+  await refuseCalls(page, "host_check_run", "args", null);
+  await run.click();
+  await expect(page.getByTestId("viec-detail")).toBeVisible();
+});
+
+test("Chạy kiểm tra is off while a check waits", async ({ page }) => {
+  await boot(page, world(results([["test", row("test", "waiting")]]), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  await expect(question(page).getByRole("button", { name: "Chạy kiểm tra" })).toBeDisabled();
+});
+
+test("Xong shows as busy while the host measures, and is off on every card", async ({ page }) => {
+  const two = viec();
+  const first = two.cards[0];
+  two.cards.push({ ...first, item: { ...first.item, id: "wi-b", key: "VIEC-B", title: "Title b" } });
+  await boot(page, world(mixed(), { viec: two }));
+  await hold(page, "host_item_close");
+  await pressDone(page);
+  const card = page.locator('[data-testid="viec-card"][data-id="wi-a"]');
+  await expect(card.getByRole("status")).toHaveText("Đang đóng…");
+  for (const key of ["VIEC-A", "VIEC-B"]) {
+    await page.getByRole("button", { name: `Thao tác của ${key}`, exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Xong", exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
+  }
+  await page.evaluate(() => (window as any).__release());
+  await expect(card.getByText("Đang đóng…")).toHaveCount(0);
+});
+
+test("the question waits while another dialog is open, and never takes its place", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await hold(page, "host_item_close");
+  await pressDone(page);
+  await page.getByRole("button", { name: "Việc mới…" }).click();
+  const form = page.getByTestId("viec-form");
+  await form.getByLabel("Tiêu đề").fill("Typed while it waits");
+  await page.evaluate(() => (window as any).__release());
+  await expect.poll(async () => (await callsTo(page, "host_check_unmet")).length).toBeGreaterThan(0);
+  await page.waitForTimeout(200);
+  await expect(question(page)).toHaveCount(0);
+  await expect(form.getByLabel("Tiêu đề")).toHaveValue("Typed while it waits");
+  await form.getByRole("button", { name: "Hủy", exact: true }).click();
+  await expect(question(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+});
+
+test("Hủy while the checks are being asked: their answer opens nothing", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  await expect(question(page)).toBeVisible();
+  await hold(page, "host_check_run");
+  await question(page).getByRole("button", { name: "Chạy kiểm tra" }).click();
+  await question(page).getByRole("button", { name: "Hủy" }).click();
+  await expect(question(page)).toHaveCount(0);
+  await page.evaluate(() => (window as any).__release());
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("viec-detail")).toHaveCount(0);
+});
+
+test("a hidden character in the name of an unmet check is seen", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec([{ name: "te\u200dst", state: "failed" }]) }));
+  await pressDone(page);
+  await expect(question(page).getByRole("listitem")).toHaveText(["Không đạtte⟨U+200D⟩st"]);
+});
+
+// AC54: a Linux host that runs no check is not told to restart
+
+const LINUX = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+for (const [os, said] of [
+  ["linux", LINUX],
+  ["macos", OLD_HOST],
+] as const)
+  test(`AC54: the Việc of a ${os} host that runs no check`, async ({ page }) => {
+    const part = await openViec(page, world(null, { checkLists: { local: { canFence: true, os, lists: [], results: null } } }));
+    await expect(part).toContainText(said);
+    await expect(part.getByRole("button", { name: /^Chạy/, disabled: false })).toHaveCount(0);
+    await expect(part.getByRole("listitem")).toHaveCount(0);
+    expect(await reads(page)).toBe(0);
+  });
+
+test("AC54: a remote Linux host is told by its refusal, whatever this machine is", async ({ page }) => {
+  await boot(page, {
+    hosts: [{ id: "h1", name: "build-01", destination: "me@build-01" }],
+    hostTasks: [],
+    remote: { h1: { workflows: [], runs: [], gates: [], tasks: [task] } },
+    executions: { "h1/tk-1": [exec] },
+    checkLists: { local: { os: "macos", results: {} }, h1: { canFence: true, lists: [], results: {} } },
+  });
+  await refuseCalls(page, "host_check_results", "args", { code: "host_too_old", message: LINUX } as any);
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  await page.getByRole("combobox", { name: "Host" }).click();
+  await page.getByRole("option", { name: "build-01" }).click();
+  await page.getByTestId("host-tasks").getByTestId("task-tk-1").click();
+  const part = partIn(page.getByTestId("task-detail"));
+  await expect(part).toContainText(LINUX);
+  await expect(part).not.toContainText(OLD_HOST);
 });

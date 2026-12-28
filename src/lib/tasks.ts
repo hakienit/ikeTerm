@@ -69,6 +69,8 @@ export type Gate = {
   label?: string;
   /** For a stage that ends in a push (H2b, IKE-273): what the host will push, to show before the gate is decided. */
   push?: PushGate;
+  /** A fixer of the stage's checks changed files after the steps. `deciding`: one of them decides what a check runs. */
+  checkFix?: { deciding: boolean };
 };
 
 export type PushCommit = { hash: string; subject: string; author: string };

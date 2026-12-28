@@ -412,6 +412,8 @@ export type Fake = {
     string,
     {
       canFence?: boolean;
+      /** The system the host names (10.7); absent: an older host, or not said. */
+      os?: string;
       main?: string | null;
       lists?: any[];
       refuse?: { code: string; message: string };
@@ -437,6 +439,8 @@ export type Fake = {
   >;
   /** IKE-366: keeps `host_status` waiting, as for a host that is still starting, until `releaseHost`. */
   holdHost?: boolean;
+  /** The check rows `host_check_get` answers with, by id (V4-4). */
+  checkRunsById?: Record<string, any>;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
   extensions?: Record<string, any[]>;
   extPackages?: Record<string, any>;
@@ -476,6 +480,8 @@ export type Fake = {
    * object to `setFake` (a shallow assign) or a patch to `setViec`.
    */
   viec?: {
+    /** The checks that keep a Việc from "Xong", by its id (V4-6): what `host_check_unmet` answers, and what `host_item_close` refuses over. */
+    unmet?: Record<string, { name: string; state: string }[]>;
     /** ItemCard[]: `host_item_board { status?, limit = 50, before? }` answers the cards of that status, in array order, after the card `before`. V1-8: a card may hold `ruleRefused` (a reason word of `RuleReason`), passed through as it is. */
     cards: any[];
     /** Every board and list page is cut after this many cards, with `next` = the last id. */
@@ -923,13 +929,20 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           card.item.rev += 1;
           return touched(card);
         },
+        // V4-6 (14.2): refused while a check in `viec.unmet` is not among those the owner agreed to, with the same state
         host_item_close: (a) => {
           viecGate("host_item_close");
           const card = cardOf(A(a).id);
+          const left: any[] = state.viec.unmet?.[A(a).id] ?? [];
+          if (left.some((u) => !A(a).unmet?.some((s: any) => s.name === u.name && s.state === u.state)))
+            throw err("gate_required", `Chưa đóng được ${card.item.key}. Kiểm tra chưa đạt: ${left.map((u) => u.name).join(", ")}.`);
+          // under the host's lock, after the checks (14.2): a Việc that changed since it was looked at is not closed
+          if (A(a).shownRev !== card.item.rev || A(a).shownStatus !== card.item.status) throw err("exists", "Việc đã đổi; hãy xem lại");
           card.item.status = "done";
           card.item.rev += 1;
           return touched(card);
         },
+        host_check_unmet: (a) => clone({ unmet: state.viec.unmet?.[A(a).item] ?? [] }),
         host_item_block: (a) => {
           viecGate("host_item_block");
           const card = cardOf(A(a).id);
@@ -2219,6 +2232,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         worktree_diffstat: (a) => Object.fromEntries(a.paths.filter((p: string) => state.diffstat[p]).map((p: string) => [p, state.diffstat[p]])),
         worktree_run_check: (a) => state.checks[a.path],
         // V4-3 (10.7): a store of rows, no worker: a run stays waiting until the test writes what became of it
+        // V4-4 (13.5): the row of a stage's check, asked when its output is opened; null: the host pruned it
+        host_check_get: (a) => clone({ run: state.checkRunsById?.[A(a).id] ?? null }),
         host_check_results: (a) => clone(checkRunsOf(a).results[A(a).folder] ?? state.checkShapes.results.outsideGit),
         host_check_run: (a) => {
           const c = checkRunsOf(a);
@@ -2311,7 +2326,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           // 11.3: a list stored for exactly that path comes first; else the path stands for its main worktree, or for none outside git
           const exact = (c.lists ?? []).some((l: any) => l.repo === asked);
           const repo = !asked ? null : exact || c.main === undefined ? asked : c.main;
-          return clone({ canFence: c.canFence ?? true, canRun: !!c.results, repo, lists: (c.lists ?? []).filter((l: any) => !asked || l.repo === repo) });
+          return clone({
+            canFence: c.canFence ?? true,
+            canRun: !!c.results,
+            os: c.os ?? null,
+            repo,
+            lists: (c.lists ?? []).filter((l: any) => !asked || l.repo === repo),
+          });
         },
         host_check_save: (a) => {
           const c = checksOf(a);
@@ -2686,6 +2707,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             checks: cap(!!state.checkLists?.local),
             // only a world that names `results` says the flag (null: false, an older host): with none, the part draws nothing
             ...(state.checkLists?.local && "results" in state.checkLists.local ? { checksRun: cap(!!state.checkLists.local.results) } : {}),
+            ...(state.checkLists?.local?.os ? { os: state.checkLists.local.os } : {}),
             transcripts: cap(!!state.records?.local),
             api: !!state.api,
             sessions: state.hostSessions ?? [],

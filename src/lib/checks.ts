@@ -155,6 +155,7 @@ export function fillChecks(answer: unknown): ChecksOk {
   return {
     canFence: a.canFence === true,
     canRun: a.canRun === true,
+    os: typeof a.os === "string" ? a.os : null,
     repo: typeof a.repo === "string" ? a.repo : null,
     lists: Array.isArray(a.lists) ? a.lists : [],
   };
@@ -190,6 +191,23 @@ export function checksGate(status: HostStatus | null, local: boolean): ChecksGat
   if (!local) return "go";
   return flag === null ? "down" : flag ? "go" : "old";
 }
+
+/**
+ * 10.7: the words for a host that runs no check. Linux has its own, since a restart does not help there. Every other value, null or
+ * none reads as an older host. The value is compared, never shown.
+ */
+export const noRunWords = (os: unknown): string =>
+  os === "linux"
+    ? "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này."
+    : "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
+
+/** 10.7, AC63: what the question of "Lưu và duyệt" says a fenced check may reach. Null on a host that cannot fence. */
+export const networkLine = (canFence: boolean, canRun: boolean): string | null => {
+  if (!canFence) return null;
+  return canRun
+    ? "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt."
+    : "Lệnh kiểm tra chạy trong hàng rào và không có mạng.";
+};
 
 /** What a refused read says about the host; null: the read itself failed. */
 export const gateOfError = (code: string): ChecksGate | null =>
@@ -275,7 +293,7 @@ export function rowState(run: CheckRun | null): RowState {
   if (!run) return "never";
   if (run.stale && (run.state === "passed" || run.state === "failed")) return "stale";
   // a state this page does not know does not count, and says no more than that it did not run
-  return run.state in STATE_WORD ? run.state : "refused";
+  return Object.hasOwn(STATE_WORD, run.state) ? run.state : "refused";
 }
 
 export const isOpen = (run: CheckRun | null): boolean => run?.state === "waiting" || run?.state === "running";
@@ -285,6 +303,9 @@ export const anyOpen = (r: CheckResults): boolean => isOpen(r.prepare) || r.chec
 
 /** No run can be asked for: the list has to be approved again, or the folder is gone. Never by the reason of an old run. */
 export const runLocked = (r: CheckResults): boolean => !!r.folderGone || r.list?.state === "void";
+
+/** "Chạy kiểm tra" beside the question of "Đóng dù chưa đạt" (V4 14.2): the folder is there, and its list stands and requires a check. */
+export const canRunRequired = (r: CheckResults): boolean => !!r.list && !runLocked(r) && r.checks.some((c) => c.required);
 
 /** The header's badge: something goes, this many required checks are not "Đạt", all of them are, or nothing to say. */
 export function headline(r: CheckResults): { kind: "open" } | { kind: "unmet"; count: number } | { kind: "met" } | null {
@@ -366,6 +387,7 @@ export function notes(tr: Tr, run: CheckRun | null, results: CheckResults): Note
     if (stale === "unmeasured" && results.unmeasured) warn(visible(results.unmeasured));
     else warn(tr(STALE[stale] ?? STALE.content));
   }
+  if (run.state === "stopped" && run.reason === "stop") warn(tr("Đã dừng cùng mọi việc tự động."));
   if (run.state === "lost") warn(tr("Host khởi động lại khi lệnh đang chạy. Không tự chạy lại."));
   if (run.fenced === false && run.endedAt && run.startedAt) warn(tr("Lệnh đã chạy với toàn quyền của bạn trên máy đó."));
   if (noNetwork(run)) warn(tr("Host không mở được đường ra mạng cho lệnh này. Trên Linux, cài socat bằng trình quản lý gói của hệ thống rồi chạy lại."));
