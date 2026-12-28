@@ -1311,7 +1311,7 @@ type ItemClose = { id: string; shownStatus: ItemStatus; shownRev: number; unmet?
 
 To a host without the cap the forward sends the close without `unmet`. It must not answer `host_too_old` here: the page takes that answer to a Việc command as "this host has no Việc" and hides the board (`src/lib/viec.ts`, `capsAfter`).
 
-**The page.** On `gate_required` it asks the host what is unmet, and opens the question with those names and states: "Đóng {key} dù chưa đạt?" The default button is "Hủy", and "Chạy kiểm tra" is offered beside it while `check.results` gives a list with a required check for the folder and the folder is there. Closing never starts a check by itself. When the answer is empty by then, the page shows the host's sentence and no question.
+**The page.** On `gate_required` it asks the host what is unmet, and opens the question with those names and states: "Đóng {key} dù chưa đạt?" The default button is "Hủy", and "Chạy kiểm tra" is offered beside it while `check.results` gives a list with a required check for the folder and the folder is there. Closing never starts a check by itself. "Chạy kiểm tra" there runs the required checks of the list and no other (the button on the Việc runs the whole list); on a host that cannot fence, a line above the buttons says so before it is pressed (IKE-451, the PM's answer of 2026-12-28). When the answer is empty by then, the page shows the host's sentence and no question.
 
 | Wire | Tauri | Args | Answer |
 | ---- | ----- | ---- | ------ |
@@ -1513,6 +1513,8 @@ Security read the folded text on 2026-12-27; its additions are in 12.1, 12.2, 12
   | 14.2 (F5), while the close is sent | Đang đóng… |
   | 14.2 (IKE-446), the card while the question waits for another dialog or a text field to be left | Chưa đóng, đang chờ hỏi bạn |
   | IKE-446, the check list in Settings while the approval question waits in the same way | Chưa lưu gì, đang chờ hỏi bạn |
+  | IKE-448, the notice after "Hủy" of a Việc | Đã hủy {key} |
+  | IKE-448, its button after a cancel from "Chưa giao"; from "Đang làm" and "Chờ duyệt" it is "Mở lại", from "Chờ xếp" there is none | Hoàn tác |
   | 14.2 (F5), the question asked again with other names | Kiểm tra chưa đạt đã đổi từ lúc hỏi. Xem lại trước khi đóng. |
   | 14.2 (R11), the refusal on the Desktop | Chưa đóng được {key}. Kiểm tra chưa đạt: {name} ({state}), …. |
   | 14.2 (R11), the phone, code `checks` | Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng. |
