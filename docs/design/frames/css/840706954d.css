@@ -37,4 +37,5 @@ button.reject { background: var(--muted); color: var(--foreground); }
 #decide-done.failed { color: var(--destructive); }
 .warn { margin: 10px 0px 0px; padding: 8px 10px; border: 1px solid color-mix(in oklch, var(--state-waiting) 45%, transparent); border-radius: calc(var(--radius) * 0.8); background: color-mix(in oklch, var(--state-waiting) 10%, transparent); color: var(--state-waiting); font-size: 13px; }
 pre.detail { margin: 6px 0px 0px; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px / 1.4 ui-monospace, monospace; color: var(--muted-foreground); }
+.viec-key { font: 13px ui-monospace, monospace; color: var(--muted-foreground); }
 ul li small { color: var(--muted-foreground); display: block; margin-top: 2px; }

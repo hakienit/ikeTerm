@@ -215,7 +215,7 @@
 @layer theme, base, components, utilities;
 @layer theme {
   :root, :host { --font-sans: "Geist Variable", sans-serif; --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-      "Courier New", monospace; --color-amber-500: oklch(76.9% 0.188 70.08); --color-black: #000; --color-white: #fff; --spacing: 0.25rem; --container-xs: 20rem; --container-sm: 24rem; --container-md: 28rem; --container-lg: 32rem; --container-xl: 36rem; --container-2xl: 42rem; --container-3xl: 48rem; --container-4xl: 56rem; --container-6xl: 72rem; --text-xs: 0.75rem; --text-xs--line-height: calc(1 / 0.75); --text-sm: 0.875rem; --text-sm--line-height: calc(1.25 / 0.875); --text-base: 1rem; --text-base--line-height: calc(1.5 / 1); --text-lg: 1.125rem; --text-lg--line-height: calc(1.75 / 1.125); --text-xl: 1.25rem; --text-xl--line-height: calc(1.75 / 1.25); --text-2xl: 1.5rem; --text-2xl--line-height: calc(2 / 1.5); --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700; --tracking-tight: -0.025em; --tracking-normal: 0em; --tracking-wide: 0.025em; --tracking-wider: 0.05em; --tracking-widest: 0.1em; --leading-snug: 1.375; --leading-normal: 1.5; --leading-relaxed: 1.625; --radius-md: calc(var(--radius) * 0.8); --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-out: cubic-bezier(0.2, 0, 0, 1); --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1); --animate-spin: spin 1s linear infinite; --animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; --animate-bounce: bounce 1s infinite; --blur-xs: 4px; --default-transition-duration: 150ms; --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); --default-font-family: "Geist Variable", sans-serif; --default-mono-font-family: var(--font-mono); --duration-fast: 120ms; --duration-base: 180ms; --color-ring: var(--ring); --color-muted-foreground: var(--muted-foreground); --color-card: var(--card); --color-state-waiting: var(--state-waiting); --color-state-busy: var(--state-busy); --color-state-shell: var(--state-shell); --color-state-error: var(--state-error); --radius-chip: 5px; }
+      "Courier New", monospace; --color-amber-500: oklch(76.9% 0.188 70.08); --color-black: #000; --color-white: #fff; --spacing: 0.25rem; --container-xs: 20rem; --container-sm: 24rem; --container-md: 28rem; --container-lg: 32rem; --container-xl: 36rem; --container-2xl: 42rem; --container-3xl: 48rem; --container-4xl: 56rem; --container-6xl: 72rem; --text-xs: 0.75rem; --text-xs--line-height: calc(1 / 0.75); --text-sm: 0.875rem; --text-sm--line-height: calc(1.25 / 0.875); --text-base: 1rem; --text-base--line-height: calc(1.5 / 1); --text-lg: 1.125rem; --text-lg--line-height: calc(1.75 / 1.125); --text-xl: 1.25rem; --text-xl--line-height: calc(1.75 / 1.25); --text-2xl: 1.5rem; --text-2xl--line-height: calc(2 / 1.5); --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700; --tracking-tight: -0.025em; --tracking-normal: 0em; --tracking-wide: 0.025em; --tracking-wider: 0.05em; --tracking-widest: 0.1em; --leading-snug: 1.375; --leading-normal: 1.5; --leading-relaxed: 1.625; --radius-sm: calc(var(--radius) * 0.6); --radius-md: calc(var(--radius) * 0.8); --radius-xl: calc(var(--radius) * 1.4); --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-out: cubic-bezier(0.2, 0, 0, 1); --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1); --animate-spin: spin 1s linear infinite; --animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; --animate-bounce: bounce 1s infinite; --blur-xs: 4px; --default-transition-duration: 150ms; --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); --default-font-family: "Geist Variable", sans-serif; --default-mono-font-family: var(--font-mono); --duration-fast: 120ms; --duration-base: 180ms; --color-ring: var(--ring); --color-muted-foreground: var(--muted-foreground); --color-card: var(--card); --color-state-waiting: var(--state-waiting); --color-state-busy: var(--state-busy); --color-state-shell: var(--state-shell); --color-state-error: var(--state-error); --radius-chip: 5px; }
 }
 @layer base {
   *, ::after, ::before, ::backdrop, ::file-selector-button { box-sizing: border-box; margin: 0px; padding: 0px; border: 0px solid; }
@@ -351,6 +351,7 @@
 }
   .-m-4 { margin: calc(var(--spacing) * -4); }
   .m-0 { margin: 0px; }
+  .m-2 { margin: calc(var(--spacing) * 2); }
   .m-auto { margin: auto; }
   .-mx-1 { margin-inline: calc(var(--spacing) * -1); }
   .-mx-2\.5 { margin-inline: calc(var(--spacing) * -2.5); }
@@ -401,12 +402,15 @@
   .mb-2 { margin-bottom: calc(var(--spacing) * 2); }
   .mb-3\.5 { margin-bottom: calc(var(--spacing) * 3.5); }
   .mb-4 { margin-bottom: calc(var(--spacing) * 4); }
+  .-ml-1 { margin-left: calc(var(--spacing) * -1); }
+  .-ml-2 { margin-left: calc(var(--spacing) * -2); }
   .-ml-px { margin-left: -1px; }
   .ml-1 { margin-left: var(--spacing); }
   .ml-1\.5 { margin-left: calc(var(--spacing) * 1.5); }
   .ml-2 { margin-left: calc(var(--spacing) * 2); }
   .ml-2\.5 { margin-left: calc(var(--spacing) * 2.5); }
   .ml-4 { margin-left: calc(var(--spacing) * 4); }
+  .ml-5 { margin-left: calc(var(--spacing) * 5); }
   .ml-8 { margin-left: calc(var(--spacing) * 8); }
   .ml-auto { margin-left: auto; }
   .no-scrollbar {
@@ -493,20 +497,25 @@
   .max-h-80 { max-height: calc(var(--spacing) * 80); }
   .max-h-96 { max-height: calc(var(--spacing) * 96); }
   .max-h-\[45\%\] { max-height: 45%; }
+  .max-h-\[52vh\] { max-height: 52vh; }
   .max-h-\[55vh\] { max-height: 55vh; }
+  .max-h-\[80vh\] { max-height: 80vh; }
   .max-h-\[88\%\] { max-height: 88%; }
   .max-h-\[90vh\] { max-height: 90vh; }
   .max-h-\[92vh\] { max-height: 92vh; }
   .max-h-\[calc\(100dvh-2rem\)\] { max-height: calc(100dvh - 2rem); }
   .max-h-full { max-height: 100%; }
   .min-h-0 { min-height: 0px; }
+  .min-h-5 { min-height: calc(var(--spacing) * 5); }
   .min-h-7 { min-height: calc(var(--spacing) * 7); }
   .min-h-8 { min-height: calc(var(--spacing) * 8); }
   .min-h-16 { min-height: calc(var(--spacing) * 16); }
   .min-h-28 { min-height: calc(var(--spacing) * 28); }
+  .min-h-30 { min-height: calc(var(--spacing) * 30); }
   .min-h-32 { min-height: calc(var(--spacing) * 32); }
   .min-h-72 { min-height: calc(var(--spacing) * 72); }
   .min-h-full { min-height: 100%; }
+  .w-0 { width: 0px; }
   .w-1 { width: var(--spacing); }
   .w-1\.5 { width: calc(var(--spacing) * 1.5); }
   .w-1\/2 { width: calc(50%); }
@@ -518,11 +527,13 @@
   .w-5 { width: calc(var(--spacing) * 5); }
   .w-9 { width: calc(var(--spacing) * 9); }
   .w-10 { width: calc(var(--spacing) * 10); }
+  .w-11 { width: calc(var(--spacing) * 11); }
   .w-12 { width: calc(var(--spacing) * 12); }
   .w-16 { width: calc(var(--spacing) * 16); }
   .w-20 { width: calc(var(--spacing) * 20); }
   .w-24 { width: calc(var(--spacing) * 24); }
   .w-28 { width: calc(var(--spacing) * 28); }
+  .w-32 { width: calc(var(--spacing) * 32); }
   .w-36 { width: calc(var(--spacing) * 36); }
   .w-40 { width: calc(var(--spacing) * 40); }
   .w-44 { width: calc(var(--spacing) * 44); }
@@ -543,6 +554,7 @@
   .w-full { width: 100%; }
   .w-max { width: max-content; }
   .w-px { width: 1px; }
+  .max-w-1\/2 { max-width: calc(50%); }
   .max-w-2 { max-width: calc(var(--spacing) * 2); }
   .max-w-3xl { max-width: var(--container-3xl); }
   .max-w-6xl { max-width: var(--container-6xl); }
@@ -559,6 +571,7 @@
   .max-w-\[85\%\] { max-width: 85%; }
   .max-w-\[92\%\] { max-width: 92%; }
   .max-w-\[760px\] { max-width: 760px; }
+  .max-w-\[calc\(100\%-1rem\)\] { max-width: calc(100% - 1rem); }
   .max-w-\[calc\(100\%-2rem\)\] { max-width: calc(100% - 2rem); }
   .max-w-full { max-width: 100%; }
   .max-w-lg { max-width: var(--container-lg); }
@@ -572,6 +585,7 @@
   .min-w-4 { min-width: calc(var(--spacing) * 4); }
   .min-w-5 { min-width: calc(var(--spacing) * 5); }
   .min-w-6 { min-width: calc(var(--spacing) * 6); }
+  .min-w-10 { min-width: calc(var(--spacing) * 10); }
   .min-w-12 { min-width: calc(var(--spacing) * 12); }
   .min-w-16 { min-width: calc(var(--spacing) * 16); }
   .min-w-28 { min-width: calc(var(--spacing) * 28); }
@@ -592,7 +606,11 @@
   .flex-shrink { flex-shrink: 1; }
   .shrink { flex-shrink: 1; }
   .shrink-0 { flex-shrink: 0; }
+  .shrink-\[9999\] { flex-shrink: 9999; }
   .grow { flex-grow: 1; }
+  .basis-32 { flex-basis: calc(var(--spacing) * 32); }
+  .basis-48 { flex-basis: calc(var(--spacing) * 48); }
+  .basis-60 { flex-basis: calc(var(--spacing) * 60); }
   .basis-96 { flex-basis: calc(var(--spacing) * 96); }
   .basis-full { flex-basis: 100%; }
   .caption-bottom { caption-side: bottom; }
@@ -633,6 +651,7 @@
   .\[scrollbar-width\:none\] { scrollbar-width: none; }
   .list-decimal { list-style-type: decimal; }
   .list-disc { list-style-type: disc; }
+  .list-none { list-style-type: none; }
   .grid-cols-1 { grid-template-columns: repeat(1, minmax(0px, 1fr)); }
   .grid-cols-2 { grid-template-columns: repeat(2, minmax(0px, 1fr)); }
   .grid-cols-3 { grid-template-columns: repeat(3, minmax(0px, 1fr)); }
@@ -644,8 +663,10 @@
   .grid-cols-\[4\.5rem_minmax\(0\,1fr\)_auto\] { grid-template-columns: 4.5rem minmax(0px, 1fr) auto; }
   .grid-cols-\[6\.5rem_1fr\] { grid-template-columns: 6.5rem 1fr; }
   .grid-cols-\[6rem_1fr\] { grid-template-columns: 6rem 1fr; }
+  .grid-cols-\[6rem_minmax\(0\,1fr\)\] { grid-template-columns: 6rem minmax(0px, 1fr); }
   .grid-cols-\[7rem_1fr\] { grid-template-columns: 7rem 1fr; }
   .grid-cols-\[7rem_minmax\(0\,1fr\)\] { grid-template-columns: 7rem minmax(0px, 1fr); }
+  .grid-cols-\[8rem_1fr_auto\] { grid-template-columns: 8rem 1fr auto; }
   .grid-cols-\[14\.5rem_minmax\(0\,1fr\)\] { grid-template-columns: 14.5rem minmax(0px, 1fr); }
   .grid-cols-\[22px_1fr\] { grid-template-columns: 22px 1fr; }
   .grid-cols-\[28px_1fr\] { grid-template-columns: 28px 1fr; }
@@ -785,6 +806,12 @@
 }
 }
   .border-muted-foreground { border-color: var(--muted-foreground); }
+  .border-muted-foreground\/60 {
+  border-color: var(--muted-foreground);
+  @supports (color: color-mix(in lab, red, red)) {
+  border-color: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+}
+}
   .border-primary { border-color: var(--primary); }
   .border-ring { border-color: var(--ring); }
   .border-ring\/40 {
@@ -1014,6 +1041,12 @@
 }
 }
   .bg-popover { background-color: var(--popover); }
+  .bg-popover\/90 {
+  background-color: var(--popover);
+  @supports (color: color-mix(in lab, red, red)) {
+  background-color: color-mix(in oklab, var(--popover) 90%, transparent);
+}
+}
   .bg-primary { background-color: var(--primary); }
   .bg-primary-foreground { background-color: var(--primary-foreground); }
   .bg-primary\/10 {
@@ -1293,6 +1326,7 @@
   .pr-12 { padding-right: calc(var(--spacing) * 12); }
   .pr-20 { padding-right: calc(var(--spacing) * 20); }
   .pb-0 { padding-bottom: 0px; }
+  .pb-0\.5 { padding-bottom: calc(var(--spacing) * 0.5); }
   .pb-1 { padding-bottom: var(--spacing); }
   .pb-1\.5 { padding-bottom: calc(var(--spacing) * 1.5); }
   .pb-2 { padding-bottom: calc(var(--spacing) * 2); }
@@ -1309,6 +1343,7 @@
   .pl-5 { padding-left: calc(var(--spacing) * 5); }
   .pl-6 { padding-left: calc(var(--spacing) * 6); }
   .pl-8 { padding-left: calc(var(--spacing) * 8); }
+  .pl-9\.5 { padding-left: calc(var(--spacing) * 9.5); }
   .pl-26 { padding-left: calc(var(--spacing) * 26); }
   .pl-\[16px\] { padding-left: 16px; }
   .pl-\[96px\] { padding-left: 96px; }
@@ -1543,6 +1578,9 @@
   .outline-dashed { --tw-outline-style: dashed; outline-style: dashed; }
   .outline-none { --tw-outline-style: none; outline-style: none; }
   .select-none { user-select: none; }
+  .\!running { animation-play-state: running !important; }
+  .\[contain-intrinsic-size\:auto_2rem\] { contain-intrinsic-size: auto 2rem; }
+  .\[content-visibility\:auto\] { content-visibility: auto; }
   .fade-in { --tw-enter-opacity: 0; }
   .paused { animation-play-state: paused; }
   .ring-inset { --tw-ring-inset: inset; }
@@ -1550,6 +1588,7 @@
   .slide-in-from-bottom-2 { --tw-enter-translate-y: calc(2*var(--spacing)); }
   :is(.\*\:w-full > *) { width: 100%; }
   :is(.\*\:justify-start > *) { justify-content: flex-start; }
+  .group-open\:rotate-90:is(:where(.group):is([open], :popover-open, :open) *) { rotate: 90deg; }
   @media (hover: hover) {
   .group-hover\:pointer-events-auto:is(:where(.group):hover *) { pointer-events: auto; }
   .group-hover\:opacity-100:is(:where(.group):hover *) { opacity: 1; }
@@ -1702,6 +1741,7 @@
   .hover\:text-muted-foreground:hover { color: var(--muted-foreground); }
   .hover\:text-state-busy:hover { color: var(--state-busy); }
   .hover\:text-state-error:hover { color: var(--state-error); }
+  .hover\:text-state-waiting:hover { color: var(--state-waiting); }
   .hover\:underline:hover { text-decoration-line: underline; }
   .hover\:opacity-100:hover { opacity: 1; }
   .hover\:shadow-lg:hover { --tw-shadow: 0 10px 15px -3px var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 4px 6px -4px var(--tw-shadow-color, rgb(0 0 0 / 0.1)); box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow); }
@@ -1738,6 +1778,7 @@
   --tw-ring-color: color-mix(in oklab, var(--destructive) 20%, transparent);
 }
 }
+  .focus-visible\:ring-ring:focus-visible { --tw-ring-color: var(--ring); }
   .focus-visible\:ring-ring\/50:focus-visible {
   --tw-ring-color: var(--ring);
   @supports (color: color-mix(in lab, red, red)) {
@@ -1875,6 +1916,8 @@
 }
   .aria-checked\:ring-1[aria-checked="true"] { --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor); box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow); }
   .aria-checked\:ring-primary[aria-checked="true"] { --tw-ring-color: var(--primary); }
+  .aria-disabled\:cursor-not-allowed[aria-disabled="true"] { cursor: not-allowed; }
+  .aria-disabled\:opacity-50[aria-disabled="true"] { opacity: 0.5; }
   .aria-expanded\:border-primary\/40[aria-expanded="true"] {
   border-color: var(--primary);
   @supports (color: color-mix(in lab, red, red)) {
@@ -1892,6 +1935,7 @@
   .aria-expanded\:text-foreground[aria-expanded="true"] { color: var(--foreground); }
   .aria-expanded\:text-primary[aria-expanded="true"] { color: var(--primary); }
   .aria-expanded\:text-secondary-foreground[aria-expanded="true"] { color: var(--secondary-foreground); }
+  .aria-expanded\:text-state-waiting[aria-expanded="true"] { color: var(--state-waiting); }
   @media (hover: hover) {
   .aria-expanded\:hover\:bg-primary\/25[aria-expanded="true"]:hover { background-color: var(--primary); }
   @supports (color: color-mix(in lab, red, red)) {
@@ -1951,6 +1995,13 @@
   .aria-pressed\:hover\:bg-primary\/25[aria-pressed="true"]:hover { background-color: var(--primary); }
   @supports (color: color-mix(in lab, red, red)) {
   .aria-pressed\:hover\:bg-primary\/25[aria-pressed="true"]:hover { background-color: color-mix(in oklab, var(--primary) 25%, transparent); }
+}
+}
+  .aria-selected\:border-ring[aria-selected="true"] { border-color: var(--ring); }
+  .aria-selected\:bg-muted\/50[aria-selected="true"] {
+  background-color: var(--muted);
+  @supports (color: color-mix(in lab, red, red)) {
+  background-color: color-mix(in oklab, var(--muted) 50%, transparent);
 }
 }
   .aria-\[current\=page\]\:bg-primary\/10[aria-current="page"] {
@@ -2098,6 +2149,7 @@
   .max-sm\:border-l-0 { border-left-style: var(--tw-border-style); border-left-width: 0px; }
 }
   @media (width >= 40rem) {
+  .sm\:order-first { order: -9999; }
   .sm\:max-w-2xl { max-width: var(--container-2xl); }
   .sm\:max-w-3xl { max-width: var(--container-3xl); }
   .sm\:max-w-4xl { max-width: var(--container-4xl); }
@@ -2144,14 +2196,24 @@
   .\@max-2xl\:block { display: block; }
   .\@max-2xl\:hidden { display: none; }
 }
+  @container (width < 20rem) {
+  .\@max-\[20rem\]\:hidden { display: none; }
+}
   @container (width < 17rem) {
   .\@max-\[17rem\]\:hidden { display: none; }
 }
   @container (width < 16rem) {
   .\@max-\[16rem\]\:sr-only { position: absolute; width: 1px; height: 1px; padding: 0px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border-width: 0px; }
 }
+  @container (width < 15rem) {
+  .\@max-\[15rem\]\:hidden { display: none; }
+  .\@max-\[15rem\]\:pl-7 { padding-left: calc(var(--spacing) * 7); }
+}
   @container (width < 14rem) {
+  .\@max-\[14rem\]\:-ml-1 { margin-left: calc(var(--spacing) * -1); }
   .\@max-\[14rem\]\:hidden { display: none; }
+  .\@max-\[14rem\]\:w-4 { width: calc(var(--spacing) * 4); }
+  .\@max-\[14rem\]\:px-1 { padding-inline: var(--spacing); }
 }
   @container (width >= 480px) {
   .\@\[480px\]\:inline { display: inline; }
@@ -2170,12 +2232,18 @@
   .\@\[640px\]\:border-t-0 { border-top-style: var(--tw-border-style); border-top-width: 0px; }
   .\@\[640px\]\:border-r { border-right-style: var(--tw-border-style); border-right-width: 1px; }
 }
+  @container (width >= 28rem) {
+  .\@md\:grid-cols-\[minmax\(0\,1fr\)_minmax\(0\,2fr\)_6rem\] { grid-template-columns: minmax(0px, 1fr) minmax(0px, 2fr) 6rem; }
+}
   @container field-group (width >= 28rem) {
   .\@md\/field-group\:flex-row { flex-direction: row; }
   .\@md\/field-group\:items-center { align-items: center; }
   :is(.\@md\/field-group\:\*\:w-auto > *) { width: auto; }
   .\@md\/field-group\:has-\[\>\[data-slot\=field-content\]\]\:items-start:has(> [data-slot="field-content"]) { align-items: flex-start; }
   :is(.\@md\/field-group\:\*\:data-\[slot\=field-label\]\:flex-auto > *)[data-slot="field-label"] { flex: 1 1 auto; }
+}
+  @container (width >= 36rem) {
+  .\@xl\:grid-cols-\[minmax\(230px\,330px\)_minmax\(0\,1fr\)\] { grid-template-columns: minmax(230px, 330px) minmax(0px, 1fr); }
 }
   @container (width >= 42rem) {
   .\@2xl\:col-span-2 { grid-column: span 2 / span 2; }
@@ -2186,8 +2254,8 @@
   .\@3xl\:sticky { position: sticky; }
   .\@3xl\:top-\[3\.25rem\] { top: 3.25rem; }
   .\@3xl\:col-start-2 { grid-column-start: 2; }
+  .\@3xl\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0px, 1fr)); }
   .\@3xl\:grid-cols-\[12rem_minmax\(0\,1fr\)\] { grid-template-columns: 12rem minmax(0px, 1fr); }
-  .\@3xl\:grid-cols-\[14rem_repeat\(var\(--cols\)\,minmax\(11rem\,1fr\)\)\] { grid-template-columns: 14rem repeat(var(--cols),minmax(11rem,1fr)); }
   .\@3xl\:grid-cols-\[repeat\(auto-fit\,minmax\(11rem\,1fr\)\)\] { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
 }
   @container (width >= 56rem) {
@@ -2362,6 +2430,7 @@
   .\[\&_svg\:not\(\[class\*\=\'size-\'\]\)\]\:size-4 svg:not([class*="size-"]) { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); }
   .\[\&_tr\]\:border-b tr { border-bottom-style: var(--tw-border-style); border-bottom-width: 1px; }
   .\[\&_tr\:last-child\]\:border-0 tr:last-child { border-style: var(--tw-border-style); border-width: 0px; }
+  .\[\&\:\:-webkit-details-marker\]\:hidden::-webkit-details-marker { display: none; }
   .\[\&\:has\(\>\[data-changes-full\]\)\>\[data-workspace\]\]\:hidden:has(> [data-changes-full]) > [data-workspace] { display: none; }
   .\[\&\:has\(\[role\=checkbox\]\)\]\:pr-0:has([role="checkbox"]) { padding-right: 0px; }
   .\[\.border-b\]\:pb-2:is(.border-b) { padding-bottom: calc(var(--spacing) * 2); }
@@ -2390,6 +2459,8 @@
   .\[a\]\:hover\:text-muted-foreground:is(a):hover { color: var(--muted-foreground); }
   :is(.\*\:\[a\]\:hover\:text-foreground > *):is(a):hover { color: var(--foreground); }
 }
+  .\[data-pane\]\:visible:is(data-pane) { visibility: visible; }
+  .\[data-testid\^\=\"run-record-\"\]\:visible:is() { visibility: visible; }
   :is(.\*\:\[span\]\:last\:flex > *):is(span):last-child { display: flex; }
   :is(.\*\:\[span\]\:last\:items-center > *):is(span):last-child { align-items: center; }
   :is(.\*\:\[span\]\:last\:gap-2 > *):is(span):last-child { gap: calc(var(--spacing) * 2); }
@@ -6649,807 +6720,6 @@ svg.lucide { flex-shrink: 0; }
 .xterm-dom-renderer-owner-10 .xterm-fg-257 { color: rgb(8, 8, 12); }
 .xterm-dom-renderer-owner-10 .xterm-fg-257.xterm-dim { color: rgba(8, 8, 12, 0.5); }
 .xterm-dom-renderer-owner-10 .xterm-bg-257 { background-color: rgb(207, 207, 217); }
-.xterm .xterm-scrollable-element > .scrollbar > .slider { background: rgba(255, 255, 255, 0.12); }
-.xterm .xterm-scrollable-element > .scrollbar > .slider:hover { background: rgba(255, 255, 255, 0.24); }
-.xterm .xterm-scrollable-element > .scrollbar > .slider.active { background: rgba(255, 255, 255, 0.32); }
-.xterm-dom-renderer-owner-12 .xterm-rows span { display: inline-block; height: 100%; vertical-align: top; }
-.xterm-dom-renderer-owner-12 .xterm-rows { pointer-events: none; color: rgb(207, 207, 217); font-family: ui-monospace, Menlo, Consolas, "Courier New", monospace; font-size: 13px; font-kerning: none; white-space: pre; }
-.xterm-dom-renderer-owner-12 .xterm-rows .xterm-dim { color: rgba(207, 207, 217, 0.5); }
-.xterm-dom-renderer-owner-12 span:not(.xterm-bold) { font-weight: normal; }
-.xterm-dom-renderer-owner-12 span.xterm-bold { font-weight: bold; }
-.xterm-dom-renderer-owner-12 span.xterm-italic { font-style: italic; }
-@keyframes blink_underline_12 { 
-  50% { border-bottom-style: hidden; }
-}
-@keyframes blink_bar_12 { 
-  50% { box-shadow: none; }
-}
-@keyframes blink_block_12 { 
-  0% { background-color: rgb(124, 124, 245); color: rgb(8, 8, 12); }
-  50% { background-color: inherit; color: rgb(124, 124, 245); }
-}
-.xterm-dom-renderer-owner-12 .xterm-rows.xterm-focus .xterm-cursor.xterm-cursor-blink.xterm-cursor-underline { animation: 1s step-end 0s infinite normal none running blink_underline_12; }
-.xterm-dom-renderer-owner-12 .xterm-rows.xterm-focus .xterm-cursor.xterm-cursor-blink.xterm-cursor-bar { animation: 1s step-end 0s infinite normal none running blink_bar_12; }
-.xterm-dom-renderer-owner-12 .xterm-rows.xterm-focus .xterm-cursor.xterm-cursor-blink.xterm-cursor-block { animation: 1s step-end 0s infinite normal none running blink_block_12; }
-.xterm-dom-renderer-owner-12 .xterm-rows .xterm-cursor.xterm-cursor-block { background-color: rgb(124, 124, 245); color: rgb(8, 8, 12); }
-.xterm-dom-renderer-owner-12 .xterm-rows .xterm-cursor.xterm-cursor-block:not(.xterm-cursor-blink) { background-color: rgb(124, 124, 245) !important; color: rgb(8, 8, 12) !important; }
-.xterm-dom-renderer-owner-12 .xterm-rows .xterm-cursor.xterm-cursor-outline { outline: rgb(124, 124, 245) solid 1px; outline-offset: -1px; }
-.xterm-dom-renderer-owner-12 .xterm-rows .xterm-cursor.xterm-cursor-bar { box-shadow: rgb(124, 124, 245) 1px 0px 0px inset; }
-.xterm-dom-renderer-owner-12 .xterm-rows .xterm-cursor.xterm-cursor-underline { border-bottom: 1px solid rgb(124, 124, 245); height: calc(100% - 1px); }
-.xterm-dom-renderer-owner-12 .xterm-selection { position: absolute; top: 0px; left: 0px; z-index: 1; pointer-events: none; }
-.xterm-dom-renderer-owner-12.focus .xterm-selection div { position: absolute; background-color: rgb(47, 47, 90); }
-.xterm-dom-renderer-owner-12 .xterm-selection div { position: absolute; background-color: rgb(47, 47, 90); }
-.xterm-dom-renderer-owner-12 .xterm-fg-0 { color: rgb(59, 59, 72); }
-.xterm-dom-renderer-owner-12 .xterm-fg-0.xterm-dim { color: rgba(59, 59, 72, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-0 { background-color: rgb(59, 59, 72); }
-.xterm-dom-renderer-owner-12 .xterm-fg-1 { color: rgb(248, 113, 113); }
-.xterm-dom-renderer-owner-12 .xterm-fg-1.xterm-dim { color: rgba(248, 113, 113, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-1 { background-color: rgb(248, 113, 113); }
-.xterm-dom-renderer-owner-12 .xterm-fg-2 { color: rgb(62, 207, 142); }
-.xterm-dom-renderer-owner-12 .xterm-fg-2.xterm-dim { color: rgba(62, 207, 142, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-2 { background-color: rgb(62, 207, 142); }
-.xterm-dom-renderer-owner-12 .xterm-fg-3 { color: rgb(245, 165, 36); }
-.xterm-dom-renderer-owner-12 .xterm-fg-3.xterm-dim { color: rgba(245, 165, 36, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-3 { background-color: rgb(245, 165, 36); }
-.xterm-dom-renderer-owner-12 .xterm-fg-4 { color: rgb(139, 139, 247); }
-.xterm-dom-renderer-owner-12 .xterm-fg-4.xterm-dim { color: rgba(139, 139, 247, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-4 { background-color: rgb(139, 139, 247); }
-.xterm-dom-renderer-owner-12 .xterm-fg-5 { color: rgb(192, 132, 252); }
-.xterm-dom-renderer-owner-12 .xterm-fg-5.xterm-dim { color: rgba(192, 132, 252, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-5 { background-color: rgb(192, 132, 252); }
-.xterm-dom-renderer-owner-12 .xterm-fg-6 { color: rgb(90, 209, 230); }
-.xterm-dom-renderer-owner-12 .xterm-fg-6.xterm-dim { color: rgba(90, 209, 230, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-6 { background-color: rgb(90, 209, 230); }
-.xterm-dom-renderer-owner-12 .xterm-fg-7 { color: rgb(216, 216, 224); }
-.xterm-dom-renderer-owner-12 .xterm-fg-7.xterm-dim { color: rgba(216, 216, 224, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-7 { background-color: rgb(216, 216, 224); }
-.xterm-dom-renderer-owner-12 .xterm-fg-8 { color: rgb(107, 107, 122); }
-.xterm-dom-renderer-owner-12 .xterm-fg-8.xterm-dim { color: rgba(107, 107, 122, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-8 { background-color: rgb(107, 107, 122); }
-.xterm-dom-renderer-owner-12 .xterm-fg-9 { color: rgb(248, 113, 113); }
-.xterm-dom-renderer-owner-12 .xterm-fg-9.xterm-dim { color: rgba(248, 113, 113, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-9 { background-color: rgb(248, 113, 113); }
-.xterm-dom-renderer-owner-12 .xterm-fg-10 { color: rgb(62, 207, 142); }
-.xterm-dom-renderer-owner-12 .xterm-fg-10.xterm-dim { color: rgba(62, 207, 142, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-10 { background-color: rgb(62, 207, 142); }
-.xterm-dom-renderer-owner-12 .xterm-fg-11 { color: rgb(245, 165, 36); }
-.xterm-dom-renderer-owner-12 .xterm-fg-11.xterm-dim { color: rgba(245, 165, 36, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-11 { background-color: rgb(245, 165, 36); }
-.xterm-dom-renderer-owner-12 .xterm-fg-12 { color: rgb(139, 139, 247); }
-.xterm-dom-renderer-owner-12 .xterm-fg-12.xterm-dim { color: rgba(139, 139, 247, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-12 { background-color: rgb(139, 139, 247); }
-.xterm-dom-renderer-owner-12 .xterm-fg-13 { color: rgb(192, 132, 252); }
-.xterm-dom-renderer-owner-12 .xterm-fg-13.xterm-dim { color: rgba(192, 132, 252, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-13 { background-color: rgb(192, 132, 252); }
-.xterm-dom-renderer-owner-12 .xterm-fg-14 { color: rgb(90, 209, 230); }
-.xterm-dom-renderer-owner-12 .xterm-fg-14.xterm-dim { color: rgba(90, 209, 230, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-14 { background-color: rgb(90, 209, 230); }
-.xterm-dom-renderer-owner-12 .xterm-fg-15 { color: rgb(255, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-15.xterm-dim { color: rgba(255, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-15 { background-color: rgb(255, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-16 { color: rgb(0, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-16.xterm-dim { color: rgba(0, 0, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-16 { background-color: rgb(0, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-17 { color: rgb(0, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-17.xterm-dim { color: rgba(0, 0, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-17 { background-color: rgb(0, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-18 { color: rgb(0, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-18.xterm-dim { color: rgba(0, 0, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-18 { background-color: rgb(0, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-19 { color: rgb(0, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-19.xterm-dim { color: rgba(0, 0, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-19 { background-color: rgb(0, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-20 { color: rgb(0, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-20.xterm-dim { color: rgba(0, 0, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-20 { background-color: rgb(0, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-21 { color: rgb(0, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-21.xterm-dim { color: rgba(0, 0, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-21 { background-color: rgb(0, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-22 { color: rgb(0, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-22.xterm-dim { color: rgba(0, 95, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-22 { background-color: rgb(0, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-23 { color: rgb(0, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-23.xterm-dim { color: rgba(0, 95, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-23 { background-color: rgb(0, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-24 { color: rgb(0, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-24.xterm-dim { color: rgba(0, 95, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-24 { background-color: rgb(0, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-25 { color: rgb(0, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-25.xterm-dim { color: rgba(0, 95, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-25 { background-color: rgb(0, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-26 { color: rgb(0, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-26.xterm-dim { color: rgba(0, 95, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-26 { background-color: rgb(0, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-27 { color: rgb(0, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-27.xterm-dim { color: rgba(0, 95, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-27 { background-color: rgb(0, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-28 { color: rgb(0, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-28.xterm-dim { color: rgba(0, 135, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-28 { background-color: rgb(0, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-29 { color: rgb(0, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-29.xterm-dim { color: rgba(0, 135, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-29 { background-color: rgb(0, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-30 { color: rgb(0, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-30.xterm-dim { color: rgba(0, 135, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-30 { background-color: rgb(0, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-31 { color: rgb(0, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-31.xterm-dim { color: rgba(0, 135, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-31 { background-color: rgb(0, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-32 { color: rgb(0, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-32.xterm-dim { color: rgba(0, 135, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-32 { background-color: rgb(0, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-33 { color: rgb(0, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-33.xterm-dim { color: rgba(0, 135, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-33 { background-color: rgb(0, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-34 { color: rgb(0, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-34.xterm-dim { color: rgba(0, 175, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-34 { background-color: rgb(0, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-35 { color: rgb(0, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-35.xterm-dim { color: rgba(0, 175, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-35 { background-color: rgb(0, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-36 { color: rgb(0, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-36.xterm-dim { color: rgba(0, 175, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-36 { background-color: rgb(0, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-37 { color: rgb(0, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-37.xterm-dim { color: rgba(0, 175, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-37 { background-color: rgb(0, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-38 { color: rgb(0, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-38.xterm-dim { color: rgba(0, 175, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-38 { background-color: rgb(0, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-39 { color: rgb(0, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-39.xterm-dim { color: rgba(0, 175, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-39 { background-color: rgb(0, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-40 { color: rgb(0, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-40.xterm-dim { color: rgba(0, 215, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-40 { background-color: rgb(0, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-41 { color: rgb(0, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-41.xterm-dim { color: rgba(0, 215, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-41 { background-color: rgb(0, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-42 { color: rgb(0, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-42.xterm-dim { color: rgba(0, 215, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-42 { background-color: rgb(0, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-43 { color: rgb(0, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-43.xterm-dim { color: rgba(0, 215, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-43 { background-color: rgb(0, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-44 { color: rgb(0, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-44.xterm-dim { color: rgba(0, 215, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-44 { background-color: rgb(0, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-45 { color: rgb(0, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-45.xterm-dim { color: rgba(0, 215, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-45 { background-color: rgb(0, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-46 { color: rgb(0, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-46.xterm-dim { color: rgba(0, 255, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-46 { background-color: rgb(0, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-47 { color: rgb(0, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-47.xterm-dim { color: rgba(0, 255, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-47 { background-color: rgb(0, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-48 { color: rgb(0, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-48.xterm-dim { color: rgba(0, 255, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-48 { background-color: rgb(0, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-49 { color: rgb(0, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-49.xterm-dim { color: rgba(0, 255, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-49 { background-color: rgb(0, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-50 { color: rgb(0, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-50.xterm-dim { color: rgba(0, 255, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-50 { background-color: rgb(0, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-51 { color: rgb(0, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-51.xterm-dim { color: rgba(0, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-51 { background-color: rgb(0, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-52 { color: rgb(95, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-52.xterm-dim { color: rgba(95, 0, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-52 { background-color: rgb(95, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-53 { color: rgb(95, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-53.xterm-dim { color: rgba(95, 0, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-53 { background-color: rgb(95, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-54 { color: rgb(95, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-54.xterm-dim { color: rgba(95, 0, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-54 { background-color: rgb(95, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-55 { color: rgb(95, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-55.xterm-dim { color: rgba(95, 0, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-55 { background-color: rgb(95, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-56 { color: rgb(95, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-56.xterm-dim { color: rgba(95, 0, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-56 { background-color: rgb(95, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-57 { color: rgb(95, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-57.xterm-dim { color: rgba(95, 0, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-57 { background-color: rgb(95, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-58 { color: rgb(95, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-58.xterm-dim { color: rgba(95, 95, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-58 { background-color: rgb(95, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-59 { color: rgb(95, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-59.xterm-dim { color: rgba(95, 95, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-59 { background-color: rgb(95, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-60 { color: rgb(95, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-60.xterm-dim { color: rgba(95, 95, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-60 { background-color: rgb(95, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-61 { color: rgb(95, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-61.xterm-dim { color: rgba(95, 95, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-61 { background-color: rgb(95, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-62 { color: rgb(95, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-62.xterm-dim { color: rgba(95, 95, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-62 { background-color: rgb(95, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-63 { color: rgb(95, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-63.xterm-dim { color: rgba(95, 95, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-63 { background-color: rgb(95, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-64 { color: rgb(95, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-64.xterm-dim { color: rgba(95, 135, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-64 { background-color: rgb(95, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-65 { color: rgb(95, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-65.xterm-dim { color: rgba(95, 135, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-65 { background-color: rgb(95, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-66 { color: rgb(95, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-66.xterm-dim { color: rgba(95, 135, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-66 { background-color: rgb(95, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-67 { color: rgb(95, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-67.xterm-dim { color: rgba(95, 135, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-67 { background-color: rgb(95, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-68 { color: rgb(95, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-68.xterm-dim { color: rgba(95, 135, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-68 { background-color: rgb(95, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-69 { color: rgb(95, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-69.xterm-dim { color: rgba(95, 135, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-69 { background-color: rgb(95, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-70 { color: rgb(95, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-70.xterm-dim { color: rgba(95, 175, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-70 { background-color: rgb(95, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-71 { color: rgb(95, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-71.xterm-dim { color: rgba(95, 175, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-71 { background-color: rgb(95, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-72 { color: rgb(95, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-72.xterm-dim { color: rgba(95, 175, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-72 { background-color: rgb(95, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-73 { color: rgb(95, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-73.xterm-dim { color: rgba(95, 175, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-73 { background-color: rgb(95, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-74 { color: rgb(95, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-74.xterm-dim { color: rgba(95, 175, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-74 { background-color: rgb(95, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-75 { color: rgb(95, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-75.xterm-dim { color: rgba(95, 175, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-75 { background-color: rgb(95, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-76 { color: rgb(95, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-76.xterm-dim { color: rgba(95, 215, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-76 { background-color: rgb(95, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-77 { color: rgb(95, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-77.xterm-dim { color: rgba(95, 215, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-77 { background-color: rgb(95, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-78 { color: rgb(95, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-78.xterm-dim { color: rgba(95, 215, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-78 { background-color: rgb(95, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-79 { color: rgb(95, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-79.xterm-dim { color: rgba(95, 215, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-79 { background-color: rgb(95, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-80 { color: rgb(95, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-80.xterm-dim { color: rgba(95, 215, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-80 { background-color: rgb(95, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-81 { color: rgb(95, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-81.xterm-dim { color: rgba(95, 215, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-81 { background-color: rgb(95, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-82 { color: rgb(95, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-82.xterm-dim { color: rgba(95, 255, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-82 { background-color: rgb(95, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-83 { color: rgb(95, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-83.xterm-dim { color: rgba(95, 255, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-83 { background-color: rgb(95, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-84 { color: rgb(95, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-84.xterm-dim { color: rgba(95, 255, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-84 { background-color: rgb(95, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-85 { color: rgb(95, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-85.xterm-dim { color: rgba(95, 255, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-85 { background-color: rgb(95, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-86 { color: rgb(95, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-86.xterm-dim { color: rgba(95, 255, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-86 { background-color: rgb(95, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-87 { color: rgb(95, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-87.xterm-dim { color: rgba(95, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-87 { background-color: rgb(95, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-88 { color: rgb(135, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-88.xterm-dim { color: rgba(135, 0, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-88 { background-color: rgb(135, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-89 { color: rgb(135, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-89.xterm-dim { color: rgba(135, 0, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-89 { background-color: rgb(135, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-90 { color: rgb(135, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-90.xterm-dim { color: rgba(135, 0, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-90 { background-color: rgb(135, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-91 { color: rgb(135, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-91.xterm-dim { color: rgba(135, 0, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-91 { background-color: rgb(135, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-92 { color: rgb(135, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-92.xterm-dim { color: rgba(135, 0, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-92 { background-color: rgb(135, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-93 { color: rgb(135, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-93.xterm-dim { color: rgba(135, 0, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-93 { background-color: rgb(135, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-94 { color: rgb(135, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-94.xterm-dim { color: rgba(135, 95, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-94 { background-color: rgb(135, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-95 { color: rgb(135, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-95.xterm-dim { color: rgba(135, 95, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-95 { background-color: rgb(135, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-96 { color: rgb(135, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-96.xterm-dim { color: rgba(135, 95, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-96 { background-color: rgb(135, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-97 { color: rgb(135, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-97.xterm-dim { color: rgba(135, 95, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-97 { background-color: rgb(135, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-98 { color: rgb(135, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-98.xterm-dim { color: rgba(135, 95, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-98 { background-color: rgb(135, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-99 { color: rgb(135, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-99.xterm-dim { color: rgba(135, 95, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-99 { background-color: rgb(135, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-100 { color: rgb(135, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-100.xterm-dim { color: rgba(135, 135, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-100 { background-color: rgb(135, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-101 { color: rgb(135, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-101.xterm-dim { color: rgba(135, 135, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-101 { background-color: rgb(135, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-102 { color: rgb(135, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-102.xterm-dim { color: rgba(135, 135, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-102 { background-color: rgb(135, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-103 { color: rgb(135, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-103.xterm-dim { color: rgba(135, 135, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-103 { background-color: rgb(135, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-104 { color: rgb(135, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-104.xterm-dim { color: rgba(135, 135, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-104 { background-color: rgb(135, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-105 { color: rgb(135, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-105.xterm-dim { color: rgba(135, 135, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-105 { background-color: rgb(135, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-106 { color: rgb(135, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-106.xterm-dim { color: rgba(135, 175, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-106 { background-color: rgb(135, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-107 { color: rgb(135, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-107.xterm-dim { color: rgba(135, 175, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-107 { background-color: rgb(135, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-108 { color: rgb(135, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-108.xterm-dim { color: rgba(135, 175, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-108 { background-color: rgb(135, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-109 { color: rgb(135, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-109.xterm-dim { color: rgba(135, 175, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-109 { background-color: rgb(135, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-110 { color: rgb(135, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-110.xterm-dim { color: rgba(135, 175, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-110 { background-color: rgb(135, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-111 { color: rgb(135, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-111.xterm-dim { color: rgba(135, 175, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-111 { background-color: rgb(135, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-112 { color: rgb(135, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-112.xterm-dim { color: rgba(135, 215, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-112 { background-color: rgb(135, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-113 { color: rgb(135, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-113.xterm-dim { color: rgba(135, 215, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-113 { background-color: rgb(135, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-114 { color: rgb(135, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-114.xterm-dim { color: rgba(135, 215, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-114 { background-color: rgb(135, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-115 { color: rgb(135, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-115.xterm-dim { color: rgba(135, 215, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-115 { background-color: rgb(135, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-116 { color: rgb(135, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-116.xterm-dim { color: rgba(135, 215, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-116 { background-color: rgb(135, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-117 { color: rgb(135, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-117.xterm-dim { color: rgba(135, 215, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-117 { background-color: rgb(135, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-118 { color: rgb(135, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-118.xterm-dim { color: rgba(135, 255, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-118 { background-color: rgb(135, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-119 { color: rgb(135, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-119.xterm-dim { color: rgba(135, 255, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-119 { background-color: rgb(135, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-120 { color: rgb(135, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-120.xterm-dim { color: rgba(135, 255, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-120 { background-color: rgb(135, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-121 { color: rgb(135, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-121.xterm-dim { color: rgba(135, 255, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-121 { background-color: rgb(135, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-122 { color: rgb(135, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-122.xterm-dim { color: rgba(135, 255, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-122 { background-color: rgb(135, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-123 { color: rgb(135, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-123.xterm-dim { color: rgba(135, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-123 { background-color: rgb(135, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-124 { color: rgb(175, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-124.xterm-dim { color: rgba(175, 0, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-124 { background-color: rgb(175, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-125 { color: rgb(175, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-125.xterm-dim { color: rgba(175, 0, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-125 { background-color: rgb(175, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-126 { color: rgb(175, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-126.xterm-dim { color: rgba(175, 0, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-126 { background-color: rgb(175, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-127 { color: rgb(175, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-127.xterm-dim { color: rgba(175, 0, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-127 { background-color: rgb(175, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-128 { color: rgb(175, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-128.xterm-dim { color: rgba(175, 0, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-128 { background-color: rgb(175, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-129 { color: rgb(175, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-129.xterm-dim { color: rgba(175, 0, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-129 { background-color: rgb(175, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-130 { color: rgb(175, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-130.xterm-dim { color: rgba(175, 95, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-130 { background-color: rgb(175, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-131 { color: rgb(175, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-131.xterm-dim { color: rgba(175, 95, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-131 { background-color: rgb(175, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-132 { color: rgb(175, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-132.xterm-dim { color: rgba(175, 95, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-132 { background-color: rgb(175, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-133 { color: rgb(175, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-133.xterm-dim { color: rgba(175, 95, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-133 { background-color: rgb(175, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-134 { color: rgb(175, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-134.xterm-dim { color: rgba(175, 95, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-134 { background-color: rgb(175, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-135 { color: rgb(175, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-135.xterm-dim { color: rgba(175, 95, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-135 { background-color: rgb(175, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-136 { color: rgb(175, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-136.xterm-dim { color: rgba(175, 135, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-136 { background-color: rgb(175, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-137 { color: rgb(175, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-137.xterm-dim { color: rgba(175, 135, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-137 { background-color: rgb(175, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-138 { color: rgb(175, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-138.xterm-dim { color: rgba(175, 135, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-138 { background-color: rgb(175, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-139 { color: rgb(175, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-139.xterm-dim { color: rgba(175, 135, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-139 { background-color: rgb(175, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-140 { color: rgb(175, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-140.xterm-dim { color: rgba(175, 135, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-140 { background-color: rgb(175, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-141 { color: rgb(175, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-141.xterm-dim { color: rgba(175, 135, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-141 { background-color: rgb(175, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-142 { color: rgb(175, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-142.xterm-dim { color: rgba(175, 175, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-142 { background-color: rgb(175, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-143 { color: rgb(175, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-143.xterm-dim { color: rgba(175, 175, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-143 { background-color: rgb(175, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-144 { color: rgb(175, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-144.xterm-dim { color: rgba(175, 175, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-144 { background-color: rgb(175, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-145 { color: rgb(175, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-145.xterm-dim { color: rgba(175, 175, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-145 { background-color: rgb(175, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-146 { color: rgb(175, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-146.xterm-dim { color: rgba(175, 175, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-146 { background-color: rgb(175, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-147 { color: rgb(175, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-147.xterm-dim { color: rgba(175, 175, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-147 { background-color: rgb(175, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-148 { color: rgb(175, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-148.xterm-dim { color: rgba(175, 215, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-148 { background-color: rgb(175, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-149 { color: rgb(175, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-149.xterm-dim { color: rgba(175, 215, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-149 { background-color: rgb(175, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-150 { color: rgb(175, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-150.xterm-dim { color: rgba(175, 215, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-150 { background-color: rgb(175, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-151 { color: rgb(175, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-151.xterm-dim { color: rgba(175, 215, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-151 { background-color: rgb(175, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-152 { color: rgb(175, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-152.xterm-dim { color: rgba(175, 215, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-152 { background-color: rgb(175, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-153 { color: rgb(175, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-153.xterm-dim { color: rgba(175, 215, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-153 { background-color: rgb(175, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-154 { color: rgb(175, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-154.xterm-dim { color: rgba(175, 255, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-154 { background-color: rgb(175, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-155 { color: rgb(175, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-155.xterm-dim { color: rgba(175, 255, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-155 { background-color: rgb(175, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-156 { color: rgb(175, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-156.xterm-dim { color: rgba(175, 255, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-156 { background-color: rgb(175, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-157 { color: rgb(175, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-157.xterm-dim { color: rgba(175, 255, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-157 { background-color: rgb(175, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-158 { color: rgb(175, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-158.xterm-dim { color: rgba(175, 255, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-158 { background-color: rgb(175, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-159 { color: rgb(175, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-159.xterm-dim { color: rgba(175, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-159 { background-color: rgb(175, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-160 { color: rgb(215, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-160.xterm-dim { color: rgba(215, 0, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-160 { background-color: rgb(215, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-161 { color: rgb(215, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-161.xterm-dim { color: rgba(215, 0, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-161 { background-color: rgb(215, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-162 { color: rgb(215, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-162.xterm-dim { color: rgba(215, 0, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-162 { background-color: rgb(215, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-163 { color: rgb(215, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-163.xterm-dim { color: rgba(215, 0, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-163 { background-color: rgb(215, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-164 { color: rgb(215, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-164.xterm-dim { color: rgba(215, 0, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-164 { background-color: rgb(215, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-165 { color: rgb(215, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-165.xterm-dim { color: rgba(215, 0, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-165 { background-color: rgb(215, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-166 { color: rgb(215, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-166.xterm-dim { color: rgba(215, 95, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-166 { background-color: rgb(215, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-167 { color: rgb(215, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-167.xterm-dim { color: rgba(215, 95, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-167 { background-color: rgb(215, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-168 { color: rgb(215, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-168.xterm-dim { color: rgba(215, 95, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-168 { background-color: rgb(215, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-169 { color: rgb(215, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-169.xterm-dim { color: rgba(215, 95, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-169 { background-color: rgb(215, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-170 { color: rgb(215, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-170.xterm-dim { color: rgba(215, 95, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-170 { background-color: rgb(215, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-171 { color: rgb(215, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-171.xterm-dim { color: rgba(215, 95, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-171 { background-color: rgb(215, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-172 { color: rgb(215, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-172.xterm-dim { color: rgba(215, 135, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-172 { background-color: rgb(215, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-173 { color: rgb(215, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-173.xterm-dim { color: rgba(215, 135, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-173 { background-color: rgb(215, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-174 { color: rgb(215, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-174.xterm-dim { color: rgba(215, 135, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-174 { background-color: rgb(215, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-175 { color: rgb(215, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-175.xterm-dim { color: rgba(215, 135, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-175 { background-color: rgb(215, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-176 { color: rgb(215, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-176.xterm-dim { color: rgba(215, 135, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-176 { background-color: rgb(215, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-177 { color: rgb(215, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-177.xterm-dim { color: rgba(215, 135, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-177 { background-color: rgb(215, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-178 { color: rgb(215, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-178.xterm-dim { color: rgba(215, 175, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-178 { background-color: rgb(215, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-179 { color: rgb(215, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-179.xterm-dim { color: rgba(215, 175, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-179 { background-color: rgb(215, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-180 { color: rgb(215, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-180.xterm-dim { color: rgba(215, 175, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-180 { background-color: rgb(215, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-181 { color: rgb(215, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-181.xterm-dim { color: rgba(215, 175, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-181 { background-color: rgb(215, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-182 { color: rgb(215, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-182.xterm-dim { color: rgba(215, 175, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-182 { background-color: rgb(215, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-183 { color: rgb(215, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-183.xterm-dim { color: rgba(215, 175, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-183 { background-color: rgb(215, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-184 { color: rgb(215, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-184.xterm-dim { color: rgba(215, 215, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-184 { background-color: rgb(215, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-185 { color: rgb(215, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-185.xterm-dim { color: rgba(215, 215, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-185 { background-color: rgb(215, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-186 { color: rgb(215, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-186.xterm-dim { color: rgba(215, 215, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-186 { background-color: rgb(215, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-187 { color: rgb(215, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-187.xterm-dim { color: rgba(215, 215, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-187 { background-color: rgb(215, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-188 { color: rgb(215, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-188.xterm-dim { color: rgba(215, 215, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-188 { background-color: rgb(215, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-189 { color: rgb(215, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-189.xterm-dim { color: rgba(215, 215, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-189 { background-color: rgb(215, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-190 { color: rgb(215, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-190.xterm-dim { color: rgba(215, 255, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-190 { background-color: rgb(215, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-191 { color: rgb(215, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-191.xterm-dim { color: rgba(215, 255, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-191 { background-color: rgb(215, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-192 { color: rgb(215, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-192.xterm-dim { color: rgba(215, 255, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-192 { background-color: rgb(215, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-193 { color: rgb(215, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-193.xterm-dim { color: rgba(215, 255, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-193 { background-color: rgb(215, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-194 { color: rgb(215, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-194.xterm-dim { color: rgba(215, 255, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-194 { background-color: rgb(215, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-195 { color: rgb(215, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-195.xterm-dim { color: rgba(215, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-195 { background-color: rgb(215, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-196 { color: rgb(255, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-196.xterm-dim { color: rgba(255, 0, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-196 { background-color: rgb(255, 0, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-197 { color: rgb(255, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-197.xterm-dim { color: rgba(255, 0, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-197 { background-color: rgb(255, 0, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-198 { color: rgb(255, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-198.xterm-dim { color: rgba(255, 0, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-198 { background-color: rgb(255, 0, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-199 { color: rgb(255, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-199.xterm-dim { color: rgba(255, 0, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-199 { background-color: rgb(255, 0, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-200 { color: rgb(255, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-200.xterm-dim { color: rgba(255, 0, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-200 { background-color: rgb(255, 0, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-201 { color: rgb(255, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-201.xterm-dim { color: rgba(255, 0, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-201 { background-color: rgb(255, 0, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-202 { color: rgb(255, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-202.xterm-dim { color: rgba(255, 95, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-202 { background-color: rgb(255, 95, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-203 { color: rgb(255, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-203.xterm-dim { color: rgba(255, 95, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-203 { background-color: rgb(255, 95, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-204 { color: rgb(255, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-204.xterm-dim { color: rgba(255, 95, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-204 { background-color: rgb(255, 95, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-205 { color: rgb(255, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-205.xterm-dim { color: rgba(255, 95, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-205 { background-color: rgb(255, 95, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-206 { color: rgb(255, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-206.xterm-dim { color: rgba(255, 95, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-206 { background-color: rgb(255, 95, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-207 { color: rgb(255, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-207.xterm-dim { color: rgba(255, 95, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-207 { background-color: rgb(255, 95, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-208 { color: rgb(255, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-208.xterm-dim { color: rgba(255, 135, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-208 { background-color: rgb(255, 135, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-209 { color: rgb(255, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-209.xterm-dim { color: rgba(255, 135, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-209 { background-color: rgb(255, 135, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-210 { color: rgb(255, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-210.xterm-dim { color: rgba(255, 135, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-210 { background-color: rgb(255, 135, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-211 { color: rgb(255, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-211.xterm-dim { color: rgba(255, 135, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-211 { background-color: rgb(255, 135, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-212 { color: rgb(255, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-212.xterm-dim { color: rgba(255, 135, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-212 { background-color: rgb(255, 135, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-213 { color: rgb(255, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-213.xterm-dim { color: rgba(255, 135, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-213 { background-color: rgb(255, 135, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-214 { color: rgb(255, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-214.xterm-dim { color: rgba(255, 175, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-214 { background-color: rgb(255, 175, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-215 { color: rgb(255, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-215.xterm-dim { color: rgba(255, 175, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-215 { background-color: rgb(255, 175, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-216 { color: rgb(255, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-216.xterm-dim { color: rgba(255, 175, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-216 { background-color: rgb(255, 175, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-217 { color: rgb(255, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-217.xterm-dim { color: rgba(255, 175, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-217 { background-color: rgb(255, 175, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-218 { color: rgb(255, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-218.xterm-dim { color: rgba(255, 175, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-218 { background-color: rgb(255, 175, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-219 { color: rgb(255, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-219.xterm-dim { color: rgba(255, 175, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-219 { background-color: rgb(255, 175, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-220 { color: rgb(255, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-220.xterm-dim { color: rgba(255, 215, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-220 { background-color: rgb(255, 215, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-221 { color: rgb(255, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-221.xterm-dim { color: rgba(255, 215, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-221 { background-color: rgb(255, 215, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-222 { color: rgb(255, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-222.xterm-dim { color: rgba(255, 215, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-222 { background-color: rgb(255, 215, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-223 { color: rgb(255, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-223.xterm-dim { color: rgba(255, 215, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-223 { background-color: rgb(255, 215, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-224 { color: rgb(255, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-224.xterm-dim { color: rgba(255, 215, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-224 { background-color: rgb(255, 215, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-225 { color: rgb(255, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-225.xterm-dim { color: rgba(255, 215, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-225 { background-color: rgb(255, 215, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-226 { color: rgb(255, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-226.xterm-dim { color: rgba(255, 255, 0, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-226 { background-color: rgb(255, 255, 0); }
-.xterm-dom-renderer-owner-12 .xterm-fg-227 { color: rgb(255, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-227.xterm-dim { color: rgba(255, 255, 95, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-227 { background-color: rgb(255, 255, 95); }
-.xterm-dom-renderer-owner-12 .xterm-fg-228 { color: rgb(255, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-228.xterm-dim { color: rgba(255, 255, 135, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-228 { background-color: rgb(255, 255, 135); }
-.xterm-dom-renderer-owner-12 .xterm-fg-229 { color: rgb(255, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-229.xterm-dim { color: rgba(255, 255, 175, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-229 { background-color: rgb(255, 255, 175); }
-.xterm-dom-renderer-owner-12 .xterm-fg-230 { color: rgb(255, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-230.xterm-dim { color: rgba(255, 255, 215, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-230 { background-color: rgb(255, 255, 215); }
-.xterm-dom-renderer-owner-12 .xterm-fg-231 { color: rgb(255, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-231.xterm-dim { color: rgba(255, 255, 255, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-231 { background-color: rgb(255, 255, 255); }
-.xterm-dom-renderer-owner-12 .xterm-fg-232 { color: rgb(8, 8, 8); }
-.xterm-dom-renderer-owner-12 .xterm-fg-232.xterm-dim { color: rgba(8, 8, 8, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-232 { background-color: rgb(8, 8, 8); }
-.xterm-dom-renderer-owner-12 .xterm-fg-233 { color: rgb(18, 18, 18); }
-.xterm-dom-renderer-owner-12 .xterm-fg-233.xterm-dim { color: rgba(18, 18, 18, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-233 { background-color: rgb(18, 18, 18); }
-.xterm-dom-renderer-owner-12 .xterm-fg-234 { color: rgb(28, 28, 28); }
-.xterm-dom-renderer-owner-12 .xterm-fg-234.xterm-dim { color: rgba(28, 28, 28, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-234 { background-color: rgb(28, 28, 28); }
-.xterm-dom-renderer-owner-12 .xterm-fg-235 { color: rgb(38, 38, 38); }
-.xterm-dom-renderer-owner-12 .xterm-fg-235.xterm-dim { color: rgba(38, 38, 38, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-235 { background-color: rgb(38, 38, 38); }
-.xterm-dom-renderer-owner-12 .xterm-fg-236 { color: rgb(48, 48, 48); }
-.xterm-dom-renderer-owner-12 .xterm-fg-236.xterm-dim { color: rgba(48, 48, 48, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-236 { background-color: rgb(48, 48, 48); }
-.xterm-dom-renderer-owner-12 .xterm-fg-237 { color: rgb(24, 24, 45); }
-.xterm-dom-renderer-owner-12 .xterm-fg-237.xterm-dim { color: rgba(24, 24, 45, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-237 { background-color: rgb(24, 24, 45); }
-.xterm-dom-renderer-owner-12 .xterm-fg-238 { color: rgb(68, 68, 68); }
-.xterm-dom-renderer-owner-12 .xterm-fg-238.xterm-dim { color: rgba(68, 68, 68, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-238 { background-color: rgb(68, 68, 68); }
-.xterm-dom-renderer-owner-12 .xterm-fg-239 { color: rgb(78, 78, 78); }
-.xterm-dom-renderer-owner-12 .xterm-fg-239.xterm-dim { color: rgba(78, 78, 78, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-239 { background-color: rgb(78, 78, 78); }
-.xterm-dom-renderer-owner-12 .xterm-fg-240 { color: rgb(88, 88, 88); }
-.xterm-dom-renderer-owner-12 .xterm-fg-240.xterm-dim { color: rgba(88, 88, 88, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-240 { background-color: rgb(88, 88, 88); }
-.xterm-dom-renderer-owner-12 .xterm-fg-241 { color: rgb(98, 98, 98); }
-.xterm-dom-renderer-owner-12 .xterm-fg-241.xterm-dim { color: rgba(98, 98, 98, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-241 { background-color: rgb(98, 98, 98); }
-.xterm-dom-renderer-owner-12 .xterm-fg-242 { color: rgb(108, 108, 108); }
-.xterm-dom-renderer-owner-12 .xterm-fg-242.xterm-dim { color: rgba(108, 108, 108, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-242 { background-color: rgb(108, 108, 108); }
-.xterm-dom-renderer-owner-12 .xterm-fg-243 { color: rgb(118, 118, 118); }
-.xterm-dom-renderer-owner-12 .xterm-fg-243.xterm-dim { color: rgba(118, 118, 118, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-243 { background-color: rgb(118, 118, 118); }
-.xterm-dom-renderer-owner-12 .xterm-fg-244 { color: rgb(128, 128, 128); }
-.xterm-dom-renderer-owner-12 .xterm-fg-244.xterm-dim { color: rgba(128, 128, 128, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-244 { background-color: rgb(128, 128, 128); }
-.xterm-dom-renderer-owner-12 .xterm-fg-245 { color: rgb(138, 138, 138); }
-.xterm-dom-renderer-owner-12 .xterm-fg-245.xterm-dim { color: rgba(138, 138, 138, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-245 { background-color: rgb(138, 138, 138); }
-.xterm-dom-renderer-owner-12 .xterm-fg-246 { color: rgb(148, 148, 148); }
-.xterm-dom-renderer-owner-12 .xterm-fg-246.xterm-dim { color: rgba(148, 148, 148, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-246 { background-color: rgb(148, 148, 148); }
-.xterm-dom-renderer-owner-12 .xterm-fg-247 { color: rgb(158, 158, 158); }
-.xterm-dom-renderer-owner-12 .xterm-fg-247.xterm-dim { color: rgba(158, 158, 158, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-247 { background-color: rgb(158, 158, 158); }
-.xterm-dom-renderer-owner-12 .xterm-fg-248 { color: rgb(168, 168, 168); }
-.xterm-dom-renderer-owner-12 .xterm-fg-248.xterm-dim { color: rgba(168, 168, 168, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-248 { background-color: rgb(168, 168, 168); }
-.xterm-dom-renderer-owner-12 .xterm-fg-249 { color: rgb(178, 178, 178); }
-.xterm-dom-renderer-owner-12 .xterm-fg-249.xterm-dim { color: rgba(178, 178, 178, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-249 { background-color: rgb(178, 178, 178); }
-.xterm-dom-renderer-owner-12 .xterm-fg-250 { color: rgb(188, 188, 188); }
-.xterm-dom-renderer-owner-12 .xterm-fg-250.xterm-dim { color: rgba(188, 188, 188, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-250 { background-color: rgb(188, 188, 188); }
-.xterm-dom-renderer-owner-12 .xterm-fg-251 { color: rgb(198, 198, 198); }
-.xterm-dom-renderer-owner-12 .xterm-fg-251.xterm-dim { color: rgba(198, 198, 198, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-251 { background-color: rgb(198, 198, 198); }
-.xterm-dom-renderer-owner-12 .xterm-fg-252 { color: rgb(208, 208, 208); }
-.xterm-dom-renderer-owner-12 .xterm-fg-252.xterm-dim { color: rgba(208, 208, 208, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-252 { background-color: rgb(208, 208, 208); }
-.xterm-dom-renderer-owner-12 .xterm-fg-253 { color: rgb(218, 218, 218); }
-.xterm-dom-renderer-owner-12 .xterm-fg-253.xterm-dim { color: rgba(218, 218, 218, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-253 { background-color: rgb(218, 218, 218); }
-.xterm-dom-renderer-owner-12 .xterm-fg-254 { color: rgb(228, 228, 228); }
-.xterm-dom-renderer-owner-12 .xterm-fg-254.xterm-dim { color: rgba(228, 228, 228, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-254 { background-color: rgb(228, 228, 228); }
-.xterm-dom-renderer-owner-12 .xterm-fg-255 { color: rgb(238, 238, 238); }
-.xterm-dom-renderer-owner-12 .xterm-fg-255.xterm-dim { color: rgba(238, 238, 238, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-255 { background-color: rgb(238, 238, 238); }
-.xterm-dom-renderer-owner-12 .xterm-fg-257 { color: rgb(8, 8, 12); }
-.xterm-dom-renderer-owner-12 .xterm-fg-257.xterm-dim { color: rgba(8, 8, 12, 0.5); }
-.xterm-dom-renderer-owner-12 .xterm-bg-257 { background-color: rgb(207, 207, 217); }
 .xterm .xterm-scrollable-element > .scrollbar > .slider { background: rgba(255, 255, 255, 0.12); }
 .xterm .xterm-scrollable-element > .scrollbar > .slider:hover { background: rgba(255, 255, 255, 0.24); }
 .xterm .xterm-scrollable-element > .scrollbar > .slider.active { background: rgba(255, 255, 255, 0.32); }

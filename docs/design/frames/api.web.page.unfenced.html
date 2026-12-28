@@ -1,4 +1,4 @@
-<!doctype html><html lang="en" class="" style=""><head><meta charset="utf-8"><meta name="shows" content="FR-P7"><meta name="theme-fixed" content="1"><style>html{background:#050507}body{max-width:390px !important;border-inline:1px solid #26262e}</style><link rel="stylesheet" href="css/17f9284018.css"><script src="../theme.js"></script></head><body>
+<!doctype html><html lang="en" class="" style=""><head><meta charset="utf-8"><meta name="shows" content="FR-P7"><meta name="theme-fixed" content="1"><style>html{background:#050507}body{max-width:390px !important;border-inline:1px solid #26262e}</style><link rel="stylesheet" href="css/840706954d.css"><script src="../theme.js"></script></head><body>
     <main id="pair" hidden="">
       <h1>ikeTerm</h1>
       <p class="muted">Mở ikeTerm › Cài đặt › Tích hợp › Điện thoại, bấm "Tạo mã", rồi nhập mã ở đây.</p>
@@ -50,10 +50,24 @@
         <ul id="proposals"><li>Tạo task: Fix the flaky login test<small>~/work/shop · chưa chạy</small><pre class="detail">The login e2e fails one run in five. Find why and fix it.</pre><div class="row"><button type="button">Duyệt</button><button type="button" class="reject">Từ chối</button></div></li><li>Chạy quy trình Ship (SHOP-212)<small>~/work/shop · read only</small><pre class="detail">Release the cart fix</pre><div class="row"><button type="button">Duyệt</button><button type="button" class="reject">Từ chối</button></div></li></ul>
         <h2>Gate đang chờ</h2>
         <ul id="gates"><li class="empty">Không có.</li></ul>
+        <!-- hidden in the markup: shown by app.js only when the host sends the list (an old host, or an old page file kept by the service worker, shows nothing) -->
+        <section id="items-section" hidden="">
+          <h2>Việc trên bảng</h2>
+          <p id="items-error" class="error" hidden="">Không đọc được danh sách Việc. Xem trong ikeTerm.</p>
+          <ul id="items"></ul>
+          <p id="items-empty" class="muted small" hidden="">Không có Việc nào đang làm, chờ duyệt hay chưa giao.</p>
+          <p id="items-cut" class="muted small" hidden="">Còn Việc khác không hiện ở đây. Xem đủ trong ikeTerm.</p>
+        </section>
         <h2>Lần chạy</h2>
         <ul id="runs"><li>Build · shop<small>đang chạy · 1/3</small></li></ul>
         <h2>Task</h2>
         <ul id="tasks"><li>Update the changelog<small>xong</small></li></ul>
+        <!-- hidden in the markup, like the Việc section: shown by app.js only when the host sends `automatic` -->
+        <section id="automatic-section" hidden="">
+          <h2>Việc tự chạy</h2>
+          <p id="automatic-line" class="muted small" hidden="">Host đang dừng việc tự chạy. Bật lại trong ikeTerm trên máy tính.</p>
+          <div id="automatic-actions" class="row"></div>
+        </section>
         <p id="overview-error" class="error" role="alert"></p>
       </section>
     </main>
