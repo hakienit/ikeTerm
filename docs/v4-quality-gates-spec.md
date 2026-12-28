@@ -191,7 +191,7 @@ From the contract (10.7), for this screen:
 
 - **AC38.** A stage of the workflow editor can require checks by name. A stage without it behaves as today. Check: Playwright.
 - **AC39.** The required checks run after the stage's steps and before its approval and its push gate; neither is made until they pass.
-- **AC40.** A stage that requires a check the run's repo does not have, or has unapproved, fails with "Chặng cần kiểm tra {name} mà repo chưa duyệt."
+- **AC40.** A stage that requires a check the run's repo does not have, or has unapproved, fails with "Giai đoạn cần kiểm tra {name} mà repo chưa duyệt."
 - **AC41.** "Không đạt" or "Quá giờ" with a fix loop: the fixer gets the command and the kept output framed as data; then the checks run again, at most the loop's number of rounds (Q4).
 - **AC42.** Without a fix loop, or after its last round, the run fails and names the checks. "Chạy tiếp" runs the stage's checks again and no step that succeeded. No button skips a check inside a run.
 - **AC43.** The run's view in "Quy trình" shows each stage's checks with their state words and output; "Trang chủ" lists a run that failed on a check where it lists failed runs today, with the check's name. Check: Playwright.
@@ -1129,7 +1129,7 @@ There is no new state word for a stage or a run. An older client ignores the thr
   "checkFixes": ["tk-fix-1"] }
 { "id": "s2", "name": "Build", "state": "failed", "round": 1, "manual": false, "note": "Kiểm tra chưa đạt: test (Không đạt)", "steps": [],
   "checks": [{ "name": "typecheck", "state": "stale", "id": "ck-3", "exitCode": 0 }, { "name": "test", "state": "failed", "id": "ck-4", "exitCode": 1 }] }
-{ "id": "s2", "name": "Build", "state": "failed", "round": 0, "manual": false, "note": "Chặng cần kiểm tra e2e mà repo chưa duyệt.", "steps": [],
+{ "id": "s2", "name": "Build", "state": "failed", "round": 0, "manual": false, "note": "Giai đoạn cần kiểm tra e2e mà repo chưa duyệt.", "steps": [],
   "checks": [{ "name": "e2e", "state": "never" }] }
 { "id": "wr-1", "workflowId": "wf-1", "name": "Feature", "state": "failed", "failedChecks": ["test"], "stages": [] }
 { "id": "gt-1", "taskId": "tk-1", "kind": "stage", "state": "pending", "createdAt": "2026-12-27T08:00:00Z", "run": "wr-1", "stage": "s2", "label": "Duyệt kết quả", "checkFix": { "deciding": true } }
@@ -1471,6 +1471,8 @@ Security read the folded text on 2026-12-27; its additions are in 12.1, 12.2, 12
 - **P4. Answered: yes** (security's C12, taken by the EM, 2026-12-27; the PM may revert it). A worktree that was removed with a required check not "Đạt" or never run: "Xong" needs "Đóng dù chưa đạt", since nothing can run there (14.1). The same for a folder that is there and whose own list requires nothing, so also for a Lượt giao linked from another repo without a required check. From the phone it is refused.
 - **P5. Answered 2026-12-28: kept as written; the PM reviews the effect on the real UI at the QA round.** The narrowings C3, C5 and C7 of 15.2 (C12 is P4). What the owner will notice: on a machine that lost its fence, checks wait for a press or a new approval; in the repo's own folder the first run of the preparing command is a press, and again when its row was pruned (30 days).
 - **P6. The new sentences are listed below in one place, for the PM to review on the real UI at the QA round (decided 2026-12-28).** They are in 12.2 (no fence, nobody pressed, fence off, a restart), 12.4, 13.2 (the preparing command never ran in the repo's folder), 13.9 (the note of a gate and `blocked`), 10.7 and 11.6.
+
+  Sentences already on main keep their built text in this table, with "chặng", until IKE-451 changes the table and the code together to "giai đoạn" (Đổi 2026-12-28). Sentences not built yet are written with "giai đoạn".
 
   | Where | Sentence |
   | ----- | -------- |
