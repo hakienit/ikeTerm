@@ -96,6 +96,11 @@ fn a_fence_refuses_a_low_port_and_runs_the_program_after_the_start_mark() {
         assert!(make(3000).is_err());
         return;
     }
+    // WSL is not supported yet
+    if cfg!(target_os = "linux") && wsl_here() {
+        assert!(make(3000).is_err());
+        return;
+    }
     // on Linux `bwrap` is looked for on the PATH: a stub stands for it
     fs::write(bin.join("bwrap"), "").unwrap();
     crate::git::hardened::TEST_SEAM.lock().unwrap_or_else(|e| e.into_inner()).push((t.0.clone(), bin.clone(), vec![]));
@@ -310,6 +315,95 @@ fn a_written_folder_stays_where_it_is() {
     let all = words(&bwrap(&lists, Path::new("/h/w")).unwrap());
     for folder in ["/h/w", "/h/w/a/inner", "/h/cache"] {
         assert!(all.windows(3).any(|w| w == ["--bind-try", folder, folder]), "{folder} {all:?}");
+    }
+}
+
+#[test]
+fn bwrap_mounts_the_nix_store_and_profiles() {
+    let all = words(&bwrap(&Lists::default(), Path::new("/h/w")).unwrap());
+    for folder in ["/nix/store", "/nix/var/nix/profiles"] {
+        assert!(all.windows(3).any(|w| w == ["--ro-bind-try", folder, folder]), "{folder} {all:?}");
+    }
+    assert!(!all.iter().any(|a| a == "/nix" || a == "/nix/var"), "{all:?}");
+}
+
+#[test]
+fn bwrap_shows_an_empty_local_var() {
+    assert_eq!(EMPTY, ["/usr/local/var"]);
+    let t = temp("local-var");
+    let usr = t.0.join("usr");
+    let var = usr.join("local").join("var");
+    fs::create_dir_all(&var).unwrap();
+    fs::write(var.join("x"), "x").unwrap();
+    let (usr, var) = (usr.to_str().unwrap(), var.to_str().unwrap());
+    let make = || words(&bwrap_over(&Lists::default(), Path::new("/h/w"), &[usr], &[var]).unwrap());
+    let all = make();
+    let pair = |flag: &str, path: &str| all.windows(2).position(|w| w == [flag, path]).unwrap_or_else(|| panic!("{flag} {path} {all:?}"));
+    let last_mount = all.iter().rposition(|a| ["--ro-bind-try", "--bind-try", "--ro-bind", "--tmpfs"].contains(&a.as_str())).unwrap();
+    assert!(pair("--ro-bind-try", usr) < pair("--tmpfs", var) && last_mount < pair("--remount-ro", var), "{all:?}");
+    // without the folder nothing names it
+    fs::remove_dir_all(var).unwrap();
+    assert!(!make().iter().any(|a| a == var), "{:?}", make());
+}
+
+/// Which folders are shown empty follows the real path of the one asked for.
+#[cfg(unix)]
+#[test]
+fn bwrap_shows_the_local_var_empty_where_a_system_folder_has_it() {
+    use std::os::unix::fs::symlink;
+    let t = temp("local-var-links");
+    let root = fs::canonicalize(&t.0).unwrap();
+    let at = |p: &str| root.join(p).to_str().unwrap().to_owned();
+    let dirs = |all: &[&str]| all.iter().for_each(|p| fs::create_dir_all(root.join(p)).unwrap());
+    let link = |to: &str, from: &str| symlink(root.join(to), root.join(from)).unwrap();
+    let emptied = |system: &[&str], var: &str| {
+        let system: Vec<String> = system.iter().map(|p| at(p)).collect();
+        let system: Vec<&str> = system.iter().map(String::as_str).collect();
+        let all = words(&bwrap_over(&Lists::default(), Path::new("/h/w"), &system, &[&at(var)]).unwrap());
+        let mut got: Vec<String> = all.windows(2).filter(|w| w[0] == "--tmpfs" && w[1] != "/tmp").map(|w| w[1].clone()).collect();
+        got.sort();
+        got
+    };
+    // `local` leads out of what is mounted, and there is a `var` there
+    dirs(&["a/usr", "a/elsewhere/var"]);
+    link("a/elsewhere", "a/usr/local");
+    assert_eq!(emptied(&["a/usr"], "a/usr/local/var"), Vec::<String>::new());
+    // `opt` leads to `local`: the same folder is seen there too
+    dirs(&["b/usr/local/var"]);
+    link("b/usr/local", "b/opt");
+    assert_eq!(emptied(&["b/usr", "b/opt"], "b/usr/local/var"), [at("b/opt/var"), at("b/usr/local/var")]);
+    // `var` is a link: out of what is mounted, or to another folder in it
+    dirs(&["c/usr/local", "c/data", "d/usr/local", "d/usr/share/data"]);
+    link("c/data", "c/usr/local/var");
+    link("d/usr/share/data", "d/usr/local/var");
+    assert_eq!(emptied(&["c/usr"], "c/usr/local/var"), Vec::<String>::new());
+    assert_eq!(emptied(&["d/usr"], "d/usr/local/var"), [at("d/usr/share/data")]);
+}
+
+/// A folder of the owner's list inside the emptied one is still shown, and nothing beside it.
+#[test]
+fn bwrap_reads_a_listed_folder_inside_the_empty_local_var() {
+    let t = temp("local-var-listed");
+    let usr = t.0.join("usr");
+    let var = usr.join("local").join("var");
+    let keep = var.join("keep");
+    fs::create_dir_all(&keep).unwrap();
+    fs::create_dir_all(var.join("other")).unwrap();
+    let lists = Lists { allow_read: vec![keep.clone()], ..Lists::default() };
+    let (usr, var, keep) = (usr.to_str().unwrap(), var.to_str().unwrap(), keep.to_str().unwrap());
+    let all = words(&bwrap_over(&lists, Path::new("/h/w"), &[usr], &[var]).unwrap());
+    let pair = |flag: &str, path: &str| all.windows(2).position(|w| w == [flag, path]).unwrap_or_else(|| panic!("{flag} {path} {all:?}"));
+    assert!(pair("--tmpfs", var) < pair("--ro-bind-try", keep) && pair("--ro-bind-try", keep) < pair("--remount-ro", var), "{all:?}");
+    assert!(!all.iter().any(|a| a.ends_with("other")), "{all:?}");
+}
+
+#[test]
+fn wsl_is_told_by_its_kernel_or_its_marks() {
+    for (release, marks) in [("5.15.153.1-microsoft-standard-WSL2", false), ("4.4.0-19041-Microsoft", false), ("6.8.0-45-generic", true)] {
+        assert!(wsl(release, marks), "{release} {marks}");
+    }
+    for release in ["6.8.0-45-generic", "6.8.0-1017-azure"] {
+        assert!(!wsl(release, false), "{release}");
     }
 }
 

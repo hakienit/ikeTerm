@@ -24,8 +24,11 @@ const MARK: &str = r#"printf . >&3 && exec 3>&- && exec "$@""#;
 #[cfg(unix)]
 const MARK_FD: i32 = 3;
 
-/// The system folders that are there at all inside `bwrap`. `/run`, where the sockets of Docker and of the desktop session lie, is not.
-const SYSTEM: [&str; 10] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix"];
+/// The system folders that are there at all inside `bwrap`. `/run`, where the sockets of Docker and of the desktop session lie, is not. Of
+/// Nix there are its store and its profiles.
+const SYSTEM: [&str; 11] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix/store", "/nix/var/nix/profiles"];
+/// Shown empty inside `bwrap`, though it lies under one of `SYSTEM`.
+const EMPTY: [&str; 1] = ["/usr/local/var"];
 
 /// What the C library and the runtimes read of the machine as they start.
 const SYSCTLS: [&str; 17] = [
@@ -273,8 +276,19 @@ enum Mount {
 
 /// The `bwrap` fence (Linux): only what is mounted is there. A check has a network of its own, so typed ports open nothing.
 pub fn bwrap(lists: &Lists, folder: &Path) -> Result<Fence, String> {
+    bwrap_over(lists, folder, &SYSTEM, &EMPTY)
+}
+
+/// `bwrap` over the `system` folders, with the `empty` ones shown empty, as a folder of `deny_read` is, wherever one of those folders has
+/// them.
+fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> Result<Fence, String> {
+    let mut lists = lists.clone();
+    // by real paths: a link may show one in a second system folder, or lead it out of all of them
+    for held in empty.iter().filter_map(|p| std::fs::canonicalize(p).ok()) {
+        lists.deny_read.extend(system.iter().filter_map(|s| Some(Path::new(s).join(held.strip_prefix(std::fs::canonicalize(s).ok()?).ok()?))));
+    }
     let lists = lists.ready()?;
-    let mut all: Vec<(PathBuf, Mount)> = SYSTEM.iter().map(|p| (PathBuf::from(p), Mount::Read)).collect();
+    let mut all: Vec<(PathBuf, Mount)> = system.iter().map(|p| (PathBuf::from(p), Mount::Read)).collect();
     for (list, mount) in [(&lists.allow_read, Mount::Read), (&lists.allow_write, Mount::Write), (&lists.deny_write, Mount::Shut), (&lists.deny_read, Mount::Hidden)] {
         all.extend(list.iter().map(|p| (p.clone(), mount)));
     }
@@ -336,6 +350,17 @@ pub fn bwrap(lists: &Lists, folder: &Path) -> Result<Fence, String> {
     Ok(Fence { program: "bwrap".into(), args, absent })
 }
 
+/// Whether a Linux is the one inside Windows: `release` is the name of its kernel, `marks` whether what only that one has is there.
+fn wsl(release: &str, marks: bool) -> bool {
+    marks || release.to_ascii_lowercase().contains("microsoft")
+}
+
+/// `wsl` of this machine. A kernel name that cannot be read counts as yes.
+fn wsl_here() -> bool {
+    let marks = ["/run/WSL", "/proc/sys/fs/binfmt_misc/WSLInterop"].iter().any(|p| Path::new(p).exists());
+    std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().is_none_or(|release| wsl(&release, marks))
+}
+
 /// The fence of one check on this system: `run` says the folder, `tmp` is the check's temporary folder, `ports` the typed ones, and `st`
 /// is `sandbox::check_state`.
 pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports: &[u16]) -> Result<Fence, String> {
@@ -344,6 +369,9 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
     if cfg!(target_os = "macos") {
         profile(&lists, ports)
     } else if cfg!(target_os = "linux") {
+        if wsl_here() {
+            return Err(refuse("this system is not supported yet"));
+        }
         let folder = std::fs::canonicalize(&run.folder).map_err(|e| refuse(&e.to_string()))?;
         let mut fence = bwrap(&lists, &folder)?;
         // on the login PATH, which a run gets too, and never inside the folder that is fenced
