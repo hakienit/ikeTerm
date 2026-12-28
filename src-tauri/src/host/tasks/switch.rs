@@ -378,12 +378,19 @@ impl Tasks {
         }
         // after the store's lock is released: a line that fails to be logged changes nothing of the stop
         self.places_removed(&w.removed);
+        for row in &w.checks {
+            self.check_ended(row);
+        }
+        // one of them may have stood in line for a place
+        if !w.checks.is_empty() {
+            self.checks_wake();
+        }
         Ok(w)
     }
 
     /// Steps 4 and 5 of 12.5: ends each listed run (the cancel by id first, a run that ended or was left meanwhile is no error and no count), adds
     /// the counts to the stopped period and logs `automatic.stopped` when something happened. Returns what this sweep ended and could not end.
-    fn stop_sweep(&self, who: &Stopper, first: bool, runs: &[String]) -> (u32, u32) {
+    fn stop_sweep(&self, who: &Stopper, first: bool, runs: &[String], checks: &[String]) -> (u32, u32) {
         let (mut ended, mut failed) = (0u32, 0u32);
         // first, what an EARLIER sweep could not stop: its run is ended and no longer listed, its agent may go. Not counted ended again; a failure is
         // counted failed again, once for each RUN (the count is of runs, like the one of `wfrun_end`), and it adds to `failed` on every stop and
@@ -409,6 +416,8 @@ impl Tasks {
                 Err(_) => failed += 1,
             }
         }
+        // the checks that go are told to end (12.4): the stop does not wait for their processes
+        ended += checks.iter().filter(|id| self.check_sweep(id)).count() as u32;
         let _ = self.store.automatic_counts_add(ended, failed);
         if first || ended > 0 || failed > 0 {
             let mut data = json!({ "channel": who.channel(), "first": first, "ended": ended, "failed": failed });
@@ -448,8 +457,8 @@ impl Tasks {
     /// end, whether this call made the state, and what the sweep ended and could not end.
     fn stop_and_wait(&self, who: &Stopper, write_state: bool) -> Result<(u32, bool, (u32, u32)), ErrorBody> {
         let w = self.stop_begin(who, write_state)?;
-        let counts = self.stop_sweep(who, w.first, &w.runs);
-        Ok((w.runs.len() as u32, w.first, counts))
+        let counts = self.stop_sweep(who, w.first, &w.runs, &w.checks_running);
+        Ok(((w.runs.len() + w.checks_running.len()) as u32, w.first, counts))
     }
 
     /// The wire's: steps 1 to 3 here, then the sweep on a thread of its own, counted in `sweeping` (a guard the thread owns, so a panic still
@@ -458,11 +467,11 @@ impl Tasks {
     /// it are those before this stop: the command line takes its exit code from the difference to them.
     pub(in crate::host) fn automatic_stop_spawned(self: &Arc<Self>, who: Stopper) -> Result<AutomaticStopOk, ErrorBody> {
         let w = self.stop_begin(&who, true)?;
-        let (ending, channel) = (w.runs.len() as u32, who.channel());
+        let (ending, channel) = ((w.runs.len() + w.checks_running.len()) as u32, who.channel());
         let guard = Sweeping::begin(self);
         let answer = self.stop_answer(channel, w.first, ending, (0, 0));
-        let (first, runs) = (w.first, w.runs);
-        let work = Arc::new(Mutex::new(Some((guard, who, runs))));
+        let (first, runs, checks) = (w.first, w.runs, w.checks_running);
+        let work = Arc::new(Mutex::new(Some((guard, who, runs, checks))));
         let (me, slot) = (self.clone(), work.clone());
         #[cfg(test)]
         let cannot = SPAWN_FAILS.get();
@@ -473,15 +482,15 @@ impl Tasks {
         } else {
             std::thread::Builder::new().name("stop-sweep".into()).spawn(move || {
                 let job = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some((_guard, who, runs)) = job {
-                    me.stop_sweep(&who, first, &runs);
+                if let Some((_guard, who, runs, checks)) = job {
+                    me.stop_sweep(&who, first, &runs, &checks);
                 }
             })
         };
         if spawned.is_err() {
             let job = work.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some((_guard, who, runs)) = job {
-                self.stop_sweep(&who, first, &runs);
+            if let Some((_guard, who, runs, checks)) = job {
+                self.stop_sweep(&who, first, &runs, &checks);
             }
         }
         Ok(answer)
@@ -498,18 +507,21 @@ impl Tasks {
         }
         let s = self.audit_signer(Class::Refused)?;
         self.stop_and_wait(&Stopper::Desktop, false)?;
-        match self.store.automatic_rearm(&s).map_err(from_store)? {
+        match self.store.automatic_rearm(&s, &self.checks_unwritten()).map_err(from_store)? {
             Rearmed::Left(left) => {
                 let _ = self.log.append(None, "automatic.rearm_refused", json!({ "left": left }));
                 let text = tr(
-                    format!("còn {left} lần chạy chưa dừng được; host vẫn dừng việc tự chạy. Thử lại, hoặc khởi động lại host"),
-                    format!("{left} runs could not be ended; the host stays stopped. Try again, or restart the host"),
+                    format!("còn {left} lần chạy hoặc kiểm tra chưa dừng được; host vẫn dừng việc tự chạy. Thử lại, hoặc khởi động lại host"),
+                    format!("{left} runs or checks could not be ended; the host stays stopped. Try again, or restart the host"),
                 );
                 return Err(err(ErrorCode::Forbidden, text));
             }
             Rearmed::Running => {}
-            Rearmed::Lifted(removed) => {
+            Rearmed::Lifted(checks, removed) => {
                 self.audit_flush(&s);
+                for row in &checks {
+                    self.check_ended(row);
+                }
                 // V3-4: what still waited is from before the stop and went in the re-arm's write
                 self.places_removed(&removed);
                 let _ = self.log.append(None, "automatic.rearmed", json!({}));

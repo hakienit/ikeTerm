@@ -572,8 +572,8 @@ impl Tasks {
                 let k_vi = if failed > 0 { format!(", {failed} lần không dừng được") } else { String::new() };
                 let k_en = if failed > 0 { format!(", {failed} could not be") } else { String::new() };
                 let message = tr(
-                    format!("Đã dừng việc tự chạy. Đã dừng {ended} lần chạy{k_vi}. Lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại. Những gì lần chạy đã ghi vẫn còn; hãy xem lại thư mục trên máy."),
-                    format!("Automatic work is stopped. {ended} runs ended{k_en}. A monitor's fetch commands and an approved push still run; a run linked to a Việc is not cancelled, it waits at its stage boundary and goes on after re-arm, unless the host restarts. What a run wrote stays; check the folder on the computer."),
+                    format!("Đã dừng việc tự chạy. Đã dừng {ended} lần chạy hoặc kiểm tra{k_vi}. Lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại. Những gì lần chạy đã ghi vẫn còn; hãy xem lại thư mục trên máy."),
+                    format!("Automatic work is stopped. {ended} runs or checks ended{k_en}. A monitor's fetch commands and an approved push still run; a run linked to a Việc is not cancelled, it waits at its stage boundary and goes on after re-arm, unless the host restarts. What a run wrote stays; check the folder on the computer."),
                 );
                 Ok((200, json!({ "message": message, "state": "stopped", "ended": ended, "failed": failed })))
             }

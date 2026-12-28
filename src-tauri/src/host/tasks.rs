@@ -1127,6 +1127,7 @@ impl Tasks {
         let (outcome, plan) = if proposing { self.settle_proposal(&e, outcome, result.as_deref()) } else { (outcome, None) };
         let mut result = result;
         let subtasks = Self::proposed(offer, &outcome, &mut result);
+        let succeeded = matches!(outcome, Outcome::Succeeded);
         let (word, failure) = match outcome {
             Outcome::Succeeded => (RunOutcome::Succeeded, None),
             Outcome::Failed(reason) => (RunOutcome::Failed, Some(reason)),
@@ -1150,6 +1151,14 @@ impl Tasks {
         let _ = self.update_execution(id, &patch, "execution.exited");
         if let (Some(plan), Ok(task)) = (plan, self.task(&e.task_id)) {
             self.announce_plan("plan.proposed", &task, &plan, None);
+        }
+        // 12.1: a headless run of a Lượt giao that is one Task, ended "Xong", asks for the checks of its folder; before the host gives
+        // the run's count back (AC31)
+        if succeeded && !proposing && e.mode == RunMode::Headless && e.runtime != "terminal"
+            && self.task(&e.task_id).is_ok_and(|t| t.plan.is_none() && t.run.is_none())
+            && let Some(folder) = self.folder_of(&e)
+        {
+            self.checks_after_work(folder, e.decided_by.clone().unwrap_or_default(), Some(e.id.clone()));
         }
         self.host.run_ended();
         // a check may have waited for this folder
@@ -2104,6 +2113,18 @@ mod tests {
             wait_for("the proposing run to end", || state(t, task) != TaskObserved::Running && state(t, task) != TaskObserved::New);
         }
 
+        /// V4 12.1: a run that only proposes a Plan asks for no check.
+        #[test]
+        fn a_run_that_only_proposes_a_plan_asks_for_no_check() {
+            let (t, _log, _d) = rig("plan-no-checks");
+            let task = run_task(&t, &script("succeeded", Some(&two_steps())));
+            propose(&t, &task.id).unwrap();
+            // the host has the run's count back only after it asked, when it asks
+            wait_for("the proposing run to end", || t.host.runs_going() == 0);
+            assert_eq!(t.plan_list(&PlanList { task: Some(task.id.clone()), ..Default::default() }).unwrap().len(), 1);
+            assert!(t.check_work.ended.lock().unwrap().is_empty());
+        }
+
         #[test]
         fn a_plan_the_agent_answered_is_checked_kept_with_its_steps_and_told_to_watchers() {
             let (t, log, d) = rig("plan-ok");
@@ -2271,6 +2292,18 @@ mod tests {
             t.task(&step(t, plan, key).task.expect("the step has a task")).unwrap()
         }
 
+        /// V4 12.1: a Plan of three steps asks for the checks once, when it is done.
+        #[test]
+        fn a_plan_of_three_steps_asks_for_the_checks_once() {
+            let (t, _log, _d) = rig("orch-checks-once");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("b", OK, &["a"], false), ("c", OK, &["b"], false)]);
+            approve(&t, &plan, None);
+            // the steps end before the Plan does: one that asked would be there already
+            wait_for("the checks asked", || plan_state(&t, &plan.id) == PlanState::Done && !t.check_work.ended.lock().unwrap().is_empty());
+            assert_eq!(*t.check_work.ended.lock().unwrap(), [(t.task(&root.id).unwrap().cwd, format!("plan:{}", plan.id))]);
+        }
+
         #[test]
         fn where_no_fence_holds_a_plan_the_desktop_approved_still_runs_its_steps() {
             use crate::host_proto::msg::SandboxSet;
@@ -2281,6 +2314,9 @@ mod tests {
             approve(&t, &plan, None);
             wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
             assert_eq!(child(&t, &plan.id, "a").decided_by.as_deref(), Some(format!("plan:{}", plan.id).as_str()));
+            // V4 12.1: the checks are asked once, for the Plan's folder, by hand; its step asks for none
+            wait_for("the checks asked", || !t.check_work.ended.lock().unwrap().is_empty());
+            assert_eq!(*t.check_work.ended.lock().unwrap(), [(t.task(&root.id).unwrap().cwd, format!("plan:{}", plan.id))]);
             let _ = std::fs::remove_dir_all(&d);
         }
 

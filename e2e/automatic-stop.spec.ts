@@ -146,7 +146,7 @@ for (const place of PLACES) {
       await expect(banner).toHaveCount(1);
       await expect(banner).toContainText(WORDS.title);
       const when = await clock(page, SINCE);
-      await expect(banner.getByTestId("automatic-stop-line")).toHaveText(`Từ ${when}, qua dòng lệnh. Đã dừng 3 lần chạy, 1 lần không dừng được.`);
+      await expect(banner.getByTestId("automatic-stop-line")).toHaveText(`Từ ${when}, qua dòng lệnh. Đã dừng 3 lần chạy hoặc kiểm tra, 1 lần không dừng được.`);
       await expect(banner.getByTestId("automatic-stop-rearm")).toHaveText("Bật lại việc tự chạy");
       await expect(banner.getByTestId("automatic-stop-rearm")).toBeEnabled();
       await expect(scope.getByTestId("automatic-stop")).toHaveCount(0);
@@ -199,10 +199,10 @@ test.describe("AC27 and AC41: the banner", () => {
     await boot(page, { automatic: { local: stopped({ channel: "phone", ended: 2, failed: 0 }) } });
     const line = (await runsView(page)).getByTestId("automatic-stop-line");
     const when = await clock(page, SINCE);
-    await expect(line).toHaveText(`Từ ${when}, qua điện thoại. Đã dừng 2 lần chạy.`);
+    await expect(line).toHaveText(`Từ ${when}, qua điện thoại. Đã dừng 2 lần chạy hoặc kiểm tra.`);
     await setFake(page, { automatic: { local: stopped({ channel: "desktop", ended: 0, failed: 0 }) } });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(line).toHaveText(`Từ ${when}, qua Desktop. Đã dừng 0 lần chạy.`);
+    await expect(line).toHaveText(`Từ ${when}, qua Desktop. Đã dừng 0 lần chạy hoặc kiểm tra.`);
   });
 
   test("a sweep that goes on shows its own words instead of the counts, and the counts when it ends", async ({ page }) => {
@@ -212,7 +212,7 @@ test.describe("AC27 and AC41: the banner", () => {
     await expect(line).not.toContainText("Đã dừng");
     await setFake(page, { automatic: { local: stopped({ sweeping: false, ended: 2, failed: 0 }) } });
     // no focus, no click: the banner reads again by itself while the host sweeps
-    await expect(line).toContainText("Đã dừng 2 lần chạy.", { timeout: 6000 });
+    await expect(line).toContainText("Đã dừng 2 lần chạy hoặc kiểm tra.", { timeout: 6000 });
     await expect(line).not.toContainText("Đang dừng");
   });
 
@@ -226,9 +226,9 @@ test.describe("AC27 and AC41: the banner", () => {
     const banners = view.getByTestId("automatic-stop-banner");
     await expect(banners).toHaveCount(2);
     await expect(banners.nth(0)).toContainText("Máy này");
-    await expect(banners.nth(0)).toContainText("qua dòng lệnh. Đã dừng 3 lần chạy, 1 lần không dừng được.");
+    await expect(banners.nth(0)).toContainText("qua dòng lệnh. Đã dừng 3 lần chạy hoặc kiểm tra, 1 lần không dừng được.");
     await expect(banners.nth(1)).toContainText("Build box");
-    await expect(banners.nth(1)).toContainText("qua điện thoại. Đã dừng 5 lần chạy.");
+    await expect(banners.nth(1)).toContainText("qua điện thoại. Đã dừng 5 lần chạy hoặc kiểm tra.");
     // one host stopped, one running: a banner and a stop button, each asked for its own host
     await setFake(page, { automatic: { local: stopped(), h1: running() } });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -343,7 +343,7 @@ test.describe("AC27: the stop at the Desktop (D10)", () => {
     await expect.poll(async () => (await callsTo(page, "automatic_stop")).map((c) => c.args)).toEqual([{}]);
     const banner = view.getByTestId("automatic-stop-banner");
     await expect(banner).toBeVisible();
-    await expect(banner.getByTestId("automatic-stop-line")).toContainText("qua Desktop. Đã dừng 0 lần chạy.");
+    await expect(banner.getByTestId("automatic-stop-line")).toContainText("qua Desktop. Đã dừng 0 lần chạy hoặc kiểm tra.");
     await expect(view.getByTestId("automatic-stop")).toHaveCount(0);
   });
 
@@ -546,7 +546,7 @@ test.describe("F1 follow-up: the Desktop's own state, the sweep limit, host swit
     // the host finishes: the counts
     await setFake(page, { automatic: { local: stopped({ sweeping: false, ended: 4, failed: 0 }) } });
     await page.clock.runFor(2_000);
-    await expect(view.getByTestId("automatic-stop-line")).toContainText("Đã dừng 4 lần chạy.");
+    await expect(view.getByTestId("automatic-stop-line")).toContainText("Đã dừng 4 lần chạy hoặc kiểm tra.");
   });
 
   test("Settings > Agent: a slow stop answer of host A that arrives after the picker moved to host B does not draw A's stopped state under B", async ({

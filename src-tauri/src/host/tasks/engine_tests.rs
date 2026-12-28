@@ -434,6 +434,9 @@ fn the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that
     assert!(step_of(&t, &r.id, "s2", "b").task.is_none(), "the next stage waits for the user to look at the result");
     t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
     wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
+    // V4 12.1: the checks are asked once, for the run's folder; its steps ask for none
+    wait_for("the checks asked", || !t.check_work.ended.lock().unwrap().is_empty());
+    assert_eq!(*t.check_work.ended.lock().unwrap(), [(t.task(&r.task_id).unwrap().cwd, "desktop".to_string())]);
     // a rejected result gate stops what waits for it
     let r = start();
     wait_for("a to succeed", || step_of(&t, &r.id, "s1", "a").state == StepState::Succeeded);

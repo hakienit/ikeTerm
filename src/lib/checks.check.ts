@@ -281,8 +281,8 @@ eq(meta({ state: "stopped", startedAt: undefined }), "3 phút trước", "stoppe
 eq(meta({ state: "running", endedAt: undefined, startedAt: "2026-12-27T09:58:48Z" }), "1 phút 12 giây · tối đa 10 phút", "running");
 eq(meta({ stale: "content" }), "lần trước: Đạt · 3 phút trước", "stale");
 eq(
-  ["run", "check", "port", undefined, "quota"].map((waitsFor) => meta({ state: "waiting", waitsFor: waitsFor as CheckRun["waitsFor"] })),
-  ["Chờ lần chạy trong thư mục kết thúc", "Chờ host rảnh: mỗi lúc một kiểm tra", "Chờ cổng đã khai được trả lại", "", ""],
+  ["run", "check", "port", "place", undefined, "quota"].map((waitsFor) => meta({ state: "waiting", waitsFor: waitsFor as CheckRun["waitsFor"] })),
+  ["Chờ lần chạy trong thư mục kết thúc", "Chờ host rảnh: mỗi lúc một kiểm tra", "Chờ cổng đã khai được trả lại", "Chờ chỗ chạy", "", ""],
   "why it waits",
 );
 eq(metaLine(tr, null, 10, NOW), "", "never run");
@@ -370,7 +370,7 @@ eq(
 );
 eq(
   seen((r) => r.waitsFor),
-  ["check", "port", "run"],
+  ["check", "place", "port", "run"],
   "every wait",
 );
 eq([headline(wire.results.approved), runLocked(wire.results.void), runLocked(wire.results.folderGone)], [{ kind: "unmet", count: 1 }, true, true], "results");

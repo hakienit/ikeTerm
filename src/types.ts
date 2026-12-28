@@ -185,7 +185,7 @@ export type CheckRun = {
   /** It ran fenced, and the host could not open its way to the network. */
   noNetwork?: true;
   /** Only with `waiting`; absent until the worker has looked at the row. */
-  waitsFor?: "run" | "check" | "port";
+  waitsFor?: "run" | "check" | "port" | "place";
   askedAt: string;
   startedAt?: string;
   endedAt?: string;

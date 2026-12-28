@@ -12,6 +12,7 @@
 //! supervisor (`run_process`: start, feed, read, cancel in steps, time limit, the end).
 use super::*;
 use crate::host::ceiling::Word;
+use crate::host::command_run::Left;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -59,20 +60,20 @@ pub struct ClaudeAdapter {
     data_dir: Option<PathBuf>,
     hook_exe: Option<PathBuf>,
     runs: Arc<interactive::Runs>,
+    /// What runs of a host that died left and is not gone yet.
+    left: std::sync::Mutex<Option<Left>>,
 }
 
 impl ClaudeAdapter {
     /// The adapter of a host: the `claude` found on the user's PATH.
     pub fn system(options: RegistryOptions) -> ClaudeAdapter {
-        if let Some(dir) = &options.state_dir {
-            reap_orphans(dir);
-        }
-        ClaudeAdapter { launcher: None, state_dir: options.state_dir, timing: Timing::default(), sessions: options.sessions, data_dir: options.data_dir, hook_exe: None, runs: Default::default() }
+        let left = options.state_dir.as_deref().and_then(old_runs);
+        ClaudeAdapter { launcher: None, state_dir: options.state_dir, timing: Timing::default(), sessions: options.sessions, data_dir: options.data_dir, hook_exe: None, runs: Default::default(), left: left.into() }
     }
 
     /// The adapter with a given way to start `claude` (tests).
     pub fn with_launcher(launcher: Launcher, state_dir: Option<PathBuf>) -> ClaudeAdapter {
-        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default(), sessions: None, data_dir: None, hook_exe: None, runs: Default::default() }
+        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default(), sessions: None, data_dir: None, hook_exe: None, runs: Default::default(), left: Default::default() }
     }
 
     /// The terminals of a host and the folder the hooks find it in, for `interactive` runs (tests); `hook_exe` is the program the hooks run.
@@ -640,7 +641,7 @@ fn signal_group(pid: u32, sig: i32) {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
@@ -707,33 +708,21 @@ fn started_at(pid: u32) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Ends the processes that runs of a host that died left behind: each note names a process and when it started; one that is still there
-/// and started then (not another process that has the number now) is ended.
-fn reap_orphans(dir: &Path) {
-    #[cfg(unix)]
-    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = f.path();
-        let note = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        if let Some(note) = note
-            && let (Some(pid), Some(at)) = (note["pid"].as_u64().map(|p| p as u32), note["startedAt"].as_str())
-            && alive(pid)
-            && started_at(pid).as_deref() == Some(at)
-        {
-            stop_step(pid, 1);
-            std::thread::sleep(Duration::from_millis(500));
-            if alive(pid) {
-                stop_step(pid, 2);
-            }
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    // Windows: the job object ended a dead host's processes; the settings its runs left are cleared
-    #[cfg(windows)]
+/// What runs of a host that died left behind, after a first look that ends what is known to be theirs (12.4). Their settings are
+/// cleared. On Windows the job object ended the processes with that host.
+fn old_runs(dir: &Path) -> Option<Left> {
     for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if f.file_name().to_string_lossy().ends_with(".settings.json") {
             let _ = std::fs::remove_file(f.path());
         }
     }
+    #[cfg(unix)]
+    {
+        let mut left = Left::find_runs(dir, started_at);
+        (!left.look(Instant::now())).then_some(left)
+    }
+    #[cfg(not(unix))]
+    None
 }
 
 /// Starts the process with an empty environment, then the host's variables `envallow` lets through, then what the request sets (IKE-272).
@@ -752,6 +741,7 @@ fn start_process(spec: &CommandSpec, host_env: Vec<(std::ffi::OsString, std::ffi
         unsafe {
             cmd.pre_exec(|| {
                 // Its own group, so that a stop reaches what it started; on Linux it also ends when the host does.
+                // Only it does: a child of it that lives on reads "not known" to the next host, which holds checks up to 10 minutes (12.4).
                 libc::setsid();
                 #[cfg(target_os = "linux")]
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
@@ -791,10 +781,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     if let Some(dir) = &state_dir {
         let _ = std::fs::create_dir_all(dir);
         #[cfg(unix)]
-        let at = started_at(pid);
-        #[cfg(not(unix))]
-        let at: Option<String> = None;
-        let _ = std::fs::write(note_path(dir, &execution), serde_json::json!({ "pid": pid, "startedAt": at, "execution": execution }).to_string());
+        crate::host::command_run::write_run_note(&note_path(dir, &execution), pid, &execution);
     }
     let prompt = spec.stdin;
     if let Some(mut stdin) = child.stdin.take() {
@@ -972,6 +959,14 @@ impl RuntimeAdapter for ClaudeAdapter {
 
     fn secrets(&self) -> Vec<String> {
         self.runs.secrets()
+    }
+
+    fn left_behind(&self) -> bool {
+        let mut left = self.left.lock().unwrap_or_else(|e| e.into_inner());
+        if left.as_mut().is_some_and(|l| l.look(Instant::now())) {
+            *left = None;
+        }
+        left.is_some()
     }
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {

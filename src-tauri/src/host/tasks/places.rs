@@ -73,6 +73,8 @@ pub(super) enum Of {
     Run(String),
     Plan(String),
     Request(String),
+    /// The next check that is ready to run (12.3): one entry, however many wait.
+    Check,
 }
 
 impl Of {
@@ -89,6 +91,12 @@ struct Entry {
     asked: bool,
     /// It cannot start for a reason of its own, which may never go away: the entries behind it take the free places.
     passed: bool,
+}
+
+impl Entry {
+    fn check(passed: bool) -> Entry {
+        Entry { of: Of::Check, task: String::new(), asked_at: now_iso(), asked: true, passed }
+    }
 }
 
 #[derive(Default)]
@@ -203,7 +211,7 @@ impl Tasks {
             }
             return Ok(());
         };
-        let going = self.store.headless_going().map_err(from_store)?;
+        let going = self.store.places_going().map_err(from_store)?;
         // asked only when a place is there to take
         let unread = match &of {
             Some(Of::Run(id)) if going < limit => self.store.step_unread(id, false).map_err(from_store)?,
@@ -245,6 +253,54 @@ impl Tasks {
             self.places_later();
         }
         Err(StartError::no_place(limit))
+    }
+
+    /// Whether the next ready check has a place (12.3). With one it keeps its turn until it starts; without one it stands in line, at
+    /// the turn it first waited at.
+    pub(super) fn check_place(&self) -> Result<bool, String> {
+        let limit = self.store.run_limit()?;
+        let going = if limit.is_some() { self.store.places_going()? } else { 0 };
+        let mut line = self.places.line();
+        let at = line.iter().position(|e| e.of == Of::Check);
+        if limit.is_none_or(|limit| going < limit && line[..at.unwrap_or(line.len())].iter().all(|e| e.passed)) {
+            if let Some(at) = at.filter(|_| limit.is_none()) {
+                line.remove(at);
+            }
+            return Ok(true);
+        }
+        match at {
+            Some(at) => line[at].passed = false,
+            None => {
+                line.push(Entry::check(false));
+                drop(line);
+                self.places_later();
+            }
+        }
+        Ok(false)
+    }
+
+    /// The check that had a place runs: it stands in line no more. Under `starting`, so nothing took the place in between.
+    pub(super) fn check_place_taken(&self) {
+        self.places.line().retain(|e| e.of != Of::Check);
+    }
+
+    /// While a check runs the next one keeps its turn, and holds back nothing: it could not start yet with a place free.
+    pub(super) fn check_stands_by(&self) {
+        if !matches!(self.store.run_limit(), Ok(Some(_))) {
+            return;
+        }
+        let mut line = self.places.line();
+        if !line.iter().any(|e| e.of == Of::Check) {
+            line.push(Entry::check(true));
+        }
+    }
+
+    /// A check gave its place back: the next one has its turn again, and the line is asked.
+    pub(super) fn check_place_freed(&self) {
+        if let Some(e) = self.places.line().iter_mut().find(|e| e.of == Of::Check) {
+            e.passed = false;
+        }
+        self.places_later();
     }
 
     pub(super) fn place_guard(&self, of: Of) -> PlaceGuard<'_> {
@@ -298,7 +354,7 @@ impl Tasks {
         for of in line {
             let free = self.store.run_limit().and_then(|limit| match limit {
                 None => Ok(true),
-                Some(limit) => self.store.headless_going().map(|going| going < limit),
+                Some(limit) => self.store.places_going().map(|going| going < limit),
             });
             // a limit or a count that cannot be read gives no place, and no run may be going whose end would ask again
             let Ok(free) = free else { return self.places_retry() };
@@ -309,6 +365,7 @@ impl Tasks {
                 Of::Run(run) => self.engine_pass(&run),
                 Of::Plan(plan) => self.schedule(&plan),
                 Of::Request(request) => self.request_start(&request, &mut probed),
+                Of::Check => self.checks_wake(),
             }
         }
     }
@@ -316,17 +373,19 @@ impl Tasks {
     /// `place.list`.
     pub fn place_list(&self) -> Result<PlacesOk, ErrorBody> {
         let limit = self.store.run_limit().map_err(from_store)?;
-        let going = self.store.headless_going().map_err(from_store)?;
+        let going = self.store.places_going().map_err(from_store)?;
         let removed = self.store.requests_removed().map_err(from_store)?;
         let waiting = self
             .places
             .line()
             .iter()
+            .filter(|e| e.of != Of::Check)
             .map(|e| {
                 let (request, run, plan) = match &e.of {
                     Of::Request(id) => (Some(id.clone()), None, None),
                     Of::Run(id) => (None, Some(id.clone()), None),
                     Of::Plan(id) => (None, None, Some(id.clone())),
+                    Of::Check => unreachable!("filtered out above"),
                 };
                 PlaceWaiting { task: e.task.clone(), request, run, plan, asked_at: e.asked_at.clone() }
             })

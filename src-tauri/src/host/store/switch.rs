@@ -4,6 +4,7 @@
 //!
 //! A row that cannot be read refuses (fail closed): the error is the store's own `database: ...` text.
 use super::*;
+use crate::host::runtime::claude::sandbox::by_hand_sql;
 use crate::host::runtime::claude::sandbox::by_hand;
 
 /// What `api_request_approve_unless_stopped` did.
@@ -20,7 +21,7 @@ pub(in crate::host) enum Approved {
 }
 
 /// Whether the host is stopped, in the caller's connection or transaction.
-fn stopped_in(c: &Connection) -> Result<bool, String> {
+pub(super) fn stopped_in(c: &Connection) -> Result<bool, String> {
     c.query_row("SELECT stopped_at IS NOT NULL FROM host_guard WHERE id = 1", [], |r| r.get(0)).map_err(db_err)
 }
 
@@ -38,7 +39,7 @@ pub(in crate::host) const STOP_REASON: &str = "stop";
 
 /// The three SQL copies of the sweep rule are built from these two fragments (`w` is the run): a run that is not by hand (`by_hand`, as SQL:
 /// exact and case-sensitive, `substr` and not `LIKE`), and a run whose root Task is linked to a Việc.
-const NOT_BY_HAND: &str = "w.decided_by <> 'desktop' AND substr(w.decided_by, 1, 5) <> 'plan:'";
+const NOT_BY_HAND: &str = concat!("NOT ", by_hand_sql!("w.decided_by"));
 const LINKED: &str = "EXISTS (SELECT 1 FROM tasks t WHERE t.id = w.task_id AND t.work_item_id IS NOT NULL)";
 
 /// Runs of the SWEEP predicate (PM P2b): going, not by hand and whose root Task is not linked to a Việc. The pause, the step start check and
@@ -105,6 +106,9 @@ pub(in crate::host) struct StopWrite {
     pub audit_failed: bool,
     /// `(request, task)` of the waiting starts this stop removed (V3-4).
     pub removed: Vec<places::Removed>,
+    /// The checks that waited and were not by hand, ended by this stop, and those that go, which the sweep stops (12.4).
+    pub checks: Vec<super::CheckRunRow>,
+    pub checks_running: Vec<String>,
 }
 
 /// What `automatic_rearm` did.
@@ -113,7 +117,7 @@ pub(in crate::host) enum Rearmed {
     /// It was running already: nothing written.
     Running,
     /// Done: the host is running, and the row is written.
-    Lifted(Vec<places::Removed>),
+    Lifted(Vec<super::CheckRunRow>, Vec<places::Removed>),
     /// This many runs the sweep leaves are still going: the host stays stopped.
     Left(u32),
 }
@@ -240,7 +244,17 @@ impl Store {
             // V3-4, D6: the waiting starts go in a statement of their own, after the stop has committed and under the same lock. It must never fail or
             // undo the stop: what it leaves cannot start (`places::take_in` reads the stop) and the re-arm removes it.
             let removed = if stopped { places::remove_all_stopped(&c).unwrap_or_default() } else { vec![] };
-            return Ok(StopWrite { first, runs, audit_failed, removed });
+            // the checks the same way. What a failure leaves waiting does not start (the start gate), and the re-arm takes it.
+            // In one transaction of its own: all of them end and are told, or none does.
+            let all = |c: &mut Connection| -> Result<Vec<super::CheckRunRow>, String> {
+                let tx = c.transaction().map_err(db_err)?;
+                let ended = super::checks::stop_waiting(&tx)?;
+                tx.commit().map_err(db_err)?;
+                Ok(ended)
+            };
+            let checks = if stopped { all(&mut c).unwrap_or_default() } else { vec![] };
+            let checks_running = if stopped { super::checks::running_unattended(&c).unwrap_or_default() } else { vec![] };
+            return Ok(StopWrite { first, runs, audit_failed, removed, checks, checks_running });
         }
     }
 
@@ -253,14 +267,18 @@ impl Store {
     /// The re-arm (V1-7 12.6 steps 3 and 4), in ONE transaction. It counts, by SQL only (no row is parsed, so an unreadable row still counts), the
     /// runs the sweep would still end: more than none and nothing is written. Otherwise the state is cleared with its counts and the row
     /// `automatic.rearmed` is appended (a row that cannot be written fails the re-arm: it opens, so it is never done unrecorded).
-    pub(in crate::host) fn automatic_rearm(&self, s: &Signer) -> Result<Rearmed, String> {
+    pub(in crate::host) fn automatic_rearm(&self, s: &Signer, unwritten: &[String]) -> Result<Rearmed, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         if !guard_in(&tx)?.stopped {
             return Ok(Rearmed::Running);
         }
         // runs the sweep would still end, plus the runs it ended whose agent may still go (counted as runs, in the same transaction as the switch)
-        let left = sweep_count_in(&tx)? + leftover_runs_in(&tx)?;
+        // checks that waited from before the stop go in this write too; one that goes counts with the runs, unless only its end is
+        // not written yet
+        let checks = super::checks::stop_waiting(&tx)?;
+        let going = super::checks::running_unattended(&tx)?.iter().filter(|id| !unwritten.contains(id)).count() as u32;
+        let left = sweep_count_in(&tx)? + leftover_runs_in(&tx)? + going;
         if left > 0 {
             return Ok(Rearmed::Left(left));
         }
@@ -274,7 +292,7 @@ impl Store {
             return Err(e);
         }
         commit(tx, s)?;
-        Ok(Rearmed::Lifted(removed))
+        Ok(Rearmed::Lifted(checks, removed))
     }
 
     /// Cancels a run that is going: `running` to `cancelled`, stamped, with its row. With no mark it is the owner's cancel (W4): no reason code,
@@ -736,21 +754,21 @@ mod tests {
     fn the_rearm_refuses_with_the_count_while_a_run_is_left_and_clears_the_state_and_counts_otherwise() {
         let (s, d) = open("rearm");
         let k = Signer::test();
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Running, "running stays running with no row");
+        assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Running, "running stays running with no row");
         let a = running_run(&s, "rule:x", false);
         s.automatic_stop("cli", "cli", None, true, &k).unwrap();
         s.automatic_counts_add(3, 1).unwrap();
         s.conn.lock().unwrap().execute("UPDATE wf_runs SET trace = 'not json' WHERE id = ?1", [&a.id]).unwrap();
         assert!(s.wfrun_get(&a.id).is_err(), "the row does not parse");
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Left(1));
+        assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Left(1));
         assert!(s.automatic_guard().unwrap().stopped, "nothing was written");
         // the marked cancel needs no read of the row
         assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted(vec![]));
+        assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Lifted(vec![], vec![]));
         assert_eq!(s.automatic_guard().unwrap(), Guard::default(), "the state and its counts are cleared");
         let kinds: Vec<_> = s.audit_rows().unwrap().into_iter().map(|r| r.kind).collect();
         assert_eq!(kinds.iter().filter(|k| *k == "automatic.rearmed").count(), 1);
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Running);
+        assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Running);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -760,10 +778,10 @@ mod tests {
         let k = Signer::test();
         s.automatic_stop("cli", "cli", None, true, &k).unwrap();
         s.fail_audit_for_tests(true);
-        assert!(s.automatic_rearm(&k).is_err());
+        assert!(s.automatic_rearm(&k, &[]).is_err());
         s.fail_audit_for_tests(false);
         assert!(s.automatic_guard().unwrap().stopped, "it opens, so it is never done unrecorded");
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted(vec![]));
+        assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Lifted(vec![], vec![]));
         let _ = std::fs::remove_dir_all(&d);
     }
 

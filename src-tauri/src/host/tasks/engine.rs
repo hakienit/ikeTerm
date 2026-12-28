@@ -1255,6 +1255,10 @@ impl Tasks {
             self.kick_settled(run_id);
             let _ = self.store.gates_settle_run(run_id);
             if let Ok(run) = self.wfrun_get(run_id) {
+                // once for the run's folder (12.1): a step of it asks for none
+                if state == WfState::Done {
+                    self.checks_after_work(root.cwd.clone(), run.decided_by.clone(), None);
+                }
                 self.announce_run(&format!("wfrun.{}", state.as_str()), root, &run, None, None);
             }
         }

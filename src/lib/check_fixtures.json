@@ -43,6 +43,14 @@
       "waitsFor": "port",
       "askedAt": "2026-12-27T09:56:00Z"
     },
+    "waitingPlace": {
+      "id": "ck-place",
+      "name": "test",
+      "command": "npm run test",
+      "state": "waiting",
+      "waitsFor": "place",
+      "askedAt": "2026-12-27T08:00:00Z"
+    },
     "running": {
       "id": "ck-running",
       "name": "test",

@@ -350,6 +350,11 @@ pub trait RuntimeAdapter: Send + Sync {
     fn secrets(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Whether anything that a host before this one started is still there (12.4). Looking may end what is known to be its. Asked
+    /// again every 10 s while it answers `true`.
+    fn left_behind(&self) -> bool {
+        false
+    }
 }
 
 /// The sink an adapter is given: it keeps the rule of one last `Finished` (see the module).
@@ -425,6 +430,15 @@ impl Registry {
     /// The execution a hook credential belongs to, over every adapter (IKE-277).
     pub fn hook_owner(&self, credential: &str) -> Option<String> {
         self.adapters.values().find_map(|a| a.hook_owner(credential))
+    }
+
+    /// Whether an adapter still has something of an earlier host; each is asked, so that each looks after its own.
+    pub fn left_behind(&self) -> bool {
+        let mut left = false;
+        for a in self.adapters.values() {
+            left |= a.left_behind();
+        }
+        left
     }
 
     /// Every secret the adapters hold in memory now.

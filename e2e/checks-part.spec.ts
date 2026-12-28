@@ -367,13 +367,19 @@ test("AC25: a result that does not count reads Cũ with what it was and why, and
 });
 
 test("AC25: a waiting row says what it waits for only as the host says it, a running one its limit, and each has Dừng", async ({ page }) => {
-  const WHY = { run: "Chờ lần chạy trong thư mục kết thúc", check: "Chờ host rảnh: mỗi lúc một kiểm tra", port: "Chờ cổng đã khai được trả lại" };
+  const WHY = {
+    run: "Chờ lần chạy trong thư mục kết thúc",
+    check: "Chờ host rảnh: mỗi lúc một kiểm tra",
+    port: "Chờ cổng đã khai được trả lại",
+    place: "Chờ chỗ chạy",
+  };
   const answer = results(
     [
       ["typecheck", row("typecheck", "running", {}, 0, 72)],
       ["run", row("run", "waiting", { waitsFor: "run" })],
       ["check", row("check", "waiting", { waitsFor: "check" })],
       ["port", row("port", "waiting", { waitsFor: "port" })],
+      ["place", row("place", "waiting", { waitsFor: "place" })],
       ["silent", row("silent", "waiting")],
       ["later", row("later", "waiting", { waitsFor: "limit" }), false],
     ],
@@ -384,13 +390,13 @@ test("AC25: a waiting row says what it waits for only as the host says it, a run
   await expect.soft(word(rowOf(part, "typecheck"), "Đang chạy")).toBeVisible();
   await expect.soft(rowOf(part, "typecheck")).toContainText("tối đa 10 phút");
   await expect.soft(word(rowOf(part, PREPARE), "Đang chạy")).toBeVisible();
-  for (const name of ["run", "check", "port", "silent", "later"]) {
+  for (const name of ["run", "check", "port", "place", "silent", "later"]) {
     const r = rowOf(part, name);
     await expect.soft(word(r, "Chờ chạy"), name).toBeVisible();
     for (const [why, text] of Object.entries(WHY)) await expect.soft(r.getByText(text), `${name} / ${why}`).toHaveCount(why === name ? 1 : 0);
     await expect.soft(r, name).not.toContainText("limit");
   }
-  for (const name of ["typecheck", "run", "check", "port", "silent", "later", PREPARE]) {
+  for (const name of ["typecheck", "run", "check", "port", "place", "silent", "later", PREPARE]) {
     await expect.soft(stop(rowOf(part, name)), name).toBeEnabled();
     await expect.soft(anyRun(rowOf(part, name)), name).toHaveCount(0);
   }
@@ -849,6 +855,7 @@ test("AC29: in English, waiting and running rows are English", async ({ page }) 
     ["run", row("run", "waiting", { waitsFor: "run" })],
     ["check", row("check", "waiting", { waitsFor: "check" })],
     ["port", row("port", "waiting", { waitsFor: "port" })],
+    ["place", row("place", "waiting", { waitsFor: "place" })],
   ]);
   const part = await openViec(page, world(answer), "en");
   await expect(rowOf(part, "typecheck")).toBeVisible();
@@ -861,6 +868,7 @@ test("AC29: in English, waiting and running rows are English", async ({ page }) 
     "Waiting for the run in this folder to end",
     "Waiting for the host: one check at a time",
     "Waiting for the declared port to be given back",
+    "Waiting for a place",
   ]);
 });
 

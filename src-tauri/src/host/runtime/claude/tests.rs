@@ -1251,12 +1251,25 @@ mod process {
         note(orphan.id(), &started_at(orphan.id()).unwrap(), "ex-orphan.json");
         // a note whose process has another start time: the number was reused, and that process is not ours
         note(other.id(), "Mon Jan  1 00:00:00 1990", "ex-reused.json");
-        reap_orphans(&runs);
-        assert!(orphan.wait().is_ok() && orphan.try_wait().unwrap().is_some(), "the orphan was ended");
+        std::fs::write(runs.join("ex-orphan.settings.json"), "{}").unwrap();
+        let notes = || {
+            let mut names: Vec<_> = std::fs::read_dir(&runs).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        // a time that does not match may be one written in other words (another zone), so that group is not known: not killed, waited for
+        let mut adapter = ClaudeAdapter::with_launcher(fake("true"), None);
+        adapter.left = old_runs(&runs).into();
+        assert!(!orphan.wait().unwrap().success(), "the orphan was ended");
+        assert!(adapter.left_behind(), "the one that cannot be told is still there");
+        let mut registry = Registry::new();
+        registry.register(Arc::new(adapter));
+        assert!(registry.left_behind());
         assert!(other.try_wait().unwrap().is_none(), "the process that only shares the number is alive");
-        assert!(std::fs::read_dir(&runs).unwrap().next().is_none(), "the notes are gone");
+        assert_eq!(notes(), ["ex-reused.json"], "the orphan's note went with its group, and the settings with the dead host");
         let _ = other.kill();
         let _ = other.wait();
+        assert!(!registry.left_behind() && notes().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

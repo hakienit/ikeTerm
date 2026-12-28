@@ -3260,7 +3260,7 @@ export const en: Record<string, string> = {
   Desktop: "Desktop",
   "Từ {when}, qua {channel}.": "Since {when}, via {channel}.",
   "Đang dừng các lần chạy…": "Stopping runs…",
-  "Đã dừng {count} lần chạy": "Ended {count} run|Ended {count} runs",
+  "Đã dừng {count} lần chạy hoặc kiểm tra": "Ended {count} run or check|Ended {count} runs or checks",
   "{count} lần không dừng được": "{count} could not be ended",
   "Host sẽ lại tự bắt đầu việc theo các quy tắc đã duyệt. Lần chạy đã bị dừng không tự chạy lại; {count} lần chạy nối với Việc đang chờ sẽ chạy tiếp. Những thay đổi đã xếp hàng đề xuất không tự chạy; bạn duyệt từng cái.":
     "The host will start work by itself again under the rules you approved. A run that was stopped does not start again; {count} run linked to a Task that is waiting will go on. Changes already queued as proposals do not run by themselves; you approve each one.|The host will start work by itself again under the rules you approved. A run that was stopped does not start again; {count} runs linked to a Task that are waiting will go on. Changes already queued as proposals do not run by themselves; you approve each one.",

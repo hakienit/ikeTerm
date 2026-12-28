@@ -317,6 +317,7 @@ const WAITS = {
   run: "Chờ lần chạy trong thư mục kết thúc",
   check: "Chờ host rảnh: mỗi lúc một kiểm tra",
   port: "Chờ cổng đã khai được trả lại",
+  place: "Chờ chỗ chạy",
 };
 
 /** The line under a row. `minutes`: the time limit of this check in the list. */

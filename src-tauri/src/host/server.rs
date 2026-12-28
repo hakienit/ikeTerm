@@ -371,8 +371,7 @@ impl Server {
                         caps.push(CAP_PHONE_APPROVE.to_string());
                         caps.push(CAP_PHONE_WEB.to_string());
                     }
-                    // not on Linux yet: a fenced check there has no way to the network (spec 10.10)
-                    if !cfg!(target_os = "linux") {
+                    if super::runs_checks() {
                         caps.push(CAP_CHECKS_RUN.to_string());
                     }
                     // every host has it: the last of the list

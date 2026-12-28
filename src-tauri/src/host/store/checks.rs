@@ -5,6 +5,7 @@
 //! The rows of `check_runs` (V4-2, 10.6) are the runs: asked, running, ended. A row changes only while it is open (`waiting`, `running`), and
 //! what ended is kept to the ten newest of a check in a folder and to thirty days.
 use super::*;
+use crate::host::runtime::claude::sandbox::{by_hand, by_hand_sql};
 use crate::host_proto::StageCheck;
 
 /// What a stage asked, as `wf_run_stages.checks` keeps it (13.4). A key this host does not know is passed over.
@@ -69,7 +70,7 @@ pub(in crate::host) struct CheckRunRow {
     /// Empty: the preparing command.
     pub name: String,
     pub command: String,
-    /// The hash of the approved list it was asked by.
+    /// The hash of the approved list it was asked by, or pressed under last while it waited.
     pub approval: String,
     pub by: String,
     pub item_id: Option<String>,
@@ -149,14 +150,81 @@ fn run_of(r: &rusqlite::Row) -> rusqlite::Result<CheckRunRow> {
     })
 }
 
+/// What `check_run_gate` found.
+pub(in crate::host) enum CheckGate {
+    /// The run may start; with a row to start as, it now reads so.
+    Open,
+    /// It may not: the row ended, and this is what was written.
+    Ended(Box<CheckRunRow>),
+    /// It does not wait any more.
+    Moved,
+}
+
+/// `check_run_update` in the caller's transaction.
+fn write_run(tx: &Connection, r: &CheckRunRow, from: &str) -> Result<bool, String> {
+    let flagged = (!r.flagged.is_empty()).then(|| serde_json::json!(r.flagged).to_string());
+    let n = tx
+        .execute(
+            &format!("UPDATE check_runs SET state = ?2, reason = ?3, fenced = ?4, no_network = ?5, started_at = ?6, ended_at = ?7, exit_code = ?8, stamp = ?9, changed = CASE WHEN ?2 = 'waiting' THEN NULL ELSE COALESCE(?10, changed) END, flagged = ?11, out_hash = ?12, out_bytes = ?13, out_tail = ?14 WHERE id = ?1 AND state = ?15 AND {OPEN}"),
+            params![r.id, r.state, r.reason, r.fenced, r.no_network, r.started_at, r.ended_at, r.exit_code, r.stamp, r.changed, flagged, r.out_hash, r.out_bytes.map(|n| n.min(i64::MAX as u64) as i64), r.out_tail, from],
+        )
+        .map_err(db_err)?;
+    if n == 1 && !matches!(r.state.as_str(), "waiting" | "running") {
+        tx.execute(
+            &format!("DELETE FROM check_runs WHERE folder = ?1 AND name = ?2 AND NOT {OPEN} AND seq NOT IN (SELECT seq FROM check_runs WHERE folder = ?1 AND name = ?2 ORDER BY seq DESC LIMIT {KEPT_PER_CHECK})"),
+            [&r.folder, &r.name],
+        )
+        .map_err(db_err)?;
+        let cutoff = crate::host::time::iso(std::time::SystemTime::now() - KEPT_FOR);
+        tx.execute(&format!("DELETE FROM check_runs WHERE NOT {OPEN} AND COALESCE(ended_at, asked_at) < ?1"), [cutoff]).map_err(db_err)?;
+    }
+    Ok(n == 1)
+}
+
+/// Who is not by hand, as SQL over `check_runs` (`by_hand`: exact and case-sensitive).
+const UNATTENDED: &str = concat!("NOT ", by_hand_sql!("by"));
+
+/// The stop for all automatic work on the checks that wait (12.4), in the stop's or the re-arm's connection: those not by hand end
+/// `stopped`, `stop`. A preparing row that a check by hand waits on counts as by hand first, so no stop takes it from that check (AC34).
+/// The rows ended.
+pub(super) fn stop_waiting(c: &Connection) -> Result<Vec<CheckRunRow>, String> {
+    let waiter = concat!("FROM check_runs w WHERE w.folder = check_runs.folder AND w.name <> '' AND w.state = 'waiting' AND ", by_hand_sql!("w.by"));
+    c.execute(&format!("UPDATE check_runs SET by = (SELECT w.by {waiter} LIMIT 1) WHERE name = '' AND {OPEN} AND {UNATTENDED} AND EXISTS (SELECT 1 {waiter})"), []).map_err(db_err)?;
+    let mut st = c.prepare(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE state = 'waiting' AND {UNATTENDED} ORDER BY seq")).map_err(db_err)?;
+    let rows: Vec<CheckRunRow> = st.query_map([], run_of).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+    let mut ended = Vec::new();
+    for row in rows {
+        let row = CheckRunRow { state: "stopped".into(), reason: Some("stop".into()), ended_at: Some(now_iso()), ..row };
+        write_run(c, &row, "waiting")?;
+        ended.push(row);
+    }
+    Ok(ended)
+}
+
+/// The ids of the runs that go and are not by hand: what the stop ends through `check.stop`'s path, and what the re-arm waits for.
+pub(super) fn running_unattended(c: &Connection) -> Result<Vec<String>, String> {
+    let mut st = c.prepare(&format!("SELECT id FROM check_runs WHERE state = 'running' AND {UNATTENDED} ORDER BY seq")).map_err(db_err)?;
+    let ids = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+    ids.collect::<Result<_, _>>().map_err(db_err)
+}
+
 impl Store {
-    /// Puts a run in line, with an id of its own. While a run of this check in this folder is open, that row is the answer (`false`); a
-    /// press raises it, and the folder's open preparing row, to the presser's `by` and `pressed`.
+    /// Puts a run in line, with an id of its own. While a run of this check in this folder is open, that row is the answer (`false`).
+    ///
+    /// Who an open run counts for goes one way only (12.2). A press raises it, and the folder's open preparing row, to the presser's
+    /// `by` and `pressed`, and a row still waiting to the approval pressed under. Work by hand that is not a press raises `by` alone. Work
+    /// not by hand changes nothing.
     pub(in crate::host) fn check_run_add(&self, a: &CheckRunRow) -> Result<(CheckRunRow, bool), String> {
+        if a.pressed && !by_hand(&a.by) {
+            return Err("a press is by hand".into());
+        }
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        let reached = format!("folder = ?1 AND (name = ?2 OR name = '') AND {OPEN}");
         if a.pressed {
-            tx.execute(&format!("UPDATE check_runs SET by = ?3, pressed = 1 WHERE folder = ?1 AND (name = ?2 OR name = '') AND {OPEN}"), [&a.folder, &a.name, &a.by]).map_err(db_err)?;
+            tx.execute(&format!("UPDATE check_runs SET by = ?3, pressed = 1, approval = CASE state WHEN 'waiting' THEN ?4 ELSE approval END WHERE {reached}"), [&a.folder, &a.name, &a.by, &a.approval]).map_err(db_err)?;
+        } else if by_hand(&a.by) {
+            tx.execute(&format!("UPDATE check_runs SET by = ?3 WHERE {reached} AND NOT {}", by_hand_sql!("by")), [&a.folder, &a.name, &a.by]).map_err(db_err)?;
         }
         let open = tx.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE folder = ?1 AND name = ?2 AND {OPEN}"), [&a.folder, &a.name], run_of).optional().map_err(db_err)?;
         if let Some(row) = open {
@@ -165,14 +233,23 @@ impl Store {
         }
         let (mut by, mut pressed) = (a.by.clone(), a.pressed);
         // a preparing row made for the rows that wait (`pressed` false) takes who asked from them here: a press since the caller's look at
-        // them is seen. One the owner pressed for keeps its own.
-        // R9: match `approval` and `folder_made` too
-        if a.name.is_empty() && !a.pressed
-            && let Some(of) = tx.query_row("SELECT by, pressed FROM check_runs WHERE folder = ?1 AND name <> '' AND state = 'waiting' ORDER BY pressed DESC, seq LIMIT 1", [&a.folder], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?
-        {
-            (by, pressed) = of;
+        // them is seen. Only from rows of the same approval in the same folder; a pressed one first, then one by hand. One the owner
+        // pressed for keeps its own.
+        if a.name.is_empty() && !a.pressed {
+            let waiting = concat!("SELECT by, pressed FROM check_runs WHERE folder = ?1 AND name <> '' AND state = 'waiting' AND approval = ?2 AND folder_made IS ?3 ORDER BY pressed DESC, ", by_hand_sql!("by"), " DESC, seq LIMIT 1");
+            if let Some((of_by, of_pressed)) = tx.query_row(waiting, params![a.folder, a.approval, a.folder_made], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional().map_err(db_err)? {
+                // never less by hand than the row that asks for it
+                if by_hand(&of_by) || !by_hand(&by) {
+                    by = of_by;
+                }
+                pressed = of_pressed;
+            }
         }
         let id = new_id("ck")?;
+        // asked again in the write that makes the row (12.1 step 5): none of work not by hand is made while automatic work is stopped
+        if !by_hand(&by) && super::switch::stopped_in(&tx)? {
+            return Err("automatic work is stopped".into());
+        }
         tx.execute(
             "INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, item_id, execution_id, state, asked_at, pressed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![id, a.repo, a.folder, a.folder_made, a.name, a.command, a.approval, by, a.item_id, a.execution_id, a.state, a.asked_at, pressed],
@@ -188,24 +265,44 @@ impl Store {
     pub(in crate::host) fn check_run_update(&self, r: &CheckRunRow, from: &str) -> Result<bool, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
-        let flagged = (!r.flagged.is_empty()).then(|| serde_json::json!(r.flagged).to_string());
-        let n = tx
-            .execute(
-                &format!("UPDATE check_runs SET state = ?2, reason = ?3, fenced = ?4, no_network = ?5, started_at = ?6, ended_at = ?7, exit_code = ?8, stamp = ?9, changed = CASE WHEN ?2 = 'waiting' THEN NULL ELSE COALESCE(?10, changed) END, flagged = ?11, out_hash = ?12, out_bytes = ?13, out_tail = ?14 WHERE id = ?1 AND state = ?15 AND {OPEN}"),
-                params![r.id, r.state, r.reason, r.fenced, r.no_network, r.started_at, r.ended_at, r.exit_code, r.stamp, r.changed, flagged, r.out_hash, r.out_bytes.map(|n| n.min(i64::MAX as u64) as i64), r.out_tail, from],
-            )
-            .map_err(db_err)?;
-        if n == 1 && !matches!(r.state.as_str(), "waiting" | "running") {
-            tx.execute(
-                &format!("DELETE FROM check_runs WHERE folder = ?1 AND name = ?2 AND NOT {OPEN} AND seq NOT IN (SELECT seq FROM check_runs WHERE folder = ?1 AND name = ?2 ORDER BY seq DESC LIMIT {KEPT_PER_CHECK})"),
-                [&r.folder, &r.name],
-            )
-            .map_err(db_err)?;
-            let cutoff = crate::host::time::iso(std::time::SystemTime::now() - KEPT_FOR);
-            tx.execute(&format!("DELETE FROM check_runs WHERE NOT {OPEN} AND COALESCE(ended_at, asked_at) < ?1"), [cutoff]).map_err(db_err)?;
-        }
+        let written = write_run(&tx, r, from)?;
         tx.commit().map_err(db_err)?;
-        Ok(n == 1)
+        Ok(written)
+    }
+
+    /// The start of a waiting run, or a look ahead of it (`start` is `None`): who it counts for, `allowed` and the kill switch are read and
+    /// the state written in one transaction (12.2 point 6), so a press or a stop is either seen or comes after. Not allowed: the row ends
+    /// `refused`, `fence`. The host is stopped for it: `stopped`, `stop`. Else it is written as `start`, when there is one.
+    pub(in crate::host) fn check_run_gate(&self, id: &str, allowed: impl Fn(&CheckRunRow) -> bool, start: Option<&CheckRunRow>) -> Result<CheckGate, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let row = tx.query_row(&format!("SELECT {RUN_COLUMNS} FROM check_runs WHERE id = ?1 AND state = 'waiting'"), [id], run_of).optional().map_err(db_err)?;
+        let Some(row) = row else { return Ok(CheckGate::Moved) };
+        let ended = if !allowed(&row) {
+            Some(("refused", "fence"))
+        } else if !by_hand(&row.by) && super::switch::stopped_in(&tx)? {
+            Some(("stopped", "stop"))
+        } else {
+            None
+        };
+        let gate = match (ended, start) {
+            (Some((state, reason)), _) => {
+                let ended = CheckRunRow { state: state.into(), reason: Some(reason.into()), ended_at: Some(now_iso()), ..row };
+                if !write_run(&tx, &ended, "waiting")? {
+                    return Ok(CheckGate::Moved);
+                }
+                CheckGate::Ended(Box::new(ended))
+            }
+            (None, Some(start)) => {
+                if !write_run(&tx, start, "waiting")? {
+                    return Ok(CheckGate::Moved);
+                }
+                CheckGate::Open
+            }
+            (None, None) => CheckGate::Open,
+        };
+        tx.commit().map_err(db_err)?;
+        Ok(gate)
     }
 
     /// The owner pressed "Dừng" on a row that is open: kept, should the host die before it writes the end of one that ran, and so that a

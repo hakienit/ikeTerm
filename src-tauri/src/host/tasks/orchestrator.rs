@@ -476,6 +476,10 @@ impl Tasks {
     fn end_plan(&self, root: &Task, plan_id: &str, state: PlanState) {
         if self.store.plan_move(plan_id, &[PlanState::Approved, PlanState::Running], state).unwrap_or(false) {
             self.plan_runs.lock().unwrap().remove(plan_id);
+            // once for the Plan's folder (12.1): only the Desktop approves a Plan, so it is by hand
+            if state == PlanState::Done {
+                self.checks_after_work(root.cwd.clone(), format!("plan:{plan_id}"), None);
+            }
             if let Ok(plan) = self.plan_get(plan_id) {
                 self.announce_plan(&format!("plan.{}", state.as_str()), root, &plan, None);
             }

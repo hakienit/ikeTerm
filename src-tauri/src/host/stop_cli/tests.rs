@@ -190,7 +190,7 @@ fn the_command_stops_a_running_host_and_prints_one_line_without_a_token_or_a_pat
     assert_eq!(code, 0, "{err}");
     one_line(&out);
     assert!(err.is_empty(), "{err}");
-    assert!(out.contains("Đã dừng 1 lần chạy."), "the sweep's count, after its wait: {out}");
+    assert!(out.contains("Đã dừng 1 lần chạy hoặc kiểm tra."), "the sweep's count, after its wait: {out}");
     told_what_still_runs(&out);
     for text in [&out, &err] {
         for secret in [token.as_str(), "CANARY", &*d.to_string_lossy()] {
@@ -252,7 +252,7 @@ fn the_line_waits_for_the_sweep_and_carries_the_final_counts() {
     let (code, out, err) = go(&d, Entry::App, 20_000);
     assert_eq!((code, err.as_str()), (0, ""));
     one_line(&out);
-    assert!(out.contains("Đã dừng 2 lần chạy.") && out.contains("từ 2026-12-14T10:00:00Z"), "{out}");
+    assert!(out.contains("Đã dừng 2 lần chạy hoặc kiểm tra.") && out.contains("từ 2026-12-14T10:00:00Z"), "{out}");
     told_what_still_runs(&out);
     assert_eq!(f.calls(), ["automatic.stop", "automatic.get", "automatic.get"]);
     assert_eq!(*f.client.lock().unwrap(), "stop-cli");
@@ -279,7 +279,7 @@ fn runs_that_could_not_be_ended_are_told_and_exit_19() {
     assert_eq!(code, 19);
     one_line(&out);
     one_line(&err);
-    assert!(out.contains("Đã dừng 1 lần chạy, 2 lần không dừng được."), "{out}");
+    assert!(out.contains("Đã dừng 1 lần chạy hoặc kiểm tra, 2 lần không dừng được."), "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -291,7 +291,7 @@ fn a_failure_of_an_earlier_stop_in_the_same_period_does_not_make_this_call_exit_
     let _f = fake(&d, &[CAP_AUTOMATIC_STOP], scripted(stop_ok(state(0, 1, true), 1), vec![state(1, 1, false)]));
     let (code, out, err) = go(&d, Entry::App, 20_000);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert!(out.contains("Đã dừng 1 lần chạy, 1 lần không dừng được."), "the line keeps the period's count: {out}");
+    assert!(out.contains("Đã dừng 1 lần chạy hoặc kiểm tra, 1 lần không dừng được."), "the line keeps the period's count: {out}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -321,7 +321,7 @@ fn the_wait_for_the_sweep_never_passes_the_budget() {
     let (code, out, err) = go(&d, Entry::App, 1_500);
     assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
     assert_eq!((code, err.as_str()), (0, ""));
-    assert!(out.contains("Đã dừng 1 lần chạy, còn 2 lần đang dừng."), "{out}");
+    assert!(out.contains("Đã dừng 1 lần chạy hoặc kiểm tra, còn 2 lần đang dừng."), "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

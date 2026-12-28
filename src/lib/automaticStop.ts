@@ -47,11 +47,11 @@ export function localTime(iso: string): string {
   return d.toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
-/** "Từ {when}, qua {channel}. Đã dừng {n} lần chạy{, {k} lần không dừng được}.", or the words of a sweep that still goes on. */
+/** "Từ {when}, qua {channel}. Đã dừng {n} lần chạy hoặc kiểm tra{, {k} lần không dừng được}.", or the words of a sweep that still goes on. */
 export function bannerLine(s: AutomaticState, time: (iso: string) => string, tr: Tr): string {
   const head = tr("Từ {when}, qua {channel}.", { when: s.since ? time(s.since) : "?", channel: channelWord(s.channel, tr) });
   if (s.sweeping) return `${head} ${tr("Đang dừng các lần chạy…")}`;
-  const ended = tr("Đã dừng {count} lần chạy", { count: s.ended });
+  const ended = tr("Đã dừng {count} lần chạy hoặc kiểm tra", { count: s.ended });
   const failed = s.failed > 0 ? `, ${tr("{count} lần không dừng được", { count: s.failed })}` : "";
   return `${head} ${ended}${failed}.`;
 }

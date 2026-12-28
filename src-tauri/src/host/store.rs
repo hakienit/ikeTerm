@@ -22,7 +22,7 @@ pub(in crate::host) use transcripts::{RecordLook, RecordRow};
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite, TargetOff};
 pub(in crate::host) use checks::{CheckApproval, CheckRow};
-pub(in crate::host) use checks::CheckRunRow;
+pub(in crate::host) use checks::{CheckGate, CheckRunRow};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
 pub(in crate::host) use agent_defs::{AgentDefRow, AgentPin, AgentRead, DefDelete, DefPatch, DefWrite, PinnedDef, DEF_CHANGED};
 #[cfg(test)]
@@ -1894,6 +1894,13 @@ impl Store {
     pub fn headless_going(&self) -> Result<u32, String> {
         let c = self.conn.lock().unwrap();
         c.query_row("SELECT COUNT(*) FROM executions WHERE mode = 'headless' AND observed IN ('starting', 'running')", [], |r| r.get(0)).map_err(db_err)
+    }
+
+    /// What takes a place of the run limit (12.3): the headless runs and the check that runs. `headless_going` stays `host.load`'s.
+    pub fn places_going(&self) -> Result<u32, String> {
+        let runs = self.headless_going()?;
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT COUNT(*) FROM check_runs WHERE state = 'running'", [], |r| r.get::<_, u32>(0)).map(|checks| runs + checks).map_err(db_err)
     }
 
     /// The repos that keep notes.
@@ -4126,6 +4133,66 @@ mod tests {
     }
 
     #[test]
+    fn who_an_open_check_run_counts_for_goes_one_way_and_a_press_reaches_its_preparing_row() {
+        let d = dir("runs-who");
+        let s = Store::open(&d).unwrap();
+        let asked = |folder: &str, name: &str, by: &str| CheckRunRow { repo: "/r".into(), folder: folder.into(), folder_made: Some("1".into()), name: name.into(), command: "npm test".into(), approval: "h2".into(), by: by.into(), state: "waiting".into(), asked_at: now_iso(), ..Default::default() };
+        let add = |a: &CheckRunRow| s.check_run_add(a).unwrap().0;
+        let now = |r: &CheckRunRow| {
+            let r = s.check_run(&r.id).unwrap().unwrap();
+            (r.by, r.pressed, r.approval)
+        };
+        let is = |by: &str, pressed: bool, approval: &str| (by.to_string(), pressed, approval.to_string());
+
+        // the end of work by hand raises `by` alone, of the check and of the folder's preparing row
+        let test = add(&asked("/a", "test", "restart:desktop"));
+        let prepare = add(&asked("/a", "", "rule:1"));
+        add(&asked("/a", "test", "rule:2"));
+        assert_eq!((now(&test), now(&prepare)), (is("restart:desktop", false, "h2"), is("restart:desktop", false, "h2")), "work not by hand changes nothing");
+        add(&asked("/a", "test", "plan:1"));
+        assert_eq!((now(&test), now(&prepare)), (is("plan:1", false, "h2"), is("plan:1", false, "h2")));
+        for later in ["rule:3", "", "desktop-ish", "PLAN:2", "desktop"] {
+            add(&asked("/a", "test", later));
+            assert_eq!(now(&test), is("plan:1", false, "h2"), "one by hand stays as it is, after {later:?}");
+        }
+        // a new check by hand waits on the preparing row that is there, so it raises that one too
+        let prepare = add(&asked("/b", "", "rule:1"));
+        add(&asked("/b", "lint", "desktop"));
+        assert_eq!(now(&prepare), is("desktop", false, "h2"));
+
+        // a press raises both, and a row that waits to the approval pressed under; a row that runs keeps what it started by
+        let old = CheckRunRow { approval: "h1".into(), ..asked("/c", "test", "rule:1") };
+        let test = add(&old);
+        let prepare = add(&CheckRunRow { name: String::new(), ..old });
+        assert!(s.check_run_update(&CheckRunRow { state: "running".into(), ..prepare.clone() }, "waiting").unwrap());
+        add(&CheckRunRow { pressed: true, ..asked("/c", "test", "desktop") });
+        assert_eq!((now(&test), now(&prepare)), (is("desktop", true, "h2"), is("desktop", true, "h1")));
+
+        // a preparing row takes `by` and `pressed` only from waiting rows of its own approval and folder
+        let press = |a: CheckRunRow| add(&CheckRunRow { pressed: true, ..a });
+        press(CheckRunRow { approval: "h1".into(), ..asked("/d", "test", "desktop") });
+        press(CheckRunRow { folder_made: Some("0".into()), ..asked("/d", "lint", "desktop") });
+        press(CheckRunRow { folder_made: None, ..asked("/d", "build", "desktop") });
+        let running = press(asked("/d", "e2e", "desktop"));
+        assert!(s.check_run_update(&CheckRunRow { state: "running".into(), ..running }, "waiting").unwrap());
+        add(&asked("/d", "fmt", "rule:1"));
+        add(&asked("/d", "types", "plan:1"));
+        let prepare = add(&asked("/d", "", "rule:1"));
+        assert_eq!(now(&prepare), is("plan:1", false, "h2"), "the one by hand among its own, though an older one is not");
+
+        add(&asked("/e", "lint", "plan:1"));
+        press(asked("/e", "test", "desktop"));
+        for by in ["rule:1", "restart:desktop", ""] {
+            assert!(s.check_run_add(&CheckRunRow { pressed: true, ..asked("/g", "test", by) }).is_err(), "no press but by hand: {by:?}");
+        }
+        assert!(s.check_runs_of("/g").unwrap().is_empty());
+        add(&asked("/f", "test", "rule:1"));
+        assert_eq!(now(&add(&asked("/f", "", "plan:1"))), is("plan:1", false, "h2"), "never less by hand than the row that asks");
+        assert_eq!(now(&add(&asked("/e", "", "rule:1"))), is("desktop", true, "h2"), "a pressed one goes first, though one by hand is older");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_check_run_is_one_row_while_it_is_open_and_the_oldest_go_at_its_end() {
         let d = dir("runs-rows");
         let s = Store::open(&d).unwrap();
@@ -4140,13 +4207,13 @@ mod tests {
         // a preparing row takes who asked from the rows that wait now, not from what its maker looked at before
         let old = CheckRunRow { pressed: false, ..asked("/q", "test") };
         s.check_run_add(&old).unwrap();
-        s.check_run_add(&CheckRunRow { by: "desktop:later".into(), pressed: true, ..old.clone() }).unwrap();
+        s.check_run_add(&CheckRunRow { by: "plan:later".into(), pressed: true, ..old.clone() }).unwrap();
         let (preparing, _) = s.check_run_add(&CheckRunRow { name: String::new(), ..old.clone() }).unwrap();
-        assert_eq!((preparing.by.as_str(), preparing.pressed), ("desktop:later", true));
+        assert_eq!((preparing.by.as_str(), preparing.pressed), ("plan:later", true));
         // a press that names the preparing command itself keeps the owner's, whatever waits
         s.check_run_add(&CheckRunRow { folder: "/s".into(), by: "restart:x".into(), ..old.clone() }).unwrap();
-        let (own, made) = s.check_run_add(&CheckRunRow { folder: "/s".into(), name: String::new(), by: "desktop:owner".into(), pressed: true, ..old }).unwrap();
-        assert_eq!((made, own.by.as_str(), own.pressed), (true, "desktop:owner", true));
+        let (own, made) = s.check_run_add(&CheckRunRow { folder: "/s".into(), name: String::new(), by: "plan:owner".into(), pressed: true, ..old }).unwrap();
+        assert_eq!((made, own.by.as_str(), own.pressed), (true, "plan:owner", true));
 
         let running = CheckRunRow { state: "running".into(), fenced: Some(true), stamp: Some("s".into()), started_at: Some(now_iso()), ..first.clone() };
         assert!(!s.check_run_changed_by_a_run(&first.id).unwrap(), "a waiting row has nothing to mark");

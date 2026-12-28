@@ -227,6 +227,20 @@ pub(super) fn made(repo: &str) -> Result<Option<String>, ()> {
     }
 }
 
+/// `made` for what a proof is held to (12.1): `Ok(None)` where the folder reads and the system gives it no creation time, so that
+/// "none" matches only "none"; `Err` where the folder cannot be read, and nothing matches that.
+pub(super) fn made_now(folder: &str) -> Result<Option<String>, ()> {
+    made_of(std::fs::metadata(folder).map(|m| (m.is_dir(), m.created())))
+}
+
+/// `read`: whether it is a folder, and its creation time.
+pub(super) fn made_of(read: std::io::Result<(bool, std::io::Result<SystemTime>)>) -> Result<Option<String>, ()> {
+    match read {
+        Ok((true, created)) => Ok(created.ok().map(time_text)),
+        _ => Err(()),
+    }
+}
+
 fn time_text(t: SystemTime) -> String {
     let (sign, d) = match t.duration_since(UNIX_EPOCH) {
         Ok(d) => ("", d),

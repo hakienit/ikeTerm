@@ -14,6 +14,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::SystemTime;
 
 /// The output held in memory: its last part.
 pub const WINDOW: usize = 64 * 1024;
@@ -493,8 +495,27 @@ impl Running {
     fn old(&mut self, note: Option<PathBuf>, absent: &[PathBuf]) -> Old {
         let strays = std::mem::take(&mut self.strays);
         // its own group, started by this host: known
-        Old { at: note, absent: absent.to_vec(), leader: self.child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays }
+        Old { at: note, absent: absent.to_vec(), leader: self.child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays, legacy: None }
     }
+}
+
+/// What is below `leader`, but never the process `me`, what it runs under or what runs under it: a left agent may be what started
+/// this host.
+#[cfg(unix)]
+fn strays_of(leader: u32, me: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+    let mut below = crate::platform::descendants_of(leader, pairs);
+    if below.contains(&me) {
+        let mut ours: std::collections::HashSet<u32> = crate::platform::descendants_of(me, pairs).into_iter().chain([me]).collect();
+        let mut at = me;
+        while let Some(&(_, parent)) = pairs.iter().find(|p| p.0 == at) {
+            if !ours.insert(parent) {
+                break;
+            }
+            at = parent;
+        }
+        below.retain(|p| !ours.contains(p));
+    }
+    below
 }
 
 /// Kills those of `strays` that are still there, and keeps only them. `true`: none is.
@@ -714,22 +735,36 @@ fn notes(data: &Path) -> PathBuf {
     data.join("check-runs")
 }
 
-/// Writes the note of one running check, with the names that may be left as mount points. `None`: there is none, and a host that dies
+/// Writes the note of one running check, with the names it may leave as mount points. `None`: there is none, and a host that dies
 /// now leaves what it started.
 #[cfg(unix)]
 fn write_note(data: &Path, leader: u32, absent: &[PathBuf]) -> Option<PathBuf> {
-    let Some(started) = processes().and_then(|all| all.into_iter().find(|p| p.pid == leader)).map(|p| p.started) else {
-        eprintln!("checks: a running check has no note: its start time cannot be read");
-        return None;
-    };
     let at = notes(data).join(format!("{leader}.json"));
     let absent: Vec<_> = absent.iter().map(|p| p.to_string_lossy()).collect();
-    let text = serde_json::json!({ "pid": leader, "startedAt": started, "boot": boot_id(), "absent": absent }).to_string();
-    if let Err(e) = std::fs::create_dir_all(notes(data)).and_then(|_| std::fs::write(&at, text)) {
-        eprintln!("checks: the note of a running check could not be written: {}", e.kind());
-        return None;
+    note_down(&at, leader, serde_json::json!({ "absent": absent })).then_some(at)
+}
+
+/// What a note with no start time in it is read with. It is no process's start time, so its group reads "not known".
+#[cfg(unix)]
+const UNTIMED: &str = "untimed";
+
+/// Writes at `at` the note of a group this host started: its leader, that one's start time and this start of the machine, beside `more`.
+#[cfg(unix)]
+fn note_down(at: &Path, leader: u32, mut more: serde_json::Value) -> bool {
+    // one with no start time still holds the next host's checks: the group is then not known, and waited for
+    let started = processes().and_then(|all| all.into_iter().find(|p| p.pid == leader)).map(|p| p.started).unwrap_or_default();
+    (more["pid"], more["startedAt"], more["boot"]) = (leader.into(), started.into(), boot_id().into());
+    let written = at.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(at, more.to_string()));
+    if let Err(e) = &written {
+        eprintln!("checks: the note of what runs could not be written: {}", e.kind());
     }
-    Some(at)
+    written.is_ok()
+}
+
+/// The note of an agent run, so that a host that starts after this one died ends what the run left (12.4).
+#[cfg(unix)]
+pub fn write_run_note(at: &Path, leader: u32, execution: &str) {
+    note_down(at, leader, serde_json::json!({ "execution": execution }));
 }
 
 /// Windows writes none: the job of a dead host ends its processes.
@@ -762,6 +797,29 @@ fn boot_id() -> Option<String> {
 fn boot_id() -> Option<String> {
     let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?.trim().to_owned();
     (!id.is_empty()).then_some(id)
+}
+
+/// The start time of a process in the words an earlier version noted it in; `None`: there is no such process, or it cannot be asked.
+#[cfg(unix)]
+pub type ListedStart = fn(u32) -> Option<String>;
+
+/// When the machine started, by its own clock.
+#[cfg(target_os = "macos")]
+fn booted() -> Option<SystemTime> {
+    let mut at = libc::timeval { tv_sec: 0, tv_usec: 0 };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    // SAFETY: a struct of this function, passed with its own size.
+    if unsafe { libc::sysctlbyname(c"kern.boottime".as_ptr(), (&mut at as *mut libc::timeval).cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    u64::try_from(at.tv_sec).ok().map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn booted() -> Option<SystemTime> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let secs = stat.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 /// How long a group that cannot be told for a check's holds the host (12.4).
@@ -806,6 +864,9 @@ struct Old {
     /// What was ended outside the group.
     #[cfg(unix)]
     strays: Vec<Process>,
+    /// Of an agent note from before notes named the start of the machine: when it was written, and how its host asked a start time.
+    #[cfg(unix)]
+    legacy: Option<(SystemTime, ListedStart)>,
     #[cfg(windows)]
     job: Arc<Job>,
 }
@@ -833,6 +894,35 @@ impl Left {
         }
         #[cfg(not(unix))]
         let _ = data;
+        Left { notes: found, since: Instant::now(), #[cfg(test)] stand_in: None }
+    }
+
+    /// The notes of the agent runs of a host that died (12.4): the `.json` files of `dir` but the runs' settings. One with no start of
+    /// the machine was written by an earlier version, and its start time is asked as that version did, by `listed_start`.
+    #[cfg(unix)]
+    pub fn find_runs(dir: &Path, listed_start: ListedStart) -> Left {
+        let mut found = vec![];
+        for note in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (at, name) = (note.path(), note.file_name());
+            let name = name.to_string_lossy();
+            if !name.ends_with(".json") || name.ends_with(".settings.json") {
+                continue;
+            }
+            match Old::read(&at) {
+                Some(mut old) => {
+                    if old.boot.is_none() {
+                        // unreadable: as of now, never as older than this start of the machine
+                        let written = note.metadata().and_then(|m| m.modified()).unwrap_or_else(|_| SystemTime::now());
+                        old.legacy = Some((written, listed_start));
+                    }
+                    found.push(old);
+                }
+                None => {
+                    eprintln!("checks: the note {name:?} cannot be read; it is dropped");
+                    let _ = std::fs::remove_file(&at);
+                }
+            }
+        }
         Left { notes: found, since: Instant::now(), #[cfg(test)] stand_in: None }
     }
 
@@ -872,9 +962,9 @@ impl Old {
     fn read(at: &Path) -> Option<Old> {
         let note: serde_json::Value = serde_json::from_slice(&hardened::read_regular(at, 64 * 1024, false)?).ok()?;
         let leader = note["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 1 && *p <= i32::MAX as u32)?;
-        let started = note["startedAt"].as_str()?.to_owned();
+        let started = note["startedAt"].as_str().map(|s| if s.is_empty() { UNTIMED } else { s })?.to_owned();
         let absent = note["absent"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).filter(|p| p.is_absolute()).collect();
-        Some(Old { at: Some(at.to_path_buf()), absent, leader, started, boot: note["boot"].as_str().map(String::from), known: false, said: false, strays: vec![] })
+        Some(Old { at: Some(at.to_path_buf()), absent, leader, started, boot: note["boot"].as_str().map(String::from), known: false, said: false, strays: vec![], legacy: None })
     }
 
     /// Whether nothing of this check is left to wait for. Another start of the machine than the noted one, a group with no member and a
@@ -886,6 +976,9 @@ impl Old {
         if self.boot.is_some() && now.is_some() && self.boot != now {
             return true;
         }
+        if let Some((written, listed_start)) = self.legacy {
+            return self.legacy_gone(waited, written, listed_start);
+        }
         let strays_gone = end_strays(&mut self.strays);
         if empty(self.leader) {
             return strays_gone;
@@ -893,17 +986,59 @@ impl Old {
         let leader = processes().map(|all| all.into_iter().find(|p| p.pid == self.leader));
         match &leader {
             // a check of this host has no start time here: its first process was reaped, so who holds the number now is another
-            Some(Some(p)) if p.started != self.started => return strays_gone,
-            Some(Some(_)) => self.known |= self.boot.is_some() && self.boot == now,
+            Some(Some(p)) if self.started != UNTIMED && p.started != self.started => return strays_gone,
+            Some(Some(p)) => self.known |= p.started == self.started && self.boot.is_some() && self.boot == now,
             Some(None) | None => {}
         }
-        if self.known {
+        self.end_or_wait(waited)
+    }
+
+    /// `gone` for an agent note of an earlier version. Its start time is in the words of the user's own zone and language, so one that
+    /// does not match says nothing: the group is then not known, not gone.
+    #[cfg(unix)]
+    fn legacy_gone(&mut self, waited: Duration, written: SystemTime, listed_start: ListedStart) -> bool {
+        let strays_gone = end_strays(&mut self.strays);
+        if empty(self.leader) {
+            return strays_gone;
+        }
+        // the start time first: a clock set forward since the note was written must not read a live process as gone
+        match listed_start(self.leader) {
+            Some(started) if started == self.started => self.known = true,
+            _ if !self.known && booted().is_some_and(|boot| boot > written) => return true,
+            // known, and the number is another process's now: the group ended first, or the number could not have been given out
+            Some(_) if self.known => return strays_gone,
+            _ => {}
+        }
+        self.end_or_wait(waited)
+    }
+
+    /// Adds to `strays` what is below the leader, while the leader is there to be found by: a child in a session of its own is not
+    /// in the group (12.4).
+    #[cfg(unix)]
+    fn find_strays(&mut self) {
+        let Some(all) = processes() else { return };
+        if !all.iter().any(|p| p.pid == self.leader) {
+            return;
+        }
+        let below = strays_of(self.leader, std::process::id(), &all.iter().map(|p| (p.pid, p.parent)).collect::<Vec<_>>());
+        let have: Vec<u32> = self.strays.iter().map(|p| p.pid).collect();
+        self.strays.extend(all.into_iter().filter(|p| below.contains(&p.pid) && !have.contains(&p.pid)));
+    }
+
+    /// A group with members: killed when known, else waited for, and no longer than `NOT_KNOWN_FOR`.
+    #[cfg(unix)]
+    fn end_or_wait(&mut self, waited: Duration) -> bool {
+        // never this host's own group: one started by hand in a left agent's shell shares it, and reads that group as "not known"
+        // SAFETY: a plain call.
+        if self.known && u32::try_from(unsafe { libc::getpgrp() }) != Ok(self.leader) {
+            self.find_strays();
             kill_group(self.leader);
+            end_strays(&mut self.strays);
             return false;
         }
         if !self.said {
             self.said = true;
-            eprintln!("checks: process group {} may be left by a check, and cannot be told for one; checks wait for it", self.leader);
+            eprintln!("checks: process group {} may be left by an earlier host, and cannot be told for one; checks wait for it", self.leader);
         }
         if waited < NOT_KNOWN_FOR {
             return false;

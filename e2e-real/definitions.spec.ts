@@ -418,7 +418,7 @@ describe("ikeTerm agent definitions on a real host", function () {
     expect(stop.status, "exit code of stop-automatic").to.equal(0);
     expect(out.trim().split("\n").length, "one line").to.equal(1);
     expect(out, "it says stopped, how many runs it ended").to.match(/(dừng|stopped)/i);
-    expect(out).to.match(/(Đã dừng 0 lần chạy|0 runs ended)/);
+    expect(out).to.match(/(Đã dừng 0 lần chạy|0 runs (or checks )?ended)/);
     const token = hostInfoToken();
     expect(out.includes(token) || err.includes(token), "neither stream holds the host token").to.equal(false);
 

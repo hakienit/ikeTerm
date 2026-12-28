@@ -429,6 +429,14 @@ pub fn by_hand(by: &str) -> bool {
     by == crate::host_proto::msg::CLIENT_DESKTOP || by.starts_with("plan:")
 }
 
+/// `by_hand` as SQL over the column that holds `by`: the same exact, case-sensitive two words.
+macro_rules! by_hand_sql {
+    ($column:literal) => {
+        concat!("(", $column, " = 'desktop' OR substr(", $column, ", 1, 5) = 'plan:')")
+    };
+}
+pub(crate) use by_hand_sql;
+
 /// Why work that nobody at the Desktop asked for by hand may not start (IKE-271): the host cannot fence a run (no sandbox on this machine, or
 /// it is off), the owner has not allowed that, and `by` is not exactly the Desktop. `by` is who decided, as the host recorded it from the
 /// path the start came in by (`desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>`, `bot`, ...): an empty or unknown one is refused.

@@ -396,7 +396,7 @@ mod started {
         let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
         let strays = processes().unwrap().into_iter().filter(|p| p.pid == child.id()).collect();
         // it leads no group, so the group of its number is empty
-        let mut old = Old { at: None, absent: vec![], leader: child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays };
+        let mut old = Old { at: None, absent: vec![], leader: child.id(), started: String::new(), boot: boot_id(), known: true, said: false, strays, legacy: None };
         assert!(!old.gone(Duration::ZERO), "it was there as it was looked at");
         assert!(!child.wait().unwrap().success());
         assert!(old.gone(Duration::ZERO));
@@ -483,6 +483,245 @@ mod started {
         leader.wait().unwrap();
         assert!(alive(&child));
         assert!(looked_to_the_end(&mut left, &t) && goes(&child));
+    }
+
+    /// An agent note as a version before notes named the start of the machine wrote it, `written` seconds after 1970 when given.
+    fn old_note(t: &Temp, leader: u32, written: Option<u64>) -> PathBuf {
+        noted(t, "ex-1.json", &serde_json::json!({ "pid": leader, "startedAt": "then", "execution": "ex-1" }).to_string());
+        let dir = t.0.join("data/check-runs");
+        if let Some(at) = written {
+            fs::OpenOptions::new().write(true).open(dir.join("ex-1.json")).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+        }
+        dir
+    }
+
+    fn as_noted(_: u32) -> Option<String> {
+        Some("then".into())
+    }
+
+    /// As `as_noted` while there is such a process: none for one that has gone and was waited for.
+    fn while_listed(pid: u32) -> Option<String> {
+        alive(&pid.to_string()).then(|| "then".into())
+    }
+
+    fn in_other_words(_: u32) -> Option<String> {
+        Some("Then".into())
+    }
+
+    fn no_answer(_: u32) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn an_old_agent_note_is_killed_only_on_the_same_start_time_and_sends_nothing_after_the_machine_started_again() {
+        let t = temp("old-note");
+        // the first process there with the noted time: known, and killed until the group is empty, also once that process has gone
+        let (mut leader, child) = group(&t);
+        let mut left = Left::find_runs(&old_note(&t, leader.id(), None), while_listed);
+        assert!(!left.look(Instant::now()));
+        assert!(left.notes[0].known && goes(&child));
+        leader.wait().unwrap();
+        assert!(looked_to_the_end(&mut left, &t) && left_notes(&t) == 0);
+
+        // a time that differs, or one that cannot be asked while the group has members: not known, so no kill
+        for listed_start in [in_other_words as ListedStart, no_answer] {
+            let (mut leader, child) = group(&t);
+            let mut left = Left::find_runs(&old_note(&t, leader.id(), None), listed_start);
+            assert!(!left.look(left.since + Duration::from_secs(599)));
+            assert!(alive(&child) && leader.try_wait().unwrap().is_none() && left_notes(&t) == 1);
+            assert!(left.look(left.since + Duration::from_secs(600)));
+            assert!(alive(&child) && left_notes(&t) == 0, "nothing is sent to it");
+            // SAFETY: a plain call on a group of this test.
+            unsafe { libc::kill(-(leader.id() as libc::pid_t), libc::SIGKILL) };
+            leader.wait().unwrap();
+        }
+
+        // written before this start of the machine and the number holds another time: gone, nothing sent
+        let (mut leader, child) = group(&t);
+        let mut left = Left::find_runs(&old_note(&t, leader.id(), Some(1)), in_other_words);
+        assert!(left.look(Instant::now()));
+        assert!(alive(&child) && leader.try_wait().unwrap().is_none() && left_notes(&t) == 0);
+        // SAFETY: a plain call on a group of this test.
+        unsafe { libc::kill(-(leader.id() as libc::pid_t), libc::SIGKILL) };
+        leader.wait().unwrap();
+    }
+
+    #[test]
+    fn an_old_note_with_the_same_start_time_is_its_process_whatever_the_clock_says() {
+        let t = temp("old-note-clock");
+        let (mut leader, child) = group(&t);
+        let mut left = Left::find_runs(&old_note(&t, leader.id(), Some(1)), as_noted);
+        assert!(!left.look(Instant::now()));
+        assert!(goes(&child));
+        leader.wait().unwrap();
+        assert!(looked_to_the_end(&mut left, &t));
+    }
+
+    #[test]
+    fn an_agent_note_with_no_start_time_is_written_and_holds_without_a_kill() {
+        let t = temp("untimed-note");
+        let dir = t.0.join("data/check-runs");
+        // the start time cannot be read (here: no process has the number): the note is written all the same
+        write_run_note(&dir.join("ex-4.json"), 0x7FFF_FFF0, "ex-4");
+        let note: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("ex-4.json")).unwrap()).unwrap();
+        assert_eq!((note["pid"].as_u64(), note["startedAt"].as_str()), (Some(0x7FFF_FFF0), Some("")));
+        fs::remove_file(dir.join("ex-4.json")).unwrap();
+
+        let (mut leader, child) = group(&t);
+        noted(&t, "ex-5.json", &serde_json::json!({ "pid": leader.id(), "startedAt": "", "boot": boot_id(), "execution": "ex-5" }).to_string());
+        let mut left = Left::find_runs(&dir, no_answer);
+        assert!(!left.look(left.since + Duration::from_secs(599)));
+        assert!(!left.notes[0].known && alive(&child) && leader.try_wait().unwrap().is_none() && left_notes(&t) == 1);
+        assert!(left.look(left.since + Duration::from_secs(600)));
+        assert!(alive(&child) && left_notes(&t) == 0, "waited for no more, and nothing sent");
+        // SAFETY: a plain call on a group of this test.
+        unsafe { libc::kill(-(leader.id() as libc::pid_t), libc::SIGKILL) };
+        leader.wait().unwrap();
+    }
+
+    #[test]
+    fn a_child_of_a_left_agent_in_a_session_of_its_own_is_ended_with_it() {
+        use std::os::unix::process::CommandExt;
+        let t = temp("left-session");
+        let said = t.0.join("pid");
+        // the shell stays as the leader; its child starts a session of its own and says its number
+        let mut own = std::process::Command::new("/bin/sh");
+        own.args(["-c", &format!("perl -MPOSIX -e 'setsid(); open F, \">\", $ARGV[0]; print F $$; close F; sleep 30' {} & sleep 30", said.display())]);
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            own.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            })
+        };
+        let mut leader = own.spawn().unwrap();
+        let child = (0..300)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                fs::read_to_string(&said).ok().filter(|s| !s.is_empty())
+            })
+            .expect("the child said its number");
+        let dir = t.0.join("data/check-runs");
+        write_run_note(&dir.join("ex-6.json"), leader.id(), "ex-6");
+        let mut left = Left::find_runs(&dir, no_answer);
+        assert!(!left.look(Instant::now()));
+        assert!(left.notes[0].known && goes(&child), "outside the group, and ended");
+        leader.wait().unwrap();
+        assert!(looked_to_the_end(&mut left, &t));
+    }
+
+    #[test]
+    fn this_host_is_never_among_what_is_below_a_left_agent() {
+        // the agent 10 ran the proxy 11 that started this host 12; 13 is a terminal of the host, 14 to 16 are the agent's own
+        let pairs = [(10, 1), (11, 10), (12, 11), (13, 12), (14, 10), (15, 14), (16, 11)];
+        let mut got = strays_of(10, 12, &pairs);
+        got.sort_unstable();
+        assert_eq!(got, [14, 15, 16]);
+        // a host that runs under none of them ends them all, also where the parents go in a ring
+        assert_eq!(strays_of(14, 99, &pairs), [15]);
+        // nor for ever where this host and the leader are each other's parent
+        assert!(strays_of(10, 12, &[(10, 12), (12, 10)]).is_empty());
+    }
+
+    /// `find_strays` alone, which kills nothing: this process is below the one that runs the tests, and is not collected from it.
+    #[test]
+    fn what_is_collected_below_a_left_agent_never_holds_this_process() {
+        let parent = std::os::unix::process::parent_id();
+        assert!(processes().unwrap().iter().any(|p| p.pid == parent), "there to be looked below");
+        let mut old = Old { at: None, absent: vec![], leader: parent, started: String::new(), boot: boot_id(), known: true, said: false, strays: vec![], legacy: None };
+        old.find_strays();
+        assert!(!old.strays.iter().any(|p| p.pid == std::process::id()));
+    }
+
+    #[test]
+    fn a_known_old_group_whose_first_process_is_gone_is_ended_whatever_the_clock_says() {
+        let t = temp("old-note-clock-gone");
+        let (mut leader, child) = group(&t);
+        let mut left = Left::find_runs(&old_note(&t, leader.id(), Some(1)), no_answer);
+        left.notes[0].known = true;
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        assert!(!left.look(Instant::now()), "not read as gone while a member lives");
+        assert!(goes(&child));
+        assert!(looked_to_the_end(&mut left, &t));
+    }
+
+    #[test]
+    fn a_check_note_is_written_also_when_the_start_time_cannot_be_read() {
+        let t = temp("check-untimed");
+        // no process has this number
+        let at = write_note(&t.0.join("data"), 0x7FFF_FFF0, &[]).expect("a note");
+        let note: serde_json::Value = serde_json::from_slice(&fs::read(at).unwrap()).unwrap();
+        assert_eq!((note["pid"].as_u64(), note["startedAt"].as_str()), (Some(0x7FFF_FFF0), Some("")));
+        fs::remove_dir_all(t.0.join("data/check-runs")).unwrap();
+
+        // read back it is "not known": held without a kill, and waited for no more after the limit
+        let (mut leader, child) = group(&t);
+        note_of(&t, leader.id(), "");
+        let mut left = Left::find(&t.0.join("data"));
+        assert!(!left.look(left.since + Duration::from_secs(599)));
+        assert!(!left.notes[0].known && alive(&child) && leader.try_wait().unwrap().is_none() && left_notes(&t) == 1);
+        assert!(left.look(left.since + Duration::from_secs(600)));
+        assert!(alive(&child) && left_notes(&t) == 0, "nothing is sent to it");
+        // SAFETY: a plain call on a group of this test.
+        unsafe { libc::kill(-(leader.id() as libc::pid_t), libc::SIGKILL) };
+        leader.wait().unwrap();
+    }
+
+    /// Run by the test below in a process group of its own, so that a kill of that group would end only this: a known note of it.
+    #[test]
+    fn a_host_inside_the_group_of_a_left_agent() {
+        let Ok(dir) = std::env::var("IKT_OWN_GROUP") else { return };
+        let dir = PathBuf::from(dir);
+        // SAFETY: a plain call.
+        let group = unsafe { libc::getpgrp() } as u32;
+        fs::write(dir.join("ex-7.json"), serde_json::json!({ "pid": group, "startedAt": "", "boot": boot_id() }).to_string()).unwrap();
+        let mut left = Left::find_runs(&dir, no_answer);
+        left.notes[0].known = true;
+        assert!(!left.look(left.since + Duration::from_secs(599)), "held");
+        assert!(left.look(left.since + Duration::from_secs(600)), "and waited for no more");
+        println!("still here");
+    }
+
+    #[test]
+    fn a_known_group_that_holds_this_host_is_sent_no_kill() {
+        use std::os::unix::process::CommandExt;
+        let t = temp("own-group");
+        let helper = format!("{}::a_host_inside_the_group_of_a_left_agent", module_path!().split_once("::").unwrap().1);
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args([helper.as_str(), "--exact", "--nocapture"]).env("IKT_OWN_GROUP", &t.0).process_group(0).output().unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("still here"), "{out:?}");
+    }
+
+    #[test]
+    fn a_number_known_once_and_now_another_processs_is_sent_nothing() {
+        let t = temp("old-note-taken");
+        let (mut leader, child) = group(&t);
+        let mut left = Left::find_runs(&old_note(&t, leader.id(), None), in_other_words);
+        left.notes[0].known = true;
+        assert!(left.look(Instant::now()));
+        assert!(alive(&child) && leader.try_wait().unwrap().is_none() && left_notes(&t) == 0);
+        // SAFETY: a plain call on a group of this test.
+        unsafe { libc::kill(-(leader.id() as libc::pid_t), libc::SIGKILL) };
+        leader.wait().unwrap();
+    }
+
+    #[test]
+    fn an_agent_note_of_this_version_is_held_to_the_rule_of_a_checks() {
+        let t = temp("run-note");
+        let dir = t.0.join("data/check-runs");
+        let (mut leader, child) = group(&t);
+        write_run_note(&dir.join("ex-2.json"), leader.id(), "ex-2");
+        // its settings are no note, and one that says nothing holds nothing
+        noted(&t, "ex-2.settings.json", "{}");
+        noted(&t, "ex-3.json", "not json");
+        let mut left = Left::find_runs(&dir, no_answer);
+        assert_eq!((left.notes.len(), left.notes[0].boot.is_some(), left.notes[0].legacy.is_some()), (1, true, false));
+        assert_eq!(left_notes(&t), 2, "the unreadable one is dropped");
+        assert!(!left.look(Instant::now()));
+        assert!(left.notes[0].known && goes(&child));
+        leader.wait().unwrap();
+        assert!((0..200).any(|_| left.look(Instant::now()) || { std::thread::sleep(Duration::from_millis(10)); false }));
+        assert_eq!(left_notes(&t), 1, "only the settings stay");
     }
 
     #[test]

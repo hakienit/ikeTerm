@@ -5,7 +5,10 @@ use crate::host::audit::{KeyMode, KeySource, MemKeys};
 use crate::host::command_run::Output;
 use crate::host::known::{Unread, Values};
 use crate::host::runtime::claude::sandbox::reading_for_tests;
+use crate::host::runtime::{AdapterCaps, Registry, RegistryOptions, RunHandle, RunRequest, RunSink, RuntimeAdapter, RuntimeError};
 use crate::host::tasks::items::test_desktop;
+use crate::host::tasks::places::Of;
+use crate::host::tasks::switch::Stopper;
 use crate::host::{NoObserver, RING_BYTES};
 use crate::host_proto::msg::{SandboxSet, SandboxState};
 use std::path::{Path, PathBuf};
@@ -70,6 +73,10 @@ fn ends(ended: Ended, printed: &str) -> Answer {
 }
 
 fn rig_with(name: &str, known: Result<(), ()>) -> Rig {
+    rig_over(name, known, Registry::standard(RegistryOptions::default()))
+}
+
+fn rig_over(name: &str, known: Result<(), ()>, registry: Registry) -> Rig {
     let d = std::env::temp_dir().join(format!("iketerm-check-runs-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -81,7 +88,7 @@ fn rig_with(name: &str, known: Result<(), ()>) -> Rig {
     git(&repo, &["commit", "-q", "-m", "one"]);
     let repo = repoid::main_worktree(&repo).unwrap();
     let log = EventLog::open(&d.join("events"), 1).unwrap();
-    let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
     t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
     reading_for_tests(&d, Some(None), false);
     t.records_knows(move || known.map(|()| [canary()].into_iter().collect::<Values>()).map_err(|()| Unread));
@@ -124,6 +131,16 @@ fn approve(r: &Rig, checks: Vec<CheckDef>, prepare: Option<&str>) {
 
 fn one(r: &Rig) {
     approve(r, vec![check("test", "npm test")], None);
+}
+
+/// Puts the rig's folder in a worktree of the repo, once its list is approved: there nothing waits for a press of the preparing
+/// command, so a row by no hand asks for it.
+fn beside(r: &mut Rig) {
+    let spaces = r.d.join("spaces");
+    let at = spaces.join("wt");
+    std::fs::write(r.d.join("config.json"), json!({ "worktreeRoot": spaces }).to_string()).unwrap();
+    git(Path::new(&r.repo), &["worktree", "add", "-q", "-b", "wt", at.to_str().unwrap()]);
+    r.repo = resolved(at.to_str().unwrap());
 }
 
 fn press_in(r: &Rig, folder: &str, names: Option<&[&str]>) -> Result<Vec<CheckRun>, ErrorBody> {
@@ -829,7 +846,21 @@ fn every_reason_has_its_sentence_in_both_languages() {
     said("prepare", "refused", "state = 'failed', exit_code = 3", plain("Chuẩn bị không đạt (npm ci, mã thoát 3).", "Setup did not pass (npm ci, exit code 3)."));
     said("prepare", "refused", "state = 'timeout', exit_code = NULL", plain("Chuẩn bị quá giờ.", "Setup ran out of time."));
     said("prepare", "refused", "state = 'stopped'", plain("Chuẩn bị đã bị dừng.", "Setup was stopped."));
-    said("prepare", "refused", "state = 'lost'", plain("Chuẩn bị không đạt.", "Setup did not pass."));
+    said("prepare", "refused", "state = 'lost'", plain("Lệnh chuẩn bị chưa chạy đạt ở thư mục chính của repo. Bấm “Chạy lại” để chạy nó.", "The setup command has not passed in the repo's own folder yet. Press “Run again” to run it."));
+    // where the press runs with no fence the sentence says so, and where the owner's switch refuses it, it says that
+    fence(&r, false);
+    said("prepare", "refused", "state = 'lost'", plain("Lệnh chuẩn bị chưa chạy đạt ở thư mục chính của repo. Bấm “Chạy lại” để chạy không rào.", "The setup command has not passed in the repo's own folder yet. Press “Run again” to run it without the fence."));
+    settings(&r, true, false);
+    said("prepare", "refused", "state = 'lost'", plain("Máy này không rào được lệnh kiểm tra, mà “Chỉ chạy khi có hàng rào” đang bật, nên lệnh không được chạy.", "This machine cannot fence check commands and “Only run when fenced” is on, so the command is not run."));
+    settings(&r, false, false);
+    fence(&r, true);
+    // the fence turned off: said where the switch refuses the press, not where the press runs with no fence
+    let turned_off = |only_fenced| sandbox::set(&r.d, &SandboxSet { off: true, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
+    turned_off(true);
+    said("prepare", "refused", "state = 'lost'", plain("Máy này đang tắt hàng rào nên lệnh kiểm tra không chạy. Bật hàng rào rồi chạy lại.", "The fence is turned off on this machine, so the check command is not run. Turn the fence on, then run again."));
+    turned_off(false);
+    said("prepare", "refused", "state = 'lost'", plain("Lệnh chuẩn bị chưa chạy đạt ở thư mục chính của repo. Bấm “Chạy lại” để chạy không rào.", "The setup command has not passed in the repo's own folder yet. Press “Run again” to run it without the fence."));
+    settings(&r, false, false);
     said(
         "port",
         "refused",
@@ -904,6 +935,8 @@ fn a_preparing_command_left_from_a_list_before_this_one_holds_nothing_for_ever()
     // in line behind it, and then the list is saved with another one
     let old = press_in(&r, &r.repo, Some(&[""])).unwrap().remove(0).id;
     approve(&r, vec![check("test", "npm test")], Some("npm install"));
+    // a changed preparing command waits for its own press in the repo's own folder
+    press_in(&r, &r.repo, Some(&["test"])).unwrap();
     let t = r.t.clone();
     let pass = std::thread::spawn(move || t.checks_pass());
     let until = Instant::now() + Duration::from_secs(30);
@@ -1069,6 +1102,8 @@ fn a_lost_run_the_store_does_not_take_is_written_again_and_refuses_nothing() {
     assert_eq!(r.t.checks_pass(), Some(LOOK_AGAIN));
     assert_eq!((row(&r, &prepare).state.as_str(), row(&r, &waiting).state.as_str()), ("running", "waiting"));
     sql(&r, "DROP TRIGGER no_end");
+    // the restart took the press back, and in the repo's own folder the preparing command needs one again
+    press(&r);
     r.t.checks_pass();
     assert_eq!(row(&r, &prepare).state, "lost");
     // the preparing command is asked anew and the check follows
@@ -1397,8 +1432,9 @@ fn a_run_whose_folder_cannot_be_read_counts_as_one_that_may_be_here() {
 
 #[test]
 fn a_preparing_row_is_made_from_what_was_rewritten_and_a_press_raises_an_open_one() {
-    let r = rig("restart-prepare");
+    let mut r = rig("restart-prepare");
     approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], Some("npm ci"));
+    beside(&mut r);
     press_in(&r, &r.repo, Some(&["test"])).unwrap();
     sql(&r, "CREATE TRIGGER no_restart BEFORE UPDATE OF pressed ON check_runs WHEN NEW.pressed = 0 BEGIN SELECT RAISE(ABORT, 'no'); END");
     r.t.checks_take_over();
@@ -2007,4 +2043,1177 @@ fn names_that_differ_by_a_joiner_or_a_selector_only_are_one_name() {
         assert_eq!(got.name, format!("{second} (2)"), "an import takes a number");
         r.t.workflow_delete(&got.id).unwrap();
     }
+}
+
+/// What the rig's machine reads as from now on.
+fn fence(r: &Rig, can: bool) {
+    reading_for_tests(&r.d, Some((!can).then_some("bubblewrap")), false);
+}
+
+fn settings(r: &Rig, only_fenced: bool, allow_unfenced: bool) {
+    sandbox::set(&r.d, &SandboxSet { off: false, domains: vec![], only_fenced, allow_unfenced, env_extra: None, read_extra: None }).unwrap();
+}
+
+/// Makes a pressed row one that `by` asked, pressed or not; `preparing`: the list's preparing command instead of its check.
+fn counts_for(r: &Rig, id: &str, by: &str, pressed: bool, preparing: bool) {
+    let prepare = if preparing { ", name = '', command = 'npm ci'" } else { "" };
+    sql(r, &format!("UPDATE check_runs SET by = '{by}', pressed = {}{prepare} WHERE id = '{id}'", i32::from(pressed)));
+}
+
+#[test]
+fn a_check_and_a_preparing_command_start_by_who_they_count_for_and_what_the_host_can_fence() {
+    const NOBODY_PRESSED: &str = "Máy này không rào được lệnh kiểm tra, và chưa có ai bấm chạy. Bấm “Chạy lại” để chạy không rào.";
+    // (the list was approved on a host that fenced, by, pressed, the allow switch, the host that cannot fence starts it)
+    let cells = [
+        (true, "desktop", true, false, true),
+        (false, "desktop", true, false, true),
+        (true, "desktop", false, false, false),
+        (true, "plan:1", false, true, false),
+        (false, "desktop", false, false, true),
+        (false, "plan:1", false, false, true),
+        (true, "rule:1", false, true, false),
+        (true, "restart:desktop", false, true, false),
+        (false, "rule:1", false, false, false),
+        (false, "rule:1", false, true, true),
+        (false, "restart:desktop", false, false, false),
+        (false, "restart:desktop", false, true, true),
+        (false, "", false, false, false),
+        (false, "", false, true, true),
+    ];
+    for preparing in [false, true] {
+        let mut r = rig(&format!("table-{preparing}"));
+        let main = r.repo.clone();
+        // the preparing command's turn runs in a worktree: in the repo's own folder it waits for a press
+        if preparing {
+            beside(&mut r);
+        }
+        let folder = std::mem::replace(&mut r.repo, main);
+        for (n, (fenced_list, by, pressed, allow, starts)) in cells.into_iter().enumerate() {
+            for only_fenced in [false, true] {
+                let cell = format!("cell {n}, preparing {preparing}, only fenced {only_fenced}");
+                fence(&r, fenced_list);
+                approve(&r, vec![check("test", "npm test")], preparing.then_some("npm ci"));
+                let id = press_in(&r, &folder, None).unwrap().remove(0).id;
+                counts_for(&r, &id, by, pressed, preparing);
+                fence(&r, false);
+                settings(&r, only_fenced, allow);
+                r.calls.lock().unwrap().clear();
+                r.t.checks_pass();
+                let got = row(&r, &id);
+                if starts && !only_fenced {
+                    assert_eq!((got.state.as_str(), got.fenced, ran(&r).len()), ("passed", Some(false), 1), "{cell}");
+                } else {
+                    assert_eq!((got.state.as_str(), got.reason.as_deref(), ran(&r).len()), ("refused", Some("fence"), 0), "{cell}");
+                }
+                if !preparing {
+                    let message = last(&r).message;
+                    match (starts, only_fenced) {
+                        (false, false) if by.starts_with("restart:") => assert_eq!(message.as_deref(), Some("App đã khởi động lại khi kiểm tra đang chờ. Bấm “Chạy lại” để chạy không rào."), "{cell}"),
+                        (false, false) => assert_eq!(message.as_deref(), Some(NOBODY_PRESSED), "{cell}"),
+                        (_, true) => assert!(message.as_deref().is_some_and(|m| m != NOBODY_PRESSED), "{cell}: the owner's switch says so itself"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn turning_the_fence_off_starts_nothing_unfenced_that_nobody_pressed_for() {
+    for pressed in [false, true] {
+        let r = rig(&format!("switched-off-{pressed}"));
+        one(&r);
+        let id = press(&r).id;
+        counts_for(&r, &id, "desktop", pressed, false);
+        let off = SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: true, env_extra: None, read_extra: None };
+        sandbox::set(&r.d, &off).unwrap();
+        r.t.checks_pass();
+        let got = row(&r, &id);
+        let want = if pressed { ("passed", None, 1) } else { ("refused", Some("fence"), 0) };
+        assert_eq!((got.state.as_str(), got.reason.as_deref(), ran(&r).len()), want, "pressed {pressed}");
+    }
+}
+
+#[test]
+fn a_check_nobody_pressed_asks_for_no_preparing_command_where_it_may_not_start() {
+    let r = rig("no-prepare");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press(&r).id;
+    counts_for(&r, &id, "desktop", false, false);
+    fence(&r, false);
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref()), ("refused", Some("fence")), "not `prepare`");
+    assert_eq!((r.t.store.check_runs_of(&r.repo).unwrap().len(), ran(&r).len()), (1, 0));
+}
+
+#[test]
+fn the_stop_for_automatic_work_is_asked_as_a_check_starts() {
+    let stop = |r: &Rig| r.t.store.set_stopped_for_tests(true);
+    let held = |r: &Rig, id: &str| {
+        let got = row(r, id);
+        (got.state, got.reason, ran(r).len())
+    };
+    let stopped = || ("stopped".to_string(), Some("stop".to_string()), 0);
+
+    let r = rig("stopped");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    stop(&r);
+    r.t.checks_pass();
+    assert_eq!(held(&r, &id), stopped());
+    assert_eq!(said(&last(&r)), ("stopped", Some("stop"), None));
+    for by in ["desktop", "plan:1"] {
+        let id = press(&r).id;
+        counts_for(&r, &id, by, false, false);
+        r.t.checks_pass();
+        assert_eq!(row(&r, &id).state, "passed", "{by} is by hand");
+    }
+
+    // it lands after every look ahead of the start: no process is made
+    let r = rig("stopped-late");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    at(&r, "measured", |t| t.store.set_stopped_for_tests(true));
+    r.t.checks_pass();
+    assert_eq!(held(&r, &id), stopped());
+
+    // and so does a press: who the row counts for is read at the start, not before it
+    let r = rig("pressed-late");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    let (repo, desk) = (r.repo.clone(), test_desktop(&r.d));
+    at(&r, "measured", move |t| {
+        t.check_run(&CheckRunArgs { folder: repo, ..Default::default() }, &desk).unwrap();
+        t.store.set_stopped_for_tests(true);
+    });
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "passed");
+}
+
+#[test]
+fn a_preparing_command_the_stop_ended_refuses_no_check_by_its_end() {
+    let mut r = rig("stopped-prepare");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    beside(&mut r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    at(&r, "measured", |t| t.store.set_stopped_for_tests(true));
+    r.t.checks_pass();
+    let rows = r.t.store.check_runs_of(&r.repo).unwrap();
+    let got: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.state.as_str(), r.reason.as_deref())).collect();
+    assert_eq!((got, ran(&r).len()), (vec![("", "stopped", Some("stop")), ("test", "stopped", Some("stop"))], 0), "newest first; the check says the stop, not the preparation");
+}
+
+#[test]
+fn a_press_counts_only_for_the_list_it_was_made_under() {
+    const NOBODY_PRESSED: &str = "This machine cannot fence check commands, and nobody has pressed to run it. Press “Run again” to run it without the fence.";
+    for preparing in [None, Some("npm ci")] {
+        let r = rig(&format!("press-old-{}", preparing.is_some()));
+        approve(&r, vec![check("test", "npm test")], preparing);
+        let names: &[&str] = if preparing.is_some() { &["", "test"] } else { &["test"] };
+        let id = press_in(&r, &r.repo, Some(names)).unwrap().pop().unwrap().id;
+        // the same command under another approval, and the host then loses its fence
+        approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], preparing);
+        fence(&r, false);
+        r.t.checks_pass();
+        let reason = if preparing.is_some() { "prepare" } else { "fence" };
+        assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some(reason), 0));
+        if preparing.is_none() {
+            let got = crate::lang::as_if("en", || r.t.check_results(&CheckResultsArgs { folder: r.repo.clone() }, &r.desk)).unwrap();
+            assert_eq!(got.checks[0].run.as_ref().unwrap().message.as_deref(), Some(NOBODY_PRESSED), "and it says nobody pressed for it");
+        }
+    }
+}
+
+#[test]
+fn a_press_carries_a_waiting_automatic_check_and_its_preparing_command_through_a_stop() {
+    let r = rig("carried");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    press_in(&r, &r.repo, Some(&["", "test"])).unwrap();
+    sql(&r, "UPDATE check_runs SET by = 'rule:1', pressed = 0");
+    press(&r);
+    r.t.store.set_stopped_for_tests(true);
+    r.t.checks_pass();
+    assert_eq!(ran(&r), ["npm ci", "npm test"]);
+    let rows = r.t.store.check_runs_of(&r.repo).unwrap();
+    let mut got: Vec<_> = rows.iter().map(|row| (row.name.as_str(), row.state.as_str())).collect();
+    got.sort_unstable();
+    assert_eq!(got, [("", "passed"), ("test", "passed")], "the two that waited, and no other");
+}
+
+#[test]
+fn a_stop_that_cannot_be_read_at_the_start_leaves_an_automatic_check_waiting() {
+    for (by, runs) in [("rule:1", false), ("desktop", true)] {
+        let r = rig(&format!("stop-unread-{runs}"));
+        one(&r);
+        let id = press(&r).id;
+        counts_for(&r, &id, by, false, false);
+        // the look at the fence needs the same table, so it goes only after that look
+        at(&r, "measured", |t| t.store.conn_for_tests().execute_batch("ALTER TABLE host_guard RENAME TO away").unwrap());
+        let sleeps = r.t.checks_pass();
+        if runs {
+            assert_eq!((row(&r, &id).state.as_str(), ran(&r).len()), ("passed", 1), "by hand, the stop is not read");
+        } else {
+            assert_eq!((row(&r, &id).state.as_str(), ran(&r).len(), sleeps), ("waiting", 0, Some(LOOK_AGAIN)));
+        }
+    }
+}
+
+/// An adapter with something of an earlier host still there until the flag is set, and how often it was asked.
+struct Stays(Arc<AtomicBool>, Arc<std::sync::atomic::AtomicUsize>);
+
+impl RuntimeAdapter for Stays {
+    fn kind(&self) -> &'static str {
+        "stays"
+    }
+
+    fn caps(&self) -> AdapterCaps {
+        AdapterCaps { modes: vec![], resume: false, structured_usage: false, permission_rules: false, transcript: false }
+    }
+
+    fn start(&self, _: RunRequest, _: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        Err(RuntimeError::Invalid("it starts nothing".into()))
+    }
+
+    fn left_behind(&self) -> bool {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        !self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn what_an_earlier_host_left_of_an_agent_or_of_a_check_holds_every_waiting_check() {
+    let (gone, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Stays(gone.clone(), asked.clone())));
+    let r = rig_over("agents-left", Ok(()), registry);
+    one(&r);
+    let id = press(&r).id;
+    assert_eq!(r.t.checks_pass(), Some(LOOK_AGAIN), "looked at again in 10 s");
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r).len()), ("waiting", 0), "a pressed one too");
+    assert_eq!(last(&r).waits_for.as_deref(), Some("run"));
+    // nothing waits: what is left is still looked at
+    r.t.check_stop(&IdRef { id }, &r.desk).unwrap();
+    let before = asked.load(Ordering::SeqCst);
+    assert_eq!(r.t.checks_pass(), Some(LOOK_AGAIN));
+    assert!(asked.load(Ordering::SeqCst) > before);
+
+    // of a check as well: the agents are asked while it holds, and each holds by itself
+    let checks = Arc::new(AtomicBool::new(false));
+    *r.t.check_work.held.lock().unwrap() = Some(Held { left: Left::stand_in(checks.clone()), row: None });
+    let id = press(&r).id;
+    let before = asked.load(Ordering::SeqCst);
+    r.t.checks_pass();
+    assert!(asked.load(Ordering::SeqCst) > before);
+    gone.store(true, Ordering::SeqCst);
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r).len()), ("waiting", 0), "the check's processes hold it still");
+    checks.store(true, Ordering::SeqCst);
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r).len()), ("passed", 1), "and then it starts with no press");
+}
+
+#[test]
+fn after_a_restart_what_waited_starts_only_as_work_that_nobody_started_by_hand() {
+    let r = rig("restarted");
+    one(&r);
+    let id = press(&r).id;
+    r.t.checks_take_over();
+    r.t.checks_take_over();
+    assert_eq!((row(&r, &id).by.as_str(), row(&r, &id).pressed), ("restart:desktop", false), "once, however often");
+    r.t.store.set_stopped_for_tests(true);
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("stopped", Some("stop"), 0));
+    r.t.store.set_stopped_for_tests(false);
+
+    // the fence switched off, with the allow switch on: what was pressed before the restart is not started
+    let id = press(&r).id;
+    r.t.checks_take_over();
+    let off = SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: true, env_extra: None, read_extra: None };
+    sandbox::set(&r.d, &off).unwrap();
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("fence"), 0));
+    // a press after the restart is a press
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).fenced, ran(&r).len()), ("passed", Some(false), 1));
+}
+
+#[test]
+fn a_row_whose_list_went_or_changed_while_the_host_was_down_starts_nothing() {
+    for (what, reason) in [("removed", "gone"), ("replaced", "gone"), ("voided", "approval")] {
+        let r = rig(&format!("down-{what}"));
+        one(&r);
+        let id = press(&r).id;
+        r.t.checks_take_over();
+        match what {
+            "removed" => approve(&r, vec![], None),
+            "replaced" => approve(&r, vec![check("test", "npm run other")], None),
+            _ => sql(&r, "UPDATE check_lists SET approved_hash = NULL"),
+        }
+        r.t.checks_pass();
+        assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some(reason), 0), "{what}");
+    }
+}
+
+#[test]
+fn a_refusal_for_the_fence_says_whether_it_was_turned_off_or_the_app_started_again() {
+    let r = rig("fence-said");
+    one(&r);
+    let said = |id: &str, vi: &str, en: &str| {
+        for (language, sentence) in [("vi", vi), ("en", en)] {
+            let args = CheckResultsArgs { folder: r.repo.clone() };
+            let got = crate::lang::as_if(language, || r.t.check_results(&args, &r.desk)).unwrap().checks.remove(0).run.unwrap();
+            assert_eq!((got.id.as_str(), got.reason.as_deref(), got.message.as_deref()), (id, Some("fence"), Some(sentence)));
+        }
+    };
+    let off = ("Máy này đang tắt hàng rào nên lệnh kiểm tra không chạy. Bật hàng rào rồi chạy lại.", "The fence is turned off on this machine, so the check command is not run. Turn the fence on, then run again.");
+    let restarted = ("App đã khởi động lại khi kiểm tra đang chờ. Bấm chạy lại để tiếp tục.", "The app restarted while the check was waiting. Press run again to continue.");
+    let unfenced = ("App đã khởi động lại khi kiểm tra đang chờ. Bấm “Chạy lại” để chạy không rào.", "The app restarted while the check was waiting. Press “Run again” to run it without the fence.");
+    let nobody = ("Máy này không rào được lệnh kiểm tra, và chưa có ai bấm chạy. Bấm “Chạy lại” để chạy không rào.", "This machine cannot fence check commands, and nobody has pressed to run it. Press “Run again” to run it without the fence.");
+    let set = |off: bool, only_fenced: bool| {
+        let cfg = SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None, read_extra: None };
+        sandbox::set(&r.d, &cfg).unwrap();
+    };
+
+    // nobody pressed for it and the fence is off
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    set(true, false);
+    r.t.checks_pass();
+    said(&id, off.0, off.1);
+
+    // it waited across a restart and the fence is off too: the fence is said
+    let id = press(&r).id;
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    said(&id, off.0, off.1);
+
+    // fenced runs only: a press starts nothing, also for one that waited across a restart
+    set(true, true);
+    let id = press(&r).id;
+    r.t.checks_pass();
+    said(&id, off.0, off.1);
+    let id = press(&r).id;
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    said(&id, off.0, off.1);
+
+    // a machine with no fence at all has nothing to turn on: a press runs it unfenced, and the sentence says so
+    set(true, false);
+    fence(&r, false);
+    said(&id, unfenced.0, unfenced.1);
+    set(false, false);
+    let id = press(&r).id;
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    said(&id, unfenced.0, unfenced.1);
+    set(true, false);
+    said(&id, unfenced.0, unfenced.1);
+    // where it can be fenced again, only that the app started again
+    set(false, false);
+    fence(&r, true);
+    said(&id, restarted.0, restarted.1);
+    // one that nobody pressed for and that saw no restart
+    fence(&r, false);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    r.t.checks_pass();
+    set(true, false);
+    said(&id, nobody.0, nobody.1);
+    assert!(ran(&r).is_empty());
+}
+
+#[test]
+fn a_run_that_started_and_could_not_be_fenced_never_reads_as_one_nobody_pressed_for() {
+    let r = rig("no-fence-pressed");
+    one(&r);
+    next(&r, ends(Ended::NoFence("x".into()), ""));
+    press(&r);
+    r.t.checks_pass();
+    // the list is approved again, on a host that cannot fence: the press was not for this approval
+    fence(&r, false);
+    approve(&r, vec![check("test", "npm test")], None);
+    let got = crate::lang::as_if("en", || r.t.check_results(&CheckResultsArgs { folder: r.repo.clone() }, &r.desk)).unwrap().checks.remove(0).run.unwrap();
+    assert_eq!((got.reason.as_deref(), got.message.as_deref()), (Some("fence"), Some("The fence could not be built, so the command was not run.")));
+}
+
+fn stop_all(t: &Tasks) -> crate::host_proto::msg::AutomaticStopOk {
+    t.automatic_stop_and_wait(&Stopper::Desktop).unwrap()
+}
+
+/// The rows of a folder as `(name, state, reason)`, by name.
+fn states(t: &Tasks, folder: &str) -> Vec<(String, String, Option<String>)> {
+    let mut rows: Vec<_> = t.store.check_runs_of(folder).unwrap().into_iter().map(|r| (r.name, r.state, r.reason)).collect();
+    rows.sort();
+    rows
+}
+
+fn at_state(name: &str, state: &str, reason: Option<&str>) -> (String, String, Option<String>) {
+    (name.into(), state.into(), reason.map(String::from))
+}
+
+/// Refuses every write of `stopped` until `drop_trigger`.
+fn no_row_can_be_stopped(r: &Rig) {
+    sql(r, "CREATE TRIGGER no_stop BEFORE UPDATE OF state ON check_runs WHEN new.state = 'stopped' BEGIN SELECT RAISE(ABORT, 'no'); END");
+}
+
+#[test]
+fn the_stop_for_automatic_work_ends_what_waits_by_no_hand_and_leaves_the_rest() {
+    let r = rig("stop-all");
+    approve(&r, ["test", "lint", "build", "e2e"].map(|n| check(n, "npm test")).into(), None);
+    press_in(&r, &r.repo, None).unwrap();
+    for (name, by, pressed) in [("test", "rule:1", 0), ("lint", "restart:desktop", 0), ("e2e", "plan:1", 0)] {
+        sql(&r, &format!("UPDATE check_runs SET by = '{by}', pressed = {pressed} WHERE name = '{name}'"));
+    }
+    stop_all(&r.t);
+    let want = [at_state("build", "waiting", None), at_state("e2e", "waiting", None), at_state("lint", "stopped", Some("stop")), at_state("test", "stopped", Some("stop"))];
+    assert_eq!(states(&r.t, &r.repo), want);
+    assert_eq!(r.log.tail(0, 100).into_iter().filter(|e| e["type"] == "check.ended").count(), 2, "each that the stop ended is told");
+    r.t.checks_pass();
+    assert_eq!(ran(&r).len(), 2, "what is by hand goes on");
+    // turning it off again asks nothing anew
+    r.t.automatic_rearm("desktop").unwrap();
+    r.t.checks_pass();
+    assert_eq!(ran(&r).len(), 2);
+}
+
+#[test]
+fn a_press_before_the_stop_keeps_a_waiting_check_and_its_preparing_command_going() {
+    let r = rig("stop-pressed");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    press(&r);
+    stop_all(&r.t);
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r)), ("passed", vec!["npm ci".to_string(), "npm test".to_string()]));
+}
+
+#[test]
+fn a_running_check_by_no_hand_is_told_to_stop_and_one_by_hand_is_not() {
+    for (by, ends) in [("rule:1", true), ("desktop", false), ("plan:1", false)] {
+        let r = rig(&format!("stop-running-{}", &by[..4]));
+        one(&r);
+        let id = press(&r).id;
+        counts_for(&r, &id, by, false, false);
+        let t = r.t.clone();
+        next(&r, Box::new(move |call, flag| {
+            let answer = stop_all(&t);
+            assert_eq!((flag.load(Ordering::SeqCst), answer.ending, answer.state.ended), (ends, u32::from(ends), u32::from(ends)), "counted in the sweep");
+            let again = stop_all(&t);
+            assert_eq!(again.state.ended, u32::from(ends), "and it counts once, however often the stop is asked");
+            done(if ends { Ended::Stopped } else { Ended::Exited(Some(0)) }, call.fenced, b"")
+        }));
+        r.t.checks_pass();
+        let want = if ends { ("stopped", Some("stop"), false) } else { ("passed", None, false) };
+        let got = row(&r, &id);
+        assert_eq!((got.state.as_str(), got.reason.as_deref(), got.stop_asked), want, "{by}");
+    }
+}
+
+#[test]
+fn a_running_preparing_command_a_check_by_hand_waits_on_is_not_stopped() {
+    for waiter in [true, false] {
+        let mut r = rig(&format!("stop-preparing-{waiter}"));
+        approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], Some("npm ci"));
+        beside(&mut r);
+        press_in(&r, &r.repo, None).unwrap();
+        sql(&r, "UPDATE check_runs SET by = 'rule:1', pressed = 0 WHERE name = 'test'");
+        // one by hand under an approval that is gone: the preparing command is not made from it
+        if waiter {
+            sql(&r, "UPDATE check_runs SET approval = 'old' WHERE name = 'lint'");
+        } else {
+            sql(&r, "DELETE FROM check_runs WHERE name = 'lint'");
+        }
+        let t = r.t.clone();
+        next(&r, Box::new(move |call, flag| {
+            stop_all(&t);
+            assert_eq!(flag.load(Ordering::SeqCst), !waiter);
+            done(if waiter { Ended::Exited(Some(0)) } else { Ended::Stopped }, call.fenced, b"")
+        }));
+        r.t.checks_pass();
+        let test = at_state("test", "stopped", Some("stop"));
+        let want = if waiter { vec![at_state("", "passed", None), at_state("lint", "passed", None), test] } else { vec![at_state("", "stopped", Some("stop")), test] };
+        assert_eq!(states(&r.t, &r.repo), want);
+    }
+}
+
+#[test]
+fn a_stop_whose_checks_cannot_be_written_is_done_all_the_same_and_what_it_left_does_not_start() {
+    let r = rig("stop-unwritten");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    no_row_can_be_stopped(&r);
+    assert!(stop_all(&r.t).state.stopped);
+    assert_eq!(row(&r, &id).state, "waiting");
+    r.t.checks_pass();
+    assert!(ran(&r).is_empty());
+    // the re-arm takes it in its own write, and stays refused while it cannot
+    assert!(r.t.automatic_rearm("desktop").is_err());
+    assert!(r.t.automatic_get().unwrap().stopped);
+    sql(&r, "DROP TRIGGER no_stop");
+    r.t.automatic_rearm("desktop").unwrap();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref()), ("stopped", Some("stop")));
+}
+
+#[test]
+fn the_stop_is_not_lifted_while_a_check_by_no_hand_still_goes() {
+    let r = rig("rearm-going");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    stop_all(&r.t);
+    // one that reads `running` and that this worker does not hold, as with processes that are still there
+    sql(&r, &format!("UPDATE check_runs SET state = 'running', reason = NULL, ended_at = NULL WHERE id = '{id}'"));
+    let refused = crate::lang::as_if("vi", || r.t.automatic_rearm("desktop")).unwrap_err();
+    assert!(refused.message.contains("còn 1 lần chạy hoặc kiểm tra chưa dừng được"), "{}", refused.message);
+    // only its end is not written yet: it goes no more
+    let unwritten = CheckRunRow { state: "stopped".into(), ..row(&r, &id) };
+    r.t.check_work.unwritten.lock().unwrap().push(unwritten);
+    r.t.automatic_rearm("desktop").unwrap();
+
+    // one by hand holds nothing
+    stop_all(&r.t);
+    sql(&r, &format!("UPDATE check_runs SET by = 'desktop' WHERE id = '{id}'"));
+    r.t.check_work.unwritten.lock().unwrap().clear();
+    r.t.automatic_rearm("desktop").unwrap();
+}
+
+#[test]
+fn a_check_pressed_after_the_stop_is_not_refused_by_the_preparing_command_the_stop_ends() {
+    let mut r = rig("stop-then-press");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    beside(&mut r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    let (t, desk, repo) = (r.t.clone(), test_desktop(&r.d), r.repo.clone());
+    next(&r, Box::new(move |call, flag| {
+        stop_all(&t);
+        assert!(flag.load(Ordering::SeqCst));
+        // the preparing command is still on its way out as the owner presses
+        t.check_run(&CheckRunArgs { folder: repo.clone(), ..Default::default() }, &desk).unwrap();
+        done(Ended::Stopped, call.fenced, b"")
+    }));
+    r.t.checks_pass();
+    assert_eq!((ran(&r), last(&r).state.as_str()), (vec!["npm ci".to_string(), "npm ci".to_string(), "npm test".to_string()], "passed"), "asked anew for the one by hand");
+}
+
+#[test]
+fn a_stop_pressed_on_a_preparing_command_after_the_stop_for_all_still_refuses_what_waits() {
+    let mut r = rig("stop-then-dung");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    beside(&mut r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    let (t, desk, repo) = (r.t.clone(), test_desktop(&r.d), r.repo.clone());
+    next(&r, Box::new(move |call, _| {
+        stop_all(&t);
+        t.check_run(&CheckRunArgs { folder: repo.clone(), ..Default::default() }, &desk).unwrap();
+        let prepare: String = t.store.conn_for_tests().query_row("SELECT id FROM check_runs WHERE name = '' AND state = 'running'", [], |r| r.get(0)).unwrap();
+        t.check_stop(&IdRef { id: prepare }, &desk).unwrap();
+        done(Ended::Stopped, call.fenced, b"")
+    }));
+    r.t.checks_pass();
+    assert_eq!((ran(&r), last(&r).state.as_str(), last(&r).reason.as_deref()), (vec!["npm ci".to_string()], "refused", Some("prepare")));
+}
+
+/// A limit of one run at once, and a lần chạy going away from the repo.
+fn one_place(r: &Rig) -> Execution {
+    r.t.place_limit(Some(1), &r.desk).unwrap();
+    let elsewhere = r.d.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    hang_in(&r.t, elsewhere.to_str().unwrap())
+}
+
+/// Whether a lần chạy asked now is turned away for a place; one that starts is ended again.
+fn no_place(t: &Tasks, folder: &Path) -> bool {
+    let task = t.create(&NewTask { title: "Next".into(), prompt: r#"[{"event":"hang"}]"#.into(), cwd: folder.to_str().unwrap().into(), repo: None, legacy: None, grant: None }).unwrap();
+    match t.start(&ExecutionStart { task: task.id, runtime: Some("fake".into()), ..Default::default() }) {
+        Ok(run) => {
+            t.cancel_execution(&run.id).unwrap();
+            false
+        }
+        Err(e) => {
+            assert_eq!(e.code, ErrorCode::Exists, "{}", e.message);
+            true
+        }
+    }
+}
+
+#[test]
+fn a_check_waits_for_a_place_in_its_turn_and_counts_as_going_while_it_runs() {
+    let r = rig("place");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let going = one_place(&r);
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!((ran(&r).len(), r.t.places.line_for_tests()), (0, vec![Of::Check]));
+    let seen = r.t.place_list().unwrap();
+    assert_eq!((seen.going, seen.waiting.len()), (1, 0), "a Desktop is told of no entry of a kind it does not know");
+    assert!(r.t.check_results(&CheckResultsArgs { folder: r.repo.clone() }, &r.desk).unwrap().prepare.is_some_and(|p| p.waits_for.as_deref() == Some("place")));
+    over(&r, &going);
+    // the place is free, and the check asked for it first
+    assert!(no_place(&r.t, &r.d));
+    let (t, d) = (r.t.clone(), r.d.clone());
+    next(&r, Box::new(move |call, _| {
+        assert_eq!((t.store.places_going().unwrap(), t.store.headless_going().unwrap(), t.place_list().unwrap().going), (1, 0, 1), "the preparing command counts");
+        assert!(no_place(&t, &d));
+        done(Ended::Exited(Some(0)), call.fenced, b"")
+    }));
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r).len()), ("passed", 2), "a limit of one does not lock");
+    assert_eq!((r.t.places.line_for_tests(), r.t.store.places_going().unwrap(), no_place(&r.t, &r.d)), (vec![], 0, false));
+}
+
+#[test]
+fn the_next_check_keeps_its_turn_while_one_runs_and_holds_nobody_back() {
+    let r = rig("place-next");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    r.t.place_limit(Some(2), &r.desk).unwrap();
+    press_in(&r, &r.repo, None).unwrap();
+    let (t, d) = (r.t.clone(), r.d.clone());
+    next(&r, Box::new(move |call, _| {
+        assert_eq!(t.places.line_for_tests(), vec![Of::Check]);
+        assert!(!no_place(&t, &d), "a place is free, and the next check could not take it");
+        done(Ended::Exited(Some(0)), call.fenced, b"")
+    }));
+    let t = r.t.clone();
+    next(&r, Box::new(move |call, _| {
+        assert_eq!(t.places.line_for_tests(), vec![], "none waits behind the last");
+        done(Ended::Exited(Some(0)), call.fenced, b"")
+    }));
+    r.t.checks_pass();
+    assert_eq!((ran(&r).len(), r.t.places.line_for_tests()), (2, vec![]));
+}
+
+#[test]
+fn a_press_while_a_check_runs_takes_its_turn_before_what_asks_after_it() {
+    let r = rig("place-press");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    r.t.place_limit(Some(1), &r.desk).unwrap();
+    press_in(&r, &r.repo, Some(&["test"])).unwrap();
+    let (t, d, repo, desk) = (r.t.clone(), r.d.clone(), r.repo.clone(), test_desktop(&r.d));
+    next(&r, Box::new(move |call, _| {
+        assert_eq!(t.places.line_for_tests(), vec![]);
+        t.check_run(&CheckRunArgs { folder: repo.clone(), names: Some(vec!["lint".into()]), ..Default::default() }, &desk).unwrap();
+        assert_eq!(t.places.line_for_tests(), vec![Of::Check]);
+        // the second time the folder is measured from here is as the next one starts: the place is its own by then
+        let (next, d) = (t.clone(), d.clone());
+        *t.check_work.hook.lock().unwrap() = Some(("measured", Box::new(move || {
+            let (t, d) = (next.clone(), d.clone());
+            *next.check_work.hook.lock().unwrap() = Some(("measured", Box::new(move || assert!(no_place(&t, &d)))));
+        })));
+        done(Ended::Exited(Some(0)), call.fenced, b"")
+    }));
+    r.t.checks_pass();
+    assert_eq!((ran(&r).len(), r.t.check_work.hook.lock().unwrap().is_none()), (2, true));
+}
+
+#[test]
+fn a_check_that_waits_for_something_else_or_was_stopped_holds_no_place() {
+    let r = rig("place-none");
+    one(&r);
+    r.t.place_limit(Some(1), &r.desk).unwrap();
+    let here = hang_in(&r.t, &r.repo);
+    press(&r);
+    r.t.checks_pass();
+    assert_eq!((last(&r).waits_for.as_deref(), r.t.places.line_for_tests()), (Some("run"), vec![]));
+    over(&r, &here);
+
+    let r = rig("place-stopped");
+    one(&r);
+    let going = one_place(&r);
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!(r.t.places.line_for_tests(), vec![Of::Check]);
+    r.t.check_stop(&IdRef { id }, &r.desk).unwrap();
+    r.t.checks_pass();
+    assert_eq!(r.t.places.line_for_tests(), vec![]);
+    over(&r, &going);
+}
+
+#[test]
+fn a_start_that_waited_before_a_check_was_asked_takes_the_place_first() {
+    let r = rig("place-behind");
+    one(&r);
+    let going = one_place(&r);
+    let task = r.t.create(&NewTask { title: "Earlier".into(), prompt: r#"[{"event":"hang"}]"#.into(), cwd: r.d.to_str().unwrap().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let asked = ExecutionStart { task: task.id, runtime: Some("fake".into()), can_wait: true, ..Default::default() };
+    assert!(matches!(r.t.start_or_wait(&asked, Some(&r.desk)), Ok(Started::Waits { .. })));
+    let id = press(&r).id;
+    r.t.checks_pass();
+    let held = r.t.places.hold_passes();
+    over(&r, &going);
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r).len()), ("waiting", 0), "the place is free, and not its own");
+    drop(held);
+    assert!((0..1000).any(|_| !r.t.store.executions_open().unwrap().is_empty() || { std::thread::sleep(Duration::from_millis(10)); false }));
+    let run = r.t.store.executions_open().unwrap().remove(0);
+    over(&r, &run);
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "passed");
+}
+
+#[test]
+fn a_check_takes_its_place_under_the_lock_a_run_takes_its_own_under() {
+    let r = rig("place-lock");
+    one(&r);
+    r.t.place_limit(Some(1), &r.desk).unwrap();
+    press(&r);
+    let starting = r.t.starting.lock().unwrap();
+    let (near, came) = std::sync::mpsc::channel();
+    at(&r, "measured", move |_| near.send(()).unwrap());
+    let t = r.t.clone();
+    let worker = std::thread::spawn(move || {
+        t.checks_pass();
+    });
+    // the last look before the start is done: with the lock free it would start at once
+    came.recv_timeout(Duration::from_secs(30)).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(ran(&r).is_empty());
+    drop(starting);
+    worker.join().unwrap();
+    assert_eq!(ran(&r).len(), 1);
+}
+
+#[test]
+fn a_higher_limit_starts_the_check_that_waits_for_a_place() {
+    let r = rig("place-raised");
+    one(&r);
+    let going = one_place(&r);
+    r.t.checks_start();
+    let id = press(&r).id;
+    let until = |want: &dyn Fn() -> bool| (0..1000).any(|_| want() || { std::thread::sleep(Duration::from_millis(10)); false });
+    let in_line = || r.t.places.line_for_tests() == vec![Of::Check];
+    assert!(until(&in_line));
+    // stopped while it waited, by "Dừng" or by the stop for all: the worker is told, and its turn goes
+    r.t.check_stop(&IdRef { id }, &r.desk).unwrap();
+    assert!(until(&|| r.t.places.line_for_tests().is_empty()));
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    r.t.checks_wake();
+    assert!(until(&in_line));
+    stop_all(&r.t);
+    assert!(until(&|| r.t.places.line_for_tests().is_empty()));
+    r.t.automatic_rearm("desktop").unwrap();
+    let id = press(&r).id;
+    assert!(until(&in_line));
+    r.t.place_limit(Some(2), &r.desk).unwrap();
+    assert!(until(&|| row(&r, &id).state == "passed"));
+    over(&r, &going);
+    r.t.checks_halt();
+}
+
+#[test]
+fn a_check_stopped_as_it_was_about_to_start_leaves_its_place_to_what_waits_behind() {
+    let r = rig("place-left");
+    one(&r);
+    let going = one_place(&r);
+    let id = press(&r).id;
+    r.t.checks_pass();
+    let task = r.t.create(&NewTask { title: "Behind".into(), prompt: r#"[{"event":"hang"}]"#.into(), cwd: r.d.to_str().unwrap().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let asked = ExecutionStart { task: task.id, runtime: Some("fake".into()), can_wait: true, ..Default::default() };
+    assert!(matches!(r.t.start_or_wait(&asked, Some(&r.desk)), Ok(Started::Waits { .. })));
+    let desk = test_desktop(&r.d);
+    at(&r, "measured", move |t| {
+        t.check_stop(&IdRef { id }, &desk).unwrap();
+    });
+    over(&r, &going);
+    // the pass that this end asked for is done: the place is the check's still
+    std::thread::sleep(Duration::from_millis(200));
+    assert!((0..1000).any(|_| r.t.places.pending.load(Ordering::SeqCst) == 0 || { std::thread::sleep(Duration::from_millis(10)); false }));
+    assert!(r.t.store.executions_open().unwrap().is_empty());
+    r.t.checks_pass();
+    assert!((0..1000).any(|_| !r.t.store.executions_open().unwrap().is_empty() || { std::thread::sleep(Duration::from_millis(10)); false }), "it waits with a place free");
+    assert!(ran(&r).is_empty());
+    let run = r.t.store.executions_open().unwrap().remove(0);
+    over(&r, &run);
+}
+
+#[test]
+fn a_check_that_became_by_hand_after_the_stop_listed_it_goes_on() {
+    let r = rig("sweep-raised");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    let (t, desk, repo) = (r.t.clone(), test_desktop(&r.d), r.repo.clone());
+    next(&r, Box::new(move |call, flag| {
+        t.check_run(&CheckRunArgs { folder: repo.clone(), ..Default::default() }, &desk).unwrap();
+        assert!(!t.check_sweep(&id) && !flag.load(Ordering::SeqCst));
+        done(Ended::Exited(Some(0)), call.fenced, b"")
+    }));
+    r.t.checks_pass();
+    assert_eq!(last(&r).state, "passed");
+}
+
+#[test]
+fn the_stop_is_not_lifted_while_a_check_is_still_to_be_written_as_waiting() {
+    let r = rig("back-unwritten");
+    one(&r);
+    let id = press(&r).id;
+    counts_for(&r, &id, "rule:1", false, false);
+    sql(&r, "CREATE TRIGGER no_back BEFORE UPDATE OF state ON check_runs WHEN NEW.state = 'waiting' BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let repo = r.repo.clone();
+    at(&r, "taken", move |t| {
+        hang_in(t, &repo);
+    });
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "running", "the store has not taken it back");
+    stop_all(&r.t);
+    assert_eq!(r.t.automatic_rearm("desktop").unwrap_err().code, ErrorCode::Forbidden);
+    sql(&r, "DROP TRIGGER no_back");
+    let run = r.t.store.executions_open().unwrap().remove(0);
+    over(&r, &run);
+    r.t.checks_pass();
+    r.t.automatic_rearm("desktop").unwrap();
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("stopped", Some("stop"), 0));
+}
+
+#[test]
+fn the_waiting_checks_the_stop_ends_go_all_together_so_each_is_told() {
+    let r = rig("stop-half");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    press_in(&r, &r.repo, None).unwrap();
+    sql(&r, "UPDATE check_runs SET by = 'rule:1', pressed = 0");
+    // the second of the two cannot be written
+    sql(&r, "CREATE TRIGGER half BEFORE UPDATE OF state ON check_runs WHEN NEW.name = 'lint' BEGIN SELECT RAISE(ABORT, 'no'); END");
+    stop_all(&r.t);
+    assert_eq!(states(&r.t, &r.repo), [at_state("lint", "waiting", None), at_state("test", "waiting", None)]);
+    assert_eq!(ended_events(&r), 0);
+}
+
+/// Work of `by` ended "Xong" in the rig's folder; its thread is waited for.
+fn ended_work(r: &Rig, by: &str) {
+    r.t.checks_queue_ended(&r.repo, by, None);
+}
+
+fn open_rows(r: &Rig) -> Vec<(String, String, bool)> {
+    let mut rows: Vec<_> = r.t.store.check_runs_open().unwrap().into_iter().map(|row| (row.name, row.by, row.pressed)).collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn a_run_that_ends_well_asks_for_each_check_with_no_result_for_what_it_left() {
+    let r = rig("queued");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    for (outcome, asked) in [("failed", 0), ("succeeded", 2)] {
+        let script = format!(r#"[{{"event":"finished","outcome":"{outcome}"}}]"#);
+        let task = r.t.create(&NewTask { title: "Fix".into(), prompt: script, cwd: r.repo.clone(), repo: None, legacy: None, grant: None }).unwrap();
+        let run = r.t.start(&ExecutionStart { task: task.id, runtime: Some("fake".into()), ..Default::default() }).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while r.t.store.check_runs_open().unwrap().len() < asked || !r.t.store.executions_open().unwrap().is_empty() || r.t.host.runs_going() > 0 {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(r.t.check_work.ended.lock().unwrap().len(), usize::from(asked > 0), "{outcome}");
+        if asked > 0 {
+            assert!(r.t.store.check_runs_open().unwrap().iter().all(|row| row.execution_id.as_deref() == Some(run.id.as_str())));
+        }
+    }
+    assert_eq!(open_rows(&r), [("lint".into(), "desktop".into(), false), ("test".into(), "desktop".into(), false)]);
+    assert!(r.t.host.any_running(), "a check waits: the host is not idle (AC31)");
+    r.t.checks_pass();
+    assert_eq!((ran(&r).len(), r.t.host.any_running()), (2, false));
+    // each has a result for this content
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r), []);
+    // one that was lost or did not run has none; nor has any once the content changed
+    sql(&r, "UPDATE check_runs SET state = 'lost' WHERE name = 'lint'");
+    ended_work(&r, "rule:1");
+    assert_eq!(open_rows(&r), [("lint".into(), "rule:1".into(), false)]);
+    r.t.checks_pass();
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "two\n").unwrap();
+    ended_work(&r, "rule:1");
+    assert_eq!(open_rows(&r).len(), 2);
+    // the end of work by hand raises what waits, and is no press (12.2)
+    ended_work(&r, "plan:1");
+    assert_eq!(open_rows(&r), [("lint".into(), "plan:1".into(), false), ("test".into(), "plan:1".into(), false)]);
+}
+
+#[test]
+fn ended_work_asks_for_nothing_while_stopped_unless_by_hand_or_under_a_list_that_is_void() {
+    let r = rig("queued-stopped");
+    one(&r);
+    r.t.store.set_stopped_for_tests(true);
+    ended_work(&r, "rule:1");
+    assert_eq!((open_rows(&r), measures(&r)), (vec![], 0), "not even looked at");
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r).len(), 1);
+    // the write itself refuses: a stop that landed after the look makes no row
+    let mut new = r.t.store.check_runs_open().unwrap().remove(0);
+    (new.name, new.by) = ("other".into(), "rule:1".into());
+    assert!(r.t.store.check_run_add(&new).is_err());
+    r.t.store.set_stopped_for_tests(false);
+    assert!(r.t.store.check_run_add(&new).is_ok());
+
+    let r = rig("queued-void");
+    one(&r);
+    sql(&r, "UPDATE check_lists SET approved_hash = NULL");
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r), []);
+}
+
+#[test]
+fn what_cannot_be_measured_is_asked_and_says_why() {
+    let r = rig("queued-unmeasured");
+    one(&r);
+    ended_work(&r, "desktop");
+    r.t.checks_pass();
+    std::fs::write(Path::new(&r.repo).join(".git/index"), "not an index").unwrap();
+    ended_work(&r, "desktop");
+    r.t.checks_pass();
+    assert_eq!((last(&r).state.as_str(), last(&r).reason.as_deref(), ran(&r).len()), ("refused", Some("unmeasured"), 1));
+}
+
+#[test]
+fn in_the_repos_own_folder_nothing_is_asked_until_the_preparing_command_passed_there_from_a_press() {
+    let r = rig("own-folder");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r), []);
+    press(&r);
+    r.t.checks_pass();
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "two\n").unwrap();
+    ended_work(&r, "rule:1");
+    assert_eq!(open_rows(&r), [("test".into(), "rule:1".into(), false)]);
+    r.t.checks_pass();
+    assert_eq!((ran(&r), last(&r).state.as_str()), (vec!["npm ci".to_string(), "npm test".to_string(), "npm test".to_string()], "passed"));
+    // another preparing command has no proof
+    approve(&r, vec![check("test", "npm test")], Some("npm install"));
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "three\n").unwrap();
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r), []);
+}
+
+#[test]
+fn a_restart_leaves_the_preparing_command_of_the_repos_own_folder_to_a_press() {
+    for names in [["test"], [""]] {
+        let r = rig(&format!("own-restart-{}", names[0].len()));
+        approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+        let id = press_in(&r, &r.repo, Some(&names)).unwrap().remove(0).id;
+        r.t.checks_take_over();
+        r.t.checks_pass();
+        assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("prepare"), 0), "{names:?}");
+    }
+    // while a pressed one is in line, a check nobody pressed waits for it
+    let r = rig("own-restart-open");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press_in(&r, &r.repo, Some(&["test"])).unwrap().remove(0).id;
+    r.t.checks_take_over();
+    press_in(&r, &r.repo, Some(&[""])).unwrap();
+    r.t.checks_pass();
+    assert_eq!((ran(&r), row(&r, &id).state.as_str()), (vec!["npm ci".to_string(), "npm test".to_string()], "passed"));
+}
+
+#[test]
+fn a_preparing_command_that_failed_is_not_run_again_until_it_changes_or_is_pressed() {
+    let mut r = rig("prepare-failed");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    beside(&mut r);
+    next(&r, ends(Ended::Exited(Some(1)), "no"));
+    press(&r);
+    r.t.checks_pass();
+    // the same command saved anew is the same command
+    let main = resolved(r.d.join("repo").to_str().unwrap());
+    let same = std::mem::replace(&mut r.repo, main);
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    r.repo = same;
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r).len(), 1);
+    r.t.checks_pass();
+    let got = results_in(&r, &r.repo);
+    assert_eq!(got.prepare.map(|p| (p.state, p.exit_code)), Some(("failed".into(), Some(1))), "the failure is still shown");
+    assert_eq!((ran(&r).len(), last(&r).reason.as_deref()), (1, Some("prepare")));
+    // a press runs it
+    next(&r, ends(Ended::Exited(Some(1)), "no"));
+    press(&r);
+    r.t.checks_pass();
+    assert_eq!(ran(&r), ["npm ci", "npm ci"]);
+    // and so does a changed command
+    let same = std::mem::replace(&mut r.repo, resolved(r.d.join("repo").to_str().unwrap()));
+    approve(&r, vec![check("test", "npm test")], Some("npm install"));
+    r.repo = same;
+    ended_work(&r, "desktop");
+    r.t.checks_pass();
+    assert_eq!(ran(&r), ["npm ci", "npm ci", "npm install", "npm test"]);
+}
+
+#[test]
+fn a_preparing_command_that_passed_with_no_press_is_no_proof_for_the_repos_own_folder() {
+    let r = rig("own-unpressed-pass");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press_in(&r, &r.repo, Some(&["test"])).unwrap().remove(0).id;
+    sql(&r, &format!("INSERT INTO check_runs (id, repo, folder, folder_made, name, command, approval, by, state, asked_at, pressed) SELECT 'ck-prep', repo, folder, folder_made, '', 'npm ci', approval, 'desktop', 'passed', asked_at, 0 FROM check_runs WHERE id = '{id}'"));
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("prepare"), 0));
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r), []);
+}
+
+fn said_of(r: &Rig, id: &str) -> Option<String> {
+    crate::lang::as_if("vi", || r.t.check_get(&IdRef { id: id.into() }, &r.desk)).unwrap().run.unwrap().message
+}
+
+#[test]
+fn a_row_refused_for_the_preparing_command_says_so_no_more_once_that_has_passed() {
+    let r = rig("prepare-said");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    let id = press_in(&r, &r.repo, Some(&["test"])).unwrap().remove(0).id;
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    assert!(said_of(&r, &id).is_some());
+    press_in(&r, &r.repo, Some(&[""])).unwrap();
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), said_of(&r, &id)), ("refused", None));
+    // a pass in an earlier folder at this path is none of this one's
+    sql(&r, "UPDATE check_runs SET folder_made = 'earlier' || ifnull(folder_made, '') WHERE name = ''");
+    assert!(said_of(&r, &id).is_some());
+    sql(&r, "UPDATE check_runs SET folder_made = nullif(substr(folder_made, 8), '') WHERE name = ''");
+    // in the repo's own folder a pass with no press is none
+    sql(&r, "UPDATE check_runs SET pressed = 0 WHERE name = ''");
+    assert!(said_of(&r, &id).is_some());
+    // nor is the pass, or the failure, of a preparing command the list no longer has
+    sql(&r, "UPDATE check_runs SET pressed = 1 WHERE name = ''");
+    approve(&r, vec![check("test", "npm test")], Some("npm install"));
+    let id = press_in(&r, &r.repo, Some(&["test"])).unwrap().remove(0).id;
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    let not_passed = Some("Lệnh chuẩn bị chưa chạy đạt ở thư mục chính của repo. Bấm “Chạy lại” để chạy nó.".to_string());
+    assert_eq!((row(&r, &id).reason.as_deref(), said_of(&r, &id)), (Some("prepare"), not_passed.clone()));
+    sql(&r, "UPDATE check_runs SET state = 'failed', exit_code = 3 WHERE name = ''");
+    assert_eq!(said_of(&r, &id), not_passed);
+}
+
+/// 12.4: two runs of the preparing command lost in a row are not run a third time by themselves, and a press runs it.
+#[test]
+fn a_preparing_command_lost_twice_waits_for_a_press_and_the_press_runs_it() {
+    let mut r = rig("lost-twice-press");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    beside(&mut r);
+    for _ in 0..2 {
+        press_in(&r, &r.repo, Some(&[""])).unwrap();
+        // ended now: an old one would be pruned (10.6)
+        sql(&r, "UPDATE check_runs SET state = 'lost', ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE state = 'waiting'");
+    }
+    // pressed before a restart: the restart takes the press back
+    let id = press(&r).id;
+    r.t.checks_take_over();
+    r.t.checks_pass();
+    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("prepare"), 0));
+    press(&r);
+    r.t.checks_pass();
+    assert_eq!((ran(&r), last(&r).state.as_str()), (vec!["npm ci".to_string(), "npm test".to_string()], "passed"));
+}
+
+#[test]
+fn a_result_written_while_the_content_is_measured_is_not_asked_again() {
+    let r = rig("measured-result");
+    one(&r);
+    press(&r);
+    r.t.checks_pass();
+    sql(&r, "CREATE TABLE kept AS SELECT * FROM check_runs; DELETE FROM check_runs");
+    at(&r, "measured", |t| t.store.conn_for_tests().execute_batch("INSERT INTO check_runs SELECT * FROM kept").unwrap());
+    ended_work(&r, "rule:1");
+    assert_eq!(open_rows(&r), []);
+}
+
+#[test]
+fn a_stop_while_the_content_is_measured_leaves_no_row() {
+    let r = rig("measured-stop");
+    one(&r);
+    at(&r, "measured", |t| t.store.set_stopped_for_tests(true));
+    ended_work(&r, "rule:1");
+    assert_eq!((measures(&r), open_rows(&r)), (1, vec![]));
+}
+
+#[test]
+fn two_runs_that_end_together_make_one_row_of_each_check() {
+    let r = rig("ends-together");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    let folder = r.repo.clone();
+    // the second ends while the first is measuring
+    at(&r, "measured", move |t| t.checks_queue_ended(&folder, "desktop", None));
+    ended_work(&r, "desktop");
+    assert_eq!((measures(&r), r.t.store.check_runs_of(&r.repo).unwrap().len()), (2, 2));
+}
+
+#[test]
+fn a_run_of_a_terminal_asks_for_no_check() {
+    let r = rig("terminal-end");
+    one(&r);
+    for (runtime, asked) in [("terminal", 0), ("fake", 1)] {
+        let run = going(&r);
+        sql(&r, &format!("UPDATE executions SET runtime = '{runtime}' WHERE id = '{}'", run.id));
+        r.t.run_ended(&run.id, Outcome::Succeeded, None, None);
+        assert_eq!(r.t.check_work.ended.lock().unwrap().len(), asked, "{runtime}");
+    }
+}
+
+#[test]
+fn a_host_that_runs_no_checks_queues_and_starts_none() {
+    let r = rig("no-checks");
+    one(&r);
+    // a row left waiting, as by a host that ran checks; the next host has nothing to be busy with yet
+    let id = press(&r).id;
+    r.t.check_work.off.store(true, Ordering::SeqCst);
+    r.t.host.set_checks_waiting(false);
+    r.t.checks_after_work(r.repo.clone(), "desktop".into(), None);
+    assert!(r.t.check_work.ended.lock().unwrap().is_empty() && open_rows(&r).len() == 1);
+    assert_eq!(r.t.checks_pass(), None);
+    assert_eq!((row(&r, &id).state.as_str(), ran(&r).len(), r.t.host.any_running()), ("waiting", 0, false));
+    // and it can be ended
+    r.t.check_stop(&IdRef { id: id.clone() }, &r.desk).unwrap();
+    assert_eq!(row(&r, &id).state, "stopped");
+}
+
+#[test]
+fn a_host_that_runs_no_checks_refuses_a_run_and_writes_nothing() {
+    let r = rig("no-checks-run");
+    one(&r);
+    r.t.check_work.off.store(true, Ordering::SeqCst);
+    let got = press_in(&r, &r.repo, None).unwrap_err();
+    assert_eq!((got.code, got.message.as_str()), (ErrorCode::InvalidArgs, "this host does not run checks"));
+    assert!(r.t.store.check_runs_of(&r.repo).unwrap().is_empty() && !r.t.host.any_running());
+}
+
+#[test]
+fn a_proof_of_an_earlier_folder_at_this_path_asks_for_nothing() {
+    let r = rig("own-earlier");
+    approve(&r, vec![check("test", "npm test")], Some("npm ci"));
+    press(&r);
+    r.t.checks_pass();
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "two\n").unwrap();
+    sql(&r, "UPDATE check_runs SET folder_made = 'earlier' WHERE name = ''");
+    ended_work(&r, "desktop");
+    assert_eq!(open_rows(&r), []);
+}
+
+/// 12.1: a proof is of the folder under this creation time; "none" matches only "none", and nothing matches what cannot be read.
+#[test]
+fn a_proof_counts_only_for_the_folder_it_was_made_in() {
+    use super::super::checks::made_of;
+    use std::io::{Error, ErrorKind};
+    let now = std::time::SystemTime::now();
+    for kind in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
+        assert_eq!(made_of(Err(Error::from(kind))), Err(()), "{kind:?}");
+    }
+    assert_eq!(made_of(Ok((false, Ok(now)))), Err(()), "a file");
+    assert_eq!(made_of(Ok((true, Err(Error::from(ErrorKind::Unsupported))))), Ok(None), "the system gives none");
+    assert!(made_of(Ok((true, Ok(now)))).unwrap().is_some());
+
+    let passed = |made: Option<&str>| [CheckRunRow { command: "npm ci".into(), state: "passed".into(), pressed: true, folder_made: made.map(String::from), ..Default::default() }];
+    let at = |made: &str| Some(made.to_string());
+    assert!(proven(&passed(None), "npm ci", &None) && proven(&passed(Some("1")), "npm ci", &at("1")));
+    assert!(!proven(&passed(Some("1")), "npm ci", &None), "the folder has none now");
+    assert!(!proven(&passed(None), "npm ci", &at("1")));
+    assert!(!proven(&passed(Some("1")), "npm ci", &at("2")), "an earlier folder at this path");
 }

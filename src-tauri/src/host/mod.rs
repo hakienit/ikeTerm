@@ -74,6 +74,19 @@ pub struct Host {
     stopping: std::sync::atomic::AtomicBool,
     /// Runs of a runtime that are going (Phase 2). They are not sessions, but a host with one is not idle and has something to lose.
     runs: std::sync::atomic::AtomicUsize,
+    /// Ended works whose checks are being asked for (V4 12.1), and whether a check waits: a host with either is not idle. A stop does
+    /// not wait for them.
+    asking: std::sync::atomic::AtomicUsize,
+    checks_waiting: std::sync::atomic::AtomicBool,
+}
+
+/// See `Host::asking`.
+pub struct Asking(Arc<Host>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.asking.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
@@ -84,9 +97,15 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
+/// Whether a host on this system runs checks: not on Linux yet, where a fenced check has no way to the network (spec 10.10). `hello`
+/// names `checks.run` by it, and the host queues and starts checks by it.
+pub(in crate::host) fn runs_checks() -> bool {
+    !cfg!(target_os = "linux")
+}
+
 impl Host {
     pub fn new(observer: Arc<dyn Observer>, ring_cap: usize) -> Host {
-        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false), runs: std::sync::atomic::AtomicUsize::new(0) }
+        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false), runs: std::sync::atomic::AtomicUsize::new(0), asking: Default::default(), checks_waiting: Default::default() }
     }
 
     fn get(&self, id: &str) -> Result<Arc<Session>, ErrorBody> {
@@ -167,7 +186,9 @@ impl Host {
 
     /// True when some session is still running, or a run of a runtime is going.
     pub fn any_running(&self) -> bool {
-        self.runs_going() > 0 || self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)
+        // a waiting check holds an idle host, never one that is stopping: it starts none, and the row stays for the next one
+        let waiting = self.checks_waiting.load(std::sync::atomic::Ordering::Relaxed) && !self.is_stopping();
+        self.runs_going() > 0 || self.asking.load(std::sync::atomic::Ordering::Relaxed) > 0 || waiting || self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)
     }
 
     pub fn run_started(&self) {
@@ -176,6 +197,16 @@ impl Host {
 
     pub fn run_ended(&self) {
         let _ = self.runs.try_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |n| n.checked_sub(1));
+    }
+
+    /// Counts an ended work whose checks are being asked for, until the answer is dropped.
+    pub fn asking(self: &Arc<Self>) -> Asking {
+        self.asking.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Asking(self.clone())
+    }
+
+    pub fn set_checks_waiting(&self, any: bool) {
+        self.checks_waiting.store(any, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn runs_going(&self) -> usize {

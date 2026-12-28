@@ -52,23 +52,23 @@ eq(channelWord("phone", en), "phone", "phone in English");
 
 // the line under the title
 const at = "2026-12-14T09:12:00Z";
-eq(bannerLine(state({ since: at, channel: "cli", ended: 2 }), time, vi), `Từ T(${at}), qua dòng lệnh. Đã dừng 2 lần chạy.`, "counts");
+eq(bannerLine(state({ since: at, channel: "cli", ended: 2 }), time, vi), `Từ T(${at}), qua dòng lệnh. Đã dừng 2 lần chạy hoặc kiểm tra.`, "counts");
 eq(
   bannerLine(state({ since: at, channel: "phone", ended: 2, failed: 1 }), time, vi),
-  `Từ T(${at}), qua điện thoại. Đã dừng 2 lần chạy, 1 lần không dừng được.`,
+  `Từ T(${at}), qua điện thoại. Đã dừng 2 lần chạy hoặc kiểm tra, 1 lần không dừng được.`,
   "counts with failed",
 );
-eq(bannerLine(state({ since: at, channel: "cli", ended: 0 }), time, vi), `Từ T(${at}), qua dòng lệnh. Đã dừng 0 lần chạy.`, "none ended");
+eq(bannerLine(state({ since: at, channel: "cli", ended: 0 }), time, vi), `Từ T(${at}), qua dòng lệnh. Đã dừng 0 lần chạy hoặc kiểm tra.`, "none ended");
 eq(
   bannerLine(state({ since: at, channel: "desktop", ended: 1, sweeping: true }), time, vi),
   `Từ T(${at}), qua Desktop. Đang dừng các lần chạy…`,
   "sweeping: no counts",
 );
-eq(bannerLine(state({ channel: "cli" }), time, vi), "Từ ?, qua dòng lệnh. Đã dừng 0 lần chạy.", "no time");
-eq(bannerLine(state({ since: at, channel: "cli", ended: 1 }), time, en), `Since T(${at}), via command line. Ended 1 run.`, "English singular");
+eq(bannerLine(state({ channel: "cli" }), time, vi), "Từ ?, qua dòng lệnh. Đã dừng 0 lần chạy hoặc kiểm tra.", "no time");
+eq(bannerLine(state({ since: at, channel: "cli", ended: 1 }), time, en), `Since T(${at}), via command line. Ended 1 run or check.`, "English singular");
 eq(
   bannerLine(state({ since: at, channel: "cli", ended: 3, failed: 2 }), time, en),
-  `Since T(${at}), via command line. Ended 3 runs, 2 could not be ended.`,
+  `Since T(${at}), via command line. Ended 3 runs or checks, 2 could not be ended.`,
   "English plural",
 );
 eq(localTime("not a time"), "not a time", "a text that is no time stays");

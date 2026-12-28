@@ -850,6 +850,22 @@ mod log {
 
 // ---- the host as a running service (IKE-91) ----
 
+/// AC31: work being asked for checks holds the host; a waiting check only until the host is stopping.
+#[test]
+fn a_waiting_check_keeps_a_host_busy_until_it_is_stopping_and_work_being_asked_always() {
+    let host = Arc::new(host_with(4096).0);
+    assert!(!host.any_running());
+    let asking = host.asking();
+    assert!(host.any_running());
+    drop(asking);
+    host.set_checks_waiting(true);
+    assert!(host.any_running());
+    host.set_stopping();
+    assert!(!host.any_running());
+    let _asking = host.asking();
+    assert!(host.any_running());
+}
+
 mod service {
     use super::super::client::{ClientError, HostClient};
     use super::super::lifecycle::{start, HostOptions, HostRuntime, StartError};
@@ -1977,6 +1993,48 @@ mod service {
         rt.wait();
         assert!(!d.join("api.json").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC31 on a real host that nothing but a waiting check holds: it stays up until the check has run, and a graceful shutdown leaves the
+    /// check to the next host.
+    #[test]
+    fn a_waiting_check_alone_holds_an_idle_host_and_does_not_hold_a_graceful_shutdown() {
+        const IDLE_MS: u64 = 2000;
+        for graceful in [false, true] {
+            let d = dir(if graceful { "check-grace" } else { "check-idle" });
+            // made before the host starts: nothing holds it while git runs
+            let repo = d.join("repo");
+            std::fs::create_dir_all(&repo).unwrap();
+            for args in [&["init", "-q"][..], &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one"]] {
+                assert!(std::process::Command::new("git").args(args).current_dir(&repo).env_remove("GIT_DIR").status().unwrap().success());
+            }
+            let repo = crate::host::repoid::main_worktree(&repo).unwrap();
+            let rt = running(&d, if graceful { 60_000 } else { IDLE_MS });
+            let t = rt.tasks().unwrap();
+            // held until the check is in line, so that a slow machine's setup is no idle time
+            let setting_up = t.busy_for_tests();
+            // its commands start no process, and the store takes no start until let
+            t.check_list_for_tests(&repo);
+            t.check_starts_for_tests(false);
+            t.check_press_for_tests(&repo);
+            drop(setting_up);
+            let (ended, told) = mpsc::channel();
+            if graceful {
+                let c = HostClient::connect(&d).unwrap();
+                let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
+            }
+            std::thread::spawn(move || {
+                rt.wait();
+                let _ = ended.send(());
+            });
+            if !graceful {
+                assert!(told.recv_timeout(Duration::from_millis(3 * IDLE_MS)).is_err(), "held by the check that waits");
+                t.check_starts_for_tests(true);
+            }
+            told.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| panic!("the host does not end (graceful {graceful}): {:?}", t.check_states_for_tests(&repo)));
+            assert_eq!(t.check_states_for_tests(&repo), [if graceful { "waiting" } else { "passed" }]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     /// V4-2: a connection hears of a change of the folder it asked about, with its own text, and only when it is the Desktop.

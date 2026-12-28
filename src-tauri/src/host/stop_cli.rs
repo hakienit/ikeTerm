@@ -217,8 +217,8 @@ fn stopped_line(s: &AutomaticState, counts: Option<(u32, u32, u32)>) -> String {
     if let Some((ended, failed, left)) = counts {
         let (f_vi, f_en) = if failed > 0 { (format!(", {failed} lần không dừng được"), format!(", {failed} could not be")) } else { Default::default() };
         let (l_vi, l_en) = if left > 0 { (format!(", còn {left} lần đang dừng"), format!(", {left} still ending")) } else { Default::default() };
-        vi.push(format!("Đã dừng {ended} lần chạy{f_vi}{l_vi}."));
-        en.push(format!("{ended} runs ended{f_en}{l_en}."));
+        vi.push(format!("Đã dừng {ended} lần chạy hoặc kiểm tra{f_vi}{l_vi}."));
+        en.push(format!("{ended} runs or checks ended{f_en}{l_en}."));
     }
     vi.push(KEEPS_VI.into());
     en.push(KEEPS_EN.into());
