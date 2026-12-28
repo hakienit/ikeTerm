@@ -30,9 +30,9 @@ const skills = {
 const open = async (page: Page) => {
   await scene(page, { jobs: null, ...skills } as any);
   await agents(page);
-  await page.getByRole("button", { name: t("Chạy workflow") }).click();
+  await page.getByRole("button", { name: t("Chạy quy trình") }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: t("Chạy workflow") })).toBeVisible({ timeout: 8000 });
+  await expect(dialog.getByRole("heading", { name: t("Chạy quy trình") })).toBeVisible({ timeout: 8000 });
   await page.waitForTimeout(800);
   return dialog;
 };
@@ -42,7 +42,7 @@ test("agents.run.dialog", async ({ page }) => {
   const dialog = await open(page);
   await page.mouse.move(1, 1);
   await saveFrame(page, "agents.run.dialog", {
-    W1: dialog.getByRole("heading", { name: t("Chạy workflow") }),
+    W1: dialog.getByRole("heading", { name: t("Chạy quy trình") }),
     W2: dialog.getByText(t("Chạy ở đâu")),
   });
 });
@@ -50,7 +50,7 @@ test("agents.run.dialog", async ({ page }) => {
 test("agents.run.iketerm", async ({ page }) => {
   const dialog = await open(page);
   await own(dialog).click();
-  await dialog.getByLabel(t("Workflow của ikeTerm")).click();
+  await dialog.getByLabel(t("Quy trình của ikeTerm")).click();
   await page.getByRole("option", { name: /Ticket → MR → live test → close/ }).click();
   const embed = dialog.getByRole("group", { name: t("Skill sẽ nhúng") });
   await expect(embed).toContainText("spec-style · ikeTerm");

@@ -780,7 +780,7 @@ test("j3 j4 job at its gate", async ({ page }) => {
   );
   await cardShot(page, card, "38-j4-gate");
   await unmark(page);
-  await mark(page, card.locator("[data-testid=job-bar], [aria-label*=chặng i]").first());
+  await mark(page, card.locator('[data-testid=job-bar], [aria-label*="giai đoạn" i]').first());
   await cardShot(page, card, "39-j3-bar");
 });
 
@@ -793,7 +793,7 @@ test("j3 job only on its own tab", async ({ page }) => {
 
 test("j5 failed stage", async ({ page }) => {
   const card = await jobScene(page, [stage(1, "FAILED")]);
-  await mark(page, card.getByRole("button", { name: /^Chạy lại chặng/ }));
+  await mark(page, card.getByRole("button", { name: /^Chạy lại giai đoạn/ }));
   await cardShot(page, card, "40-j5-failed");
 });
 
@@ -802,7 +802,7 @@ test("j6 manual stage", async ({ page }) => {
   await mark(
     page,
     card
-      .getByRole("button", { name: /chặng 4/ })
+      .getByRole("button", { name: /giai đoạn 4/ })
       .first()
       .locator(".."),
   );
@@ -868,9 +868,9 @@ test("j1 j2 gate rule", async ({ page }) => {
 test("w1 to w4 run dialog", async ({ page }) => {
   await scene(page);
   await agents(page);
-  await page.getByRole("button", { name: "Chạy workflow" }).click();
+  await page.getByRole("button", { name: "Chạy quy trình" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Chạy workflow" })).toBeVisible({ timeout: 8000 });
+  await expect(dialog.getByRole("heading", { name: "Chạy quy trình" })).toBeVisible({ timeout: 8000 });
   await page.waitForTimeout(800);
   await page.mouse.move(1, 1);
   await mark(page, dialog);

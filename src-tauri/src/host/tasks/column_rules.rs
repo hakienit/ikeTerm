@@ -156,7 +156,7 @@ impl Tasks {
     /// A rule names a workflow the host has: one it does not know is a bad argument of the rule, not a missing rule.
     fn workflow_known(&self, id: &str) -> Result<(), ErrorBody> {
         match self.workflow_get(id) {
-            Err(e) if e.code == ErrorCode::NotFound => Err(bad("workflow của quy tắc không có trên host này", "the workflow of the rule is not on this host")),
+            Err(e) if e.code == ErrorCode::NotFound => Err(bad("quy trình của quy tắc không có trên host này", "the workflow of the rule is not on this host")),
             other => other.map(|_| ()),
         }
     }

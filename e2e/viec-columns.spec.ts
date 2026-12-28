@@ -769,7 +769,7 @@ test("a workflow put from the editor is read again by the column rules, with the
   await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
   await page
     .getByRole("group", { name: "Phần của Framework" })
-    .getByRole("button", { name: /^Workflow/ })
+    .getByRole("button", { name: /^Quy trình/ })
     .click();
   const before = { flows: await reads(/^workflow_list$/), rules: await reads(/^host_column_rule_list$/) };
   await page.getByTestId("host-copy").getByRole("button", { name: "Lưu lên host" }).click();

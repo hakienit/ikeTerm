@@ -354,28 +354,28 @@ test("the Stage editor's push switch is off by default, and a saved stage has pu
   await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
   await page
     .getByRole("group", { name: "Phần của Framework" })
-    .getByRole("button", { name: /^Workflow/ })
+    .getByRole("button", { name: /^Quy trình/ })
     .click();
-  await page.getByRole("button", { name: "+ Workflow mới" }).click();
-  await page.getByRole("region", { name: "Workflow mới" }).getByLabel("Tên", { exact: true }).fill("Mini");
+  await page.getByRole("button", { name: "+ Quy trình mới" }).click();
+  await page.getByRole("region", { name: "Quy trình mới" }).getByLabel("Tên", { exact: true }).fill("Mini");
   const mini = page.getByRole("region", { name: "Mini" });
-  await mini.getByLabel("Tên chặng 1").fill("Build");
+  await mini.getByLabel("Tên giai đoạn 1").fill("Build");
   await mini.getByLabel("Việc của bước 1").fill("Build it. {{task}}");
   await mini.getByLabel("Role của bước 1").click();
   await page.getByRole("option", { name: "Developer" }).click();
   const sw = mini.getByRole("switch", { name: /Kết thúc bằng push/ });
   await expect(sw).not.toBeChecked();
-  await mini.getByRole("button", { name: "Lưu workflow" }).click();
+  await mini.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(1);
   expect((await savedFramework(page)).workflows.find((w: any) => w.name === "Mini").stages[0].push).not.toBe(true);
   await sw.click();
   await expect(sw).toBeChecked();
-  await mini.getByRole("button", { name: "Lưu workflow" }).click();
+  await mini.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(2);
   expect((await savedFramework(page)).workflows.find((w: any) => w.name === "Mini").stages[0].push).toBe(true);
   await sw.click();
   await expect(sw).not.toBeChecked();
-  await mini.getByRole("button", { name: "Lưu workflow" }).click();
+  await mini.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect.poll(async () => (await callsTo(page, "framework_save")).length).toBe(3);
   expect((await savedFramework(page)).workflows.find((w: any) => w.name === "Mini").stages[0].push).not.toBe(true);
 });
@@ -776,7 +776,7 @@ test("a run that failed on a check offers to run the stage's checks again", asyn
     settings: { runtime: "claude" },
   };
   const view = await openRun(page, [], { wfRuns: [failed] } as any);
-  await expect(view.getByRole("button", { name: "Chạy lại kiểm tra của chặng" })).toBeVisible();
+  await expect(view.getByRole("button", { name: "Chạy lại kiểm tra giai đoạn" })).toBeVisible();
   await expect(view.getByRole("button", { name: "Chạy tiếp từ bước hỏng" })).toHaveCount(0);
 });
 
@@ -878,9 +878,9 @@ test("the question of a run that failed on checks speaks of checks, not of a fai
   const manual = { ...checked([{ name: "test", state: "failed" }]), manual: true };
   const failed = { ...run("Ship it", [manual]), state: "failed", failedChecks: ["test"], settings: { runtime: "claude" } };
   const view = await openRun(page, [], { wfRuns: [failed] } as any);
-  await view.getByRole("button", { name: "Chạy lại kiểm tra của chặng" }).click();
+  await view.getByRole("button", { name: "Chạy lại kiểm tra giai đoạn" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByTestId("resume-what")).toContainText("những kiểm tra của chặng chưa được tính là đạt");
+  await expect(dialog.getByTestId("resume-what")).toContainText("những kiểm tra của giai đoạn chưa được tính là đạt");
   await expect(dialog).not.toContainText("Bước hỏng");
   await expect(dialog).toContainText("hai lần chạy có thể ghi đè lên nhau");
   await expect(dialog).not.toContainText("đánh dấu xong");

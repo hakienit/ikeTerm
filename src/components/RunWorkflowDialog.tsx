@@ -248,8 +248,8 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{lead ? tr("Gửi việc cho lead") : tr("Chạy workflow")}</DialogTitle>
-        <DialogDescription>{tr("Workflow của repo chạy trong Claude Code. ikeTerm chỉ soạn prompt, bạn quyết định gửi.")}</DialogDescription>
+        <DialogTitle>{lead ? tr("Gửi việc cho lead") : tr("Chạy quy trình")}</DialogTitle>
+        <DialogDescription>{tr("Quy trình của repo chạy trong Claude Code. ikeTerm chỉ soạn prompt, bạn quyết định gửi.")}</DialogDescription>
       </DialogHeader>
       <form
         className="grid gap-4"
@@ -258,10 +258,10 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           submit();
         }}
       >
-        <Step n={1} title={tr("Repo và workflow")}>
+        <Step n={1} title={tr("Repo và quy trình")}>
           <div className="flex flex-wrap items-center gap-2">
             <Segmented
-              label={tr("Nguồn workflow")}
+              label={tr("Nguồn quy trình")}
               value={source}
               onChange={setSource}
               options={[
@@ -272,7 +272,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             <PickSelect label={tr("Repo")} className="w-44" value={repo} onChange={setRepo} options={repos.map((r) => [r, basename(r)] as const)} />
             {own && ownWorkflows.length > 0 && !lead && (
               <PickSelect
-                label={tr("Workflow của ikeTerm")}
+                label={tr("Quy trình của ikeTerm")}
                 className="max-w-64"
                 value={ownPicked?.id ?? ""}
                 onChange={setOwnId}
@@ -281,7 +281,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             )}
             {!own && !lead && workflows.length > 0 && (
               <PickSelect
-                label="Workflow"
+                label={tr("Quy trình")}
                 className="max-w-64"
                 value={picked?.name ?? ""}
                 onChange={setWorkflow}
@@ -290,12 +290,12 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             )}
           </div>
           {!own && !lead && picked?.whenToUse && <span className="text-(length:--text-caption) text-muted-foreground">whenToUse: {picked.whenToUse}</span>}
-          {!own && !lead && workflows.length === 0 && <span className="text-xs text-muted-foreground">{tr("Repo này chưa có workflow nào.")}</span>}
+          {!own && !lead && workflows.length === 0 && <span className="text-xs text-muted-foreground">{tr("Repo này chưa có quy trình nào.")}</span>}
           {own && ownWorkflows.length === 0 && (
-            <span className="text-xs text-state-error">{tr("ikeTerm chưa có workflow hợp lệ nào. Tạo hoặc sửa trong Thư viện agent.")}</span>
+            <span className="text-xs text-state-error">{tr("ikeTerm chưa có quy trình hợp lệ nào. Tạo hoặc sửa trong Thư viện agent.")}</span>
           )}
           {own && ownPicked && !lead && (
-            <ol aria-label={tr("Các chặng")} className="grid gap-1 text-xs">
+            <ol aria-label={tr("Các giai đoạn")} className="grid gap-1 text-xs">
               {ownPicked.stages.map((s, i) => (
                 <Card as="li" tone="inset" key={s.id} className="flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1">
                   <span className="w-4 text-muted-foreground">{i + 1}</span>
@@ -344,7 +344,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
                 ))}
               {read.missing.length > 0 && (
                 <Card tone="warning" className="rounded-lg px-2 py-1 text-state-waiting">
-                  {tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: read.missing.map((m) => m.name).join(", ") })}
+                  {tr("Không đọc được skill: {names}. Giai đoạn vẫn chạy, không có chúng.", { names: read.missing.map((m) => m.name).join(", ") })}
                 </Card>
               )}
             </div>
@@ -354,7 +354,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
               <div>
                 <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
                 {tr(
-                  "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
+                  "Lead của repo tự chọn quy trình: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên quy trình, không gõ lệnh chế độ hay lời duyệt thay bạn.",
                 )}{" "}
                 <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
               </div>
@@ -364,7 +364,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
             <Checkbox checked={lead} onCheckedChange={(v) => setToLead(v === true)} />
             {own
               ? tr("Gửi brief văn bản cho lead của repo (không sinh script)")
-              : tr("Gửi việc dạng văn bản thường cho lead của repo (không gọi tên workflow)")}
+              : tr("Gửi việc dạng văn bản thường cho lead của repo (không gọi tên quy trình)")}
           </label>
         </Step>
         <Step n={2} title={own ? tr("Ticket (tuỳ chọn) và việc cần làm") : tr("Việc cần làm")}>
@@ -440,7 +440,7 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           </RadioGroup>
           {own && ownPicked && requiredChecks(ownPicked).length > 0 && (
             <Card tone="warning" role="note" className="rounded-lg px-2 py-1 text-xs break-words text-state-waiting">
-              {tr("Tab Claude không tự chạy kiểm tra của chặng: {names}. Muốn chặng chờ kiểm tra, hãy chạy trên host.", {
+              {tr("Tab Claude không tự chạy kiểm tra của giai đoạn: {names}. Muốn giai đoạn chờ kiểm tra, hãy chạy trên host.", {
                 names: requiredChecks(ownPicked).map(visibleCommand).join(", "),
               })}
             </Card>

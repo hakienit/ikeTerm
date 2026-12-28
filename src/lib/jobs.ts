@@ -158,7 +158,7 @@ const PREV_MAX = 6000;
 export function prevResult(_job: Job, stages: JobStage[], index: number, say: Say = (k) => k): string {
   if (index <= 0) return "";
   const prev = stages[index - 1];
-  if (prev.manual) return prev.state === "manual-done" ? `(${say("chặng thủ công: người dùng đã làm")} ${prev.name})` : "";
+  if (prev.manual) return prev.state === "manual-done" ? `(${say("giai đoạn thủ công: người dùng đã làm")} ${prev.name})` : "";
   const r = prev.result as { results?: unknown } | undefined;
   if (!r) return "";
   const text = JSON.stringify(r.results ?? r);
@@ -169,17 +169,17 @@ export function prevResult(_job: Job, stages: JobStage[], index: number, say: Sa
 export function stagePrompt(say: Say, job: Job, index: number, path: string): string {
   const s = job.workflow.stages[index];
   return [
-    say('Chạy chặng {n} "{stage}" của workflow "{workflow}" (job {job}).', { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
+    say('Chạy giai đoạn {n} "{stage}" của workflow "{workflow}" (job {job}).', { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
     say("Dùng công cụ Workflow với scriptPath:"),
     `  ${path}`,
-    say("Không truyền args. Khi chạy xong, báo cáo kết quả của run rồi DỪNG. Không tự chạy chặng khác, không duyệt gate thay tôi."),
+    say("Không truyền args. Khi chạy xong, báo cáo kết quả của run rồi DỪNG. Không tự chạy giai đoạn khác, không duyệt gate thay tôi."),
     say("Nếu Workflow từ chối scriptPath (file ngoài thư mục làm việc), báo tôi rồi DỪNG: đừng đọc file bằng cách khác hay dán nội dung vào script."),
   ].join("\n");
 }
 
 /** A rejection is the user's own words; ikeTerm only starts the sentence. */
 export function rejectPrompt(say: Say, job: Job, index: number): string {
-  return say('Từ chối kết quả của chặng {n} "{stage}" (job {job}). Lý do: ', { n: index + 1, stage: job.workflow.stages[index].name, job: job.id });
+  return say('Từ chối kết quả của giai đoạn {n} "{stage}" (job {job}). Lý do: ', { n: index + 1, stage: job.workflow.stages[index].name, job: job.id });
 }
 
 const roleOf = (roles: Role[], id: string) => roles.find((r) => r.id === id);
@@ -211,7 +211,7 @@ export function manualPrompt(say: Say, job: Job, index: number, skillsFor?: (rol
       .join("\n");
   });
   return [
-    say('Làm chặng {n} "{stage}" của workflow "{workflow}" (job {job}).', { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
+    say('Làm giai đoạn {n} "{stage}" của workflow "{workflow}" (job {job}).', { n: index + 1, stage: s.name, workflow: job.workflow.name, job: job.id }),
     `${say("Việc")}: ${job.task}${job.ticket ? ` (${say("ticket")} ${job.ticket})` : ""}`,
     ...steps,
     say("Khi xong, báo cáo kết quả rồi DỪNG. Không duyệt gate thay tôi."),
@@ -294,19 +294,19 @@ export function jobActions(say: Say, _job: Job, stages: JobStage[], progress: { 
     const out: JobAction[] = [];
     if (!next) out.push({ label: say("Duyệt, đóng job"), do: { type: "close" } });
     else if (next.manual) {
-      out.push({ label: say("Duyệt, nhờ tab Claude làm chặng {n}…", { n: n(next.index) }), do: { type: "ask", stage: next.index, approve: current } });
-      out.push({ label: say("Duyệt, tôi tự làm chặng {n}", { n: n(next.index) }), do: { type: "approve", stage: current } });
-    } else out.push({ label: say("Duyệt, chạy chặng {n}…", { n: n(next.index) }), do: { type: "run", stage: next.index } });
-    if (at.state === "defects") out.push({ label: say("Chạy lại chặng {n}…", { n: n(current) }), do: { type: "run", stage: current } });
+      out.push({ label: say("Duyệt, nhờ tab Claude làm giai đoạn {n}…", { n: n(next.index) }), do: { type: "ask", stage: next.index, approve: current } });
+      out.push({ label: say("Duyệt, tôi tự làm giai đoạn {n}", { n: n(next.index) }), do: { type: "approve", stage: current } });
+    } else out.push({ label: say("Duyệt, chạy giai đoạn {n}…", { n: n(next.index) }), do: { type: "run", stage: next.index } });
+    if (at.state === "defects") out.push({ label: say("Chạy lại giai đoạn {n}…", { n: n(current) }), do: { type: "run", stage: current } });
     out.push({ label: say("Từ chối…"), do: { type: "reject", stage: current } });
     return out;
   }
-  if (status === "failed") return [{ label: say("Chạy lại chặng {n}…", { n: n(current) }), do: { type: "run", stage: current } }];
+  if (status === "failed") return [{ label: say("Chạy lại giai đoạn {n}…", { n: n(current) }), do: { type: "run", stage: current } }];
   // ready: the stage at `current` has not run
   if (at.manual)
     return [
-      { label: say("Nhờ tab Claude làm chặng {n}…", { n: n(current) }), do: { type: "ask", stage: current } },
-      { label: say("Đánh dấu chặng {n} xong", { n: n(current) }), do: { type: "manual-done", stage: current } },
+      { label: say("Nhờ tab Claude làm giai đoạn {n}…", { n: n(current) }), do: { type: "ask", stage: current } },
+      { label: say("Đánh dấu giai đoạn {n} xong", { n: n(current) }), do: { type: "manual-done", stage: current } },
     ];
-  return [{ label: say("Chạy chặng {n}…", { n: n(current) }), do: { type: "run", stage: current } }];
+  return [{ label: say("Chạy giai đoạn {n}…", { n: n(current) }), do: { type: "run", stage: current } }];
 }

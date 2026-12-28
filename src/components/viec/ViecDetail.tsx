@@ -368,7 +368,7 @@ export function ViecDetail({
           {runLeftOpen(card) && (
             <Alert variant="warning" data-testid="viec-run-left-open">
               <AlertDescription>
-                {tr("Quy trình của Việc này vẫn đang chạy dù Việc đã đóng. Kết thúc chặng thủ công hoặc dừng lần chạy ở màn hình Quy trình.")}
+                {tr("Quy trình của Việc này vẫn đang chạy dù Việc đã đóng. Kết thúc giai đoạn thủ công hoặc dừng lần chạy ở màn hình Quy trình.")}
               </AlertDescription>
             </Alert>
           )}

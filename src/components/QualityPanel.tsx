@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 const WINDOWS = [7, 30, 90] as const;
 const CAUSE_TEXT: Record<IncidentKind, string> = {
-  "stage-failed": "Chặng kết thúc FAILED hoặc còn lỗi nặng",
+  "stage-failed": "Giai đoạn kết thúc FAILED hoặc còn lỗi nặng",
   rejected: "Bạn từ chối ở gate",
   "live-failed": "Test live thất bại",
   reopened: "Ticket mở lại hoặc có bug sau đóng",

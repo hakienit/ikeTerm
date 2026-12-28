@@ -97,7 +97,7 @@ test("AC43: a stage's check goes through its states as the run is updated, and t
   // nothing was opened, so no output was asked for
   expect(await calls(page, "host_check_get")).toBe(0);
 
-  const again = view.getByRole("button", { name: "Chạy lại kiểm tra của chặng" });
+  const again = view.getByRole("button", { name: "Chạy lại kiểm tra giai đoạn" });
   await expect(again).toHaveCount(0);
   const note = "Kiểm tra chưa đạt: test (Không đạt)";
   await moved(page, run([stage([failed], { state: "failed", note })], { state: "failed", endedAt: NOW, failedChecks: ["test"] }));

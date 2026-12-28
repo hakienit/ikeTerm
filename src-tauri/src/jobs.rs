@@ -16,7 +16,7 @@ fn valid_job(id: &str) -> bool {
 
 fn script_path(runs: &Path, job: &str, stage: u32) -> Result<PathBuf, String> {
     if !valid_job(job) || !(1..=99).contains(&stage) {
-        return Err(crate::lang::tr("Job hoặc chặng không hợp lệ.", "Invalid job or stage."));
+        return Err(crate::lang::tr("Job hoặc giai đoạn không hợp lệ.", "Invalid job or stage."));
     }
     Ok(runs.join(job).join(format!("stage-{stage}.js")))
 }

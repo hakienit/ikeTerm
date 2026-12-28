@@ -216,7 +216,7 @@ export function leftHere(tr: Tr, stayed: Stayed, fw: Pick<Framework, "workflows"
   const checked = names(stayed.checked);
   const said = [
     refused && tr("Chưa chuyển lên host vì host không nhận: {names}. Sửa trong Framework rồi lưu lên host.", { names: refused }),
-    checked && tr("Chưa chuyển lên host vì host chưa nhận chặng có kiểm tra: {names}.", { names: checked }),
+    checked && tr("Chưa chuyển lên host vì host chưa nhận giai đoạn có kiểm tra: {names}.", { names: checked }),
   ];
   return said.filter(Boolean).join(" ") || null;
 }

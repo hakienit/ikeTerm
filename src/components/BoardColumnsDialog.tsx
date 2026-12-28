@@ -129,7 +129,7 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                     }
                     options={[
                       ["none", tr("Không")],
-                      ["workflow", tr("Workflow của ikeTerm")],
+                      ["workflow", tr("Quy trình của ikeTerm")],
                       ["prompt", tr("Chỉ dẫn gõ vào tab của thẻ")],
                     ]}
                   />
@@ -137,9 +137,9 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                 {c.handler.kind === "workflow" && (
                   <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
                     <label className="grid gap-1">
-                      {tr("Workflow")}
+                      {tr("Quy trình")}
                       <PickSelect
-                        label={tr("Workflow của cột")}
+                        label={tr("Quy trình của cột")}
                         value={c.handler.choice.source === "iketerm" ? c.handler.choice.id : "lead"}
                         onChange={(v) =>
                           set(i, { handler: { kind: "workflow", choice: v === "lead" ? { source: "lead" } : { source: "iketerm", id: v }, stage: null } })
@@ -151,7 +151,7 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                       <label className="grid gap-1">
                         {tr("Với thẻ đã có job")}
                         <PickSelect
-                          label={tr("Chặng cho thẻ đã có job")}
+                          label={tr("Giai đoạn cho thẻ đã có job")}
                           value={c.handler.stage === null ? "" : String(c.handler.stage)}
                           onChange={(v) =>
                             set(i, { handler: { ...(c.handler as Extract<BoardColumn["handler"], { kind: "workflow" }>), stage: v === "" ? null : Number(v) } })
@@ -161,7 +161,7 @@ export function BoardColumnsDialog({ repo, initial, framework, onClose, onSave }
                             ...(
                               workflows.find((w) => c.handler.kind === "workflow" && c.handler.choice.source === "iketerm" && w.id === c.handler.choice.id)
                                 ?.stages ?? []
-                            ).map((s, n) => [String(n), tr("Chạy chặng {n}: {name}", { n: n + 1, name: s.name })] as const),
+                            ).map((s, n) => [String(n), tr("Chạy giai đoạn {n}: {name}", { n: n + 1, name: s.name })] as const),
                           ]}
                         />
                       </label>

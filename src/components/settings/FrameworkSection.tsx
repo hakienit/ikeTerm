@@ -175,7 +175,7 @@ export function FrameworkSection({
             [
               "workflow",
               <>
-                {tr("Workflow")} {count(framework.workflows.length)}
+                {tr("Quy trình")} {count(framework.workflows.length)}
               </>,
             ],
             [
@@ -206,7 +206,7 @@ export function FrameworkSection({
             />
             {part === "gate" && workflows.length > 0 && (
               <PickSelect
-                label={tr("Workflow của repo")}
+                label={tr("Quy trình của repo")}
                 className="max-w-56"
                 value={shownWorkflow}
                 onChange={(v) => guarded(() => setWorkflow(v))}
@@ -229,7 +229,7 @@ export function FrameworkSection({
           size="sm"
           variant="ghost"
           onClick={() => void exportAll()}
-          title={tr("Workflow, role, ghép repo và luật gate vào một file JSON.")}
+          title={tr("Quy trình, role, ghép repo và luật gate vào một file JSON.")}
         >
           {tr("Xuất…")}
         </Button>
@@ -246,7 +246,7 @@ export function FrameworkSection({
         <Card as="section" aria-label={tr("Nhập framework")} className="flex flex-col gap-2 p-3 text-xs">
           <b className="text-(length:--text-compact)">{tr("Nhập framework")}</b>
           <p>
-            {tr("File có {w} workflow, {r} role, {b} ghép repo, {g} luật gate.", {
+            {tr("File có {w} quy trình, {r} role, {b} ghép repo, {g} luật gate.", {
               w: incoming.framework.workflows.length,
               r: incoming.framework.roles.length,
               b: incoming.framework.bindings.length,
@@ -310,7 +310,7 @@ export function FrameworkSection({
             onError={onError}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">{tr("Repo này không có workflow nào để đặt luật gate.")}</p>
+          <p className="text-sm text-muted-foreground">{tr("Repo này không có quy trình nào để đặt luật gate.")}</p>
         ))}
     </div>
   );

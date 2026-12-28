@@ -161,8 +161,8 @@ export function GateRules({
         </Card>
       ))}
       {orphans.length > 0 && (
-        <div role="group" aria-label={tr("Luật của workflow không còn")} className="grid gap-1.5 rounded-lg border border-state-waiting/40 p-2 text-xs">
-          <span className="text-state-waiting">{tr("Luật của workflow không còn trong repo (đã đổi tên hoặc xoá):")}</span>
+        <div role="group" aria-label={tr("Luật của quy trình không còn")} className="grid gap-1.5 rounded-lg border border-state-waiting/40 p-2 text-xs">
+          <span className="text-state-waiting">{tr("Luật của quy trình không còn trong repo (đã đổi tên hoặc xoá):")}</span>
           {orphans.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <b>{r.label}</b>
@@ -243,7 +243,7 @@ export function GateRules({
           </div>
           <label className="flex items-center gap-2 text-xs">
             <Checkbox checked={draft.everyRepo} onCheckedChange={(v) => void setEvery(v === true)} />
-            {tr("Áp dụng cho mọi repo có workflow cùng tên")}
+            {tr("Áp dụng cho mọi repo có quy trình cùng tên")}
           </label>
           <label className="grid gap-1 text-xs text-muted-foreground">
             {tr("Thử với kết quả mẫu: dán .result (JSON) của một run đã xong")}

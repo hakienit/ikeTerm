@@ -43,15 +43,15 @@ export function jobLabel(v: JobView): string {
   const s = v.stages[current];
   switch (status) {
     case "running":
-      return tr("Chặng {n} đang chạy: {stage}", { n: current + 1, stage: s.name });
+      return tr("Giai đoạn {n} đang chạy: {stage}", { n: current + 1, stage: s.name });
     case "gate":
-      return s.state === "defects" ? tr("Còn lỗi nặng sau vòng sửa ở chặng {n}: {stage}", { n: current + 1, stage: s.name }) : `⛨ ${s.gate || s.name}`;
+      return s.state === "defects" ? tr("Còn lỗi nặng sau vòng sửa ở giai đoạn {n}: {stage}", { n: current + 1, stage: s.name }) : `⛨ ${s.gate || s.name}`;
     case "failed":
-      return tr("Chặng {n} lỗi: {stage}", { n: current + 1, stage: s.name });
+      return tr("Giai đoạn {n} lỗi: {stage}", { n: current + 1, stage: s.name });
     case "ready":
       return s.manual
-        ? tr("Chặng {n} là việc của bạn: {stage}", { n: current + 1, stage: s.name })
-        : tr("Sẵn sàng chạy chặng {n}: {stage}", { n: current + 1, stage: s.name });
+        ? tr("Giai đoạn {n} là việc của bạn: {stage}", { n: current + 1, stage: s.name })
+        : tr("Sẵn sàng chạy giai đoạn {n}: {stage}", { n: current + 1, stage: s.name });
     case "complete":
       return tr("Job xong. Đóng khi bạn đã kiểm tra.");
     default:
@@ -86,7 +86,7 @@ export function JobBar({ v }: { v: JobView }) {
   return (
     <div
       role="img"
-      aria-label={tr("Chặng {n} trên {total}", { n: Math.min(v.progress.current + 1, v.stages.length), total: v.stages.length })}
+      aria-label={tr("Giai đoạn {n} trên {total}", { n: Math.min(v.progress.current + 1, v.stages.length), total: v.stages.length })}
       className="flex gap-0.5"
     >
       {v.stages.map((s) => (
@@ -133,7 +133,7 @@ export function JobStrip({ v, onDo, hasMonitor }: { v: JobView; onDo: (job: Job,
         )}
         <span className="ml-auto text-muted-foreground">{jobLabel(v)}</span>
       </div>
-      <ol aria-label={tr("Chặng")} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5">
+      <ol aria-label={tr("Giai đoạn")} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5">
         {v.stages.map((s) => (
           <Card
             as="li"

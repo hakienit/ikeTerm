@@ -172,7 +172,7 @@ describe("ikeTerm workflows in the real app", function () {
 
     // the screen: Agents, Quy trinh, the run, then Duyet on the gate and Da xong on the manual stage
     await click('//*[@role="group" and (@aria-label="Chế độ xem" or @aria-label="View")]//button[contains(., "Agents")]');
-    await click(`//button[${text("Quy trình", "Workflows")}]`);
+    await click(`//button[${text("Quy trình", "Workflow")}]`);
     await click(`//*[@data-testid="run-${wait.id}"]`);
     await click(`//*[@data-testid="run-stage-one"]//button[${text("Duyệt", "Approve")}]`);
     await until("the gate to be approved by the Desktop", 30000, async () => {

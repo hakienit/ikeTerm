@@ -329,17 +329,17 @@ export function NewTaskDialog({ repo: initialRepo, repos, worktrees, presets, on
           {claude && workflows.length > 0 && (
             <label className="grid gap-1.5">
               <span className="text-(length:--text-compact) font-medium">
-                {tr("Workflow")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
+                {tr("Quy trình")} <span className="font-normal text-muted-foreground">{tr("(tuỳ chọn)")}</span>
               </span>
               <PickSelect
-                label={tr("Workflow")}
+                label={tr("Quy trình")}
                 size="default"
                 value={workflow}
                 onChange={setWorkflow}
-                options={[["", tr("Không dùng workflow")], ...workflows.map((w) => [w.name, w.name] as const)]}
+                options={[["", tr("Không dùng quy trình")], ...workflows.map((w) => [w.name, w.name] as const)]}
               />
               <span className="text-xs text-muted-foreground">
-                {chosenWorkflow ? tr("Prompt đầu thành việc cần làm của workflow này.") : tr("Chọn để prompt đầu chạy workflow của repo.")}
+                {chosenWorkflow ? tr("Prompt đầu thành việc cần làm của quy trình này.") : tr("Chọn để prompt đầu chạy quy trình của repo.")}
               </span>
             </label>
           )}

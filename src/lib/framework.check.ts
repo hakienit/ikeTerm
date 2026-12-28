@@ -286,12 +286,12 @@ console.log("framework seed ok");
     stages: [{ ...s, name: "Build", steps: [{ id: "p", role: "dev", task: "t" }], checks }],
   });
   eq(workflowProblems(flow(["test"]), [{ id: "dev" }]), [], "plain names");
-  eq(workflowProblems(flow(["te\u200bst"]), [{ id: "dev" }]), ["Chặng có tên kiểm tra chứa ký tự ẩn: Build"], "a hidden character");
+  eq(workflowProblems(flow(["te\u200bst"]), [{ id: "dev" }]), ["Giai đoạn có tên kiểm tra chứa ký tự ẩn: Build"], "a hidden character");
   const many = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
   for (const bad of [[" test"], ["test "], [""], ["x".repeat(41)], ["test", "Test"], many(11)])
     eq(
       workflowProblems(flow(bad), [{ id: "dev" }]),
-      ["Chặng có danh sách kiểm tra không hợp lệ (tối đa 10 tên khác nhau, mỗi tên 1 đến 40 ký tự, không có dấu cách ở đầu hoặc cuối): Build"],
+      ["Giai đoạn có danh sách kiểm tra không hợp lệ (tối đa 10 tên khác nhau, mỗi tên 1 đến 40 ký tự, không có dấu cách ở đầu hoặc cuối): Build"],
       JSON.stringify(bad),
     );
   eq(workflowProblems(flow([...many(9), "x".repeat(40)]), [{ id: "dev" }]), [], "ten names, the longest");

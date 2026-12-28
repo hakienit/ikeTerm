@@ -39,7 +39,7 @@ async function runDialog(page: Page) {
     .click();
   await page
     .getByRole("group", { name: t("Cách xem"), exact: true })
-    .getByRole("button", { name: "Workflows", exact: true })
+    .getByRole("button", { name: "Workflow", exact: true })
     .click();
   await page
     .getByTestId("workflow-runs")

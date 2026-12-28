@@ -417,7 +417,7 @@ function FrameworkHits({ query, framework, open }: { query: string; framework: F
   const hits = [
     ...framework.workflows
       .filter((w) => match(w.name, w.description))
-      .map((w) => ({ part: "workflow" as const, id: w.id, name: w.name, kind: tr("Workflow") })),
+      .map((w) => ({ part: "workflow" as const, id: w.id, name: w.name, kind: tr("Quy trình") })),
     ...framework.roles.filter((r) => match(r.name, r.summary)).map((r) => ({ part: "role" as const, id: r.id, name: r.name, kind: tr("Role") })),
   ];
   if (hits.length === 0) return null;

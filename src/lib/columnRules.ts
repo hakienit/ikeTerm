@@ -64,7 +64,7 @@ export function voidSentence(v: RuleVoid | undefined, say: Say = plain): string 
   return v === "fence"
     ? say("Quy tắc mất hiệu lực: host đã được rào, duyệt lại")
     : v === "workflow"
-      ? say("Quy tắc mất hiệu lực: workflow hoặc role của nó đã đổi từ lúc duyệt, duyệt lại")
+      ? say("Quy tắc mất hiệu lực: quy trình hoặc role của nó đã đổi từ lúc duyệt, duyệt lại")
       : say("Quy tắc mất hiệu lực: quy tắc đã đổi từ lúc duyệt, duyệt lại");
 }
 
@@ -189,7 +189,7 @@ export function formProblems(f: RuleForm, hasBudget = false): FormProblem[] {
 /** The sentence of a form problem. */
 export function problemText(p: FormProblem, say: Say = plain): string {
   return p === "workflow"
-    ? say("Chọn một workflow của host.")
+    ? say("Chọn một quy trình của host.")
     : p === "prompt_empty"
       ? say("Nhập chỉ dẫn cho lần chạy.")
       : p === "prompt_long"
@@ -348,15 +348,15 @@ export function ruleLineText(l: RuleConvLine, say: Say = plain): string {
       : l.code === "candidate_no_status"
         ? say("Thành quy tắc cột nếu bạn chọn một trạng thái; cột không có vai trò Chưa giao, Đang làm hay Chờ duyệt. Trạng thái tracker cũ không dùng.")
         : l.code === "lead"
-          ? say("Không chuyển: host không có workflow chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.")
+          ? say("Không chuyển: host không có quy trình chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.")
           : l.code === "prompt"
             ? say("Không chuyển: host không gõ chỉ dẫn vào tab.")
-            : say("Không chuyển: host không có workflow này. Bạn tự làm quy tắc cho nó.");
+            : say("Không chuyển: host không có quy trình này. Bạn tự làm quy tắc cho nó.");
 }
 
 export const droppedText = (d: Dropped, say: Say = plain): string =>
   d === "stage"
-    ? say("chặng của job cũ không chuyển")
+    ? say("giai đoạn của job cũ không chuyển")
     : d === "max"
       ? say("số lần chạy cùng lúc không chuyển; số lần mỗi giờ và một lần chạy một lúc trong thư mục thay nó")
       : say("trạng thái tracker không chuyển; tracker không còn tự khởi chạy việc nào");

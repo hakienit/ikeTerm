@@ -708,12 +708,14 @@ export default function App() {
           skillsFor,
         });
         const path = await invoke<string>("job_write_script", { job: job.id, stage: d.stage + 1, source });
-        if (missing.length) setNotice(tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: missing.map((m) => m.name).join(", ") }));
+        if (missing.length)
+          setNotice(tr("Không đọc được skill: {names}. Giai đoạn vẫn chạy, không có chúng.", { names: missing.map((m) => m.name).join(", ") }));
         typeInto(stagePrompt(tr, job, d.stage, path));
       } else if (d.type === "ask") {
         if (d.approve !== undefined) await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.approve].id] });
         const { skillsFor, missing } = await jobSkills(job, d.stage);
-        if (missing.length) setNotice(tr("Không đọc được skill: {names}. Chặng vẫn chạy, không có chúng.", { names: missing.map((m) => m.name).join(", ") }));
+        if (missing.length)
+          setNotice(tr("Không đọc được skill: {names}. Giai đoạn vẫn chạy, không có chúng.", { names: missing.map((m) => m.name).join(", ") }));
         typeInto(manualPrompt(tr, job, d.stage, skillsFor));
       } else if (d.type === "approve") await patchJob(job.id, { approved: [...job.approved, job.workflow.stages[d.stage].id] });
       else if (d.type === "reject") {
@@ -1001,7 +1003,7 @@ export default function App() {
           if (lib && !lib.items.some((i) => i.kind === "workflow" && i.name === r.workflow)) {
             setError(
               tr(
-                'Workflow "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.',
+                'Quy trình "{name}" không có trong worktree mới {path}: git không mang theo file bị bỏ qua. Thêm lệnh tạo lại nó vào "lệnh sau khi tạo worktree" trong Cài đặt.',
                 {
                   name: r.workflow,
                   path: basename(path),

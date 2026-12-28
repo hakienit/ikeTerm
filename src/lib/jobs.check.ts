@@ -168,17 +168,17 @@ const acts = (j: Job, runs: ReturnType<typeof run>[]) => {
   const st = jobStages(j, runs);
   return jobActions(say, j, st, jobProgress(j, st)).map((a) => [a.label, a.do.type, "stage" in a.do ? a.do.stage : null]);
 };
-eq(acts(j, []), [["Chạy chặng 1…", "run", 0]], "a fresh job: run the first stage");
+eq(acts(j, []), [["Chạy giai đoạn 1…", "run", 0]], "a fresh job: run the first stage");
 eq(acts(j, [run(1, "running")]), [], "a stage that is running offers nothing");
 eq(
   acts(j, [gate1]),
   [
-    ["Duyệt, chạy chặng 2…", "run", 1],
+    ["Duyệt, chạy giai đoạn 2…", "run", 1],
     ["Từ chối…", "reject", 0],
   ],
   "a gate before an automatic stage: approve by running it, or reject",
 );
-eq(acts(j, [failedRun]), [["Chạy lại chặng 1…", "run", 0]], "a failed stage can be run again");
+eq(acts(j, [failedRun]), [["Chạy lại giai đoạn 1…", "run", 0]], "a failed stage can be run again");
 eq(
   acts(j, [gate1, run(2, "completed", { status: "DONE" }), verify({ status: "DEFECTS_LEFT" })]).map((a) => a[1]),
   ["ask", "approve", "run", "reject"],
@@ -187,22 +187,22 @@ eq(
 eq(
   acts(j, upToVerify),
   [
-    ["Duyệt, nhờ tab Claude làm chặng 4…", "ask", 3],
-    ["Duyệt, tôi tự làm chặng 4", "approve", 2],
+    ["Duyệt, nhờ tab Claude làm giai đoạn 4…", "ask", 3],
+    ["Duyệt, tôi tự làm giai đoạn 4", "approve", 2],
     ["Từ chối…", "reject", 2],
   ],
   "a gate before a manual stage",
 );
 eq(
   acts(j2, [gate1, run(2, "completed", { status: "DONE" }), run(3, "completed", { status: "DONE" })]),
-  [["Chạy chặng 5…", "run", 4]],
+  [["Chạy giai đoạn 5…", "run", 4]],
   "after the manual stage: the next automatic stage",
 );
 eq(
   acts(j, [gate1, run(2, "completed", { status: "DONE" }), run(3, "completed", { status: "DONE" })]),
   [
-    ["Nhờ tab Claude làm chặng 4…", "ask", 3],
-    ["Đánh dấu chặng 4 xong", "manual-done", 3],
+    ["Nhờ tab Claude làm giai đoạn 4…", "ask", 3],
+    ["Đánh dấu giai đoạn 4 xong", "manual-done", 3],
   ],
   "a manual stage is next: ask Claude or mark it done",
 );

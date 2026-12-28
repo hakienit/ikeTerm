@@ -103,7 +103,7 @@ function StageChecks({ names, field, onChange }: { names: string[]; field: Check
           )}
           {problem && !full && <p className="text-state-error">{problem}</p>}
           <p className="text-(length:--text-caption) text-muted-foreground">
-            {tr("Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không chặng thất bại.")}
+            {tr("Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không giai đoạn thất bại.")}
           </p>
         </>
       )}
@@ -136,15 +136,15 @@ export function StageEditor({
 }) {
   const setStep = (k: number, p: Partial<Step>) => onChange({ steps: s.steps.map((x, j) => (j === k ? { ...x, ...p } : x)) });
   return (
-    <Card tone="inset" size="default" role="group" aria-label={`${tr("Chặng")} ${index + 1}`} className="grid gap-2.5">
+    <Card tone="inset" size="default" role="group" aria-label={`${tr("Giai đoạn")} ${index + 1}`} className="grid gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="grid size-5 place-items-center rounded-full border bg-card text-(length:--text-caption) text-muted-foreground">{index + 1}</span>
         <Input
           className="h-8 min-w-32 max-w-56 flex-1"
-          aria-label={tr("Tên chặng {n}", { n: index + 1 })}
+          aria-label={tr("Tên giai đoạn {n}", { n: index + 1 })}
           value={s.name}
           onChange={(e) => onChange({ name: e.target.value })}
-          placeholder={tr("Tên chặng")}
+          placeholder={tr("Tên giai đoạn")}
         />
         <PickSelect
           label={tr("Cách chạy các bước")}
@@ -172,7 +172,7 @@ export function StageEditor({
         <Button size="xs" variant="ghost" aria-label={tr("Xuống")} disabled={index === total - 1} onClick={() => onMove(1)}>
           ↓
         </Button>
-        <Button size="xs" variant="ghost" aria-label={tr("Xoá chặng {n}", { n: index + 1 })} onClick={onDelete}>
+        <Button size="xs" variant="ghost" aria-label={tr("Xoá giai đoạn {n}", { n: index + 1 })} onClick={onDelete}>
           {tr("Xoá")}
         </Button>
       </div>
@@ -249,10 +249,10 @@ export function StageEditor({
       </div>
       <StageChecks names={s.checks ?? []} field={checks} onChange={(names) => onChange({ checks: names })} />
       <label className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground">{tr("Dừng duyệt sau chặng (để trống nếu không dừng)")}</span>
+        <span className="text-muted-foreground">{tr("Dừng duyệt sau giai đoạn (để trống nếu không dừng)")}</span>
         <Input
           className="h-8 min-w-48 flex-1"
-          aria-label={tr("Gate của chặng {n}", { n: index + 1 })}
+          aria-label={tr("Gate của giai đoạn {n}", { n: index + 1 })}
           value={s.gate}
           onChange={(e) => onChange({ gate: e.target.value })}
           placeholder={tr("Duyệt kết quả")}

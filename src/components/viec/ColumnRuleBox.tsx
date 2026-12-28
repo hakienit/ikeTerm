@@ -51,7 +51,7 @@ export function ApproveLines({ repo, retiring, budget }: { repo: string; retirin
           },
         )}
       </span>
-      <span>{tr("Giới hạn thời gian và chi phí áp dụng cho từng bước, không phải cả lần chạy: workflow nhiều bước nhân giới hạn lên.")}</span>
+      <span>{tr("Giới hạn thời gian và chi phí áp dụng cho từng bước, không phải cả lần chạy: quy trình nhiều bước nhân giới hạn lên.")}</span>
       {budget !== undefined && <span>{tr("Quy tắc này có giới hạn chi phí {usd} USD mỗi bước.", { usd: budget })}</span>}
       <span>{tr("Nút dừng việc tự chạy làm lần chạy nối với Việc dừng ở ranh giới giai đoạn thay vì kết thúc nó.")}</span>
       <span>
@@ -157,7 +157,7 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
           <DialogTitle>{tr("Quy tắc của cột {name}", { name })}</DialogTitle>
           <DialogDescription>
             {tr(
-              "Khi bạn chuyển một Việc của repo {repo} vào cột này trên Desktop, host bắt đầu workflow dưới đây với chỉ dẫn của bạn và khóa của Việc. Host chỉ nhận khóa, không nhận chữ nào khác của Việc.",
+              "Khi bạn chuyển một Việc của repo {repo} vào cột này trên Desktop, host bắt đầu quy trình dưới đây với chỉ dẫn của bạn và khóa của Việc. Host chỉ nhận khóa, không nhận chữ nào khác của Việc.",
               { repo: basename(repo) },
             )}
             {status === "doing" && " " + tr("Việc bạn vừa giao tay rồi chuyển vào Đang làm không chạy quy tắc: thẻ ghi lý do.")}
@@ -198,20 +198,20 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
             )}
 
             <div className="grid gap-1.5">
-              <span className="font-semibold">{tr("Workflow")}</span>
+              <span className="font-semibold">{tr("Quy trình")}</span>
               <PickSelect
-                label={tr("Workflow")}
+                label={tr("Quy trình")}
                 value={form.workflow}
                 onChange={(workflow) => change({ workflow })}
                 disabled={busy}
-                placeholder={flows === null ? tr("Đang đọc…") : tr("Chọn workflow")}
+                placeholder={flows === null ? tr("Đang đọc…") : tr("Chọn quy trình")}
                 options={[
                   ...(flows ?? []).map((w) => [w.id, w.name] as const),
                   ...(flows?.some((w) => w.id === form.workflow) || !form.workflow ? [] : [[form.workflow, form.workflow] as const]),
                 ]}
               />
-              {flows !== null && flows.length === 0 && <span className="text-state-waiting">{tr("Host này chưa có workflow nào.")}</span>}
-              {api.flowsError && <span className="text-state-error">{tr("Chưa đọc được danh sách workflow của host.")}</span>}
+              {flows !== null && flows.length === 0 && <span className="text-state-waiting">{tr("Host này chưa có quy trình nào.")}</span>}
+              {api.flowsError && <span className="text-state-error">{tr("Chưa đọc được danh sách quy trình của host.")}</span>}
             </div>
 
             <div className="grid gap-1.5">

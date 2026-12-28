@@ -9,7 +9,7 @@ const NEW = { stageChecks: true };
 const H1 = { id: "h1", name: "build-01", destination: "me@build-01" };
 const OLD = "Host này chưa nhận quy trình từ trình sửa. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
 const HIDDEN = "Tên hoặc lệnh có ký tự ẩn: gõ lại bằng tay.";
-const UNDER = "Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không chặng thất bại.";
+const UNDER = "Repo của lần chạy phải có kiểm tra cùng tên đã duyệt, nếu không giai đoạn thất bại.";
 const LAST = "Quy tắc tự động đang dùng quy trình này phải được duyệt lại. Lần chạy đang đi giữ bản cũ.";
 
 const role = (id: string, name: string) => ({ id, name, summary: "", instruction: "i", mcp: [], avoidMcp: [], inputs: "", outputs: "", done: "", keys: [] });
@@ -36,12 +36,12 @@ async function start(page: Page, fake: Record<string, unknown>, lang: "vi" | "en
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
 }
 async function toEditor(page: Page, lang: "vi" | "en" = "vi") {
-  const w = lang === "vi" ? ["Cài đặt", "Mục cài đặt", "Phần của Framework"] : ["Settings", "Settings sections", "Framework part"];
+  const w = lang === "vi" ? ["Cài đặt", "Mục cài đặt", "Phần của Framework", "Quy trình"] : ["Settings", "Settings sections", "Framework part", "Workflow"];
   await page.getByRole("button", { name: w[0] }).click();
   await page.getByRole("navigation", { name: w[1] }).getByRole("button", { name: "Framework" }).click();
   await page
     .getByRole("group", { name: w[2] })
-    .getByRole("button", { name: /^Workflow/ })
+    .getByRole("button", { name: new RegExp(`^${w[3]}`) })
     .click();
   const editor = page.getByRole("region", { name: "Ship", exact: true });
   await expect(editor).toBeVisible();
@@ -80,13 +80,13 @@ test("AC38: names are typed or picked from this machine's lists, removed by keyb
   await page.getByRole("button", { name: "Thêm kiểm tra lint" }).click();
   await expect(page.getByRole("button", { name: "Thêm kiểm tra lint" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Thêm kiểm tra typecheck" })).toBeVisible();
-  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await editor.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect.poll(async () => (await saved(page)).checks).toEqual(["test", "lint"]);
 
   await chip(page, "test").press("Enter");
   await expect(nameField(page)).toBeFocused();
   await chip(page, "lint").press("Enter");
-  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await editor.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect.poll(async () => "checks" in (await saved(page))).toBe(false);
 });
 
@@ -114,7 +114,7 @@ test("AC38: the diagram edits the same field", async ({ page }) => {
   await editor.locator(".react-flow__node-stage").click();
   await expect(chip(page, "test")).toBeVisible();
   await chip(page, "test").click();
-  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await editor.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect.poll(async () => "checks" in (await saved(page))).toBe(false);
 });
 
@@ -126,7 +126,7 @@ test("15.1: an older host offers no field, shows what a stage has to be removed 
   await expect(nameField(page)).toHaveCount(0);
   await chip(page, "test").press("Enter");
   await expect(checksOf(page)).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "Tên chặng 1" })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Tên giai đoạn 1" })).toBeFocused();
   expect(await callsTo(page, "host_check_list")).toEqual([]);
 });
 
@@ -146,7 +146,7 @@ test("15.1: a workflow that already has stage checks is not offered to a host th
   await expect(line(page)).toHaveText(OLD);
   await expect(put(page)).toHaveCount(0);
   await chip(page, "test").click();
-  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await editor.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect(line(page)).toHaveText("build-01 chưa có quy trình này.");
   await expect(put(page)).toBeVisible();
   expect(await puts(page)).toEqual([]);
@@ -175,7 +175,7 @@ test("13.6: a host without the workflow takes it after a question that names wha
   await expect(line(page)).toHaveText("Máy này chưa có quy trình này.");
   await put(page).press("Enter");
   await expect(ask(page).getByRole("heading")).toHaveText("Lưu Ship lên máy này?");
-  await expect(ask(page).getByRole("listitem")).toHaveText(["Thêm chặng: Build.", "Thêm role: Dev."]);
+  await expect(ask(page).getByRole("listitem")).toHaveText(["Thêm giai đoạn: Build.", "Thêm role: Dev."]);
   await expect(ask(page)).toContainText(LAST);
   await page.keyboard.press("Escape");
   await expect(ask(page)).toBeHidden();
@@ -201,8 +201,8 @@ test("13.6: a different copy says so; a check that goes away has its own line, a
   await put(page).click();
   await expect(ask(page).getByRole("listitem")).toHaveText([
     "Đổi mô tả.",
-    "Sửa chặng: Build.",
-    "Chặng Build không còn cần kiểm tra e2e.",
+    "Sửa giai đoạn: Build.",
+    "Giai đoạn Build không còn cần kiểm tra e2e.",
     "Giữ role như trên host: Dev.",
   ]);
   await yes(page).click();
@@ -217,7 +217,7 @@ test("13.6: with an unsaved edit the button is off and says why, and after the s
   await expect(put(page)).toHaveAttribute("aria-disabled", "true");
   await put(page).press("Enter");
   await expect(ask(page)).toBeHidden();
-  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await editor.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect(put(page)).toHaveAttribute("aria-disabled", "false");
 });
 
@@ -233,7 +233,7 @@ test("13.6: busy, refused, and an answer that was lost", async ({ page }) => {
 
   // a new saved copy: the refusal was of the old one
   await editor.getByRole("textbox", { name: "Mô tả một dòng" }).fill("mới");
-  await editor.getByRole("button", { name: "Lưu workflow" }).click();
+  await editor.getByRole("button", { name: "Lưu quy trình" }).click();
   await expect(copy(page).getByRole("alert")).toHaveCount(0);
   // and asking to read again takes it away too
   await put(page).click();
@@ -296,7 +296,7 @@ test("13.1: the run dialog says a Claude tab does not run the checks of a stage"
   const editor = await open(page, { framework: framework(["test", "lint"]), hostCopies: { local: { ...NEW } } });
   await editor.getByRole("button", { name: "Chạy…" }).click();
   await expect(page.getByRole("dialog").getByRole("note").filter({ hasText: "Tab Claude" })).toHaveText(
-    "Tab Claude không tự chạy kiểm tra của chặng: test, lint. Muốn chặng chờ kiểm tra, hãy chạy trên host.",
+    "Tab Claude không tự chạy kiểm tra của giai đoạn: test, lint. Muốn giai đoạn chờ kiểm tra, hãy chạy trên host.",
   );
 });
 
@@ -307,7 +307,7 @@ test("13.6: the field, the line and the question read in English", async ({ page
   await copy(page).getByRole("button", { name: "Save to host" }).click();
   await expect(ask(page)).toContainText("Save Ship to this machine?");
   await expect(ask(page)).toContainText("Add stages: Build.");
-  await expect(ask(page)).not.toContainText("chặng");
+  await expect(ask(page)).not.toContainText("giai đoạn");
 });
 
 test("13.6: the copy changed after the question: said, read again, and the next put sends the copy now shown", async ({ page }) => {
@@ -355,7 +355,7 @@ const mixed = (...ids: string[]) =>
     bindings: [],
   });
 const LEFT = "Chưa chuyển lên host vì host không nhận:";
-const CHECKED = "Chưa chuyển lên host vì host chưa nhận chặng có kiểm tra:";
+const CHECKED = "Chưa chuyển lên host vì host chưa nhận giai đoạn có kiểm tra:";
 const imports = async (page: Page) =>
   (await callsTo(page, "framework_import")).map((c) => ({ hostId: c.args.hostId, ids: (c.args as any).import.workflows.map((w: any) => w.id) }));
 
@@ -397,7 +397,7 @@ test("AC38: a hidden character in a workflow's or a role's name stops the save",
   const editor = await open(page, { hostCopies: { local: { ...NEW } } });
   await editor.getByRole("textbox", { name: "Tên", exact: true }).fill("Sh\u00a0ip");
   await expect(page.getByRole("alert").filter({ hasText: "Tên quy trình có ký tự ẩn: gõ lại bằng tay." })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Lưu workflow" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Lưu quy trình" })).toBeDisabled();
   await page.getByRole("button", { name: "Hủy" }).click();
 
   await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
@@ -445,7 +445,7 @@ test("13.6: what stayed here is said until that host holds it: a put of another,
     await page.getByRole("list", { name: "Danh sách" }).getByRole("button", { name: was }).click();
     const field = page.getByRole("textbox", { name: "Tên", exact: true });
     await field.fill(name);
-    await page.getByRole("button", { name: "Lưu workflow" }).click();
+    await page.getByRole("button", { name: "Lưu quy trình" }).click();
     await put(page).click();
     await yes(page).click();
     await expect(line(page)).toHaveText("Bản trên máy này giống bản này.");
@@ -504,7 +504,7 @@ test("13.6: after a put that renames, a monitor's rule goes from the old name to
   });
   await toEditor(page);
   await page.getByRole("textbox", { name: "Tên", exact: true }).fill("Ship 2");
-  await page.getByRole("button", { name: "Lưu workflow" }).click();
+  await page.getByRole("button", { name: "Lưu quy trình" }).click();
   await put(page).click();
   await yes(page).click();
   // the next poll is 15 s away: the put itself has the names read

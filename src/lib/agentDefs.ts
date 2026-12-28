@@ -371,7 +371,7 @@ export function notice(last: AgentDef | null, form: DefForm): Notice | null {
 export function noticeText(n: Notice, say: Say = plain): string {
   return n === "first"
     ? say(
-        "Từ lần lưu này, không workflow nào dùng Role này bắt đầu được lần chạy và không quy tắc nào dùng nó chạy, cho tới khi agent Sẵn sàng. Không có lệnh nào xoá định nghĩa, nên bạn không hoàn tác được lần lưu này.",
+        "Từ lần lưu này, không quy trình nào dùng Role này bắt đầu được lần chạy và không quy tắc nào dùng nó chạy, cho tới khi agent Sẵn sàng. Không có lệnh nào xoá định nghĩa, nên bạn không hoàn tác được lần lưu này.",
       )
     : n === "pause"
       ? say(
@@ -385,7 +385,7 @@ export const moveNotice = (state: string, to: MoveTarget): "void" | "end" | null
 export function moveNoticeText(n: "void" | "end", say: Say = plain): string {
   return n === "void"
     ? say("Các quy tắc dùng Role này sẽ mất duyệt; nếu nội dung trở về đúng bản đã duyệt, quy tắc đó chạy lại mà không hỏi.")
-    : say("Chấm dứt là vĩnh viễn. Mã của Role không dùng lại được, và không workflow hay quy tắc nào dùng Role này bắt đầu được lần chạy nữa.");
+    : say("Chấm dứt là vĩnh viễn. Mã của Role không dùng lại được, và không quy trình hay quy tắc nào dùng Role này bắt đầu được lần chạy nữa.");
 }
 /** The confirmation of Cho Sẵn sàng: the summary of the record taken at the click, then the notice of the move. */
 export function availableText(def: AgentDef, say: Say = plain): string {

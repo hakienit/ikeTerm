@@ -13,7 +13,7 @@ test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1, locale:
 const rest = (page: Page) => page.mouse.move(1, 1);
 // the job ran in the "Deliver ticket HBA-412" tab (seq 1; seq 0 is the tab the app opens): only that tab shows it
 const own = { tabSeq: 1 };
-const bar = (c: ReturnType<Page["locator"]>) => c.getByRole("img", { name: new RegExp(`^${t("Chặng {n} trên {total}", { n: "\\d+", total: "\\d+" })}$`) });
+const bar = (c: ReturnType<Page["locator"]>) => c.getByRole("img", { name: new RegExp(`^${t("Giai đoạn {n} trên {total}", { n: "\\d+", total: "\\d+" })}$`) });
 
 test("agents.jobs.gate", async ({ page }) => {
   const c = await jobScene(

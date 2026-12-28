@@ -164,7 +164,7 @@ export const ENTRIES: Entry[] = [
     controls: [
       select("variant", [...VARIANTS, "row", "segment"]),
       select("size", [...SIZES, "icon", "icon-sm", "icon-xs", "row"], "default"),
-      text("Chữ", "Chạy workflow"),
+      text("Chữ", "Chạy quy trình"),
       bool("disabled"),
       bool("Biểu tượng đầu"),
     ],
@@ -310,7 +310,7 @@ export const ENTRIES: Entry[] = [
     intro: "Danh sách chọn một giá trị, bọc Select của shadcn. Giá trị rỗng đi qua một sentinel vì Radix không nhận chuỗi rỗng.",
     controls: [select("size", SIZES4, "sm"), bool("disabled")],
     render: (v) => <PickDemo size={v.size as "sm"} disabled={v.disabled === true} />,
-    code: () => `<PickSelect\n  label={tr("Workflow")}\n  value={id}\n  onChange={setId}\n  options={[["a", "Ticket → MR"], ["b", "Bug fix"]]}\n/>`,
+    code: () => `<PickSelect\n  label={tr("Quy trình")}\n  value={id}\n  onChange={setId}\n  options={[["a", "Ticket → MR"], ["b", "Bug fix"]]}\n/>`,
     guide: [{ good: true, title: "Nên", text: "Luôn có label (aria-label của nút chọn).", node: <PickDemo disabled={false} /> }],
   },
   {
@@ -477,7 +477,7 @@ export const ENTRIES: Entry[] = [
     render: (v) => (
       <Card tone={v.tone as "default"} size={v.size === "none" ? undefined : (v.size as "default")} className="w-72">
         <CardTitle>{String(v["Tiêu đề"])}</CardTitle>
-        <CardDescription>{tr("Các chặng của workflow chạy theo thứ tự.")}</CardDescription>
+        <CardDescription>{tr("Các giai đoạn của quy trình chạy theo thứ tự.")}</CardDescription>
       </Card>
     ),
     code: (v) =>

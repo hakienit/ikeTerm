@@ -172,7 +172,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
     const ok = await confirmDialog(
       [
         using.length > 0
-          ? tr("Xoá role {name}? Workflow đang dùng nó: {list}. Các bước đó sẽ báo thiếu role cho tới khi bạn chọn role khác.", {
+          ? tr("Xoá role {name}? Quy trình đang dùng nó: {list}. Các bước đó sẽ báo thiếu role cho tới khi bạn chọn role khác.", {
               name,
               list: using.join(", "),
             })
@@ -200,7 +200,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
     const name = fw.workflows.find((w) => w.id === id)?.name ?? "";
     const n = openJobs?.(id) ?? 0;
     const ok = await confirmDialog(
-      n > 0 ? tr("Xoá workflow {name}? {n} job đang mở dùng nó vẫn chạy tiếp bằng bản đã chép vào job.", { name, n }) : tr("Xoá workflow {name}?", { name }),
+      n > 0 ? tr("Xoá quy trình {name}? {n} job đang mở dùng nó vẫn chạy tiếp bằng bản đã chép vào job.", { name, n }) : tr("Xoá quy trình {name}?", { name }),
       { title: tr("Framework"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
     ).catch(() => false);
     if (ok) void run(save((fw) => ({ ...fw, workflows: fw.workflows.filter((w) => w.id !== id) })).then(() => (setWf(null), setPicked(null))));
@@ -220,13 +220,13 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             })
           }
         >
-          {kind === "agent" ? tr("+ Role mới") : tr("+ Workflow mới")}
+          {kind === "agent" ? tr("+ Role mới") : tr("+ Quy trình mới")}
         </Button>
         <Button
           size="sm"
           variant="ghost"
           onClick={() => void run(restore().then((n) => setRestored(n > 0 ? tr("Đã thêm lại {n} mục mẫu.", { n }) : tr("Không thiếu mục mẫu nào."))))}
-          title={tr("Thêm lại role và workflow mẫu đã xoá. Cái bạn đã sửa giữ nguyên.")}
+          title={tr("Thêm lại role và quy trình mẫu đã xoá. Cái bạn đã sửa giữ nguyên.")}
         >
           {tr("Khôi phục mẫu")}
         </Button>
@@ -592,8 +592,8 @@ function WorkflowEditor({
   });
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const dirty = JSON.stringify(w) !== JSON.stringify(initial);
-  useDraft(dirty || isNew, w.name || tr("Workflow mới"));
-  const problems = [...workflowProblems(w, roles, tr), ...nameProblems(w, roles, tr), ...(nameTaken(w, others) ? [tr("Đã có workflow tên này.")] : [])];
+  useDraft(dirty || isNew, w.name || tr("Quy trình mới"));
+  const problems = [...workflowProblems(w, roles, tr), ...nameProblems(w, roles, tr), ...(nameTaken(w, others) ? [tr("Đã có quy trình tên này.")] : [])];
   const setStage = (i: number, p: Partial<Stage>) =>
     setW((x) => ({ ...x, stages: x.stages.map((s, j) => (j === i ? withChecks({ ...s, ...p }, p.checks ?? s.checks ?? []) : s)) }));
   // required checks are offered only when this machine's host says it takes them (15.1)
@@ -609,8 +609,8 @@ function WorkflowEditor({
   };
   const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? "?";
   const addBar = (
-    <div role="group" aria-label={tr("Thêm chặng với role")} className="flex flex-wrap items-center gap-1.5 text-xs">
-      <span className="text-muted-foreground">{tr("+ Thêm chặng")}:</span>
+    <div role="group" aria-label={tr("Thêm giai đoạn với role")} className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">{tr("+ Thêm giai đoạn")}:</span>
       {roles.map((r) => (
         <Button key={r.id} size="xs" variant="outline" onClick={() => addStage(r)}>
           {r.name}
@@ -620,9 +620,9 @@ function WorkflowEditor({
   );
 
   return (
-    <Card as="section" size="lg" aria-label={w.name || tr("Workflow mới")} className="flex min-w-0 flex-col gap-3">
+    <Card as="section" size="lg" aria-label={w.name || tr("Quy trình mới")} className="flex min-w-0 flex-col gap-3">
       <h3 className="flex flex-wrap items-center gap-2 text-(length:--text-md) font-semibold">
-        {w.name || tr("Workflow mới")}{" "}
+        {w.name || tr("Quy trình mới")}{" "}
         <Badge variant="shell" className="text-(length:--text-caption) font-normal">
           ikeTerm
         </Badge>
@@ -705,7 +705,7 @@ function WorkflowEditor({
       {/* in the form the new stage lands at the end of the list, so the bar sits right under it */}
       {view === "form" && addBar}
       <p className="text-(length:--text-caption) text-muted-foreground">
-        {tr("Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của chặng hoặc bước trước).")}
+        {tr("Việc của bước dùng biến {{task}} {{ticket}} {{prev}} (kết quả của giai đoạn hoặc bước trước).")}
       </p>
       {problems.length > 0 && (
         <Alert variant="error" role="alert" className="text-xs text-state-error">
@@ -721,7 +721,7 @@ function WorkflowEditor({
       </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={problems.length > 0 || (!dirty && !isNew)} onClick={() => onSave({ ...w, name: w.name.trim() })}>
-          {tr("Lưu workflow")}
+          {tr("Lưu quy trình")}
         </Button>
         {onRun && (
           <Button
@@ -729,7 +729,7 @@ function WorkflowEditor({
             variant="outline"
             // a run uses the saved workflow: a draft or a workflow that cannot be saved does not run
             disabled={dirty || isNew || problems.length > 0}
-            title={dirty || isNew ? tr("Lưu workflow trước khi chạy.") : problems.length > 0 ? tr("Sửa lỗi của workflow trước khi chạy.") : undefined}
+            title={dirty || isNew ? tr("Lưu quy trình trước khi chạy.") : problems.length > 0 ? tr("Sửa lỗi của quy trình trước khi chạy.") : undefined}
             onClick={() => onRun(w.id)}
           >
             {tr("Chạy…")}
@@ -758,7 +758,7 @@ function WorkflowEditor({
                 {tr("Về bản gốc")}
               </Button>
             )}
-            <Button size="sm" variant="ghost" aria-label={tr("Xoá workflow {name}", { name: w.name })} onClick={() => onDelete(w.id)}>
+            <Button size="sm" variant="ghost" aria-label={tr("Xoá quy trình {name}", { name: w.name })} onClick={() => onDelete(w.id)}>
               {tr("Xoá")}
             </Button>
           </>

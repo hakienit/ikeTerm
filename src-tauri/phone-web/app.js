@@ -234,7 +234,7 @@ function proposalLine(p, may, profileRev) {
   return ["Tạo task: " + p.title, p.cwd + " · chưa chạy" + from, p.prompt, "proposal", p.id, may, extra];
 }
 
-const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt chặng" };
+const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt giai đoạn" };
 function gateLine(g, may) {
   const where = g.run ? "Lần chạy " + g.run + (g.stage ? " · " + g.stage : "") : "Task " + g.task;
   // a check fixer changed files after the steps: said wherever the gate can be approved

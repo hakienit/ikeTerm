@@ -140,7 +140,7 @@ const every = putLines(
   { added: ["qa"], kept: ["dev"] },
   "N",
 );
-eq([every.length, every.filter((l) => l.warn).map((l) => l.text)], [9, ["Chặng {stage} không còn cần kiểm tra {name}.|S,t⟨U+200B⟩"]], "a line for each");
+eq([every.length, every.filter((l) => l.warn).map((l) => l.text)], [9, ["Giai đoạn {stage} không còn cần kiểm tra {name}.|S,t⟨U+200B⟩"]], "a line for each");
 eq(putLines(say, putChanges(mine, theirs), { added: [], kept: [] }, mine.name), [], "nothing changes, nothing listed");
 
 console.log("workflowPut ok");

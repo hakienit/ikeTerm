@@ -344,7 +344,7 @@ test("AC7: the tab rows are the tabs of the Board's Cần bạn column, each wit
   await expect(tabRows).toHaveCount(3);
   for (const [id, title, why] of [
     [gated, "plan ready", /Chờ duyệt kế hoạch/],
-    [job, "csv job", /chặng 4/i],
+    [job, "csv job", /giai đoạn 4/i],
     [ask, "fix login", /permission prompt/],
   ] as const) {
     const r = section(page, "need").getByTestId(`home-row-tab-${id}`);

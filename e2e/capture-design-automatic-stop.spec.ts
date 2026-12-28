@@ -55,7 +55,7 @@ async function runs(page: Page, fake: Fake = {}) {
     .click();
   await page
     .getByRole("group", { name: t("Cách xem"), exact: true })
-    .getByRole("button", { name: "Workflows", exact: true })
+    .getByRole("button", { name: "Workflow", exact: true })
     .click();
   await page.waitForTimeout(500);
   return page.getByTestId("workflow-runs");

@@ -445,7 +445,7 @@ export function WorkflowRunsView({
                     <span className="ml-auto flex shrink-0 gap-1.5">
                       {resumable(run) && (
                         <Button size="sm" onClick={() => setResuming(run)}>
-                          {run.failedChecks?.length ? tr("Chạy lại kiểm tra của chặng") : tr("Chạy tiếp từ bước hỏng")}
+                          {run.failedChecks?.length ? tr("Chạy lại kiểm tra giai đoạn") : tr("Chạy tiếp từ bước hỏng")}
                         </Button>
                       )}
                       {run.state !== "done" && (
@@ -635,7 +635,7 @@ function ResumeDialog({
           <p data-testid="resume-what">
             {run.failedChecks?.length
               ? tr(
-                  "Các bước đã xong không chạy lại. Host chạy lại những kiểm tra của chặng chưa được tính là đạt; nếu chặng có vòng sửa, người sửa có thể đổi tệp trong thư mục.",
+                  "Các bước đã xong không chạy lại. Host chạy lại những kiểm tra của giai đoạn chưa được tính là đạt; nếu giai đoạn có vòng sửa, người sửa có thể đổi tệp trong thư mục.",
                 )
               : stage.manual
                 ? tr("Giai đoạn này là bước tay: nó chờ bạn đánh dấu xong một lần nữa.")

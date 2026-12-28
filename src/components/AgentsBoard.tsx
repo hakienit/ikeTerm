@@ -218,18 +218,18 @@ function TailLines({ id, n = 3, className }: { id: string; n?: number; className
   );
 }
 
-/** A run's name for people: an ikeTerm job's stage run reads "Job: <workflow> · chặng N" instead of `ike-<job>-<n>`. */
+/** A run's name for people: an ikeTerm job's stage run reads "Job: <workflow> · giai đoạn N" instead of `ike-<job>-<n>`. */
 function runName(r: { id: string; name: string }, job?: Job | null) {
   const j = jobRunOf(r.name, job);
   if (!j) return r.name || r.id;
-  if (!j.workflow) return tr("Job ikeTerm · chặng {n}", { n: j.n });
-  return tr("Job: {workflow} · chặng {n}", { workflow: j.workflow, n: j.n }) + (j.stage ? ` (${j.stage})` : "");
+  if (!j.workflow) return tr("Job ikeTerm · giai đoạn {n}", { n: j.n });
+  return tr("Job: {workflow} · giai đoạn {n}", { workflow: j.workflow, n: j.n }) + (j.stage ? ` (${j.stage})` : "");
 }
 
 /** In a job's own flow, a stage run's button names only the stage: the job strip above names the workflow. */
 function stageName(r: { name: string }, job?: Job | null) {
   const j = jobRunOf(r.name, job);
-  return j?.workflow ? tr("Chặng {n}", { n: j.n }) + (j.stage ? ` · ${j.stage}` : "") : null;
+  return j?.workflow ? tr("Giai đoạn {n}", { n: j.n }) + (j.stage ? ` · ${j.stage}` : "") : null;
 }
 
 function Bar({ states }: { states: string[] }) {
@@ -515,7 +515,7 @@ export function AgentsBoard(props: Props) {
         {props.onRunWorkflow && (
           <Button size="sm" onClick={() => props.onRunWorkflow?.(repo)}>
             <Play />
-            {tr("Chạy workflow")}
+            {tr("Chạy quy trình")}
           </Button>
         )}
         <div role="group" aria-label={tr("Cách xem")} className="flex gap-2">
@@ -960,7 +960,7 @@ export function AgentsBoard(props: Props) {
             {props.onRunWorkflow && (
               <Button size="sm" onClick={() => props.onRunWorkflow?.(scope === "repo" ? repo : null)}>
                 <Play data-icon="inline-start" />
-                {tr("Chạy workflow")}
+                {tr("Chạy quy trình")}
               </Button>
             )}
           </div>
@@ -1472,9 +1472,9 @@ function SessionFlow(p: FlowProps) {
         <span className="ml-auto text-muted-foreground">
           {run
             ? jobRunOf(run.name, p.job?.job)
-              ? tr("Bước của {name}, do ikeTerm sinh từ workflow của job", { name: stageName(run, p.job?.job) ?? runName(run, p.job?.job) })
-              : tr("Phase do workflow {name} của repo khai báo", { name: run.name || run.id })
-            : tr("Không có workflow: mỗi cột là một prompt đã mở agent con")}
+              ? tr("Bước của {name}, do ikeTerm sinh từ quy trình của job", { name: stageName(run, p.job?.job) ?? runName(run, p.job?.job) })
+              : tr("Giai đoạn do quy trình {name} của repo khai báo", { name: run.name || run.id })
+            : tr("Không có quy trình: mỗi cột là một prompt đã mở agent con")}
         </span>
       </div>
       <Collapsible asChild defaultOpen={ins.length + outs.length > 0}>
@@ -1519,7 +1519,7 @@ function SessionFlow(p: FlowProps) {
         <div ref={board} className={cn("relative flex h-full min-w-0 items-start overflow-auto px-4 pt-2.5 pb-16", run ? "gap-12" : "gap-3")}>
           {columns.length === 0 && (
             <p className="text-sm text-muted-foreground">
-              {tr("Chưa có agent con, workflow hay liên kết nào. Lời bạn nhắn trong terminal nằm ở dải Hội thoại.")}
+              {tr("Chưa có agent con, quy trình hay liên kết nào. Lời bạn nhắn trong terminal nằm ở dải Hội thoại.")}
             </p>
           )}
           {columns.map((c, i) => (

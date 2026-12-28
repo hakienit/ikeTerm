@@ -65,7 +65,7 @@ export function ProjectStep({ c }: { c: MonitorDialogState }) {
               />
               {m.host && (
                 <p className="text-xs text-muted-foreground">
-                  {tr("Host tự lấy dữ liệu và so sánh. Mỗi thay đổi thành một đề xuất chạy workflow, chờ bạn duyệt trong Agents › Task.")}
+                  {tr("Host tự lấy dữ liệu và so sánh. Mỗi thay đổi thành một đề xuất chạy quy trình, chờ bạn duyệt trong Agents › Task.")}
                 </p>
               )}
             </div>
@@ -200,16 +200,18 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
     <div className="grid gap-4">
       <div>
         <h3 className="text-base font-semibold">{tr("Đề xuất chạy gì")}</h3>
-        <DialogDescription>{tr("Mỗi thay đổi thành một đề xuất chạy workflow trong {folder}, chờ bạn duyệt.", { folder: basename(m.repo) })}</DialogDescription>
+        <DialogDescription>
+          {tr("Mỗi thay đổi thành một đề xuất chạy quy trình trong {folder}, chờ bạn duyệt.", { folder: basename(m.repo) })}
+        </DialogDescription>
       </div>
       <div className="grid gap-1.5">
-        <Label>{tr("Workflow")}</Label>
-        <Select value={run.workflow || null} label={tr("Workflow")} options={hostFlows.map((w) => [w.id, w.name])} onChange={(v) => setRun({ workflow: v })} />
+        <Label>{tr("Quy trình")}</Label>
+        <Select value={run.workflow || null} label={tr("Quy trình")} options={hostFlows.map((w) => [w.id, w.name])} onChange={(v) => setRun({ workflow: v })} />
         <p className="text-xs text-muted-foreground">
           {tr("Model và effort chọn lúc bạn duyệt đề xuất; chỉ khi tự chạy không cần duyệt thì chọn ở bước này.")}
         </p>
         {hostFlows.length === 0 && (
-          <p className="text-xs text-state-waiting">{tr("Host này chưa có workflow nào. Quay lại bước Project để chạy monitor trong app.")}</p>
+          <p className="text-xs text-state-waiting">{tr("Host này chưa có quy trình nào. Quay lại bước Project để chạy monitor trong app.")}</p>
         )}
       </div>
       <div className="grid gap-1.5">
@@ -230,7 +232,7 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
         </label>
         <p className="pl-6 text-xs text-muted-foreground">
           {tr(
-            "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại. Model và effort để Theo role thì mỗi bước dùng của role trong workflow.",
+            "Host chạy quy trình ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại. Model và effort để Theo role thì mỗi bước dùng của role trong quy trình.",
           )}
         </p>
         {rule && (
@@ -421,7 +423,7 @@ function TabTarget({ c }: { c: MonitorDialogState }) {
                 <div className="grid gap-3 pt-1 pl-6">
                   <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
                     <div className="grid min-w-0 content-start gap-1.5">
-                      <Label>{tr("Workflow")}</Label>
+                      <Label>{tr("Quy trình")}</Label>
                       <Select
                         value={assign.choice.source === "iketerm" ? assign.choice.id : "lead"}
                         options={[

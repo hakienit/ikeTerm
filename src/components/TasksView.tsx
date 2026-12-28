@@ -677,7 +677,7 @@ export function TasksView({
                         {h.kind === "workflow" && (
                           <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">
                             ▶ {h.choice.source === "iketerm" ? workflowName(h.choice.id) : tr("lead")}
-                            {h.stage !== null && ` · ${tr("chặng {n}", { n: h.stage + 1 })}`}
+                            {h.stage !== null && ` · ${tr("giai đoạn {n}", { n: h.stage + 1 })}`}
                           </span>
                         )}
                         {h.kind === "prompt" && (

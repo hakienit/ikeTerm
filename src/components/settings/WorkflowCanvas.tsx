@@ -40,7 +40,7 @@ function StageNode({ data }: NodeProps<Node<StageData>>) {
   return (
     <Card
       role="group"
-      aria-label={`${tr("Chặng")} ${index + 1}: ${s.name || "?"}`}
+      aria-label={`${tr("Giai đoạn")} ${index + 1}: ${s.name || "?"}`}
       className={cn("grid gap-1.5 px-3 py-2 text-xs shadow-sm", selected ? "border-ring ring-2 ring-ring/40" : "border-border")}
       style={{ width: WIDTH, minHeight: stageHeight(s) - 16 }}
     >
@@ -182,7 +182,7 @@ export function WorkflowCanvas({ workflow: w, roles, checks, onChange, selected,
   return (
     <div className="@container grid gap-3">
       <div className="grid grid-cols-1 items-start gap-3 @4xl:grid-cols-[minmax(0,1fr)_26rem]">
-        <Card tone="inset" data-testid="workflow-canvas" className="h-[42rem] overflow-hidden" aria-label={tr("Sơ đồ workflow")}>
+        <Card tone="inset" data-testid="workflow-canvas" className="h-[42rem] overflow-hidden" aria-label={tr("Sơ đồ quy trình")}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -230,7 +230,7 @@ export function WorkflowCanvas({ workflow: w, roles, checks, onChange, selected,
             />
           ) : (
             <Empty className="border p-4">
-              <EmptyDescription className="text-xs">{tr("Bấm một chặng trên sơ đồ để sửa. Kéo chặng lên hoặc xuống để đổi thứ tự.")}</EmptyDescription>
+              <EmptyDescription className="text-xs">{tr("Bấm một giai đoạn trên sơ đồ để sửa. Kéo giai đoạn lên hoặc xuống để đổi thứ tự.")}</EmptyDescription>
             </Empty>
           )}
         </div>

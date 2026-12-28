@@ -150,10 +150,10 @@ export function nameProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id" | "na
   const out: string[] = [];
   if (!clearName(wf.name)) out.push(say("Tên quy trình có ký tự ẩn: gõ lại bằng tay."));
   for (const s of wf.stages) {
-    if (!clearName(s.name)) out.push(`${say("Chặng có tên chứa ký tự ẩn")}: ${s.name}`);
-    if (!clearName(s.gate ?? "")) out.push(`${say("Chặng có điểm chờ duyệt chứa ký tự ẩn")}: ${s.name}`);
+    if (!clearName(s.name)) out.push(`${say("Giai đoạn có tên chứa ký tự ẩn")}: ${s.name}`);
+    if (!clearName(s.gate ?? "")) out.push(`${say("Giai đoạn có điểm chờ duyệt chứa ký tự ẩn")}: ${s.name}`);
     if (s.steps.some((p) => unclear.has(p.role)) || (s.fixLoop && unclear.has(s.fixLoop.fixer)))
-      out.push(`${say("Chặng dùng role có tên chứa ký tự ẩn")}: ${s.name}`);
+      out.push(`${say("Giai đoạn dùng role có tên chứa ký tự ẩn")}: ${s.name}`);
   }
   return out;
 }
@@ -162,20 +162,20 @@ export function nameProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id" | "na
 export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[], say: (s: string) => string = (s) => s): string[] {
   const ids = new Set(roles.map((r) => r.id));
   const out: string[] = [];
-  if (wf.name.trim() === "") out.push(say("Workflow chưa có tên."));
-  if (wf.stages.length === 0) out.push(say("Workflow chưa có chặng nào."));
+  if (wf.name.trim() === "") out.push(say("Quy trình chưa có tên."));
+  if (wf.stages.length === 0) out.push(say("Quy trình chưa có giai đoạn nào."));
   const seen = new Set<string>();
   for (const s of wf.stages) {
     const key = s.name.trim().toLowerCase();
-    if (key === "") out.push(say("Có chặng chưa có tên."));
-    else if (seen.has(key)) out.push(`${say("Hai chặng trùng tên")}: ${s.name}`);
+    if (key === "") out.push(say("Có giai đoạn chưa có tên."));
+    else if (seen.has(key)) out.push(`${say("Hai giai đoạn trùng tên")}: ${s.name}`);
     seen.add(key);
-    if (s.steps.length === 0) out.push(`${say("Chặng chưa có bước nào")}: ${s.name}`);
+    if (s.steps.length === 0) out.push(`${say("Giai đoạn chưa có bước nào")}: ${s.name}`);
     // the host refuses such a list, and with it the whole save
-    if (s.checks?.some(hasHidden)) out.push(`${say("Chặng có tên kiểm tra chứa ký tự ẩn")}: ${s.name}`);
+    if (s.checks?.some(hasHidden)) out.push(`${say("Giai đoạn có tên kiểm tra chứa ký tự ẩn")}: ${s.name}`);
     else if (s.checks && !stageChecksOk(s.checks))
       out.push(
-        `${say("Chặng có danh sách kiểm tra không hợp lệ (tối đa 10 tên khác nhau, mỗi tên 1 đến 40 ký tự, không có dấu cách ở đầu hoặc cuối)")}: ${s.name}`,
+        `${say("Giai đoạn có danh sách kiểm tra không hợp lệ (tối đa 10 tên khác nhau, mỗi tên 1 đến 40 ký tự, không có dấu cách ở đầu hoặc cuối)")}: ${s.name}`,
       );
     for (const st of s.steps) {
       if (!ids.has(st.role)) out.push(`${say("Bước dùng role không tồn tại")}: ${s.name}`);

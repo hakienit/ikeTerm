@@ -236,7 +236,7 @@ test("agents.host.least-busy", async ({ page }) => {
       remote: { h1: { workflows: [wf], runs: [], gates: [] }, h2: { workflows: [wf], runs: [], gates: [] } },
       loads: { local: { headless: 2 }, h1: { headless: 1 }, h2: { headless: 3 } },
     } as Fake,
-    "Workflows",
+    "Workflow",
   );
   await page
     .getByTestId("workflow-runs")
@@ -404,7 +404,7 @@ test("agents.record.rounds", async ({ page }) => {
     ],
   };
   await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
-  await open(page, { hostWorkflows: true, wfWorkflows: [], wfRuns: [run], records: { local: { runs: {} } } } as unknown as Fake, "Workflows");
+  await open(page, { hostWorkflows: true, wfWorkflows: [], wfRuns: [run], records: { local: { runs: {} } } } as unknown as Fake, "Workflow");
   await page.getByTestId("run-wr-1").click();
   const stage = page.getByTestId("run-stage-build");
   await stage.getByRole("button", { name: t("Các vòng trước ({count})").replace("{count}", "3") }).click();

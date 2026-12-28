@@ -282,7 +282,7 @@ for (const n of ["pause", "void"] as const) {
 }
 yes(noticeText("pause").includes("Tạm dừng") && noticeText("pause").includes("Sẵn sàng"), "the pause notice says Sẵn sàng goes to Tạm dừng");
 yes(
-  noticeText("first").includes("không workflow nào") && noticeText("first").includes("cho tới khi agent Sẵn sàng"),
+  noticeText("first").includes("không quy trình nào") && noticeText("first").includes("cho tới khi agent Sẵn sàng"),
   "the first notice says the Role's workflows stop until Sẵn sàng",
 );
 eq(

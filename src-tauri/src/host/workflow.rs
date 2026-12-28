@@ -201,7 +201,7 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
 /// stage checks is not started there, not gone on with, and no stage of it ends.
 pub fn checks_not_run(w: &Workflow) -> Result<(), String> {
     let Some(s) = w.stages.iter().find(|s| !s.checks.is_empty()) else { return Ok(()) };
-    Err(crate::lang::tr(format!("chặng {}: host này chưa chạy được kiểm tra của chặng", s.id), format!("stage {}: this host does not run a stage's checks yet", s.id)))
+    Err(crate::lang::tr(format!("giai đoạn {}: host này chưa chạy được kiểm tra của giai đoạn", s.id), format!("stage {}: this host does not run a stage's checks yet", s.id)))
 }
 
 /// The ids of the roles a workflow uses: its steps' and its fixers'.

@@ -1175,7 +1175,7 @@ impl LinkCore {
             Ok(client)
         } else {
             Err(crate::lang::tr(
-                "host này chưa hỗ trợ workflow (vai trò, quy trình, lần chạy); dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "host này chưa hỗ trợ vai trò, quy trình và lần chạy; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
                 "this host does not support workflows (roles, workflows, runs) yet; stop its terminals and open ikeTerm again to use the new host",
             ))
         }
@@ -3437,7 +3437,7 @@ mod tests {
         client.hello.caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string()];
         let core = LinkCore::start(client, page, false);
         assert!(!core.has_workflows() && core.has_delegation());
-        let refused = |r: Result<(), String>| assert!(r.unwrap_err().contains("workflow"));
+        let refused = |r: Result<(), String>| assert!(r.unwrap_err().contains(&crate::lang::tr("vai trò, quy trình và lần chạy", "workflows")));
         refused(core.role_list().map(|_| ()));
         refused(core.workflow_list().map(|_| ()));
         refused(core.framework_import(FrameworkImport::default()).map(|_| ()));

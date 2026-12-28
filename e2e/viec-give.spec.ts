@@ -763,7 +763,7 @@ test("a closed Việc whose workflow run is still going says so", async ({ page 
     const line = d.getByTestId("viec-run-left-open");
     if (key === "VIEC-24" || key === "VIEC-25") {
       await expect(line, key).toContainText(LINE);
-      await expect(line).toContainText("Kết thúc chặng thủ công hoặc dừng lần chạy ở màn hình Quy trình.");
+      await expect(line).toContainText("Kết thúc giai đoạn thủ công hoặc dừng lần chạy ở màn hình Quy trình.");
     } else {
       await expect(line, key).toHaveCount(0);
     }

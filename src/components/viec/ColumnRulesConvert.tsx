@@ -59,7 +59,7 @@ export function ColumnRulesConvert(props: Props) {
       <DialogContent className="sm:max-w-xl" {...focusBack(returnTo)}>
         <DialogHeader>
           <DialogTitle>{tr("Chuyển bộ cột cũ của repo {name}", { name: basename(repo) })}</DialogTitle>
-          <DialogDescription>{api.flowsError ? tr("Chưa đọc được danh sách workflow của host. Đóng rồi thử lại.") : tr("Đang đọc…")}</DialogDescription>
+          <DialogDescription>{api.flowsError ? tr("Chưa đọc được danh sách quy trình của host. Đóng rồi thử lại.") : tr("Đang đọc…")}</DialogDescription>
         </DialogHeader>
       </DialogContent>
     </Dialog>

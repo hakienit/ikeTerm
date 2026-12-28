@@ -1200,7 +1200,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       const RUN_MODES = ["terminal", "headless", "interactive"];
       const KNOWN_RUNTIMES = ["claude"];
       const ROLES_MAX = 64;
-      const OLD_HOST_ROLES = "host này chưa hỗ trợ workflow (vai trò, quy trình, lần chạy); dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới";
+      const OLD_HOST_ROLES = "host này chưa hỗ trợ vai trò, quy trình và lần chạy; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới";
       const defSleep = (ms?: number) => (ms ? new Promise((r) => setTimeout(r, ms)) : undefined);
       const defClock = () =>
         new Date(Date.UTC(2026, 11, 19, 10, (state.agentDefsClock = (state.agentDefsClock ?? 0) + 1), 0)).toISOString().replace(".000Z", "Z");
@@ -2338,7 +2338,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const c = copiesOf(a);
           const { workflow, roles, seen } = A(a);
           if (c.delay) await new Promise((r) => setTimeout(r, c.delay));
-          if (!c.stageChecks && workflow.stages.some((s: any) => s.checks?.length)) throw err("invalid_args", "host này chưa nhận chặng có kiểm tra");
+          if (!c.stageChecks && workflow.stages.some((s: any) => s.checks?.length)) throw err("invalid_args", "host này chưa nhận giai đoạn có kiểm tra");
           if (c.refuse) {
             const refusal = c.refuse;
             delete c.refuse;

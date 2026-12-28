@@ -34,10 +34,10 @@ export async function composeRun(p: {
     const wf = lib.items.find((i) => i.kind === "workflow" && i.name === choice.id);
     return wf
       ? { run: { ...base, prompt: workflowPrompt(say, { name: wf.name, whenToUse: wf.whenToUse }, task), workflow: wf.name } }
-      : { error: say("Repo không có workflow {name}.", { name: choice.id }) };
+      : { error: say("Repo không có quy trình {name}.", { name: choice.id }) };
   }
   const wf = framework.workflows.find((w) => w.id === choice.id);
-  if (!wf || workflowProblems(wf, framework.roles).length > 0) return { error: say("Workflow của ikeTerm không dùng được.") };
+  if (!wf || workflowProblems(wf, framework.roles).length > 0) return { error: say("Quy trình của ikeTerm không dùng được.") };
   const repoAgents = lib.items.filter((i) => i.kind === "agent").map((i) => i.name);
   const agents = Object.fromEntries(
     framework.roles.map((r) => {

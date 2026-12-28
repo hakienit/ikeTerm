@@ -91,7 +91,7 @@ export function RemoteHostsSection({ onError }: Props) {
       <Card title={tr("Host đã thêm")}>
         <SettingRow
           title={tr("Danh sách host")}
-          description={tr("Chạy agent và workflow trên các máy này. Không có terminal tương tác từ xa.")}
+          description={tr("Chạy agent và quy trình trên các máy này. Không có terminal tương tác từ xa.")}
           keywords="host remote ssh list danh sach"
           stacked
         >

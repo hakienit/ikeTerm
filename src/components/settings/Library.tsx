@@ -185,7 +185,7 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, framewo
           <div>
             <b className="text-state-waiting">{tr("Repo có vẻ tự điều phối.")}</b>{" "}
             {tr(
-              "Lead của repo tự chọn workflow: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên workflow, không gõ lệnh chế độ hay lời duyệt thay bạn.",
+              "Lead của repo tự chọn quy trình: ikeTerm gợi ý gửi việc dạng văn bản thường, không gọi tên quy trình, không gõ lệnh chế độ hay lời duyệt thay bạn.",
             )}{" "}
             <span className="text-muted-foreground">{tr("Nhận ra từ: {signals}", { signals: lib.orchestration.signals.join(" · ") })}</span>
           </div>
@@ -197,7 +197,7 @@ export function LibrarySection({ repos, repo, onRun, onError, gateRules, framewo
       )}
       {own && (kind === "workflow" || kind === "agent") ? (
         <ToFramework
-          text={kind === "workflow" ? tr("Workflow của ikeTerm tạo và sửa ở mục Framework.") : tr("Role của ikeTerm tạo và sửa ở mục Framework.")}
+          text={kind === "workflow" ? tr("Quy trình của ikeTerm tạo và sửa ở mục Framework.") : tr("Role của ikeTerm tạo và sửa ở mục Framework.")}
           part={kind === "workflow" ? "workflow" : "role"}
           go={onOpenFramework}
         />
@@ -398,7 +398,7 @@ function Detail({
       </div>
       {workflow && scope === "repo" && (
         <ToFramework
-          text={tr("Luật gate của workflow này: {n}. Đặt và sửa ở mục Framework.", {
+          text={tr("Luật gate của quy trình này: {n}. Đặt và sửa ở mục Framework.", {
             n: gateRules.filter((r) => r.workflow === item.name && (r.repo === null || r.repo === repo)).length,
           })}
           part="gate"
@@ -410,7 +410,7 @@ function Detail({
 }
 
 const PART_LABEL: Record<FrameworkPart, string> = {
-  workflow: "Workflow",
+  workflow: "Quy trình",
   role: "Role",
   repo: "Ghép repo",
   gate: "Luật gate của repo",

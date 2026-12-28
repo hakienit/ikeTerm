@@ -100,12 +100,12 @@ export function putLines(tr: Tr, changes: WorkflowChanges, roles: { added: strin
   return [
     ...(changes.name ? [{ text: tr("Đổi tên thành {name}.", { name: visible(name) }) }] : []),
     ...(changes.description ? [{ text: tr("Đổi mô tả.") }] : []),
-    ...list("Thêm chặng: {names}.", changes.added),
-    ...list("Bỏ chặng: {names}.", changes.removed),
-    ...list("Đổi thứ tự chặng: {names}.", changes.moved),
-    ...list("Sửa chặng: {names}.", changes.changed),
+    ...list("Thêm giai đoạn: {names}.", changes.added),
+    ...list("Bỏ giai đoạn: {names}.", changes.removed),
+    ...list("Đổi thứ tự giai đoạn: {names}.", changes.moved),
+    ...list("Sửa giai đoạn: {names}.", changes.changed),
     ...changes.unchecked.map((u) => ({
-      text: tr("Chặng {stage} không còn cần kiểm tra {name}.", { stage: visible(u.stage), name: visible(u.check) }),
+      text: tr("Giai đoạn {stage} không còn cần kiểm tra {name}.", { stage: visible(u.stage), name: visible(u.check) }),
       warn: true as const,
     })),
     ...list("Thêm role: {names}.", roles.added),

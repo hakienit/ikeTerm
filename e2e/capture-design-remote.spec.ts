@@ -144,7 +144,7 @@ async function workflows(page: Page, noFramework = false) {
     .click();
   await page
     .getByRole("group", { name: t("Cách xem"), exact: true })
-    .getByRole("button", { name: "Workflows", exact: true })
+    .getByRole("button", { name: "Workflow", exact: true })
     .click();
   const view = page.getByTestId("workflow-runs");
   await expect(view.getByTestId("run-host").first()).toBeVisible();

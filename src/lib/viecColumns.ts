@@ -202,7 +202,7 @@ export function convLineText(l: ConvLine, say: Say = plain): string {
   if (l.code === "kept") return say("Thành cột {status}, giữ tên và thứ tự.", { status });
   if (l.code === "added_hidden") return say("Chưa có cột cũ cho trạng thái này: thêm cột {status}, đang ẩn.", { status });
   if (l.code === "second_of_role") return say("Không chuyển: đã có một cột cho {status}, mỗi trạng thái chỉ một cột.", { status });
-  const handler = l.handler === "workflow" ? say("chạy workflow") : l.handler === "prompt" ? say("gõ chỉ dẫn vào tab") : say("không có việc xử lý");
+  const handler = l.handler === "workflow" ? say("chạy quy trình") : l.handler === "prompt" ? say("gõ chỉ dẫn vào tab") : say("không có việc xử lý");
   return say("Không chuyển: cột không có vai trò. Trạng thái tracker: {tracker}; việc xử lý: {handler}.", {
     tracker: l.tracker?.length ? l.tracker.join(", ") : "-",
     handler,

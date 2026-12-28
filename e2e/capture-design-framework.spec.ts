@@ -118,7 +118,7 @@ test("framework.library.own", async ({ page }) => {
   await library(page, "ikeTerm", /^Workflows/);
   await saveFrame(page, "framework.library.own", {
     A2: page.getByRole("group", { name: t("Phạm vi") }),
-    A1: page.getByRole("button", { name: t("Mở Framework › {part}", { part: t("Workflow") }) }),
+    A1: page.getByRole("button", { name: t("Mở Framework › {part}", { part: t("Quy trình") }) }),
   });
 });
 
@@ -167,11 +167,11 @@ test("framework.library.import-confirm", async ({ page }) => {
 // ---- workflows: A3 B1–B10 D1–D9
 
 test("framework.workflows", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await saveFrame(page, "framework.workflows", {
     A3: page.getByLabel(t("Lọc"), { exact: true }),
     B1: list(page).getByRole("button", { name: /Bug fix, reproduction first/ }),
-    B2: page.getByRole("button", { name: t("+ Workflow mới") }),
+    B2: page.getByRole("button", { name: t("+ Quy trình mới") }),
     B10: page.getByRole("button", { name: t("Khôi phục mẫu") }),
     H3: page.getByRole("button", { name: t("Xuất…") }),
   });
@@ -179,27 +179,27 @@ test("framework.workflows", async ({ page }) => {
 
 test("framework.workflow.form", async ({ page }) => {
   await page.setViewportSize({ width: 1360, height: 1900 });
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   const w = wf(page);
   await expect(w).toBeVisible();
   await saveFrame(page, "framework.workflow.form", {
     B3: w.getByLabel(t("Tên"), { exact: true }),
-    B5: w.getByRole("button", { name: t("Lưu workflow") }),
+    B5: w.getByRole("button", { name: t("Lưu quy trình") }),
     B7: w.getByRole("button", { name: t("Nhân đôi") }),
-    B8: w.getByRole("button", { name: t("Xoá workflow {name}", { name: "Ticket → MR → live test → close" }) }),
+    B8: w.getByRole("button", { name: t("Xoá quy trình {name}", { name: "Ticket → MR → live test → close" }) }),
     B9: w.getByRole("group", { name: t("Cách sửa") }),
-    D1: w.getByRole("group", { name: t("Thêm chặng với role") }),
-    D2: w.getByLabel(t("Tên chặng {n}", { n: 1 })),
+    D1: w.getByRole("group", { name: t("Thêm giai đoạn với role") }),
+    D2: w.getByLabel(t("Tên giai đoạn {n}", { n: 1 })),
     D3: w.getByRole("button", { name: t("Xuống"), exact: true }).first(),
-    D6: w.getByRole("button", { name: t("Xoá chặng {n}", { n: 1 }) }),
+    D6: w.getByRole("button", { name: t("Xoá giai đoạn {n}", { n: 1 }) }),
     D7: w.getByRole("button", { name: t("+ Thêm bước") }).first(),
     D8: w.getByLabel(t("Số vòng sửa")),
-    D9: w.getByLabel(t("Gate của chặng {n}", { n: 1 })),
+    D9: w.getByLabel(t("Gate của giai đoạn {n}", { n: 1 })),
   });
 });
 
 test("framework.workflow.dirty", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   const w = wf(page);
   await w.getByLabel(t("Tên"), { exact: true }).fill("Feature delivery (edited)");
   await saveFrame(page, "framework.workflow.dirty", {
@@ -210,33 +210,33 @@ test("framework.workflow.dirty", async ({ page }) => {
 
 test("framework.workflow.problems", async ({ page }) => {
   await page.setViewportSize({ width: 1360, height: 1900 });
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   const w = wf(page);
-  await w.getByLabel(t("Tên chặng {n}", { n: 2 })).fill("");
+  await w.getByLabel(t("Tên giai đoạn {n}", { n: 2 })).fill("");
   await w
     .getByLabel(t("Việc của bước {n}", { n: 1 }))
     .first()
     .fill("Do {{task}} for {{foo}}");
   await saveFrame(page, "framework.workflow.problems", {
-    B4: w.getByRole("alert").getByText(t("Có chặng chưa có tên.")),
+    B4: w.getByRole("alert").getByText(t("Có giai đoạn chưa có tên.")),
     D7: w.getByText(t("Biến lạ: {vars}. Chỉ có {known}.", { vars: "{{foo}}", known: "{{task}} {{ticket}} {{prev}}" })),
   });
 });
 
 test("framework.workflow.new", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
-  await page.getByRole("button", { name: t("+ Workflow mới") }).click();
-  const w = page.getByRole("region", { name: t("Workflow mới"), exact: true });
+  await open(page, {}, "Framework", "Quy trình");
+  await page.getByRole("button", { name: t("+ Quy trình mới") }).click();
+  const w = page.getByRole("region", { name: t("Quy trình mới"), exact: true });
   await expect(w).toBeVisible();
   await saveFrame(page, "framework.workflow.new", {
-    B2: w.getByRole("heading", { name: t("Workflow mới") }),
-    B4: w.getByRole("alert").getByText(t("Workflow chưa có tên.")),
+    B2: w.getByRole("heading", { name: t("Quy trình mới") }),
+    B4: w.getByRole("alert").getByText(t("Quy trình chưa có tên.")),
     B6: w.getByRole("button", { name: t("Hủy"), exact: true }),
   });
 });
 
 test("framework.workflow.duplicate", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await wf(page)
     .getByRole("button", { name: t("Nhân đôi") })
     .click();
@@ -246,21 +246,21 @@ test("framework.workflow.duplicate", async ({ page }) => {
 });
 
 test("framework.workflow.delete", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await wf(page)
-    .getByRole("button", { name: t("Xoá workflow {name}", { name: "Ticket → MR → live test → close" }) })
+    .getByRole("button", { name: t("Xoá quy trình {name}", { name: "Ticket → MR → live test → close" }) })
     .click();
   await expect(confirm(page)).toBeVisible();
   await page.waitForTimeout(300);
   await saveFrame(page, "framework.workflow.delete", {
-    B8: confirm(page).getByText(t("Xoá workflow {name}?", { name: "Ticket → MR → live test → close" })),
+    B8: confirm(page).getByText(t("Xoá quy trình {name}?", { name: "Ticket → MR → live test → close" })),
   });
 });
 
 test("framework.workflow.restored", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await wf(page)
-    .getByRole("button", { name: t("Xoá workflow {name}", { name: "Ticket → MR → live test → close" }) })
+    .getByRole("button", { name: t("Xoá quy trình {name}", { name: "Ticket → MR → live test → close" }) })
     .click();
   await confirm(page).getByRole("button").last().click();
   await expect(confirm(page)).toHaveCount(0);
@@ -272,7 +272,7 @@ test("framework.workflow.restored", async ({ page }) => {
 
 test("framework.workflow.diagram", async ({ page }) => {
   await page.setViewportSize({ width: 1360, height: 1500 });
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   const w = wf(page);
   await w
     .getByRole("group", { name: t("Cách sửa") })
@@ -281,8 +281,8 @@ test("framework.workflow.diagram", async ({ page }) => {
   const canvas = page.getByTestId("workflow-canvas");
   await expect(canvas).toBeVisible();
   await page.waitForTimeout(600);
-  await canvas.getByRole("group", { name: starts(`${t("Chặng")} 2: `) }).click();
-  const editor = page.getByRole("group", { name: `${t("Chặng")} 2`, exact: true });
+  await canvas.getByRole("group", { name: starts(`${t("Giai đoạn")} 2: `) }).click();
+  const editor = page.getByRole("group", { name: `${t("Giai đoạn")} 2`, exact: true });
   await expect(editor).toBeVisible();
   await saveFrame(page, "framework.workflow.diagram", {
     B9: w.getByRole("group", { name: t("Cách sửa") }).getByRole("button", { name: t("Sơ đồ"), pressed: true }),
@@ -416,7 +416,7 @@ test("framework.gate-rules", async ({ page }) => {
 
 test("framework.gate-rules.orphans", async ({ page }) => {
   await open(page, { gateRules: JSON.stringify([rule(), rule({ id: "g3", workflow: "old-feature", label: "Old rule" })]) }, "Framework", "Luật gate của repo");
-  const orphans = page.getByRole("group", { name: t("Luật của workflow không còn") });
+  const orphans = page.getByRole("group", { name: t("Luật của quy trình không còn") });
   await expect(orphans).toBeVisible();
   await saveFrame(page, "framework.gate-rules.orphans", {
     E1: orphans.getByRole("button", { name: t("Gắn vào {workflow}", { workflow: "feature-delivery" }) }),
@@ -433,7 +433,7 @@ test("framework.gate-rules.edit", async ({ page }) => {
   await expect(sec.getByRole("button", { name: t("Lưu luật") })).toBeVisible();
   await saveFrame(page, "framework.gate-rules.edit", {
     E2: sec.getByRole("button", { name: t("+ Thêm nút") }),
-    E4: sec.getByRole("checkbox", { name: t("Áp dụng cho mọi repo có workflow cùng tên") }),
+    E4: sec.getByRole("checkbox", { name: t("Áp dụng cho mọi repo có quy trình cùng tên") }),
     E5: sec.getByRole("button", { name: t("Lưu luật") }),
   });
 });
@@ -481,7 +481,7 @@ test("framework.gate-rules.every", async ({ page }) => {
     .getByRole("button", { name: t("Sửa"), exact: true })
     .nth(1)
     .click();
-  await sec.getByRole("checkbox", { name: t("Áp dụng cho mọi repo có workflow cùng tên") }).click();
+  await sec.getByRole("checkbox", { name: t("Áp dụng cho mọi repo có quy trình cùng tên") }).click();
   await expect(confirm(page)).toBeVisible();
   await page.waitForTimeout(300);
   await saveFrame(page, "framework.gate-rules.every", { E4: confirm(page).getByText(/Sign off|only|this repo/i) });
@@ -501,7 +501,7 @@ test("framework.gate-rules.delete", async ({ page }) => {
 // ---- import, export, search, errors, leaving: H1 H3 A7 A8 A9
 
 test("framework.export", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await page.getByRole("button", { name: t("Xuất…") }).click();
   const note = page.getByRole("status").getByText(t("Đã xuất ra {path}.", { path: "/x/iketerm-framework.json" }));
   await expect(note).toBeVisible();
@@ -510,7 +510,7 @@ test("framework.export", async ({ page }) => {
 
 test("framework.import", async ({ page }) => {
   const bundle = { kind: "iketerm-framework", version: 1, framework: JSON.parse(fw((f) => (f.workflows = f.workflows.slice(0, 3)))), gateRules: [rule()] };
-  await open(page, { importText: JSON.stringify(bundle) } as any, "Framework", "Workflow");
+  await open(page, { importText: JSON.stringify(bundle) } as any, "Framework", "Quy trình");
   await page.getByRole("button", { name: t("Nhập…") }).click();
   const card = page.getByRole("region", { name: t("Nhập framework") });
   await expect(card).toBeVisible();
@@ -518,7 +518,7 @@ test("framework.import", async ({ page }) => {
 });
 
 test("framework.search", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await page.getByPlaceholder(t("Tìm cài đặt")).fill("bug");
   const hit = page.getByRole("button", { name: /Bug fix, reproduction first/ });
   await expect(hit).toBeVisible();
@@ -546,7 +546,7 @@ test("framework.broken", async ({ page }) => {
 });
 
 test("framework.leave-guard", async ({ page }) => {
-  await open(page, {}, "Framework", "Workflow");
+  await open(page, {}, "Framework", "Quy trình");
   await wf(page).getByLabel(t("Tên"), { exact: true }).fill("Feature delivery (edited)");
   await page
     .getByRole("button", { name: t("Quay lại"), exact: true })
