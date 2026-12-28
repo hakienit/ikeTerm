@@ -143,7 +143,7 @@ fn viec_in(r: &Rig, repo: &str, status: ItemStatus) -> WorkItem {
     }
     if status == ItemStatus::Done {
         i = mv(r, &i, ItemTarget::Doing);
-        i = r.t.item_close_by(&i.id, &r.desk, i.status, i.rev).unwrap();
+        i = r.t.item_close_by(&i.id, &r.desk, i.status, i.rev, None).unwrap();
     }
     i
 }
@@ -431,7 +431,7 @@ fn a_close_by_the_desktop_fires_nothing() {
     let r = rig("quiet-close");
     let b = viec(&r, ItemStatus::Review);
     arm_all(&r);
-    let closed = r.t.item_close_by(&b.id, &r.desk, b.status, b.rev).unwrap();
+    let closed = r.t.item_close_by(&b.id, &r.desk, b.status, b.rev, None).unwrap();
     r.t.join_triggers();
     assert_eq!(closed.status, ItemStatus::Done);
     nothing_happened(&r, "close");
@@ -455,7 +455,7 @@ fn a_close_by_a_paired_phone_fires_nothing() {
     let i = viec(&r, ItemStatus::Doing);
     arm_all(&r);
     let phone = r.t.store.phone_device_add("Pixel 7", "hash-a").unwrap();
-    let closed = r.t.item_close_by(&i.id, &ItemDecider::phone(&phone.id), i.status, i.rev).unwrap();
+    let closed = r.t.item_close_by(&i.id, &ItemDecider::phone(&phone.id), i.status, i.rev, None).unwrap();
     r.t.join_triggers();
     assert_eq!((closed.status, closed.decided_by.as_str()), (ItemStatus::Done, format!("phone:{}", phone.id).as_str()));
     nothing_happened(&r, "a phone's close");

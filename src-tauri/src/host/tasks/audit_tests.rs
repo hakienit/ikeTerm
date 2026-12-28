@@ -315,7 +315,7 @@ fn the_first_decision_makes_the_key_row_then_one_row_per_viec_decision_with_its_
     // a close from review is a move row too (A6)
     let review = mv(&r, &doing, ItemTarget::Review).unwrap();
     assert_eq!(last(&r).kind, "item.moved");
-    r.t.item_close_by(&it.id, &r.desk, review.status, review.rev).unwrap();
+    r.t.item_close_by(&it.id, &r.desk, review.status, review.rev, None).unwrap();
     let m = last(&r);
     assert_eq!((m.kind.as_str(), m.from_state.as_deref(), m.to_state.as_deref()), ("item.moved", Some("review"), Some("done")));
     assert_eq!(verdict(&r.t).status, AuditStatus::Ok);
@@ -786,7 +786,7 @@ fn locked_every_other_decision_is_refused_with_the_fixed_text_and_nothing_is_wri
     let refused: Vec<(&str, Result<(), ErrorBody>)> = vec![
         ("create", n.t.item_create(&new_item_a, &n.desk).map(|_| ())),
         ("move", n.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Doing, shown_status: it.status, shown_rev: it.rev }, &n.desk).map(|_| ())),
-        ("close", n.t.item_close_by(&s.reviewing.id, &n.desk, s.reviewing.status, s.reviewing.rev).map(|_| ())),
+        ("close", n.t.item_close_by(&s.reviewing.id, &n.desk, s.reviewing.status, s.reviewing.rev, None).map(|_| ())),
         ("reopen", mv(&n, &s.cancelled_item, ItemTarget::Todo).map(|_| ())),
         ("link", n.t.item_link(&ItemLink { item: it.id.clone(), task: s.linked_task.clone() }, &n.desk).map(|_| ())),
         ("repo", n.t.item_edit(&ItemEdit { id: it.id.clone(), clear: vec!["repo".into()], ..Default::default() }, &n.desk).map(|_| ())),
@@ -932,7 +932,7 @@ fn every_kind(r: &Rig) {
     let a = new_item(r, "A", Some(ItemStatus::Todo), true);
     let doing = mv(r, &a, ItemTarget::Doing).unwrap();
     let review = mv(r, &doing, ItemTarget::Review).unwrap();
-    r.t.item_close_by(&a.id, &r.desk, review.status, review.rev).unwrap();
+    r.t.item_close_by(&a.id, &r.desk, review.status, review.rev, None).unwrap();
     let b = new_item(r, "B", Some(ItemStatus::Todo), true);
     let cancelled = mv(r, &b, ItemTarget::Cancelled).unwrap();
     mv(r, &cancelled, ItemTarget::Todo).unwrap();
@@ -1274,7 +1274,7 @@ fn a_failed_audit_insert_writes_no_decision_of_any_kind() {
         ("move", r.t.item_move_by(&ItemMove { id: todo.id.clone(), to: ItemTarget::Doing, shown_status: todo.status, shown_rev: todo.rev }, &r.desk).map(|_| ())),
         ("cancel", r.t.item_move_by(&ItemMove { id: todo.id.clone(), to: ItemTarget::Cancelled, shown_status: todo.status, shown_rev: todo.rev }, &r.desk).map(|_| ())),
         ("reopen", mv(&r, &s.cancelled_item, ItemTarget::Todo).map(|_| ())),
-        ("close", r.t.item_close_by(&s.reviewing.id, &r.desk, s.reviewing.status, s.reviewing.rev).map(|_| ())),
+        ("close", r.t.item_close_by(&s.reviewing.id, &r.desk, s.reviewing.status, s.reviewing.rev, None).map(|_| ())),
         ("block", r.t.item_block(&ItemBlock { id: todo.id.clone(), blocked: true, reason: Some("r".into()) }, &r.desk).map(|_| ())),
         ("unblock", r.t.item_block(&ItemBlock { id: s.blocked_item.id.clone(), blocked: false, reason: None }, &r.desk).map(|_| ())),
         ("link", r.t.item_link(&ItemLink { item: todo.id.clone(), task: spare_task.id.clone() }, &r.desk).map(|_| ())),

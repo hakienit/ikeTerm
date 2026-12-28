@@ -287,7 +287,7 @@ mod tests {
         r.t.item_edit(&ItemEdit { id: a.id.clone(), repo: Some(r1), ..Default::default() }, &by).unwrap();
         r.t.item_edit(&ItemEdit { id: a.id.clone(), title: Some("B".into()), ..Default::default() }, &by).unwrap();
         let a = r.t.store.item_get(&a.id).unwrap().unwrap();
-        let done = r.t.item_close_by(&a.id, &by, a.status, a.rev).unwrap();
+        let done = r.t.item_close_by(&a.id, &by, a.status, a.rev, None).unwrap();
         let again = move_to(r, &done, ItemTarget::Todo).unwrap();
         move_to(r, &again, ItemTarget::Cancelled).unwrap();
         vec!["item.created", "item.moved", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "item.edited", "item.edited", "item.moved", "item.reopened", "item.cancelled"]
@@ -367,7 +367,7 @@ mod tests {
             ("link", Box::new(|| r.t.item_link(&ItemLink { item: id.clone(), task: task.id.clone() }, &by).map(|_| ()))),
             ("unlink", Box::new(|| r.t.item_unlink(&ItemUnlink { task: task.id.clone() }, &by))),
             ("repo", Box::new(|| r.t.item_edit(&ItemEdit { id: id.clone(), repo: Some(r2.clone()), ..Default::default() }, &by).map(|_| ()))),
-            ("close", Box::new(|| r.t.item_close_by(&id, &by, cur().status, cur().rev).map(|_| ()))),
+            ("close", Box::new(|| r.t.item_close_by(&id, &by, cur().status, cur().rev, None).map(|_| ()))),
             ("reopen", Box::new(|| move_to(&r, &cur(), ItemTarget::Todo).map(|_| ()))),
             ("cancel", Box::new(|| move_to(&r, &cur(), ItemTarget::Cancelled).map(|_| ()))),
         ];
@@ -588,7 +588,7 @@ mod tests {
         let refused = [
             r.t.item_create(&new_item("x"), &by).map(|_| ()),
             move_to(&r, &a, ItemTarget::Review).map(|_| ()),
-            r.t.item_close_by(&a.id, &by, a.status, a.rev).map(|_| ()),
+            r.t.item_close_by(&a.id, &by, a.status, a.rev, None).map(|_| ()),
             r.t.item_edit(&ItemEdit { id: a.id.clone(), clear: vec!["repo".into()], ..Default::default() }, &by).map(|_| ()),
             r.t.item_link(&ItemLink { item: a.id.clone(), task: "tk-x".into() }, &by).map(|_| ()),
         ];
@@ -784,7 +784,7 @@ mod tests {
         out
     }
 
-    /// V4-4 to V4-6: a row of a check taken away, and of "Xong" over an unmet one (written from R11), is a decision: a verify with no key
+    /// A row of a check taken away, and of "Xong" over an unmet one (written by the close), is a decision: a verify with no key
     /// store finds nothing wrong with it. Neither is a stop: with a key that cannot be used nothing is written.
     #[test]
     fn a_row_about_checks_leaves_a_verify_with_no_key_store_clean() {

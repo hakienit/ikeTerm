@@ -1050,7 +1050,7 @@ fn viec_in(r: &Rig, status: ItemStatus, t: &AssigneeRef) -> WorkItem {
         r.t.join_triggers();
     }
     if status == ItemStatus::Done {
-        i = r.t.item_close_by(&i.id, &r.desk, i.status, i.rev).unwrap();
+        i = r.t.item_close_by(&i.id, &r.desk, i.status, i.rev, None).unwrap();
     }
     assert_eq!(i.status, status);
     i
@@ -1298,7 +1298,7 @@ fn plain_in(r: &Rig, status: ItemStatus) -> WorkItem {
         i = mv(r, &i, *to);
     }
     if status == ItemStatus::Done {
-        i = r.t.item_close_by(&i.id, &r.desk, i.status, i.rev).unwrap();
+        i = r.t.item_close_by(&i.id, &r.desk, i.status, i.rev, None).unwrap();
     }
     i
 }
@@ -1607,7 +1607,7 @@ fn a_target_record_that_does_not_read_never_fails_a_move_a_cancel_a_close_a_link
         waiting("the rule's run", || rule_runs(&r).len() == n + 1);
         all_ended(&r);
         let m = mv(&r, &moved, ItemTarget::Review);
-        r.t.item_close_by(&m.id, &r.desk, m.status, m.rev).unwrap_or_else(|e| panic!("a close: {e:?}"));
+        r.t.item_close_by(&m.id, &r.desk, m.status, m.rev, None).unwrap_or_else(|e| panic!("a close: {e:?}"));
     }
     // a cancel, and a link of a Lượt giao
     mv(&r, &c, ItemTarget::Cancelled);

@@ -20,7 +20,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 /// The port tried first; another free one when it is taken. Tests always take a free one.
@@ -81,6 +81,8 @@ pub(super) struct PhoneWeb {
     unauthorized: AtomicU64,
     /// Held from reading the wrong tries to writing them: guesses sent at once count one by one.
     pin: Mutex<()>,
+    /// Held by the one close that runs: a close can wait for a measurement, and a queue of them would hold every connection.
+    closing: Mutex<()>,
     #[cfg(test)]
     ask: Mutex<Option<Ask>>,
 }
@@ -596,7 +598,13 @@ impl Tasks {
         if let Some(refused) = self.phone_web_open(id, device, shown)? {
             return Err(refused);
         }
-        match self.item_close_by(id, &ItemDecider::phone(&device.id), shown, rev) {
+        // never waited for: a second close is told at once
+        let _one = match self.phone_web.closing.try_lock() {
+            Ok(one) => one,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(refuse(409, "closing", tr("Đang đóng một Việc. Thử lại sau một chút.", "A Việc is being closed. Try again shortly."))),
+        };
+        match self.item_close_by(id, &ItemDecider::phone(&device.id), shown, rev, None) {
             Ok(item) => Ok((200, json!({ "message": tr(format!("Đã đóng {}.", item.key), format!("{} closed.", item.key)), "state": "done" }))),
             Err(e) => Err(self.phone_web_refused(device, id, shown, e)),
         }
@@ -643,6 +651,8 @@ impl Tasks {
                         Some(g) => changed(g.status),
                     },
                 },
+                // that refusal's own text names checks: neither the phone nor the event log gets it
+                ErrorCode::GateRequired => refuse(409, "checks", tr("Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng.", "Required checks have not passed. Open ikeTerm to see them and close.")),
                 // the id, the shown status and the device were checked before the close, so `InvalidArgs` here is a store or audit fault (`from_store`
                 // gives it to any store text that is not "database..." or "host.db..."), and `Internal` is one too: neither is a refusal of the phone
                 _ => self.close_fault(device, id, &e.message),
@@ -1782,7 +1792,7 @@ mod tests {
             }
             match to {
                 ItemStatus::Review => it = step(&it, ItemTarget::Review),
-                ItemStatus::Done => it = self.t.item_close_by(&it.id, &self.desk, it.status, it.rev).unwrap(),
+                ItemStatus::Done => it = self.t.item_close_by(&it.id, &self.desk, it.status, it.rev, None).unwrap(),
                 _ => {}
             }
             it
@@ -1914,7 +1924,7 @@ mod tests {
             };
             let it = match to {
                 ItemStatus::Review => step(it, ItemTarget::Review),
-                ItemStatus::Done => l.t.item_close_by(&it.id, &l.desk, it.status, it.rev).unwrap(),
+                ItemStatus::Done => l.t.item_close_by(&it.id, &l.desk, it.status, it.rev, None).unwrap(),
                 _ => it,
             };
             l.t.item_block(&ItemBlock { id: it.id.clone(), blocked: true, reason: Some("CANARY-reason".into()) }, &l.desk).unwrap();
@@ -2494,13 +2504,97 @@ mod tests {
         assert_eq!(l.stored(&it.id), row);
         // closed by the Desktop, and cancelled by it
         let it = l.item("E", ItemStatus::Doing);
-        l.t.item_close_by(&it.id, &l.desk, it.status, it.rev).unwrap();
+        l.t.item_close_by(&it.id, &l.desk, it.status, it.rev, None).unwrap();
         let (_, v) = l.close(&it);
         assert_eq!((v["code"].as_str(), v["now"].as_str()), (Some("changed"), Some("done")));
         let it = l.item("F", ItemStatus::Doing);
         l.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Cancelled, shown_status: it.status, shown_rev: it.rev }, &l.desk).unwrap();
         let (_, v) = l.close(&it);
         assert_eq!((v["code"].as_str(), v["now"].as_str()), (Some("changed"), Some("cancelled")));
+    }
+
+    /// The page tells a close's refusal by its code, in a sentence of its own: the host's.
+    fn page_says(v: &Value) {
+        let page = include_str!("../../../phone-web/app.js").replace("\r\n", "\n");
+        let case = format!("case \"{}\":\n      return \"{}\";", v["code"].as_str().unwrap(), v["error"].as_str().unwrap());
+        assert!(page.contains(&case), "{case}");
+    }
+
+    /// A Việc in Đang làm whose Lượt giao is in `folder`, of a repo with one required check that never ran.
+    fn gated(l: &Lab, folder: &std::path::Path) -> WorkItem {
+        let it = l.item("Gated", ItemStatus::Doing);
+        let task = l.root(&it);
+        let repo = l.dir.join("listed");
+        let listed = repo.is_dir();
+        std::fs::create_dir_all(&repo).unwrap();
+        let repo = repo.to_str().unwrap();
+        if !listed {
+            l.t.check_list_for_tests(repo);
+        }
+        l.db().execute("UPDATE work_items SET repo = ?1 WHERE id = ?2", [repo, &it.id]).unwrap();
+        l.db().execute("UPDATE tasks SET cwd = ?1 WHERE id = ?2", [folder.to_str().unwrap(), &task.id]).unwrap();
+        it
+    }
+
+    #[test]
+    fn a_phone_close_is_refused_for_a_removed_folder_and_one_of_another_repo() {
+        let l = lab("v4folders");
+        let other = l.dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&other).env_remove("GIT_DIR").status().unwrap().success());
+        for folder in [l.dir.join("never-there"), other] {
+            let it = gated(&l, &folder);
+            let (status, v) = l.close(&it);
+            assert_eq!((status, v["code"].as_str()), (409, Some("checks")), "{folder:?}: {v}");
+        }
+    }
+
+    #[test]
+    fn one_phone_close_runs_at_a_time_and_the_next_is_told_at_once() {
+        let l = lab("v4one");
+        let it = gated(&l, &l.dir.join("never-there"));
+        let free = l.item("Free", ItemStatus::Doing);
+        let held = l.t.phone_web.closing.lock().unwrap();
+        for it in [&it, &free] {
+            let row = l.stored(&it.id);
+            let (status, v) = l.close(it);
+            assert_eq!((status, v.clone()), (409, json!({ "error": "Đang đóng một Việc. Thử lại sau một chút.", "code": "closing" })));
+            page_says(&v);
+            assert_eq!(l.stored(&it.id), row);
+        }
+        drop(held);
+        // the turn is held while the close runs
+        let (tasks, seen) = (Arc::downgrade(&l.t), Arc::new(Mutex::new(None)));
+        let into = seen.clone();
+        l.t.items.set_after_check(Some(Arc::new(move || {
+            *into.lock().unwrap() = Some(tasks.upgrade().unwrap().phone_web.closing.try_lock().is_err());
+        })));
+        // a refused close and a done one both give the turn back
+        assert_eq!(l.close(&it).1["code"].as_str(), Some("checks"));
+        assert_eq!(*seen.lock().unwrap(), Some(true));
+        l.t.items.set_after_check(None);
+        assert_eq!(l.close(&free).0, 200);
+        assert!(l.t.phone_web.closing.try_lock().is_ok());
+    }
+
+    #[test]
+    fn a_phone_close_over_an_unmet_check_is_refused_with_no_name_in_the_answer_or_the_log() {
+        let l = lab("v4checks");
+        let it = l.item("Gated", ItemStatus::Doing);
+        l.root(&it);
+        let repo = l.dir.join("listed");
+        std::fs::create_dir_all(&repo).unwrap();
+        let repo = repo.to_str().unwrap();
+        l.t.check_list_for_tests(repo);
+        l.db().execute("UPDATE work_items SET repo = ?1 WHERE id = ?2", [repo, &it.id]).unwrap();
+        let row = l.stored(&it.id);
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v.clone()), (409, json!({ "error": "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng.", "code": "checks" })));
+        page_says(&v);
+        assert_eq!(l.stored(&it.id), row);
+        let events = l.events();
+        assert!(!json!(events).to_string().contains("chưa đạt"), "{events:?}");
+        assert!(!json!(events).to_string().contains("close_failed"), "{events:?}");
     }
 
     #[test]
@@ -2561,7 +2655,7 @@ mod tests {
         let (status, v) = t.phone_web_close(&device, &it.id, it.status, it.rev).unwrap_err();
         assert_eq!((status, v["code"].as_str()), (403, Some("audit")), "not `not_paired`: {v}");
         // the audit refusal's own fixed words, nothing of the key store
-        let own = t.item_close_by(&it.id, &ItemDecider::phone(&device.id), it.status, it.rev).unwrap_err();
+        let own = t.item_close_by(&it.id, &ItemDecider::phone(&device.id), it.status, it.rev, None).unwrap_err();
         assert_eq!(v["error"], json!(own.message));
         let conn = rusqlite::Connection::open(crate::host::store::db_path(&dir)).unwrap();
         let (st, rev): (String, i64) = conn.query_row("SELECT status, rev FROM work_items WHERE id = ?1", [&it.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
@@ -2689,7 +2783,7 @@ mod tests {
             assert_eq!((l.dump(&UNTOUCHED), l.stored(&it.id), l.audit_count()), (tables, row, audit));
             assert!(!l.events().iter().skip(seen).any(|e| e["type"] == "item.moved"));
             // the Desktop's close is V1-1's rule: a Plan between steps does not stop it
-            let closed = l.t.item_close_by(&it.id, &l.desk, it.status, it.rev).unwrap();
+            let closed = l.t.item_close_by(&it.id, &l.desk, it.status, it.rev, None).unwrap();
             assert_eq!(closed.status, ItemStatus::Done, "the two rules differ on purpose");
         }
         // the same request closes once the Plan has ended

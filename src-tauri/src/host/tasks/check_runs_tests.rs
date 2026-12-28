@@ -3217,3 +3217,444 @@ fn a_proof_counts_only_for_the_folder_it_was_made_in() {
     assert!(!proven(&passed(None), "npm ci", &at("1")));
     assert!(!proven(&passed(Some("1")), "npm ci", &at("2")), "an earlier folder at this path");
 }
+
+/// A Việc of `repo` in Đang làm, from where "Xong" may be asked.
+fn doing(r: &Rig, repo: Option<&str>) -> String {
+    let id = work_item(r, repo);
+    let now = r.t.store.item_get(&id).unwrap().unwrap();
+    r.t.item_move_by(&ItemMove { id: id.clone(), to: ItemTarget::Doing, shown_status: now.status, shown_rev: now.rev }, &r.desk).unwrap();
+    id
+}
+
+fn seen(of: &[(&str, &str)]) -> Vec<CheckUnmet> {
+    of.iter().map(|(name, state)| CheckUnmet { name: name.to_string(), state: state.to_string() }).collect()
+}
+
+/// "Xong" on the Việc as it stands, with what the owner was shown.
+fn close(r: &Rig, item: &str, shown: Option<&[CheckUnmet]>) -> Result<ItemStatus, ErrorBody> {
+    let now = r.t.store.item_get(item).unwrap().unwrap();
+    r.t.item_close_by(item, &r.desk, now.status, now.rev, shown).map(|done| done.status)
+}
+
+fn refused(r: &Rig, item: &str, shown: Option<&[CheckUnmet]>) -> (ErrorCode, String) {
+    let before = r.t.store.item_get(item).unwrap().unwrap();
+    let e = close(r, item, shown).unwrap_err();
+    let after = r.t.store.item_get(item).unwrap().unwrap();
+    assert_eq!((after.status, after.rev), (before.status, before.rev), "nothing was closed: {}", e.message);
+    (e.code, e.message)
+}
+
+/// The rows of closes over unmet checks: target kind, target, state word, list hash.
+fn over_rows(r: &Rig, item: &str) -> Vec<(String, String, String, Option<String>)> {
+    let c = r.t.store.conn_for_tests();
+    let mut st = c.prepare("SELECT target_kind, target_id, from_state, to_state FROM audit_log WHERE kind = 'item.closed_unmet' AND item_id = ?1 AND actor = 'desktop' AND decider_id = ?2 ORDER BY num").unwrap();
+    st.query_map([item, r.desk.id()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().map(Result::unwrap).collect()
+}
+
+fn list_hash_of(r: &Rig) -> Option<String> {
+    r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0).approved_hash
+}
+
+fn gates(r: &Rig) -> String {
+    approve(r, vec![check("alpha-gate", "npm test"), check("beta-gate", "npm run lint"), CheckDef { required: false, ..check("extra-gate", "npm run extra") }], None);
+    let item = doing(r, Some(&r.repo));
+    give(r, &item, "tk-g", &r.repo);
+    item
+}
+
+#[test]
+fn xong_is_refused_by_name_and_closes_over_what_the_owner_was_shown_with_a_row_for_each() {
+    let r = rig("close-over");
+    let item = gates(&r);
+    let (code, message) = refused(&r, &item, None);
+    let key = r.t.store.item_get(&item).unwrap().unwrap().key;
+    assert_eq!(code, ErrorCode::GateRequired);
+    assert_eq!(message, format!("Chưa đóng được {key}. Kiểm tra chưa đạt: alpha-gate (Chưa chạy), beta-gate (Chưa chạy)."));
+    // one of the two was shown, or one of them in another state
+    for shown in [seen(&[("alpha-gate", "never")]), seen(&[("alpha-gate", "never"), ("beta-gate", "failed")])] {
+        assert_eq!(refused(&r, &item, Some(&shown)).0, ErrorCode::GateRequired);
+    }
+    assert_eq!(over_rows(&r, &item), []);
+    // more was shown than is unmet now: it closes, and the rows are the host's own answer
+    let shown = seen(&[("beta-gate", "never"), ("alpha-gate", "never"), ("no-such-gate", "failed")]);
+    assert_eq!(close(&r, &item, Some(&shown)).unwrap(), ItemStatus::Done);
+    let hash = list_hash_of(&r);
+    assert!(hash.is_some());
+    let row = |name: &str| ("check".to_string(), name.to_string(), "never".to_string(), hash.clone());
+    assert_eq!(over_rows(&r, &item), [row("alpha-gate"), row("beta-gate")]);
+    // no other row and no event holds a name
+    let others: i64 = r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM audit_log WHERE kind <> 'item.closed_unmet' AND (target_id || COALESCE(from_state, '') || COALESCE(to_state, '')) LIKE '%-gate%'", [], |row| row.get(0)).unwrap();
+    assert_eq!(others, 0);
+    let mut events = Vec::new();
+    written(&r.d.join("events"), &mut events);
+    assert!(!events.is_empty() && !holds(&events, "-gate"));
+}
+
+#[test]
+fn a_close_with_no_unmet_check_writes_no_row_of_checks() {
+    let r = rig("close-pass");
+    let item = gates(&r);
+    press(&r);
+    all(&r);
+    assert_eq!(close(&r, &item, None).unwrap(), ItemStatus::Done);
+    assert_eq!(over_rows(&r, &item), []);
+}
+
+#[test]
+fn what_the_owner_was_shown_is_held_to_its_size_and_words_before_anything_is_measured_and_is_the_desktops_alone() {
+    let r = rig("close-shape");
+    let item = gates(&r);
+    press(&r);
+    all(&r);
+    let before = r.t.check_work.measures.load(Ordering::SeqCst);
+    let long = "n".repeat(41);
+    for bad in [seen(&[("a", "never"); 11]), seen(&[("alpha-gate", "fine")]), seen(&[(&long, "never")])] {
+        assert_eq!(refused(&r, &item, Some(&bad)).0, ErrorCode::InvalidArgs, "{bad:?}");
+    }
+    let device = r.t.store.phone_device_add("Pixel", &"a".repeat(64)).unwrap();
+    let now = r.t.store.item_get(&item).unwrap().unwrap();
+    let e = r.t.item_close_by(&item, &ItemDecider::phone(&device.id), now.status, now.rev, Some(&[])).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), before);
+    // the most that is taken
+    let longest = "ệ".repeat(40);
+    let most = seen(&[(longest.as_str(), "stale"); 10]);
+    assert_eq!(close(&r, &item, Some(&most)).unwrap(), ItemStatus::Done);
+}
+
+#[test]
+fn what_changes_between_the_measuring_and_the_lock_refuses_the_close() {
+    let shown = seen(&[("alpha-gate", "never"), ("beta-gate", "never")]);
+    type Change = fn(&Rig, &str);
+    let changes: [(&str, Change); 4] = [
+        ("linked", |r, item| give(r, item, "tk-g2", &r.repo)),
+        ("asked", |r, _| drop(press(r))),
+        ("ended", |r, _| sql(r, "UPDATE check_runs SET state = 'failed'")),
+        ("saved", |r, _| approve(r, vec![check("alpha-gate", "npm test")], None)),
+    ];
+    for (name, change) in changes {
+        let r = Arc::new(rig(&format!("close-race-{name}")));
+        let item = gates(&r);
+        if name == "ended" {
+            r.t.check_starts_for_tests(false);
+            press(&r);
+        }
+        let states = seen(&asked(&r, &item).iter().map(|(n, s)| (n.as_str(), s.as_str())).collect::<Vec<_>>());
+        assert!(!states.is_empty(), "{name}");
+        let (rig, at) = (Arc::downgrade(&r), item.clone());
+        r.t.items.set_after_check(Some(Arc::new(move || change(&rig.upgrade().unwrap(), &at))));
+        let e = refused(&r, &item, Some(if name == "ended" { &states } else { &shown }));
+        assert_eq!(e, (ErrorCode::Exists, "Việc đã đổi; hãy xem lại".to_string()), "{name}");
+        assert_eq!(over_rows(&r, &item), [], "{name}");
+        r.t.items.set_after_check(None);
+    }
+    // a Việc with no Lượt giao when it was looked at
+    let r = Arc::new(rig("close-race-first"));
+    one(&r);
+    let item = doing(&r, Some(&r.repo));
+    let (rig, at) = (Arc::downgrade(&r), item.clone());
+    r.t.items.set_after_check(Some(Arc::new(move || {
+        let r = rig.upgrade().unwrap();
+        give(&r, &at, "tk-g", &r.repo);
+    })));
+    assert_eq!(refused(&r, &item, None).0, ErrorCode::Exists);
+    r.t.items.set_after_check(None);
+}
+
+#[test]
+fn a_row_that_cannot_be_written_closes_nothing() {
+    let r = rig("close-row");
+    let item = gates(&r);
+    let shown = seen(&[("alpha-gate", "never"), ("beta-gate", "never")]);
+    let events = || r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM audit_log", [], |row| row.get::<_, i64>(0)).unwrap();
+    let before = events();
+    r.t.store.fail_audit_kind_for_tests(Some("item.closed_unmet"));
+    assert_eq!(refused(&r, &item, Some(&shown)).0, ErrorCode::Internal);
+    assert_eq!(events(), before, "nor the row of the close");
+    r.t.store.fail_audit_kind_for_tests(None);
+    assert_eq!(close(&r, &item, Some(&shown)).unwrap(), ItemStatus::Done);
+}
+
+#[test]
+fn a_list_that_cannot_be_read_and_one_taken_back_give_their_own_rows() {
+    let r = rig("close-unread");
+    let item = gates(&r);
+    // an approval taken back leaves the hash of the list the names come from
+    let approved = list_hash_of(&r);
+    assert!(approved.is_some());
+    sql(&r, "UPDATE check_lists SET approved_hash = NULL");
+    let shown = seen(&[("alpha-gate", "stale"), ("beta-gate", "stale")]);
+    assert_eq!(close(&r, &item, Some(&shown)).unwrap(), ItemStatus::Done);
+    let row = |hash: &Option<String>, name: &str| ("check".to_string(), name.to_string(), "stale".to_string(), hash.clone());
+    assert_eq!(over_rows(&r, &item), [row(&approved, "alpha-gate"), row(&approved, "beta-gate")]);
+
+    // a body changed since the approval: the hash of what was read, not of what was approved
+    let item = doing(&r, Some(&r.repo));
+    give(&r, &item, "tk-c", &r.repo);
+    sql(&r, "UPDATE check_lists SET body = json_set(body, '$.checks[0].minutes', 9)");
+    let l = r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0);
+    let read = super::super::checks::list_hash(&l.repo, l.repo_made.as_deref(), l.can_fence, &l.body);
+    assert!(read.is_some() && read != approved);
+    assert_eq!(close(&r, &item, Some(&shown)).unwrap(), ItemStatus::Done);
+    assert_eq!(over_rows(&r, &item), [row(&read, "alpha-gate"), row(&read, "beta-gate")]);
+
+    let item = doing(&r, Some(&r.repo));
+    give(&r, &item, "tk-u", &r.repo);
+    sql(&r, "UPDATE check_lists SET body = 'not json'");
+    assert!(refused(&r, &item, None).1.ends_with("Kiểm tra chưa đạt: danh sách kiểm tra (Cũ)."));
+    assert_eq!(close(&r, &item, Some(&seen(&[("", "stale")]))).unwrap(), ItemStatus::Done);
+    let id = r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0).id;
+    assert_eq!(over_rows(&r, &item), [("check_list".to_string(), id, "unreadable".to_string(), None)]);
+}
+
+#[test]
+fn a_folder_whose_own_list_requires_nothing_closes_only_when_the_viecs_repo_requires_nothing() {
+    let r = rig("close-other");
+    one(&r);
+    let other = second(&r, false);
+    let held = doing(&r, Some(&r.repo));
+    give(&r, &held, "tk-o", &other);
+    assert_eq!(refused(&r, &held, None).0, ErrorCode::GateRequired);
+    for repo in [Some(other.as_str()), None] {
+        let free = doing(&r, repo);
+        give(&r, &free, &format!("tk-f{}", repo.is_some()), &other);
+        assert_eq!(close(&r, &free, None).unwrap(), ItemStatus::Done, "{repo:?}");
+    }
+    // a repo with no list at all is no different
+    let bare = r.d.join("unlisted");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "-b", "main"]);
+    let held = doing(&r, Some(&r.repo));
+    give(&r, &held, "tk-u", &resolved(bare.to_str().unwrap()));
+    assert_eq!(refused(&r, &held, None).0, ErrorCode::GateRequired);
+}
+
+#[test]
+fn a_folder_that_is_no_full_local_path_holds_a_viec_only_when_its_repo_has_a_required_check() {
+    let r = rig("close-path");
+    one(&r);
+    let held = doing(&r, Some(&r.repo));
+    give(&r, &held, "tk-p", "relative/repo");
+    assert_eq!(asked(&r, &held), pairs(&[("", "stale")]));
+    assert_eq!(refused(&r, &held, None).0, ErrorCode::GateRequired);
+    // the list is compared again as for any other
+    let rig_item = held.clone();
+    let listed = r.t.item_unmet(&rig_item).unwrap().unwrap().unmet;
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    assert!(!r.t.checks_same(&listed).unwrap());
+    assert_eq!(close(&r, &held, Some(&seen(&[("", "stale")]))).unwrap(), ItemStatus::Done);
+    let l = r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0);
+    assert_eq!(over_rows(&r, &held), [("check_list".to_string(), l.id, "not_local".to_string(), l.approved_hash)]);
+    approve(&r, vec![CheckDef { required: false, ..check("test", "npm test") }], None);
+    for (n, repo) in [Some(r.repo.as_str()), None].into_iter().enumerate() {
+        let free = doing(&r, repo);
+        give(&r, &free, &format!("tk-q{n}"), "relative/repo");
+        assert_eq!(asked(&r, &free), pairs(&[]), "{repo:?}");
+        assert_eq!(close(&r, &free, None).unwrap(), ItemStatus::Done, "{repo:?}");
+    }
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_close_goes_by_the_last_results_of_a_removed_folder() {
+    for (n, ends_with) in [0, 1].into_iter().enumerate() {
+        let r = rig(&format!("close-gone{n}"));
+        let item = gates(&r);
+        next(&r, ends(Ended::Exited(Some(ends_with)), ""));
+        press(&r);
+        all(&r);
+        // gone from its path, as the other tests do it: git's files cannot always be deleted on Windows
+        std::fs::rename(&r.repo, r.d.join("moved")).unwrap();
+        if ends_with == 0 {
+            assert_eq!(close(&r, &item, None).unwrap(), ItemStatus::Done);
+        } else {
+            assert!(refused(&r, &item, None).1.ends_with("Kiểm tra chưa đạt: alpha-gate (Không đạt)."));
+        }
+    }
+}
+
+#[test]
+fn a_worktree_that_is_no_longer_one_holds_the_close() {
+    let mut r = rig("close-unhooked");
+    one(&r);
+    let main = r.repo.clone();
+    beside(&mut r);
+    let item = doing(&r, Some(&main));
+    give(&r, &item, "tk-g", &r.repo);
+    press(&r);
+    all(&r);
+    assert_eq!(asked(&r, &item), pairs(&[]));
+    std::fs::remove_file(Path::new(&r.repo).join(".git")).unwrap();
+    agrees(&r, &item, &[("test", "stale")]);
+    own_repo_here(&r.repo);
+    agrees(&r, &item, &[("test", "stale")]);
+}
+
+/// A new repo in `folder`, with the files it holds.
+fn own_repo_here(folder: &str) {
+    let at = Path::new(folder);
+    git(at, &["init", "-q", "-b", "main"]);
+    git(at, &["add", "-A"]);
+    git(at, &["commit", "-q", "-m", "again"]);
+}
+
+#[test]
+fn a_worktree_that_became_a_repo_before_any_check_ran_holds_the_close() {
+    let mut r = rig("close-rehooked");
+    one(&r);
+    let main = r.repo.clone();
+    beside(&mut r);
+    let item = doing(&r, Some(&main));
+    give(&r, &item, "tk-g", &r.repo);
+    std::fs::remove_file(Path::new(&r.repo).join(".git")).unwrap();
+    own_repo_here(&r.repo);
+    agrees(&r, &item, &[("test", "never")]);
+}
+
+/// `check.unmet` answers `expected`, and `item.close` agrees: refused naming exactly these, or closed.
+fn agrees(r: &Rig, item: &str, expected: &[(&str, &str)]) {
+    assert_eq!(asked(r, item), pairs(expected));
+    if expected.is_empty() {
+        assert_eq!(close(r, item, None).unwrap(), ItemStatus::Done);
+        return;
+    }
+    let said = |(name, state): &(&str, &str)| {
+        let name = if name.is_empty() { "danh sách kiểm tra" } else { name };
+        let state = match *state {
+            "never" => "Chưa chạy",
+            "stale" => "Cũ",
+            "failed" => "Không đạt",
+            other => other,
+        };
+        format!("{name} ({state})")
+    };
+    let (code, message) = refused(r, item, None);
+    assert_eq!(code, ErrorCode::GateRequired);
+    assert!(message.ends_with(&format!("Kiểm tra chưa đạt: {}.", expected.iter().map(said).collect::<Vec<_>>().join(", "))), "{message}");
+}
+
+#[test]
+fn what_is_asked_and_what_refuses_agree_for_each_folder_and_list() {
+    let r = rig("close-table");
+    one(&r);
+    let task = std::cell::Cell::new(0);
+    let linked = |repo: Option<&str>, folder: Option<&str>| {
+        let item = doing(&r, repo);
+        if let Some(folder) = folder {
+            task.set(task.get() + 1);
+            give(&r, &item, &format!("tk-{}", task.get()), folder);
+        }
+        item
+    };
+    let gone = r.d.join("never-there").to_str().unwrap().to_string();
+    let bare = r.d.join("unlisted");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "-b", "main"]);
+    let bare = resolved(bare.to_str().unwrap());
+    let optional = second(&r, false);
+    let held = [("test", "never")];
+    // no Lượt giao
+    agrees(&r, &linked(Some(&r.repo), None), &[]);
+    // a folder that was never there, and one of another repo with no list or only optional checks: the Việc's repo decides
+    for folder in [&gone, &bare, &optional] {
+        agrees(&r, &linked(Some(&r.repo), Some(folder)), &held);
+        agrees(&r, &linked(Some(&bare), Some(folder)), &[]);
+        agrees(&r, &linked(None, Some(folder)), &[]);
+    }
+    // its own required check: never run, then passing, then a changed content, then content that cannot be measured
+    agrees(&r, &linked(Some(&r.repo), Some(&r.repo)), &held);
+    press(&r);
+    all(&r);
+    agrees(&r, &linked(Some(&r.repo), Some(&r.repo)), &[]);
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "two\n").unwrap();
+    agrees(&r, &linked(Some(&r.repo), Some(&r.repo)), &[("test", "stale")]);
+    press(&r);
+    all(&r);
+    agrees(&r, &linked(Some(&r.repo), Some(&r.repo)), &[]);
+    let inner = Path::new(&r.repo).join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    agrees(&r, &linked(Some(&r.repo), Some(&r.repo)), &[("test", "stale")]);
+}
+
+#[test]
+fn a_folder_of_another_repo_whose_own_required_checks_pass_closes() {
+    let r = rig("close-own-pass");
+    one(&r);
+    let other = second(&r, true);
+    let item = doing(&r, Some(&r.repo));
+    give(&r, &item, "tk-o", &other);
+    agrees(&r, &doing(&r, None), &[]);
+    press_in(&r, &other, None).unwrap();
+    all(&r);
+    // the Việc's repo has a required check that never ran, and it is not asked
+    agrees(&r, &item, &[]);
+}
+
+#[test]
+fn a_repo_given_to_the_viec_while_the_close_measures_refuses_it() {
+    let r = Arc::new(rig("close-race-repo"));
+    one(&r);
+    let other = second(&r, false);
+    let item = doing(&r, None);
+    give(&r, &item, "tk-o", &other);
+    let (rig, at) = (Arc::downgrade(&r), item.clone());
+    r.t.items.set_after_check(Some(Arc::new(move || {
+        let r = rig.upgrade().unwrap();
+        // the edit looks at the same hook
+        r.t.items.set_after_check(None);
+        let edit = ItemEdit { id: at.clone(), title: None, item_type: None, description: None, criteria: None, parent: None, priority: None, labels: None, assignee: None, source: None, repo: Some(r.repo.clone()), clear: vec![], assignee_target: None };
+        r.t.item_edit(&edit, &r.desk).unwrap();
+    })));
+    assert_eq!(refused(&r, &item, None), (ErrorCode::Exists, "Việc đã đổi; hãy xem lại".to_string()));
+    agrees(&r, &item, &[("test", "never")]);
+}
+
+#[test]
+fn a_stale_close_and_one_with_a_run_going_are_refused_before_anything_is_measured() {
+    let r = rig("close-early");
+    let item = gates(&r);
+    press(&r);
+    all(&r);
+    let before = r.t.check_work.measures.load(Ordering::SeqCst);
+    let now = r.t.store.item_get(&item).unwrap().unwrap();
+    for (status, rev) in [(now.status, now.rev + 1), (ItemStatus::Review, now.rev)] {
+        let e = r.t.item_close_by(&item, &r.desk, status, rev, None).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Exists, "Việc đã đổi; hãy xem lại"));
+    }
+    let run = r.t.store.execution_create("tk-g", "s", None).unwrap();
+    sql(&r, &format!("UPDATE executions SET observed = 'running' WHERE id = '{}'", run.id));
+    assert_eq!(refused(&r, &item, None), (ErrorCode::Exists, "dừng Lượt giao trước".to_string()));
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), before);
+}
+
+#[test]
+fn a_host_that_runs_no_checks_closes_as_it_did_before_them() {
+    let r = rig("close-no-runner");
+    let item = gates(&r);
+    r.t.check_work.off.store(true, Ordering::SeqCst);
+    agrees(&r, &item, &[]);
+    assert_eq!(over_rows(&r, &item), []);
+    assert_eq!(r.t.check_work.measures.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_close_whose_checks_cannot_be_read_or_whose_key_cannot_be_used_closes_nothing() {
+    let r = rig("close-unread-store");
+    let item = gates(&r);
+    let shown = seen(&[("alpha-gate", "never"), ("beta-gate", "never")]);
+    sql(&r, "ALTER TABLE check_lists RENAME TO check_lists_away");
+    assert_eq!(refused(&r, &item, Some(&shown)).0, ErrorCode::Internal);
+    assert_eq!(r.t.check_unmet(&CheckUnmetArgs { item: item.clone() }, &r.desk).unwrap_err().code, ErrorCode::Internal);
+    sql(&r, "ALTER TABLE check_lists_away RENAME TO check_lists");
+    // a host that starts with the key store locked
+    let log = EventLog::open(&r.d.join("events-locked"), 1).unwrap();
+    let next = Tasks::new(Store::open(&r.d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+    let locked = MemKeys::new();
+    locked.answer(KeyMode::Locked);
+    next.audit_source_for_tests(KeySource::Mem(locked));
+    let now = r.t.store.item_get(&item).unwrap().unwrap();
+    assert_eq!(next.item_close_by(&item, &r.desk, now.status, now.rev, Some(&shown)).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(r.t.store.item_get(&item).unwrap().unwrap().rev, now.rev);
+    assert_eq!(over_rows(&r, &item), []);
+}

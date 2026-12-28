@@ -368,6 +368,10 @@ function closeSaid(err, key) {
       return key + " không đóng được từ điện thoại: chỉ đóng được Việc Đang làm hoặc Chờ duyệt.";
     case "audit":
       return "Host chưa ghi được bản ghi lúc này. Mở ikeTerm rồi thử lại.";
+    case "checks":
+      return "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng.";
+    case "closing":
+      return "Đang đóng một Việc. Thử lại sau một chút.";
   }
 }
 

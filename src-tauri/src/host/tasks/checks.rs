@@ -18,9 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Lists on one host, at most.
 pub(super) const LISTS_MAX: usize = 100;
-const CHECKS_MAX: usize = 10;
+pub(super) const CHECKS_MAX: usize = 10;
 /// Of a name, in characters.
-const NAME_MAX: usize = 40;
+pub(super) const NAME_MAX: usize = 40;
 /// Of a command, in bytes.
 const COMMAND_MAX: usize = 1000;
 const MINUTES_MAX: u32 = 60;

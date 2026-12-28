@@ -392,6 +392,11 @@ impl LinkCore {
     pub fn has_column_rules(&self) -> bool {
         self.lists(CAP_COLUMN_RULES)
     }
+    /// The system the host said it runs on; `None`: a host before the field.
+    fn host_os(&self) -> Option<String> {
+        self.client.hello.os.clone()
+    }
+
     /// The host's `hello` lists this cap.
     fn lists(&self, cap: &str) -> bool {
         self.client.hello.caps.iter().any(|c| c == cap)
@@ -925,20 +930,23 @@ impl LinkCore {
     fn checks_ready(&self, cap: &str) -> Result<(), HostError> {
         self.check().map_err(|m| host_error("no_host", m))?;
         if !self.lists(cap) {
-            return Err(host_error(
-                "host_too_old",
+            // no restart helps a host on Linux, where none runs checks yet
+            let why = if cap == CAP_CHECKS_RUN && self.host_os().as_deref() == Some("linux") {
+                crate::lang::tr("Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.", "Fenced checks do not run on Linux in this version yet.")
+            } else {
                 crate::lang::tr(
                     "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.",
                     "This host cannot run checks yet. Stop its terminals, then open ikeTerm again to use the new host.",
-                ),
-            ));
+                )
+            };
+            return Err(host_error("host_too_old", why));
         }
         Ok(())
     }
     pub fn check_list(&self, a: CheckListArgs) -> Result<ChecksHere, HostError> {
         self.checks_ready(CAP_CHECKS)?;
         let list = self.client.call::<ChecksOk>(Command::CheckList(a)).map_err(coded)?;
-        Ok(ChecksHere { list, can_run: self.lists(CAP_CHECKS_RUN) })
+        Ok(ChecksHere { list, can_run: self.lists(CAP_CHECKS_RUN), os: self.host_os() })
     }
     /// Running checks (V4-2): `host_too_old` with no frame sent to a host without the cap. A press may wait on saved keys (up to 45 s),
     /// and a read measures the folder's content, so both wait longer than a call does.
@@ -1918,13 +1926,15 @@ pub async fn host_recover(app: AppHandle) -> Result<(), HostDown> {
     .map_err(HostDown::last)?
 }
 
-/// `check.list` as the page reads it: the host's answer, and whether that host runs checks (10.7), which is not on the wire.
+/// `check.list` as the page reads it: the host's answer, whether that host runs checks (10.7), and its system (`null`: not known). The
+/// last two are not on the wire of `check.list`.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ChecksHere {
     #[serde(flatten)]
     pub list: ChecksOk,
     pub can_run: bool,
+    pub os: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1959,6 +1969,8 @@ pub struct HostStatus {
     checks: Option<bool>,
     /// The host lists the cap `checks.run` (V4-2): the page offers "Kiểm tra" by it, not by `checks`.
     checks_run: Option<bool>,
+    /// The system this machine's host runs on; `null` while no host, or one that does not say.
+    os: Option<String>,
     transcripts: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
@@ -1977,11 +1989,11 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 /// The status while there is no host: the `bool` caps false, the `Option` ones unknown (`null`).
 fn status_down(down: Option<HostDown>) -> HostStatus {
     let retry = down.as_ref().is_some_and(|d| d.retry);
-    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, checks: None, checks_run: None, api: false, sessions: vec![] }
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, checks: None, checks_run: None, os: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), checks: Some(core.lists(CAP_CHECKS)), checks_run: Some(core.lists(CAP_CHECKS_RUN)), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), checks: Some(core.lists(CAP_CHECKS)), checks_run: Some(core.lists(CAP_CHECKS_RUN)), os: core.host_os(), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -3852,6 +3864,11 @@ mod tests {
     /// A host that lists `caps`, answers each command with `answer(wire name, args)` and records every command it is sent as `{ cmd, args }`.
     /// It is the host of a release with those caps: it knows nothing else.
     fn fake_host(name: &str, caps: &[&str], answer: impl Fn(&str, &Value) -> Result<Value, ErrorBody> + Send + 'static) -> (std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+        fake_host_on(None, name, caps, answer)
+    }
+
+    /// `fake_host` that says in `hello` which system it is on.
+    fn fake_host_on(os: Option<&'static str>, name: &str, caps: &[&str], answer: impl Fn(&str, &Value) -> Result<Value, ErrorBody> + Send + 'static) -> (std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
         use interprocess::local_socket::traits::{Listener as _, Stream as _};
         let d = dir(name);
         let listener = crate::host::transport::listen(&d).unwrap();
@@ -3875,7 +3892,7 @@ mod tests {
                 let name = wire["cmd"].as_str().unwrap_or("?").to_string();
                 log.lock().unwrap().push(wire.clone());
                 let res = match cmd {
-                    Command::Hello(_) => Ok(json!({ "proto": PROTO, "hostVersion": "0.0.30", "pid": 4242, "sessions": [], "caps": caps, "runtimes": [], "nonce": "n" })),
+                    Command::Hello(_) => Ok(json!({ "proto": PROTO, "hostVersion": "0.0.30", "pid": 4242, "sessions": [], "caps": caps, "runtimes": [], "nonce": "n", "os": os })),
                     Command::DesktopProve(_) => Ok(json!({ "accepted": true })),
                     _ => answer(&name, &wire["args"]),
                 };
@@ -4412,6 +4429,36 @@ mod tests {
         for (key, _) in flags {
             assert_eq!(down.get(key), Some(&Value::Null), "{key} with no host");
         }
+        assert_eq!(down.get("os"), Some(&Value::Null));
+    }
+
+    /// V4 R12: the system of the host is handed to the page, and picks what a host that runs no checks is answered with: a restart is
+    /// advised to all but a Linux host. A host that says nothing is an older one.
+    #[test]
+    fn a_host_that_runs_no_checks_is_answered_by_its_system() {
+        const LINUX: &str = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+        const RESTART: &str = "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
+        for (os, said) in [(Some("linux"), LINUX), (Some("macos"), RESTART), (Some("windows"), RESTART), (None, RESTART)] {
+            let list = |_: &str, _: &Value| Ok(json!({ "canFence": true, "repo": null, "lists": [] }));
+            let (d, heard) = fake_host_on(os, &format!("checks-os-{}", os.unwrap_or("none")), &[CAP_TASKS, CAP_CHECKS], list);
+            let core = linked_to(&d);
+            assert_eq!(serde_json::to_value(status_of(&core)).unwrap()["os"], json!(os));
+            assert_eq!(serde_json::to_value(core.check_list(CheckListArgs::default()).unwrap()).unwrap()["os"], json!(os));
+            let before = heard.lock().unwrap().len();
+            let refused = crate::lang::as_if("vi", || core.check_run(CheckRunArgs { folder: "/r".into(), names: None, item: None, execution: None })).unwrap_err();
+            assert_eq!((refused.code.as_str(), refused.message.as_str()), ("host_too_old", said), "{os:?}");
+            assert_eq!(heard.lock().unwrap().len(), before, "no frame");
+            if os == Some("linux") {
+                let english = crate::lang::as_if("en", || core.check_run(CheckRunArgs { folder: "/r".into(), names: None, item: None, execution: None })).unwrap_err();
+                assert_eq!(english.message, "Fenced checks do not run on Linux in this version yet.");
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        // the lists themselves are a restart away on any system
+        let (d, _) = fake_host_on(Some("linux"), "checks-os-no-lists", &[CAP_TASKS], |_, _| Ok(json!({})));
+        let refused = crate::lang::as_if("vi", || linked_to(&d).check_list(CheckListArgs::default())).unwrap_err();
+        assert_eq!(refused.message, RESTART);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// V3-2 (AC62): the forward sends one frame with no argument; a host without the cap answers `host_too_old` in its own words and a remote host
@@ -4735,7 +4782,7 @@ mod tests {
         let codes = [lists_only.check_run(run()).unwrap_err().code, lists_only.check_stop(stop()).unwrap_err().code, lists_only.check_results(read()).unwrap_err().code];
         assert_eq!(codes, ["host_too_old"; 3]);
         assert_eq!(heard.lock().unwrap().len(), before, "no frame");
-        assert_eq!(serde_json::to_value(lists_only.check_list(CheckListArgs::default()).unwrap()).unwrap(), json!({ "canFence": true, "repo": null, "lists": [], "canRun": false }));
+        assert_eq!(serde_json::to_value(lists_only.check_list(CheckListArgs::default()).unwrap()).unwrap(), json!({ "canFence": true, "repo": null, "lists": [], "canRun": false, "os": null }));
         let ports = CheckSave { repo: "/r".into(), checks: vec![CheckDef { name: "e2e".into(), command: "npm test".into(), minutes: 5, required: true, local_ports: vec![4173] }], prepare: None, can_fence: true };
         let before = heard.lock().unwrap().len();
         assert_eq!(lists_only.check_save(ports).unwrap_err().code, "host_too_old");

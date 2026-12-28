@@ -364,6 +364,7 @@ impl Server {
                         CAP_TRANSCRIPTS.to_string(),
                         CAP_CHECKS.to_string(),
                         CAP_WORKFLOW_PUT.to_string(),
+                        CAP_ITEM_CLOSE_UNMET.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -378,7 +379,7 @@ impl Server {
                     caps.push(CAP_LANGUAGE.to_string());
                     // a hook is told nothing about the host's sessions or runtimes
                     let (sessions, runtimes) = if owner.is_some() { (vec![], vec![]) } else { (self.host.list(), self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default()) };
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions, caps, runtimes, nonce: nonce.clone(), host_uid: owner.is_none().then(|| self.log.host_uid().to_string()) };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions, caps, runtimes, nonce: nonce.clone(), host_uid: owner.is_none().then(|| self.log.host_uid().to_string()), os: owner.is_none().then(|| std::env::consts::OS.to_string()) };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -719,11 +720,7 @@ impl Server {
                 Some(r) => r,
             },
             Command::ItemClose(a) => match self.item_off(out, id, key, name, move |t, d| {
-                // refuse a close that carries `unmet` until R11 compares it (14.2)
-                if a.unmet.is_some() {
-                    return Err(ErrorBody { code: ErrorCode::InvalidArgs, message: crate::lang::tr("host này chưa đóng được Việc khi kiểm tra chưa đạt", "this host does not close over an unmet check yet"), host_proto: None });
-                }
-                t.item_close_by(&a.id, d, a.shown_status, a.shown_rev).map(|item| ItemOk { item })
+                t.item_close_by(&a.id, d, a.shown_status, a.shown_rev, a.unmet.as_deref()).map(|item| ItemOk { item })
             }) {
                 None => return,
                 Some(r) => r,

@@ -20,7 +20,7 @@ mod transcripts;
 pub(in crate::host) mod workflow_uses;
 pub(in crate::host) use transcripts::{RecordLook, RecordRow};
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
-pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite, TargetOff};
+pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, ListNamed, NewItem, RunItemLink, StatusWrite, TargetOff};
 pub(in crate::host) use checks::{CheckApproval, CheckRow};
 pub(in crate::host) use checks::{CheckGate, CheckRunRow};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};

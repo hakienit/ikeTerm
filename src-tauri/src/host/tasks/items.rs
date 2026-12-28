@@ -12,10 +12,12 @@
 //! A Việc's text (title, description, criteria, labels, assignee, reason, source) is data: it reaches no event, log line or error, and no prompt
 //! the host builds. Since V1-5 the Desktop may put it in the prompt of a Lượt giao or a run it gives (inside a data frame, built by the Desktop
 //! from `item.get`): the host passes it on as the task's text and builds nothing from it.
+use super::checks::{CHECKS_MAX, NAME_MAX};
 use super::*;
 use crate::host::audit::Class;
 use std::collections::BTreeSet;
 use crate::host::store::{clean_url, ItemChange, ItemGate, Linked, NewItem, StatusWrite, TargetOff};
+use crate::host_proto::CheckUnmet;
 use crate::lang::tr;
 use serde::Serialize;
 use std::path::Path;
@@ -83,6 +85,45 @@ fn invalid(vi: &str, en: &str) -> ErrorBody {
 
 fn changed() -> ErrorBody {
     err(ErrorCode::Exists, tr("Việc đã đổi; hãy xem lại", "the Việc changed; look again"))
+}
+
+fn still_going() -> ErrorBody {
+    err(ErrorCode::Exists, tr("dừng Lượt giao trước", "stop the run of the Lượt giao first"))
+}
+
+fn no_viec() -> ErrorBody {
+    err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))
+}
+
+/// The words a check's state has in `check.unmet`, each with what the owner reads.
+const UNMET_STATES: [(&str, &str, &str); 10] = [
+    ("never", "Chưa chạy", "Not started"),
+    ("waiting", "Chờ chạy", "Queued"),
+    ("running", "Đang chạy", "Running"),
+    ("passed", "Đạt", "Pass"),
+    ("failed", "Không đạt", "Fail"),
+    ("timeout", "Quá giờ", "Timed out"),
+    ("stopped", "Đã dừng", "Stopped"),
+    ("lost", "Mất liên lạc", "Lost"),
+    ("refused", "Không chạy", "Did not run"),
+    ("stale", "Cũ", "Out of date"),
+];
+
+/// The refusal of "Xong" for checks that do not pass. A list that cannot be read has the empty name.
+fn unmet_refused(key: &str, unmet: &[CheckUnmet]) -> ErrorBody {
+    let names = |vi: bool| {
+        let one = |u: &CheckUnmet| {
+            let name = match u.name.as_str() {
+                "" if vi => "danh sách kiểm tra",
+                "" => "check list",
+                name => name,
+            };
+            let state = UNMET_STATES.iter().find(|s| s.0 == u.state).map_or(u.state.as_str(), |s| if vi { s.1 } else { s.2 });
+            format!("{name} ({state})")
+        };
+        unmet.iter().map(one).collect::<Vec<_>>().join(", ")
+    };
+    err(ErrorCode::GateRequired, tr(format!("Chưa đóng được {key}. Kiểm tra chưa đạt: {}.", names(true)), format!("{key} is not closed. Checks not passed: {}.", names(false))))
 }
 
 /// A delete of an Đội or a use that a Việc's typed assignee still names (V2-5, Q24): the one text both delete commands answer.
@@ -503,26 +544,74 @@ impl Tasks {
 
     /// Runs `write` (the one status write) under the start lock that `cancel_task` takes. A move to Xong or Đã hủy first checks that no lần chạy of
     /// the Việc is going (G6 1): none can start in between, as every start passes `startable` under the same lock.
-    fn item_written(&self, id: &str, by: &ItemDecider, phone: bool, stops_work: bool, write: impl FnOnce() -> Result<StatusWrite, String>) -> Result<WorkItem, ErrorBody> {
+    fn item_written(&self, id: &str, by: &ItemDecider, phone: bool, stops_work: bool, write: impl FnOnce() -> Result<StatusWrite, ErrorBody>) -> Result<WorkItem, ErrorBody> {
         self.under_start_lock(by, phone, || {
             if stops_work && self.store.item_going(id).map_err(from_store)? {
-                return Err(err(ErrorCode::Exists, tr("dừng Lượt giao trước", "stop the run of the Lượt giao first")));
+                return Err(still_going());
             }
-            match write().map_err(from_store)? {
+            match write()? {
                 StatusWrite::Written(item) => Ok(*item),
                 StatusWrite::Changed => Err(changed()),
-                StatusWrite::Missing => Err(err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))),
+                StatusWrite::Missing => Err(no_viec()),
             }
         })
     }
 
-    /// G4: the one function that writes Xong. It accepts the Desktop and a paired phone, and refuses every other decider.
-    pub fn item_close_by(&self, id: &str, by: &ItemDecider, shown: ItemStatus, rev: u32) -> Result<WorkItem, ErrorBody> {
+    /// G4: the one function that writes Xong. It accepts the Desktop and a paired phone, and refuses every other decider. `seen`: the unmet
+    /// checks the owner was shown when they chose to close anyway. It is the Desktop's alone, and only compared with what is unmet now.
+    pub fn item_close_by(&self, id: &str, by: &ItemDecider, shown: ItemStatus, rev: u32, seen: Option<&[CheckUnmet]>) -> Result<WorkItem, ErrorBody> {
         self.item_check(by, true)?;
         id_ok(id)?;
         let kind = move_kind(shown, ItemStatus::Done).ok_or_else(not_allowed)?;
+        if let Some(seen) = seen {
+            if by.by != CLIENT_DESKTOP {
+                return Err(err(ErrorCode::Forbidden, tr("chỉ đóng dù kiểm tra chưa đạt được trong ikeTerm", "closing over unmet checks is done in ikeTerm only")));
+            }
+            let known = |u: &CheckUnmet| u.name.chars().count() <= NAME_MAX && UNMET_STATES.iter().any(|s| s.0 == u.state);
+            if seen.len() > CHECKS_MAX || !seen.iter().all(known) {
+                return Err(invalid("danh sách kiểm tra gửi kèm lệnh đóng không hợp lệ", "the checks sent with the close are not valid"));
+            }
+        }
+        // what can be refused at once is refused before anything is measured; each is looked at again under the start lock
+        let now = self.store.item_get(id).map_err(from_store)?.ok_or_else(no_viec)?;
+        if (now.status, now.rev) != (shown, rev) {
+            return Err(changed());
+        }
+        if self.store.item_going(id).map_err(from_store)? {
+            return Err(still_going());
+        }
+        // a host that runs no checks holds no close for them, so there is nothing to compare either
+        let checks = !self.checks_off();
+        // measured before the key and the start lock: it can take as long as a measurement takes
+        let measured = self.item_unmet(id)?;
+        #[cfg(test)]
+        self.items.run_after_check();
+        let unmet = measured.as_ref().map_or(&[][..], |m| &m.unmet.unmet);
+        if !unmet.iter().all(|u| seen.unwrap_or_default().contains(u)) {
+            return Err(unmet_refused(&now.key, unmet));
+        }
+        // what the audit rows hold is the host's own answer, never what the client sent
+        let over = match &measured {
+            Some(m) if !unmet.is_empty() => Some((unmet, m.unmet.list.as_ref().ok_or_else(|| err(ErrorCode::Internal, tr("không xác định được danh sách kiểm tra", "the check list is not known")))?)),
+            _ => None,
+        };
         let s = self.audit_signer(Class::Refused)?;
-        let item = self.labelled(self.item_written(id, by, true, true, || self.store.item_status_write(id, shown, rev, ItemStatus::Done, kind, by.by(), by.id(), &s))?);
+        let write = || {
+            // the newest Lượt giao and the Việc's repo are compared by themselves: neither a link nor a new repo changes its `rev`
+            let same = !checks || {
+                let newest = self.store.item_newest_root(id).map_err(from_store)?.map(|(task, _)| task);
+                newest.as_ref() == measured.as_ref().map(|m| &m.task)
+                    && match &measured {
+                        Some(m) => self.store.item_get(id).map_err(from_store)?.and_then(|i| i.repo) == m.repo && self.checks_same(&m.unmet)?,
+                        None => true,
+                    }
+            };
+            if !same {
+                return Ok(StatusWrite::Changed);
+            }
+            self.store.item_status_write(id, shown, rev, ItemStatus::Done, kind, by.by(), by.id(), over, &s).map_err(from_store)
+        };
+        let item = self.labelled(self.item_written(id, by, true, true, write)?);
         self.audit_flush(&s);
         self.item_moved(kind, shown, &item);
         Ok(item)
@@ -535,7 +624,7 @@ impl Tasks {
         let to = ItemStatus::from(a.to);
         let kind = move_kind(a.shown_status, to).ok_or_else(not_allowed)?;
         let s = self.audit_signer(if to == ItemStatus::Cancelled { Class::Stop } else { Class::Refused })?;
-        let item = self.labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, kind, by.by(), by.id(), &s))?);
+        let item = self.labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, kind, by.by(), by.id(), None, &s).map_err(from_store))?);
         self.audit_flush(&s);
         let cause = self.item_moved(kind, a.shown_status, &item);
         // V1-8: the start a column rule makes for this move, on a thread of its own: the move is final and never waits for it (D7)
@@ -820,7 +909,7 @@ mod tests {
         late.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(log.append(None, "probe", json!({})).is_err(), "the log is made to fail");
         let doing = t.item_move_by(&ItemMove { id: created.id.clone(), to: ItemTarget::Doing, shown_status: created.status, shown_rev: created.rev }, &by).unwrap();
-        let closed = t.item_close_by(&created.id, &by, doing.status, doing.rev).unwrap();
+        let closed = t.item_close_by(&created.id, &by, doing.status, doing.rev, None).unwrap();
         assert_eq!((closed.status, closed.rev), (ItemStatus::Done, 3));
         assert_eq!((closed.decided_by.as_str(), closed.decider_id.as_str()), ("desktop", fingerprint(&key).as_str()));
         assert!(!log.tail(0, 100).iter().any(|e| e["type"] == "item.moved"), "no event of the failed log");
@@ -880,7 +969,7 @@ mod tests {
         assert_eq!(r.t.store.item_of_task(&root.id).unwrap(), None, "nothing was written");
         let a = move_to(&r, &a, ItemTarget::Todo);
         let a = move_to(&r, &a, ItemTarget::Doing);
-        let done = r.t.item_close_by(&a.id, &r.by, a.status, a.rev).unwrap();
+        let done = r.t.item_close_by(&a.id, &r.by, a.status, a.rev, None).unwrap();
         assert_eq!(code(link(&done)), ErrorCode::InvalidArgs, "Xong");
         let reopened = move_to(&r, &done, ItemTarget::Todo);
         let cancelled = move_to(&r, &reopened, ItemTarget::Cancelled);
@@ -1247,11 +1336,11 @@ mod tests {
             ItemDecider::from_proven_key(&stranger),
         ];
         for by in &refused {
-            assert_eq!(code(r.t.item_close_by(&i.id, by, i.status, i.rev)), ErrorCode::Forbidden, "{} {}", by.by(), by.id());
+            assert_eq!(code(r.t.item_close_by(&i.id, by, i.status, i.rev, None)), ErrorCode::Forbidden, "{} {}", by.by(), by.id());
             assert_eq!(code(r.t.item_move_by(&ItemMove { id: i.id.clone(), to: ItemTarget::Review, shown_status: i.status, shown_rev: i.rev }, by)), ErrorCode::Forbidden);
         }
         assert_eq!(r.t.item_get(&i.id, &r.by).unwrap(), i, "nothing was written");
-        assert_eq!(r.t.item_close_by(&i.id, &ItemDecider::raw("desktop", &fingerprint(&key)), i.status, i.rev).unwrap().status, ItemStatus::Done);
+        assert_eq!(r.t.item_close_by(&i.id, &ItemDecider::raw("desktop", &fingerprint(&key)), i.status, i.rev, None).unwrap().status, ItemStatus::Done);
         let _ = std::fs::remove_dir_all(&stranger_dir);
         let _ = std::fs::remove_dir_all(&r.d);
     }
@@ -1278,10 +1367,10 @@ mod tests {
         assert!(r.t.item_check(&first_by, true).is_ok(), "accepted: the first check passes");
         crate::host::desktops::remove(&r.d, &first).unwrap();
         // the first check of a command has passed already; what is left is the check under the lock
-        assert_eq!(code(r.t.item_written(&i.id, &first_by, true, true, || r.t.store.item_status_write(&i.id, i.status, i.rev, ItemStatus::Done, "item.moved", first_by.by(), first_by.id(), &crate::host::audit::Signer::test()))), ErrorCode::Forbidden);
+        assert_eq!(code(r.t.item_written(&i.id, &first_by, true, true, || r.t.store.item_status_write(&i.id, i.status, i.rev, ItemStatus::Done, "item.moved", first_by.by(), first_by.id(), None, &crate::host::audit::Signer::test()).map_err(from_store))), ErrorCode::Forbidden);
         assert_eq!(code(r.t.under_start_lock(&first_by, false, || Ok(()))), ErrorCode::Forbidden);
         for refused in [
-            code(r.t.item_close_by(&i.id, &first_by, i.status, i.rev)),
+            code(r.t.item_close_by(&i.id, &first_by, i.status, i.rev, None)),
             code(r.t.item_move_by(&ItemMove { id: i.id.clone(), to: ItemTarget::Review, shown_status: i.status, shown_rev: i.rev }, &first_by)),
             code(r.t.item_edit(&ItemEdit { id: i.id.clone(), title: Some("x".into()), ..Default::default() }, &first_by)),
             code(r.t.item_link(&ItemLink { item: i.id.clone(), task: t.id.clone() }, &first_by)),
@@ -1291,7 +1380,7 @@ mod tests {
         let second = ItemDecider::from_proven_key(&other.public());
         assert_eq!(r.t.item_get(&i.id, &second).unwrap(), i, "nothing was written");
         assert_eq!(r.t.store.item_of_task(&t.id).unwrap(), None);
-        assert_eq!(r.t.item_close_by(&i.id, &second, i.status, i.rev).unwrap().status, ItemStatus::Done, "the Desktop that stays still closes");
+        assert_eq!(r.t.item_close_by(&i.id, &second, i.status, i.rev, None).unwrap().status, ItemStatus::Done, "the Desktop that stays still closes");
         let _ = std::fs::remove_dir_all(&other_dir);
         let _ = std::fs::remove_dir_all(&r.d);
     }

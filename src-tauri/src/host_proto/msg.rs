@@ -593,7 +593,7 @@ pub const CAP_CHECKS_RUN: &str = "checks.run";
 pub const CAP_WORKFLOW_PUT: &str = "workflow.put";
 /// A workflow with stage checks is taken (V4-4). List it once the engine runs them.
 pub const CAP_WORKFLOW_CHECKS: &str = "workflow.checks";
-/// `check.unmet` and the refusal of "Xong" (V4-6). List it once the close refuses.
+/// `check.unmet` and the refusal of "Xong".
 pub const CAP_ITEM_CLOSE_UNMET: &str = "item.close_unmet";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
@@ -1407,6 +1407,10 @@ pub struct HelloOk {
     /// `CAP_`, a client finds it by its presence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_uid: Option<String>,
+    /// The system the host was built for: `macos`, `windows` or `linux`. Text, so that a later value reads too. None from a host before
+    /// it (not known), and none in the answer to a hook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

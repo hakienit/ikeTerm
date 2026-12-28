@@ -129,7 +129,7 @@ fn mv(r: &Rig, it: &WorkItem, to: ItemTarget) -> Result<WorkItem, ErrorBody> {
 }
 
 fn close(r: &Rig, it: &WorkItem) -> Result<WorkItem, ErrorBody> {
-    r.t.item_close_by(&it.id, &r.desk, it.status, it.rev)
+    r.t.item_close_by(&it.id, &r.desk, it.status, it.rev, None)
 }
 
 /// A Việc with a repo, standing in `status`, reached by the moves of table A.
@@ -252,7 +252,7 @@ fn item_close_by_refuses_every_caller_but_the_desktop_and_a_paired_phone() {
     // the eight classes of V0-4 AC19 and their neighbours, each with the Desktop's own fingerprint, its own name, nothing and a paired device id as `id`
     for by in NOT_DESKTOP {
         for id in [fp.as_str(), by, "", phone.id.as_str()] {
-            let e = r.t.item_close_by(&it.id, &ItemDecider::raw(by, id), it.status, it.rev).unwrap_err();
+            let e = r.t.item_close_by(&it.id, &ItemDecider::raw(by, id), it.status, it.rev, None).unwrap_err();
             assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?} id {id:?}: {e:?}");
             assert_eq!(stored(&r, &it.id), before, "by {by:?} id {id:?} changed the row");
         }
@@ -272,12 +272,12 @@ fn item_close_by_refuses_every_caller_but_the_desktop_and_a_paired_phone() {
         (phone.id.clone(), phone.id.clone()),
     ];
     for (by, id) in &cases {
-        let e = r.t.item_close_by(&it.id, &ItemDecider::raw(by, id), it.status, it.rev).unwrap_err();
+        let e = r.t.item_close_by(&it.id, &ItemDecider::raw(by, id), it.status, it.rev, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?} id {id:?}: {e:?}");
         assert_eq!(stored(&r, &it.id), before, "by {by:?} id {id:?} changed the row");
     }
     // a paired phone closes, and the row says who
-    let done = r.t.item_close_by(&it.id, &ItemDecider::raw(&phone_by, &phone.id), it.status, it.rev).unwrap();
+    let done = r.t.item_close_by(&it.id, &ItemDecider::raw(&phone_by, &phone.id), it.status, it.rev, None).unwrap();
     assert_eq!((done.status, done.rev, done.decided_by.as_str(), done.decider_id.as_str()), (ItemStatus::Done, it.rev + 1, phone_by.as_str(), phone.id.as_str()));
     let row = stored(&r, &it.id);
     assert_eq!((row.0.as_str(), row.2.as_str(), row.3.as_str()), ("done", phone_by.as_str(), phone.id.as_str()));
@@ -289,7 +289,7 @@ fn item_close_by_refuses_every_caller_but_the_desktop_and_a_paired_phone() {
     let third = at(&r, ItemStatus::Doing);
     assert!(r.t.store.phone_device_delete(&phone.id).unwrap());
     let before = stored(&r, &third.id);
-    let e = r.t.item_close_by(&third.id, &ItemDecider::raw(&phone_by, &phone.id), third.status, third.rev).unwrap_err();
+    let e = r.t.item_close_by(&third.id, &ItemDecider::raw(&phone_by, &phone.id), third.status, third.rev, None).unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
     assert_eq!(stored(&r, &third.id), before);
 }
@@ -454,7 +454,7 @@ fn a_request_with_a_stale_status_or_revision_writes_nothing() {
     for (shown, rev) in asks {
         // nothing is written whatever the shown status is; the answer says "changed" where the shown status could have made the move at all
         // (a pair that table A does not have is refused as that pair, which is also nothing written)
-        let closed = r.t.item_close_by(&it.id, &r.desk, shown, rev).unwrap_err();
+        let closed = r.t.item_close_by(&it.id, &r.desk, shown, rev, None).unwrap_err();
         let a = ItemMove { id: it.id.clone(), to: ItemTarget::Review, shown_status: shown, shown_rev: rev };
         let review = r.t.item_move_by(&a, &r.desk).unwrap_err();
         let a = ItemMove { id: it.id.clone(), to: ItemTarget::Cancelled, shown_status: shown, shown_rev: rev };
@@ -467,7 +467,7 @@ fn a_request_with_a_stale_status_or_revision_writes_nothing() {
         assert_eq!(stored(&r, &it.id), before, "{shown:?} rev {rev} wrote");
     }
     // an id that is not there
-    let e = r.t.item_close_by("wi-000000000000", &r.desk, ItemStatus::Doing, 1).unwrap_err();
+    let e = r.t.item_close_by("wi-000000000000", &r.desk, ItemStatus::Doing, 1, None).unwrap_err();
     assert_eq!(e.code, ErrorCode::NotFound, "{e:?}");
 }
 
@@ -574,8 +574,8 @@ fn a_refused_write_leaves_the_decider_and_the_time_of_the_last_write() {
     let r = rig("decider-kept");
     let it = at(&r, ItemStatus::Doing);
     let before = stored(&r, &it.id);
-    is_changed(&r.t.item_close_by(&it.id, &r.desk, ItemStatus::Doing, it.rev + 7).unwrap_err());
-    let e = r.t.item_close_by(&it.id, &ItemDecider::raw("rule:r-1", r.desk.id()), it.status, it.rev).unwrap_err();
+    is_changed(&r.t.item_close_by(&it.id, &r.desk, ItemStatus::Doing, it.rev + 7, None).unwrap_err());
+    let e = r.t.item_close_by(&it.id, &ItemDecider::raw("rule:r-1", r.desk.id()), it.status, it.rev, None).unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden);
     assert_eq!(stored(&r, &it.id), before);
 }
@@ -1232,9 +1232,14 @@ fn a_close_racing_a_start_that_names_the_viec_never_leaves_a_closed_viec_with_a_
                 assert_eq!((done.status, e.code), (ItemStatus::Done, ErrorCode::InvalidArgs), "{e:?}");
                 assert_eq!(db(&r).query_row("SELECT COUNT(*) FROM tasks WHERE work_item_id = ?1", params![it.id], |x| x.get::<_, i64>(0)).unwrap(), 0);
             }
-            // the run was made first, and the close found its lần chạy going
+            // the run was made first: the close found its lần chạy going, or a Lượt giao that was not there when it looked
             (Err(e), Ok(run)) => {
-                is_going(&e);
+                if e.message.contains("dừng Lượt giao trước") {
+                    is_going(&e);
+                } else {
+                    is_changed(&e);
+                    wait_for("the step's Task", || r.t.wfrun_get(&run.id).unwrap().stages[0].steps[0].task.is_some());
+                }
                 assert_eq!(stored(&r, &it.id).0, "doing");
                 r.t.wfrun_cancel(&run.id).unwrap();
                 settle(&r, &run_step_task(&r, &run.id));
@@ -1619,7 +1624,7 @@ fn while_stopped_the_desktop_and_a_paired_phone_still_close_a_viec() {
     let by_desktop = close(&r, &a).unwrap();
     assert_eq!((by_desktop.status, by_desktop.decided_by.as_str()), (ItemStatus::Done, "desktop"));
     let phone_by = format!("phone:{}", phone.id);
-    let by_phone = r.t.item_close_by(&b.id, &ItemDecider::raw(&phone_by, &phone.id), b.status, b.rev).unwrap();
+    let by_phone = r.t.item_close_by(&b.id, &ItemDecider::raw(&phone_by, &phone.id), b.status, b.rev, None).unwrap();
     assert_eq!((by_phone.status, by_phone.decided_by.as_str()), (ItemStatus::Done, phone_by.as_str()));
 }
 

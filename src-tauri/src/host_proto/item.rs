@@ -254,7 +254,8 @@ pub struct ItemClose {
     pub id: String,
     pub shown_status: ItemStatus,
     pub shown_rev: u32,
-    /// What the owner saw unmet and closes anyway ("Đóng dù chưa đạt"). Sent only to a host with `item.close_unmet`.
+    /// What the owner saw unmet and closes anyway ("Đóng dù chưa đạt"). It counts only from the Desktop, and the host only compares it
+    /// with what is unmet now: what is written comes from the host's own answer. Sent only to a host with `item.close_unmet`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmet: Option<Vec<super::CheckUnmet>>,
 }

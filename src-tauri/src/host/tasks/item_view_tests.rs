@@ -105,7 +105,7 @@ fn viec(r: &Rig) -> WorkItem {
 
 fn close_now(r: &Rig, id: &str) -> WorkItem {
     let it = get(r, id);
-    r.t.item_close_by(&it.id, &r.desk, it.status, it.rev).unwrap()
+    r.t.item_close_by(&it.id, &r.desk, it.status, it.rev, None).unwrap()
 }
 
 fn cancel_now(r: &Rig, id: &str) -> WorkItem {

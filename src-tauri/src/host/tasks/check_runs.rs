@@ -4,14 +4,14 @@
 //! What runs is taken from the approved list, read again right before the start: a row only says which check of which folder was asked. No
 //! event and no log line holds a command, a path or output.
 use super::places::Of;
-use super::checks::{made, made_now, view, void_of, Body};
+use super::checks::{list_hash, made, made_now, view, void_of, Body};
 use super::items::ItemDecider;
 use super::*;
 use crate::host::command_run::{self, Check, Done, Ended, Left};
 use crate::host::redact::Filter;
 use crate::host::repoid;
 use crate::host::runtime::claude::sandbox;
-use crate::host::store::{CheckGate, CheckRow, CheckRunRow};
+use crate::host::store::{CheckGate, CheckRow, CheckRunRow, ListNamed};
 use crate::host_proto::msg::SandboxState;
 use crate::git::content::Content;
 use crate::lang::tr;
@@ -217,18 +217,21 @@ fn step(body: &Body, row: &CheckRunRow) -> Option<(Vec<String>, Duration, Vec<u1
     Some((same.args.clone(), Duration::from_secs(u64::from(same.minutes) * 60), same.local_ports.clone()))
 }
 
+/// The repo a folder's list is kept under, the row stored there, and that row when the folder comes under it.
+type ListRead = (Option<String>, Option<CheckRow>, Option<CheckRow>);
+
 /// The checks that do not count as "Đạt" now, and what the answer was made from (14.1).
 pub(in crate::host) struct Unmet {
     pub unmet: Vec<CheckUnmet>,
-    /// The id and hash of the list the names come from.
-    #[allow(dead_code)] // read by the audit rows of "Đóng dù chưa đạt" (R11)
-    pub list: Option<(String, Option<String>)>,
+    /// The list the names come from.
+    pub list: Option<ListNamed>,
     basis: Basis,
 }
 
 pub(in crate::host) struct ItemUnmet {
-    #[allow(dead_code)] // the Lượt giao compared again under the start lock (R11)
     pub task: String,
+    /// The Việc's repo it was answered for.
+    pub repo: Option<String>,
     pub unmet: Unmet,
 }
 
@@ -274,11 +277,16 @@ impl Tasks {
         Ok(CheckUnmetOk { unmet: self.item_unmet(&a.item)?.map(|u| u.unmet.unmet).unwrap_or_default() })
     }
 
-    /// The newest Lượt giao of the Việc, its folder, and `checks_unmet` for them. `None`: "Xong" closes as it did before checks.
+    /// The newest Lượt giao of the Việc, its folder, and `checks_unmet` for them. `None`: "Xong" closes as it did before checks. A host
+    /// that runs no checks answers `None` for every Việc: no result there could ever let a close through.
     pub(in crate::host) fn item_unmet(&self, item: &str) -> Result<Option<ItemUnmet>, ErrorBody> {
+        if self.checks_off() {
+            return Ok(None);
+        }
         let Some((task, folder)) = self.store.item_newest_root(item).map_err(from_store)? else { return Ok(None) };
         let repo = self.store.item_get(item).map_err(from_store)?.and_then(|i| i.repo);
-        Ok(Some(ItemUnmet { task, unmet: self.checks_unmet(&folder, repo.as_deref(), None)? }))
+        let unmet = self.checks_unmet(&folder, repo.as_deref(), None)?;
+        Ok(Some(ItemUnmet { task, repo, unmet }))
     }
 
     /// The checks that do not count as "Đạt" now, in the list's order. `names`: a stage's; `None`: the ones the list requires. With
@@ -286,24 +294,32 @@ impl Tasks {
     /// list requires nothing. It measures the content, so it is called with no lock held.
     pub(in crate::host) fn checks_unmet(&self, folder: &str, repo: Option<&str>, names: Option<&[String]>) -> Result<Unmet, ErrorBody> {
         let unmet_of = |name: &str, state: &str| CheckUnmet { name: name.into(), state: state.into() };
-        // R11: where the close is built, decide what a folder with no list anywhere answers here
+        let body_of = |l: &CheckRow| serde_json::from_str::<Body>(&l.body).ok();
+        // a list that cannot be read may require anything
+        let requires = |l: &CheckRow| body_of(l).is_none_or(|b| b.checks.iter().any(|c| c.required));
+        let named = |l: &CheckRow, nameless| ListNamed { id: l.id.clone(), hash: list_hash(&l.repo, l.repo_made.as_deref(), l.can_fence, &l.body), nameless };
         // read nothing at a path that is no full local one, and count nothing as passed there
         let Some(folder) = local_folder(folder, resolved) else {
-            let unmet = match names {
-                Some(names) => names.iter().map(|n| unmet_of(n, "never")).collect(),
-                None => vec![unmet_of("", "stale")],
+            let mut basis = Basis { folder: folder.into(), folder_made: None, own_repo: None, own: None, own_stored: None, other_repo: None, other: None, rows: vec![] };
+            let (unmet, list) = match names {
+                Some(names) => (names.iter().map(|n| unmet_of(n, "never")).collect(), None),
+                // only the Việc's repo can name a list for such a folder, and only a required check of it holds the Việc
+                None => {
+                    basis.other_repo = repo.map(String::from);
+                    basis.other = repo.map(|r| self.list_of(r)).transpose().map_err(from_store)?.flatten();
+                    match basis.other.as_ref().filter(|l| requires(l)) {
+                        Some(l) => (vec![unmet_of("", "stale")], Some(named(l, "not_local"))),
+                        None => (vec![], None),
+                    }
+                }
             };
-            let basis = Basis { folder: folder.into(), folder_made: None, own_repo: None, own: None, own_stored: None, other_repo: None, other: None, rows: vec![] };
-            return Ok(Unmet { unmet, list: None, basis });
+            return Ok(Unmet { unmet, list, basis });
         };
         // a second decision waits for the first and then takes its own measurement: a decision is always fresh (10.5)
         let turn = self.check_work.turns.lock().unwrap().entry(folder.clone()).or_default().clone();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
         let basis = self.check_basis(&folder, repo).map_err(from_store)?;
         let state = sandbox::check_state(self.store.dir());
-        let body_of = |l: &CheckRow| serde_json::from_str::<Body>(&l.body).ok();
-        // a list that cannot be read may require anything
-        let requires = |l: &CheckRow| body_of(l).is_none_or(|b| b.checks.iter().any(|c| c.required));
         let by_other = names.is_none() && !basis.own.as_ref().is_some_and(requires);
         let list = if by_other { basis.other.as_ref() } else { basis.own.as_ref() };
         let body = list.and_then(body_of);
@@ -338,12 +354,11 @@ impl Tasks {
             }
             (Some(_), Some(b), None) => b.checks.iter().filter(|c| c.required).filter_map(|c| verdict(&c.name)).collect(),
         };
-        let list = list.map(|l| (l.id.clone(), l.approved_hash.clone()));
+        let list = list.map(|l| named(l, "unreadable"));
         Ok(Unmet { unmet, list, basis })
     }
 
     /// Whether the lists and rows `u` was made from are the ones there now. Reads the store only.
-    #[allow(dead_code)] // the close compares again under the start lock (R11)
     pub(in crate::host) fn checks_same(&self, u: &Unmet) -> Result<bool, ErrorBody> {
         let was = &u.basis;
         let list = |repo: &Option<String>| repo.as_deref().map(|r| self.list_of(r)).transpose().map(Option::flatten).map_err(from_store);
@@ -362,19 +377,17 @@ impl Tasks {
         let gone = !Path::new(folder).is_dir();
         let newest = self.store.check_runs_of(folder)?.into_iter().next();
         let folder_made = if gone { newest.as_ref().and_then(|r| r.folder_made.clone()) } else { made(folder).ok().flatten() };
-        let (own_repo, own) = if gone {
+        // `own_stored`: the row the store holds under `own_repo`; `own`: that row when the folder comes under it
+        let (own_repo, own_stored, own) = if gone {
             let repo = newest.map(|r| r.repo);
             let own = repo.as_deref().map(|r| self.list_of(r)).transpose()?.flatten();
-            (repo, own)
+            (repo, own.clone(), own)
         } else {
-            let own = self.list_for(folder).map_err(|e| e.message)?;
-            (own.as_ref().map(|l| l.repo.clone()).or_else(|| repoid::repo_key(folder)), own)
+            self.list_read(folder)?
         };
         // the Việc's repo and the list's are kept in one form, the main worktree's path, and compared as text
         let other_repo = repo.filter(|r| own.as_ref().is_none_or(|l| l.repo != *r)).map(String::from);
         let other = other_repo.as_deref().map(|r| self.list_of(r)).transpose()?.flatten();
-        // R11: read the list once and apply the place to that read
-        let own_stored = own_repo.as_deref().map(|r| self.list_of(r)).transpose()?.flatten();
         let rows = self.newest_rows(folder, &folder_made)?;
         Ok(Basis { folder: folder.into(), folder_made, own_repo, own, own_stored, other_repo, other, rows })
     }
@@ -383,13 +396,20 @@ impl Tasks {
         Ok(self.store.check_lists(Some(repo))?.pop())
     }
 
-    /// The list a folder comes under: its own repo's, or that of the repo it is a worktree of.
-    fn list_for(&self, folder: &str) -> Result<Option<CheckRow>, ErrorBody> {
-        if let Some(own) = self.list_of(folder).map_err(from_store)? {
-            return Ok(Some(own));
+    /// A folder's list, read once: its own repo's, or that of the repo it is a worktree of.
+    fn list_read(&self, folder: &str) -> Result<ListRead, String> {
+        if let Some(own) = self.list_of(folder)? {
+            return Ok((Some(own.repo.clone()), Some(own.clone()), Some(own)));
         }
-        let Some(main) = repoid::repo_key(folder) else { return Ok(None) };
-        Ok(self.list_of(&main).map_err(from_store)?.filter(|_| place(self.store.dir(), &main, folder).is_some()))
+        let Some(main) = repoid::repo_key(folder) else { return Ok((None, None, None)) };
+        let stored = self.list_of(&main)?;
+        let own = stored.clone().filter(|_| place(self.store.dir(), &main, folder).is_some());
+        Ok((Some(main), stored, own))
+    }
+
+    /// The list a folder comes under.
+    fn list_for(&self, folder: &str) -> Result<Option<CheckRow>, ErrorBody> {
+        Ok(self.list_read(folder).map_err(from_store)?.2)
     }
 
     /// Puts the asked checks of a folder in line and wakes the worker. Answers at once, with the rows that wait or already run.
@@ -472,7 +492,7 @@ impl Tasks {
     }
 
     /// This host runs no checks: it queues none by itself and starts none.
-    fn checks_off(&self) -> bool {
+    pub(super) fn checks_off(&self) -> bool {
         #[cfg(test)]
         {
             self.check_work.off.load(Ordering::SeqCst)

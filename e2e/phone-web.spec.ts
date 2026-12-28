@@ -1031,6 +1031,8 @@ test("Phone page (V1-6 AC21): every refusal of a close has its own sentence, tol
     ["not_paired", 403, { error: decoy, code: "not_paired" }, "Máy này không còn được gắn. Gắn lại bằng một mã mới.", true],
     ["not_closable", 400, { error: decoy, code: "not_closable" }, "VIEC-12 không đóng được từ điện thoại: chỉ đóng được Việc Đang làm hoặc Chờ duyệt.", true],
     ["audit", 403, { error: decoy, code: "audit" }, "Host chưa ghi được bản ghi lúc này. Mở ikeTerm rồi thử lại.", true],
+    ["checks", 409, { error: decoy, code: "checks" }, "Kiểm tra bắt buộc chưa đạt. Mở ikeTerm để xem và đóng.", true],
+    ["closing", 409, { error: decoy, code: "closing" }, "Đang đóng một Việc. Thử lại sau một chút.", true],
     ["lan", 403, { error: decoy, code: "lan" }, "Đang ở mạng nội bộ nên không duyệt được ở đây.", false],
     ["no_pin", 403, { error: decoy, code: "no_pin" }, "Chưa có PIN.", false],
     ["locked", 423, { error: decoy, code: "locked" }, "Duyệt đã bị khóa sau 5 lần sai PIN.", false],

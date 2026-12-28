@@ -277,7 +277,7 @@ fn a_whole_handshake_over_the_wire() {
     write_frame(&mut to_host, &req(1, Command::Hello(hello))).unwrap();
     let Some(Frame::Req(Request { id, cmd: Command::Hello(h) })) = read_frame(&mut std::io::Cursor::new(to_host)).unwrap() else { panic!("not a hello") };
     let answer = match check_hello(&h, "tok") {
-        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None }),
+        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None, os: None }),
         Err(e) => Response::from_error(id, e),
     };
     let mut to_client = Vec::new();
@@ -353,6 +353,23 @@ fn the_host_id_is_in_host_json_and_hello_ok_and_an_older_one_without_it_still_re
     assert!(serde_json::to_value(&old).unwrap().get("hostUid").is_none());
     let new: HelloOk = serde_json::from_value(serde_json::json!({ "proto": 1, "hostVersion": "0.0.19", "pid": 7, "sessions": [], "hostUid": uid })).unwrap();
     assert_eq!(new.host_uid.as_deref(), Some(uid.as_str()));
+}
+
+/// V4 R12: `hello` says which system the host is on. A host before the field is not known; a value from a later host still reads.
+#[test]
+fn the_system_of_the_host_is_optional_in_its_hello() {
+    let old = serde_json::json!({ "proto": 1, "hostVersion": "0.0.20", "pid": 7, "sessions": [] });
+    let ok: HelloOk = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(ok.os, None);
+    assert!(serde_json::to_value(&ok).unwrap().get("os").is_none());
+    for system in ["macos", "windows", "linux", "later-system"] {
+        let mut wire = old.clone();
+        wire["os"] = system.into();
+        // a field this build does not know is passed over, as an older app passes over `os`
+        wire["fromALaterHost"] = 1.into();
+        let ok: HelloOk = serde_json::from_value(wire).unwrap();
+        assert_eq!((ok.os.as_deref(), serde_json::to_value(&ok).unwrap()["os"].as_str()), (Some(system), Some(system)));
+    }
 }
 
 /// The id is a version 4 UUID in the form `is_uuid` accepts; what is not that form is refused.
@@ -530,7 +547,7 @@ fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
 fn a_hello_answer_from_before_caps_reads_as_no_caps_and_a_new_one_lists_them() {
     let old = json!({ "proto": 1, "hostVersion": "0.0.9", "pid": 9, "sessions": [] });
     assert!(serde_json::from_value::<HelloOk>(old).unwrap().caps.is_empty());
-    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![], nonce: None, host_uid: None };
+    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![], nonce: None, host_uid: None, os: None };
     assert_eq!(serde_json::to_value(&new).unwrap()["caps"], json!(["tasks"]));
 }
 

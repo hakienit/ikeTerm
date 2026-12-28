@@ -13,6 +13,19 @@ use crate::host_proto::{assignee_text, AssigneeKind, AssigneeNow, AssigneeRef, I
 use std::collections::{BTreeMap, BTreeSet};
 use crate::lang::tr;
 
+/// The unmet checks a close goes over, with the id and hash of the list their names come from.
+type OverUnmet<'a> = (&'a [CheckUnmet], &'a ListNamed);
+
+/// The list the names of unmet checks come from.
+#[derive(Debug, PartialEq)]
+pub(in crate::host) struct ListNamed {
+    pub id: String,
+    /// The `list_hash` of the row that was read; `None`: its body is no JSON.
+    pub hash: Option<String>,
+    /// What the row of an entry with no name says in place of a state.
+    pub nameless: &'static str,
+}
+
 /// The audit row of a Việc's decision: its actor and decider id are the ones the status row holds.
 fn item_row(kind: &str, by: &str, decider_id: &str, item: &str) -> NewRow {
     NewRow { item_id: Some(item.to_string()), ..NewRow::new(kind, &crate::host::audit::actor(by), Some(decider_id), "item", item) }
@@ -539,8 +552,11 @@ impl Store {
     /// THE status write (G5): one statement in one transaction. `kind` is the audit row's kind, from `tasks/items.rs`'s `move_kind`. It holds only if the status and the revision are the ones the client saw, and
     /// it writes the decider with the status. The last clause keeps `rev` inside `u32`: a write at the top is refused as changed. Callers: the
     /// close and the move of `tasks/items.rs`, and no other (a scan test holds it).
+    ///
+    /// `over`: the unmet checks a close goes over, with the list their names come from. Each gets its own audit row in the same
+    /// transaction, so nothing is written when one of them cannot be.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::host) fn item_status_write(&self, id: &str, from: ItemStatus, rev: u32, to: ItemStatus, kind: &'static str, by: &str, decider_id: &str, s: &Signer) -> Result<StatusWrite, String> {
+    pub(in crate::host) fn item_status_write(&self, id: &str, from: ItemStatus, rev: u32, to: ItemStatus, kind: &'static str, by: &str, decider_id: &str, over: Option<OverUnmet>, s: &Signer) -> Result<StatusWrite, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let now = now_iso();
@@ -554,6 +570,15 @@ impl Store {
         let out = if n == 1 {
             let row = NewRow { from_state: Some(from.as_str().into()), to_state: Some(to.as_str().into()), rev_before: Some(i64::from(rev)), rev_after: Some(i64::from(rev) + 1), ..item_row(kind, by, decider_id, id) };
             append(&tx, &row, s)?;
+            if let Some((unmet, list)) = over {
+                for u in unmet {
+                    // an entry with no name stands for the whole list: the row names the list instead
+                    let (target_kind, target, state) = if u.name.is_empty() { ("check_list", &list.id, list.nameless) } else { ("check", &u.name, u.state.as_str()) };
+                    let row = item_row("item.closed_unmet", by, decider_id, id);
+                    let row = NewRow { target_kind: target_kind.into(), target_id: target.clone(), from_state: Some(state.into()), to_state: list.hash.clone(), ..row };
+                    append(&tx, &row, s)?;
+                }
+            }
             StatusWrite::Written(Box::new(get(&tx, id)?.ok_or("host.db: the Việc just written is not there")?))
         } else if exists(&tx, id)? {
             StatusWrite::Changed

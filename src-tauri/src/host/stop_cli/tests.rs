@@ -114,7 +114,7 @@ fn fake(d: &Path, caps: &[&str], mut script: impl FnMut(&Command) -> Act + Send 
             let res = match &req.cmd {
                 Command::Hello(h) => {
                     *cl2.lock().unwrap() = h.client.clone();
-                    let hello = HelloOk { proto: PROTO, host_version: "0.0.0".into(), pid: 1, sessions: vec![], caps: caps.clone(), runtimes: vec![], nonce: None, host_uid: None };
+                    let hello = HelloOk { proto: PROTO, host_version: "0.0.0".into(), pid: 1, sessions: vec![], caps: caps.clone(), runtimes: vec![], nonce: None, host_uid: None, os: None };
                     Response::ok(req.id, &hello)
                 }
                 cmd => {

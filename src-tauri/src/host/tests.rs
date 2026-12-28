@@ -1056,9 +1056,11 @@ mod service {
             assert!(r.ok, "{r:?}");
             assert_eq!(r.data.as_ref().unwrap()["hostUid"], ua.as_str());
         }
-        // the token-only answer is the old one and the id, nothing else
-        assert_eq!(keys(&h_hello), ["caps", "hostUid", "hostVersion", "pid", "proto", "runtimes", "sessions"]);
-        assert_eq!(keys(&d_hello), ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
+        // the token-only answer is the old one, the id and the system, nothing else
+        assert_eq!(keys(&h_hello), ["caps", "hostUid", "hostVersion", "os", "pid", "proto", "runtimes", "sessions"]);
+        assert_eq!(keys(&d_hello), ["caps", "hostUid", "hostVersion", "nonce", "os", "pid", "proto", "runtimes", "sessions"]);
+        let system = if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" };
+        assert_eq!(d_hello.data.as_ref().unwrap()["os"], system);
         let (_, as_token) = Raw::open(&a, "desktop", &ua);
         assert_eq!(refusal(&as_token).0, ErrorCode::BadToken, "the id is no credential");
         let (_, as_token) = Raw::open(&a, "helper", &ub);
@@ -2086,7 +2088,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_CHECKS_RUN, CAP_LANGUAGE][..].iter().copied().filter(|c| *c != CAP_CHECKS_RUN || !cfg!(target_os = "linux")).collect::<Vec<_>>());
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_LANGUAGE][..].iter().copied().filter(|c| *c != CAP_CHECKS_RUN || !cfg!(target_os = "linux")).collect::<Vec<_>>());
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2379,7 +2381,7 @@ mod service {
             }
         }
         let (host, reads) = mpsc::channel();
-        let hello = HelloOk { proto: PROTO, host_version: "x".into(), pid: 1, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None };
+        let hello = HelloOk { proto: PROTO, host_version: "x".into(), pid: 1, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None, os: None };
         host.send(encode(&Frame::Res(Response::ok(1, &hello))).unwrap()).unwrap();
         (host, Box::new(Reads(reads, vec![])), Box::new(Writes(write)))
     }
@@ -2509,7 +2511,7 @@ mod service {
                 return;
             }
             let old = caps.is_empty();
-            let ok = HelloOk { proto: PROTO, host_version: "x".into(), pid: std::process::id(), sessions: vec![], caps, runtimes: vec![], nonce: None, host_uid: None };
+            let ok = HelloOk { proto: PROTO, host_version: "x".into(), pid: std::process::id(), sessions: vec![], caps, runtimes: vec![], nonce: None, host_uid: None, os: None };
             write_frame(&mut stream, &Frame::Res(Response::ok(hello.id, &ok))).unwrap();
             if old && let Ok(Some(Frame::Req(shutdown))) = read_frame(&mut stream) {
                 write_frame(&mut stream, &Frame::Res(Response::ok(shutdown.id, &Empty {}))).unwrap();
@@ -3235,6 +3237,9 @@ mod service {
         // AC8: nothing else, one case per command, among them the hello and the proof
         let (mut raw, hello) = Raw::open(&rig.d, "hook", &c1);
         assert!(hello.ok);
+        // a run's own credential is told neither the host's id nor its system
+        let told = hello.data.as_ref().unwrap();
+        assert_eq!((told.get("hostUid"), told.get("os")), (None, None));
         let spawned = terms.spawned.lock().unwrap().len();
         for cmd in desktop_commands(&rig.d) {
             let name = format!("{cmd:?}");
@@ -3388,6 +3393,44 @@ mod service {
         let _ = std::fs::remove_dir_all(&other_dir);
     }
 
+    /// A Desktop from before unmet checks sends `item.close` with no `unmet`, and reads a refusal it can show.
+    #[test]
+    fn an_old_desktop_gets_the_sentence_of_a_close_refused_for_checks() {
+        let d = dir("close-old");
+        let rt = running(&d, 60_000);
+        let repo = d.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [&["init", "-q"][..], &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one"]] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo).env_remove("GIT_DIR").status().unwrap().success());
+        }
+        let repo = crate::host::repoid::main_worktree(&repo).unwrap();
+        rt.tasks().unwrap().check_list_for_tests(&repo);
+        let c = HostClient::connect(&d).unwrap();
+        let made: ItemOk = c.call(Command::ItemCreate(ItemCreate { title: "Fix".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.clone()), assignee_target: None })).unwrap();
+        let doing: ItemOk = c.call(Command::ItemMove(ItemMove { id: made.item.id.clone(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: made.item.rev })).unwrap();
+        let task: TaskOk = c.call(Command::TaskCreate(NewTask { title: "Run".into(), prompt: "p".into(), cwd: repo, repo: None, legacy: None, grant: None })).unwrap();
+        let _: serde_json::Value = c.call(Command::ItemLink(ItemLink { item: made.item.id.clone(), task: task.task.id })).unwrap();
+        let info = read_host_info(&d).unwrap();
+        let mut raw = Raw { stream: super::super::transport::connect(&d).unwrap(), next: 1 };
+        let hello = raw.send_json(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": info.token, "client": "desktop", "version": "0.0.15" } }));
+        let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
+        assert_eq!(proof.data.unwrap()["accepted"], true);
+        let close = serde_json::json!({ "id": made.item.id, "shownStatus": "doing", "shownRev": doing.item.rev });
+        let mut shown_none = close.clone();
+        shown_none["unmet"] = serde_json::json!([]);
+        for args in [close, shown_none] {
+            let r = raw.send_json(serde_json::json!({ "cmd": "item.close", "args": args }));
+            assert!(!r.ok, "{r:?}");
+            let e = serde_json::to_value(r.error.unwrap()).unwrap();
+            assert_eq!(e["code"], "gate_required");
+            assert!(e["message"].as_str().unwrap().ends_with("Kiểm tra chưa đạt: test (Chưa chạy)."), "{e}");
+        }
+        rt.stop();
+        rt.wait();
+    }
+
     /// AC18: a Desktop of a release from before roles, written from its handshake alone (one connection, `hello` as `desktop`, `desktop.prove`,
     /// then everything on that connection, no knowledge of the new cap), is the Desktop on a new host and loses nothing.
     #[test]
@@ -3400,10 +3443,10 @@ mod service {
         let hello = raw.send_json(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": info.token, "client": "desktop", "version": "0.0.15" } }));
         assert!(hello.ok, "{hello:?}");
         let data = hello.data.unwrap();
-        // what the answer was, with its old values, and the host id beside it (AC18: an older Desktop ignores the key it does not know)
+        // what the answer was, with its old values, and the host id and system beside them (AC18: an older Desktop ignores a key it does not know)
         let mut keys: Vec<&str> = data.as_object().unwrap().keys().map(|k| k.as_str()).collect();
         keys.sort();
-        assert_eq!(keys, ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
+        assert_eq!(keys, ["caps", "hostUid", "hostVersion", "nonce", "os", "pid", "proto", "runtimes", "sessions"]);
         assert_eq!((data["proto"].clone(), data["pid"].clone(), data["sessions"].clone()), (serde_json::json!(1), serde_json::json!(std::process::id()), serde_json::json!([])));
         assert_eq!(data["hostUid"], uid_file(&d).as_str());
         // the caps are the ones of before and the new ones (IKE-305, IKE-306); an older Desktop ignores a cap it does not know
@@ -3429,6 +3472,7 @@ mod service {
         before.push(CAP_TRANSCRIPTS);
         before.push(CAP_CHECKS);
         before.push(CAP_WORKFLOW_PUT);
+        before.push(CAP_ITEM_CLOSE_UNMET);
         // not on Linux until a fenced check there has a way to the network
         if !cfg!(target_os = "linux") {
             before.push(CAP_CHECKS_RUN);
@@ -3611,8 +3655,10 @@ mod service {
             .unwrap();
         let doing: ItemOk = c.call(Command::ItemMove(ItemMove { id: created.item.id.clone(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: created.item.rev })).unwrap();
         let close = |unmet| Command::ItemClose(ItemClose { id: created.item.id.clone(), shown_status: ItemStatus::Doing, shown_rev: doing.item.rev, unmet });
-        assert_eq!(code_of(c.call::<ItemOk>(close(Some(vec![])))), ErrorCode::InvalidArgs, "send it once the host compares it (R11)");
-        c.call::<ItemOk>(close(None)).unwrap().item
+        let odd = crate::host_proto::CheckUnmet { name: "test".into(), state: "fine".into() };
+        assert_eq!(code_of(c.call::<ItemOk>(close(Some(vec![odd])))), ErrorCode::InvalidArgs, "a word that is no check state");
+        // nothing is unmet here, so an empty list of what was shown closes too
+        c.call::<ItemOk>(close(Some(vec![]))).unwrap().item
     }
 
     /// A Việc made through a connection (IKE-308 tests).
@@ -4398,7 +4444,7 @@ mod service {
         let hello = hello.data.unwrap();
         let mut fields: Vec<&str> = hello.as_object().unwrap().keys().map(String::as_str).collect();
         fields.sort();
-        assert_eq!(fields, ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
+        assert_eq!(fields, ["caps", "hostUid", "hostVersion", "nonce", "os", "pid", "proto", "runtimes", "sessions"]);
         assert_eq!(hello["proto"], 1);
         let caps: Vec<&str> = hello["caps"].as_array().unwrap().iter().filter_map(|c| c.as_str()).collect();
         assert_eq!(caps.iter().filter(|c| **c == "agent_defs").count(), 1);
