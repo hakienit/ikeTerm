@@ -177,7 +177,6 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   const edits = useRef(0);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [turn, setTurn] = useState(0);
-  const saveButton = useRef<HTMLButtonElement>(null);
   const state = useRef<HTMLDivElement>(null);
 
   const fetchList = (path: string) => invoke("host_check_list", { ...hostArgs(hostId), args: path ? { repo: path } : {} }).then(fillChecks);
@@ -534,7 +533,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
               >
                 {tr("Bỏ thay đổi")}
               </Button>
-              <Button ref={saveButton} type="button" size="sm" data-testid="checks-save" disabled={!canSave} onClick={() => void askToSave()}>
+              <Button type="button" size="sm" data-testid="checks-save" disabled={!canSave} onClick={() => void askToSave()}>
                 {checking ? tr("Đang đọc…") : removing && stored ? tr("Bỏ danh sách") : tr("Lưu và duyệt")}
               </Button>
             </div>
@@ -551,7 +550,8 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
               // back to where the keys were; after a save the button is off: the state line takes the focus
               onCloseAutoFocus={(e) => {
                 e.preventDefault();
-                (heldFocus(had.current) ?? heldFocus(saveButton.current) ?? state.current)?.focus();
+                // nothing had the focus: the state line takes it, no key acts on it, while the next Space on the save button would press it
+                (heldFocus(had.current) ?? state.current)?.focus();
               }}
             >
               <DialogHeader>

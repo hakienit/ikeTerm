@@ -657,7 +657,8 @@ test("AC63: a host that cannot be read when Lưu và duyệt is pressed opens no
     w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
       c === "host_check_list" ? Promise.reject({ code: "no_host", message: "host không trả lời" }) : invoke(c, a, o);
   });
-  await save(page).click();
+  // by keyboard: WebKit gives a clicked button no focus to keep
+  await save(page).press("Enter");
   await expect(card).toContainText("host không trả lời");
   await expect(ask(page)).toBeHidden();
   await expect(save(page)).toBeFocused();
@@ -739,6 +740,49 @@ test("AC63: the card says it waits; the question opened from a button beside the
   await expect(ask(page)).toHaveCount(0);
   await expect(next).toBeFocused();
   expect(await saves(page)).toEqual([]);
+});
+
+test("AC63: a question that waited, opened with the keys nowhere, gives them to the state line and not to the save button", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved()]) } });
+  const minutes = fields(rows(page).nth(0)).minutes;
+  await minutes.fill("9");
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+      c === "host_check_list" ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+  });
+  await save(page).click();
+  await minutes.focus();
+  await page.evaluate(() => (window as any).__release());
+  await expect(page.getByText("Chưa lưu gì, đang chờ hỏi bạn")).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await expect(ask(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(state(page)).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(200);
+  await expect(ask(page)).toHaveCount(0);
+  expect(await saves(page)).toEqual([]);
+});
+
+test("AC63: a question that did not wait, opened with nothing focused, gives the focus to the state line", async ({ page }) => {
+  await openCard(page, { checkLists: { local: holds([approved()]) } });
+  await fields(rows(page).nth(0)).minutes.fill("9");
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c: string, a: unknown, o: unknown) =>
+      c === "host_check_list" ? new Promise((done) => (w.__release = () => done(invoke(c, a, o)))) : invoke(c, a, o);
+  });
+  await save(page).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.evaluate(() => (window as any).__release());
+  await expect(ask(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(ask(page)).toHaveCount(0);
+  await expect(state(page)).toBeFocused();
 });
 
 test("AC54: a Linux host that runs no check says so in its own words after Đã duyệt", async ({ page }) => {

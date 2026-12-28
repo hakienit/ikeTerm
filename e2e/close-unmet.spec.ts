@@ -363,6 +363,8 @@ test("AC45: a pointer already down when the host answers holds the question unti
   await expect(question(page)).toHaveCount(0);
   await page.mouse.up();
   await expect(question(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("viec-card")).toBeFocused();
 });
 
 test("AC45: a release the page is not told of is seen at the next move", async ({ page }) => {
@@ -409,6 +411,66 @@ test("AC45: with nothing in the way the question comes without a word of waiting
   await pressDone(page);
   await expect(question(page)).toBeVisible();
   expect(await page.evaluate(() => (window as any).__said ?? false)).toBe(false);
+  // an answer faster than the closing menu: the question may open before the menu has given the focus back, and then the card takes it
+  await page.keyboard.press("Space");
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.locator('[data-testid="viec-card"]:focus, [aria-label="Thao tác của VIEC-A"]:focus')).toHaveCount(1);
+});
+
+for (const by of [
+  "a quick action saved with Enter after the answer",
+  "a quick action saved with Enter before the answer",
+  "the new-item form closed with Escape",
+] as const)
+  test(`AC45: ${by}: the question it leaves gives the focus to the card, and no key reaches the menu`, async ({ page }) => {
+    await boot(page);
+    const quick = by.startsWith("a quick");
+    const early = by.endsWith("before the answer");
+    const form = quick ? await quickForm(page) : page.getByTestId("viec-form");
+    await pressSlowDone(page);
+    if (quick) {
+      await form.locator("#quick-text").fill("ls");
+      await form.getByLabel("Tên").fill("Dọn");
+    } else await page.getByRole("button", { name: "Việc mới…" }).click();
+    if (early) await page.keyboard.press("Enter");
+    await answered(page);
+    if (!early) {
+      await expect(question(page)).toHaveCount(0);
+      await page.keyboard.press(quick ? "Enter" : "Escape");
+    }
+    await expect(form).toHaveCount(0);
+    await expect(question(page).getByRole("button", { name: "Hủy" })).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(question(page)).toHaveCount(0);
+    await expect(page.getByTestId("viec-card")).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(200);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await page.keyboard.press("h");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    expect(await calls(page, "host_item_move")).toBe(0);
+    expect(await status(page)).toBe("doing");
+  });
+
+test("AC45: by keyboard, Esc on the question of a slow host gives the focus back to the menu button, and one Tab reaches it from the card", async ({
+  page,
+  browserName,
+}) => {
+  await boot(page);
+  await measures(page, 5000);
+  const button = page.getByRole("button", { name: "Thao tác của VIEC-A", exact: true });
+  await button.press("Enter");
+  await page.getByRole("menuitem", { name: "Xong", exact: true }).press("Enter");
+  await expect(button).toBeFocused();
+  await answered(page);
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await page.getByTestId("viec-card").focus();
+  // WebKit's plain Tab passes over every button (Safari's default); Option+Tab is its walk over them
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(button).toBeFocused();
 });
 
 // A check of the mock itself, not of a page: no page sends such a list, and the tests above rest on this order and these words.

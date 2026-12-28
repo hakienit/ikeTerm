@@ -106,7 +106,12 @@ function ViecCard({
       data-testid="viec-card"
       data-id={it.id}
       aria-label={`${it.key} ${it.title}`}
-      className={cn("mb-1.5 grid min-w-0 gap-1.5 rounded-lg px-2.5 py-2 text-xs", c.needsYou && "border-state-waiting/60 bg-state-waiting/6")}
+      // not a Tab stop: the focus comes here when the question over unmet checks closes and nothing had it as it opened
+      tabIndex={-1}
+      className={cn(
+        "mb-1.5 grid min-w-0 gap-1.5 rounded-lg px-2.5 py-2 text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
+      )}
     >
       <span className="flex min-w-0 items-center gap-1.5">
         <span className="font-mono text-(length:--text-caption) text-muted-foreground">{it.key}</span>

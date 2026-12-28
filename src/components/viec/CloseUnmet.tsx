@@ -50,7 +50,8 @@ export function CloseUnmet({
         data-testid="close-unmet-dialog"
         onOpenAutoFocus={() => (had.current = document.activeElement)}
         onCloseAutoFocus={(e) => {
-          const back = heldFocus(had.current) ?? returnTo;
+          // nothing had the focus: the card takes it, no key acts on it, while the next Space on its button would open the menu
+          const back = heldFocus(had.current) ?? returnTo?.closest<HTMLElement>("article");
           if (back?.isConnected) {
             e.preventDefault();
             back.focus();

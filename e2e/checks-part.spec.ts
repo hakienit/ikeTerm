@@ -966,7 +966,8 @@ test("a refused Xong asks with the host's names and states; Hủy has the focus,
   await expect(ask.getByRole("button", { name: "Hủy" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(ask).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Thao tác của VIEC-A", exact: true })).toBeFocused();
+  // the menu button, or the card when the answer was faster than the closing menu (close-unmet.spec.ts)
+  await expect(page.locator('[data-testid="viec-card"]:focus, [aria-label="Thao tác của VIEC-A"]:focus')).toHaveCount(1);
   expect(await closes(page)).toEqual([undefined]);
 
   await pressDone(page);
