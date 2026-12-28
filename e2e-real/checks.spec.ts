@@ -5,19 +5,22 @@ import { createServer, type Server } from "net";
 import { homedir } from "os";
 import { basename, join } from "path";
 import { alive, button, clickAndQuit, closeApp, dataDir, dialogShown, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
-import { attempt, call, click, labelled, named, refused, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
+import { attempt, call, click, exists, labelled, named, refused, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
 
 /**
  * Quality gates seen from the real app (V4, docs/v4-quality-gates-spec.md; IKE-412). No model is called.
  *
  * What a system can show: only macOS has a fence here, so the fence tests (AC11) run there and nowhere else. A Windows host cannot fence.
- * A Linux host runs no checks yet, so there only the card's sentence (AC54) and "Xong" not being held (AC45) are shown.
+ * A Linux host runs no checks yet, so there only the card's sentence (AC54) and "Xong" not being held (AC45) are shown, and the tests of a
+ * stage's checks (AC39) are pending: `STAGE_CHECKS` says where they run.
  * A test that cannot run on a system is skipped there, never passed.
  */
 
 const windows = process.platform === "win32";
 const mac = process.platform === "darwin";
 const linux = process.platform === "linux";
+// a host takes a quy trình with stage checks only where it runs checks
+const STAGE_CHECKS = !linux;
 const LINUX_SENTENCE = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
 const ENDED = ["passed", "failed", "timeout", "stopped", "lost", "refused"];
 
@@ -25,6 +28,35 @@ const ENDED = ["passed", "failed", "timeout", "stopped", "lost", "refused"];
 const file = (name: string) => `${name}.${windows ? "ps1" : "sh"}`;
 const command = (name: string) => (windows ? `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${file(name)}` : `sh ${file(name)}`);
 const check = (name: string, over: object = {}) => ({ name, command: command(name), minutes: 3, required: true, ...over });
+/** A script that passes once the test writes `flag`, and fails by itself after two minutes. */
+const hold = (flag: string) =>
+  windows
+    ? `$end = (Get-Date).AddSeconds(120)\nwhile (!(Test-Path ${flag})) { if ((Get-Date) -gt $end) { exit 1 }; Start-Sleep -Milliseconds 500 }\nexit 0\n`
+    : `i=0\nwhile [ ! -f ${flag} ]; do\n  i=$((i+1))\n  [ "$i" -gt 240 ] && exit 1\n  sleep 0.5\ndone\n`;
+
+// A step the fake runtime ends well, with the answer a step of a quy trình must give.
+const STEP = JSON.stringify([
+  { event: "started", runtime_session: "s-step" },
+  // the host's times are whole seconds: the wait puts a check asked before the step ended visibly before it
+  { after_ms: 2000, event: "finished", outcome: "succeeded", result: JSON.stringify({ summary: "done", findings: [], trace: {} }) },
+]);
+const stage = (id: string, checks: string[], more: object = {}) => ({
+  id,
+  name: `Stage ${id}`,
+  arrangement: "sequence",
+  mode: "auto",
+  steps: [{ id: `step-${id}`, role: "dev", task: STEP }],
+  fixLoop: null,
+  gate: "",
+  checks,
+  ...more,
+});
+
+// The run view: the card of a stage, and on it the approval, the push gate and the row of a check.
+const card = (id: string) => `//*[@data-testid="run-stage-${id}"]`;
+const approval = (id: string) => `${card(id)}//button[normalize-space(.)="Duyệt"]`;
+const pushFooter = (id: string) => `${card(id)}//*[@data-testid="push-gate-footer"]`;
+const checkLine = (id: string, name: string) => `${card(id)}//*[@data-testid="stage-check-${name}"]`;
 
 /** A repo with these scripts committed. What they write ends in `.flag` or `.pid`, which git ignores, so a result does not turn "Cũ". */
 function repoWith(name: string, scripts: Record<string, string>) {
@@ -277,13 +309,10 @@ describe("ikeTerm checks in the real app", function () {
     if (linux) this.skip();
     await open();
     // "hold" runs until the test lets it go, so "after" (not "bắt buộc") is still waiting when the app quits
-    const hold = windows
-      ? "$end = (Get-Date).AddSeconds(120)\nwhile (!(Test-Path go.flag)) { if ((Get-Date) -gt $end) { exit 1 }; Start-Sleep -Milliseconds 500 }\nexit 0\n"
-      : 'i=0\nwhile [ ! -f go.flag ]; do\n  i=$((i+1))\n  [ "$i" -gt 240 ] && exit 1\n  sleep 0.5\ndone\n';
     const after = windows ? "Set-Content -Path after.flag -Value ran\n" : "echo ran > after.flag\n";
     const other = repoWith("failed-run", { after });
     await approve(other, [check("after")]);
-    const repo = repoWith("closed", { hold, after });
+    const repo = repoWith("closed", { hold: hold("go.flag"), after });
     await approve(repo, [check("hold"), check("after", { required: false })]);
     await give(other, "failed");
     await give(repo, "succeeded");
@@ -345,5 +374,116 @@ describe("ikeTerm checks in the real app", function () {
     expect(await unmet()).to.deep.equal([]);
     expect((await close()).err).to.equal(undefined);
     expect((await item(id)).status).to.equal("done");
+  });
+
+  const runFlow = (repo: string, workflow: string) => invoke(browser, "wfrun_start", { start: { workflow, task: "Ship it", cwd: repo, runtime: "fake" } });
+  /** Imports these quy trình, by the id of each, and starts the first in the repo, as the page does. A host takes one import in its life. */
+  const startFlow = async (repo: string, flows: Record<string, object[]>) => {
+    const roles = [{ id: "dev", name: "Dev", instruction: "You are Dev." }];
+    const workflows = Object.entries(flows).map(([id, stages]) => ({ id, name: id, description: "", stages }));
+    const took = await invoke(browser, "framework_import", { import: { roles, workflows } });
+    // a host that does not say it runs stage checks is sent no quy trình that has them
+    expect(took, "the host takes a quy trình with stage checks").to.deep.equal({ roles: 1, workflows: workflows.length });
+    return runFlow(repo, workflows[0].id);
+  };
+  const flowOf = (id: string) => invoke(browser, "wfrun_get", { id });
+  /** `until` on a run: when it gives up, the message says where the stages and their checks stand. */
+  const untilFlow = async (what: string, id: string, ok: (run: any) => unknown): Promise<any> => {
+    let last: any;
+    try {
+      return await until(what, 90000, async () => {
+        last = await flowOf(id);
+        return ok(last) ? last : undefined;
+      });
+    } catch (e) {
+      const at = last?.stages.map((s: any) => [s.id, s.state, s.note, s.checks?.map((c: any) => `${c.name} ${c.state}`)]);
+      throw new Error(`${(e as Error).message}: ${last?.state} ${JSON.stringify(at)}`);
+    }
+  };
+  /** The approvals and push gates the run has made, in any state. */
+  const stageGates = async (run: any): Promise<any[]> => (await invoke(browser, "gate_list", { task: run.taskId })).filter((g: any) => g.kind === "stage");
+  const showRun = async (id: string) => {
+    await click(browser, `${labelled("Chế độ xem")}//button[contains(., "Agents")]`);
+    await click(browser, '//button[normalize-space(.)="Quy trình"]');
+    await click(browser, `//*[@data-testid="run-${id}"]`);
+  };
+  const shows = (xpath: string, words: string) => until(`the page to show ${words}`, 30000, async () => (await textOf(browser, xpath)).includes(words));
+
+  it("a stage's check runs after its steps, and neither the approval nor the push gate is there before it passes (AC39)", async function () {
+    if (!STAGE_CHECKS) this.skip();
+    await open();
+    const repo = repoWith("stages", { first: hold("first.flag"), second: hold("second.flag") });
+    await approve(repo, [check("first"), check("second")]);
+    await useVietnamese(browser);
+    // a stage with `push` ends in a push gate and in no other approval, so each of the two has a stage of its own;
+    // the repo has no origin, so that gate is there but blocked
+    const run = await startFlow(repo, { "flow-checks": [stage("one", ["first"], { gate: "Đi tiếp?" }), stage("two", ["second"], { push: true })] });
+    await showRun(run.id);
+
+    /** Holds the check of stage `id`, looks, lets it pass, and gives the gate the stage then made. */
+    const passes = async (id: string, name: string, onPage: string) => {
+      const of = (r: any) => r.stages.find((s: any) => s.id === id);
+      const held = await untilFlow(`the check ${name} to run`, run.id, (r) => of(r).checks?.some((c: any) => c.name === name && c.state === "running"));
+      expect([of(held).state, ...of(held).steps.map((p: any) => p.state)]).to.deep.equal(["running", "succeeded"]);
+      expect((await stageGates(run)).filter((g) => g.stage === id)).to.deep.equal([]);
+      if (id === "one") expect(held.stages[1].steps[0].task, "the next stage has not begun").to.equal(undefined);
+      await shows(checkLine(id, name), "Đang chạy");
+      for (const x of [approval(id), pushFooter(id)]) expect(await exists(browser, x), x).to.equal(false);
+
+      writeFileSync(join(repo, `${name}.flag`), "");
+      const gate = await until(`the gate of stage ${id}`, 90000, async () => (await stageGates(run)).find((g) => g.stage === id));
+      const now = of(await flowOf(run.id));
+      expect(now.checks.map((c: any) => [c.name, c.state])).to.deep.equal([[name, "passed"]]);
+      const row = (await call(browser, "host_check_get", { args: { id: now.checks[0].id } })).run;
+      const step = (await invoke(browser, "task_get", { id: now.steps[0].task })).executions[0];
+      expect(Date.parse(row.askedAt), "the check was asked once the step had ended").to.be.at.least(Date.parse(step.endedAt));
+      expect(Date.parse(gate.createdAt), "the gate was made once the check had ended").to.be.at.least(Date.parse(row.endedAt));
+      // the page was not reloaded: it hears of the change by itself
+      await shows(checkLine(id, name), "Đạt");
+      await until(`the page to offer the gate of stage ${id}`, 30000, () => exists(browser, onPage));
+      return gate;
+    };
+
+    const first = await passes("one", "first", approval("one"));
+    expect([first.state, !!first.push]).to.deep.equal(["pending", false]);
+    await click(browser, approval("one"));
+    const second = await passes("two", "second", pushFooter("two"));
+    expect([second.state, !!second.push]).to.deep.equal(["pending", true]);
+  });
+
+  it("a stage whose check fails does not end: no approval is offered, and the page says which check (AC39)", async function () {
+    if (!STAGE_CHECKS) this.skip();
+    await open();
+    const repo = repoWith("stage-red", { red: "exit 1\n" });
+    await approve(repo, [check("red")]);
+    await useVietnamese(browser);
+    // no fix loop; the stage asks for an approval, and another stage comes after it
+    const run = await startFlow(repo, {
+      "flow-approval": [stage("one", ["red"], { gate: "Đi tiếp?" }), stage("two", [])],
+      "flow-push": [stage("one", ["red"], { push: true })],
+    });
+    const failed = await untilFlow("the run to fail", run.id, (r) => r.state === "failed");
+    const [one, two] = failed.stages;
+    expect([one.state, two.state]).to.deep.equal(["failed", "skipped"]);
+    expect(one.steps.map((p: any) => p.state)).to.deep.equal(["succeeded"]);
+    expect(two.steps[0].task, "the next stage has not begun").to.equal(undefined);
+    expect(one.checks.map((c: any) => [c.name, c.state, c.exitCode])).to.deep.equal([["red", "failed", 1]]);
+    expect(failed.failedChecks).to.deep.equal(["red"]);
+    // the host writes the note in the language it holds when the stage fails
+    expect(one.note).to.be.oneOf(["Kiểm tra chưa đạt: red (Không đạt)", "Checks not passed: red (Fail)"]);
+    expect(await stageGates(run)).to.deep.equal([]);
+
+    await showRun(run.id);
+    await shows(card("one"), one.note);
+    await shows(checkLine("one", "red"), "Không đạt");
+    expect(await textOf(browser, checkLine("one", "red"))).to.include("Mã thoát 1");
+    expect(await exists(browser, '//button[normalize-space(.)="Chạy lại kiểm tra giai đoạn"]')).to.equal(true);
+    expect(await exists(browser, approval("one"))).to.equal(false);
+
+    // a stage that ends in a push gate makes none either
+    const push = await runFlow(repo, "flow-push");
+    const unpushed = await untilFlow("the run with a push to fail", push.id, (r) => r.state === "failed");
+    expect(unpushed.stages[0].checks.map((c: any) => [c.name, c.state])).to.deep.equal([["red", "failed"]]);
+    expect(await stageGates(push)).to.deep.equal([]);
   });
 });
