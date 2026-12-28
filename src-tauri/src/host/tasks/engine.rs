@@ -65,7 +65,7 @@ pub(super) struct RunCtx {
     agents: BTreeMap<String, String>,
     /// Role id to the `--mcp-config` of its steps: the MCP servers of the extension the workflow came with that the role names.
     mcp: BTreeMap<String, (String, Vec<String>)>,
-    workflow: Workflow,
+    pub(super) workflow: Workflow,
     roles: Vec<Role>,
     task: String,
     ticket: String,
@@ -872,8 +872,6 @@ impl Tasks {
     /// One pass over a run. See the module.
     pub(super) fn engine_pass(&self, run_id: &str) {
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
-        #[cfg(test)]
-        self.check_work.passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Tests: a run a test is setting up by SQL is left alone by the engine until the test lets it go (no pass may read a half-made state)
         #[cfg(test)]
         if PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r == run_id) {

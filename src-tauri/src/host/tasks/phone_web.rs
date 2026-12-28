@@ -866,6 +866,10 @@ impl Tasks {
                         let title = self.task(&g.task_id).map(|t| t.title).unwrap_or_default();
                         let run = g.run.as_deref().and_then(|r| self.wfrun_get(r).ok()).map(|r| r.name);
                         let mut v = json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.label.as_ref().or(g.stage.as_ref()), "createdAt": g.created_at });
+                        // that a check fixer changed files, and whether deciding ones are among them: no check's name
+                        if let Some(c) = &g.check_fix {
+                            v["checkFix"] = json!(c);
+                        }
                         // all of what a push gate sends, as the Desktop shows it: the page writes it as text
                         if let Some(p) = &g.push {
                             v["push"] = json!(p);
@@ -1241,6 +1245,24 @@ mod tests {
         assert_eq!((status, v["code"].as_str()), (409, Some("decided")));
         // an empty PIN takes it away
         assert!(!set(&t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap().pin_set);
+    }
+
+    /// A gate says on the phone that a check fixer changed files, with the name of no check.
+    #[test]
+    fn a_phone_is_told_that_a_check_fixer_changed_files() {
+        let (t, d, port) = on("check-fix", json!({ "reply": "", "actions": [] }));
+        let token = pair(&t, port, "Pixel");
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let task = t.create(&NewTask { title: "Ship it".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        let stages = [crate::host::store::RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![] }];
+        let run = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &crate::host::audit::Signer::test()).unwrap();
+        t.store.gate_ensure_stage(&task.id, &run.id, "s1", "Review", None).unwrap();
+        let shown = || serde_json::from_str::<Value>(&get(port, "/v1/overview", &token).1).unwrap()["gates"][0].clone();
+        assert!(shown().get("checkFix").is_none());
+        t.store.conn_for_tests().execute_batch(r#"UPDATE wf_run_stages SET checks = '{"changed":"deciding","rows":[{"name":"check-canary"}]}'"#).unwrap();
+        let got = shown();
+        assert_eq!(got["checkFix"], json!({ "deciding": true }));
+        assert!(!got.to_string().contains("check-canary"), "{got}");
     }
 
     /// IKE-273: the overview holds all of a push gate, and the phone's approval is bound to what it showed; a push that changes CI files is

@@ -733,3 +733,302 @@ fn a_blocked_push_of_a_later_stage_is_a_pending_gate_of_the_root() {
     let review = t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap();
     assert_eq!(newest_approved(&t, &r), vec![(review.id, Some("Review".to_string()))]);
 }
+
+/// The rig with an approved list of one check, `test`, which a stand-in passes, the repo's folder as the list keeps it, and a push stage
+/// that names the check.
+#[cfg(unix)]
+fn checked_rig(repo: &Repo) -> (Arc<Tasks>, String, Stage) {
+    use crate::host::command_run::{Check, Done as CheckDone, Ended, Output};
+    let p = repo.path();
+    let (t, _) = rig(repo);
+    // an approved list of one check, which a stand-in passes
+    crate::host::runtime::claude::sandbox::reading_for_tests(&repo.data, Some(Some("windows")), true);
+    t.audit_source_for_tests(crate::host::audit::KeySource::Mem(crate::host::audit::MemKeys::new()));
+    *t.check_work.runner.lock().unwrap() = Some(Arc::new(|_: &Check, _: &std::sync::atomic::AtomicBool| CheckDone { ended: Ended::Exited(Some(0)), fenced: false, no_network: false, output: Output::default(), left: None }));
+    let folder = crate::host::repoid::main_worktree(p).unwrap();
+    let body = r#"{"checks":[{"name":"test","command":"npm test","args":["npm","test"],"minutes":1,"required":true}],"prepare":null}"#;
+    let made = super::super::checks::made(&folder).unwrap();
+    let hash = super::super::checks::list_hash(&folder, made.as_deref(), false, body).unwrap();
+    let made = made.map_or("NULL".into(), |m| format!("'{m}'"));
+    t.store.conn_for_tests().execute_batch(&format!("INSERT INTO check_lists VALUES ('cl-1', '{folder}', {made}, '{body}', 0, '{hash}', 'by', 't', NULL)")).unwrap();
+    t.checks_start();
+    let mut s = stage("s1", "built", true);
+    s.checks = vec!["test".into()];
+    (t, folder, s)
+}
+
+/// The engine leaves the run alone until `let_go`.
+#[cfg(unix)]
+fn hold(t: &Tasks, run: &str) {
+    super::engine::PAUSED_RUNS.lock().unwrap().push(run.to_string());
+    drop(t.sched.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
+/// Lets the engine at the run again, and has made one pass over it when this returns.
+#[cfg(unix)]
+fn let_go(t: &Tasks, run: &str) {
+    super::engine::PAUSED_RUNS.lock().unwrap().retain(|x| x != run);
+    t.engine_pass(run);
+}
+
+#[cfg(unix)]
+fn a_hook_on_origin(repo: &Repo, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = repo.bare.join("hooks/pre-receive");
+    std::fs::write(&hook, format!("#!/bin/sh\n{text}\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The row and the word of each check the stage shows. Not the rows of the folder: a run that is done asks for the new content there.
+#[cfg(unix)]
+fn stage_answer(t: &Tasks, run: &str) -> Vec<(Option<String>, String)> {
+    t.wfrun_get(run).unwrap().stages[0].checks.iter().map(|c| (c.id.clone(), c.state.clone())).collect()
+}
+
+#[cfg(unix)]
+fn requests_made(repo: &Repo) -> usize {
+    repo.gh_calls().matches("pr create").count()
+}
+
+/// A push gate of a stage with checks can be approved only for a push stamp at which every one of them passed: one story for each way
+/// new content comes into the gate.
+#[cfg(unix)]
+#[test]
+fn a_push_gate_of_a_checked_stage_is_approved_only_for_content_its_checks_passed_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("gate-checked");
+    repo.stub_gh();
+    let p = repo.path();
+    run(p, &["checkout", "-q", "-b", "fix/k"]);
+    fs_write(p, "c.txt", "new\n");
+    let (t, folder, s) = checked_rig(&repo);
+
+    let rows = || t.store.check_runs_of(&folder).unwrap();
+    let rerun = || {
+        let before = rows().len();
+        t.check_run(&crate::host_proto::CheckRunArgs { folder: folder.clone(), ..Default::default() }, &super::super::items::test_desktop(&repo.data)).unwrap();
+        wait_for("the check to pass", || rows().len() > before && rows().iter().all(|x| x.state == "passed"));
+    };
+    // the folder changes while the gate is read, after the checks were asked
+    let moves = |file: &'static str| {
+        let at = p.join(file);
+        *t.check_work.hook.lock().unwrap() = Some(("pushed-checked", Box::new(move || std::fs::write(at, "moved\n").unwrap())));
+    };
+    let again = |id: &str| {
+        let rev = push_of(&t, id).rev;
+        t.gate_push_retry(id, CLIENT_DESKTOP).unwrap();
+        wait_for("the gate read again", || push_of(&t, id).rev > rev);
+        push_of(&t, id).blocked
+    };
+    let unchecked = Some(unchecked());
+
+    // built, with the content moved meanwhile
+    moves("d.txt");
+    let r = begin(&t, &repo, vec![s]);
+    let g = the_gate(&t, &r);
+    assert_eq!(push_of(&t, &g.id).blocked, unchecked);
+    assert_eq!(Some(t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap_err().message), unchecked);
+    // "Kiểm tra lại": stays while a check does not count, lifted once it passed for this content, with no other run of it
+    assert_eq!(again(&g.id), unchecked);
+    rerun();
+    let before = rows().len();
+    assert_eq!(again(&g.id), None);
+    assert_eq!(rows().len(), before);
+    moves("e.txt");
+    assert_eq!(again(&g.id), unchecked, "the content moved while it was read again");
+    rerun();
+    assert_eq!(again(&g.id), None);
+
+    // an edit measures nothing and lifts nothing; an approval that finds other content refreshes the gate, and runs nothing
+    fs_write(p, "f.txt", "new\n");
+    let shown = push_of(&t, &g.id);
+    t.gate_push_edit(&GatePushEdit { id: g.id.clone(), title: "Other".into(), body: shown.body.clone(), branch: None }, CLIENT_DESKTOP).unwrap();
+    assert_eq!((push_of(&t, &g.id).stamp, push_of(&t, &g.id).blocked), (shown.stamp, None));
+    let before = rows().len();
+    assert_eq!(Some(t.gate_decide(&bound(&gate(&t, &g.id)), CLIENT_DESKTOP).unwrap_err().message), unchecked);
+    assert_eq!((gate(&t, &g.id).state, push_of(&t, &g.id).blocked, rows().len()), (GateState::Pending, unchecked.clone(), before));
+    rerun();
+    assert_eq!(again(&g.id), None);
+
+    // what a check fixer changed is said on a push gate too
+    t.store.conn_for_tests().execute_batch("UPDATE wf_run_stages SET checks = json_set(checks, '$.changed', 'files')").unwrap();
+    assert_eq!(gate(&t, &g.id).check_fix.map(|f| f.deciding), Some(false));
+
+    // a commit of the same content moves the push stamp alone: refused, and "Kiểm tra lại" lifts that with no check run again
+    run(p, &["add", "-A"]);
+    run(p, &["commit", "-q", "-m", "the same content"]);
+    let before = rows().len();
+    assert_eq!(Some(t.gate_decide(&bound(&gate(&t, &g.id)), CLIENT_DESKTOP).unwrap_err().message), unchecked);
+    assert_eq!((again(&g.id), rows().len()), (None, before));
+
+    // a push that finds other content opens the gate again, blocked
+    let hook = repo.bare.join("hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    t.gate_decide(&bound(&gate(&t, &g.id)), CLIENT_DESKTOP).unwrap();
+    pushed_or_failed(&t, &g.id);
+    std::fs::remove_file(&hook).unwrap();
+    fs_write(p, "h.txt", "after\n");
+    run(p, &["add", "h.txt"]);
+    run(p, &["commit", "-q", "-m", "after the approval"]);
+    t.gate_push_retry(&g.id, CLIENT_DESKTOP).unwrap();
+    wait_for("the gate open again", || gate(&t, &g.id).state == GateState::Pending);
+    assert_eq!(push_of(&t, &g.id).blocked, unchecked);
+    assert_eq!(repo.on_origin("fix/k"), None, "nothing left");
+}
+
+/// Gone on with, a stage with checks whose commit went out only finishes it: the same gate, no check run again and no fixer, whatever the
+/// folder holds now or a check said since.
+#[cfg(unix)]
+#[test]
+fn a_push_that_went_out_is_only_finished_when_the_run_goes_on() {
+    use crate::host::command_run::{Check, Done as CheckDone, Ended, Output};
+    const LINK: &str = "https://host/o/r/pull/7";
+    for (name, pr_fails) in [("went-done", false), ("went-no-request", true)] {
+        let repo = Repo::new(name);
+        repo.stub_gh();
+        let p = repo.path();
+        run(p, &["checkout", "-q", "-b", "fix/w"]);
+        fs_write(p, "c.txt", "new\n");
+        let (t, folder, mut s) = checked_rig(&repo);
+        t.role_save(&Role { id: "fixer".into(), name: "Fixer".into(), instruction: "You fix.".into(), ..Default::default() }).unwrap();
+        s.fix_loop = Some(FixLoop { fixer: "fixer".into(), max: 1 });
+        let r = begin(&t, &repo, vec![s]);
+        let g = the_gate(&t, &r);
+        if pr_fails {
+            std::fs::write(repo.root.join("fail"), "").unwrap();
+        }
+        hold(&t, &r.id);
+        t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap();
+        pushed_or_failed(&t, &g.id);
+        assert_eq!(push_of(&t, &g.id).error.is_some(), pr_fails, "{name}");
+        let asked = stage_answer(&t, &r.id);
+        assert!(asked[0].0.is_some() && asked[0].1 == "passed", "{name}: {asked:?}");
+        t.wfrun_cancel(&r.id).unwrap();
+        // since the approval: the folder holds more, and the owner's own run of the check did not pass
+        fs_write(p, "d.txt", "later\n");
+        *t.check_work.runner.lock().unwrap() = Some(Arc::new(|_: &Check, _: &std::sync::atomic::AtomicBool| CheckDone { ended: Ended::Exited(Some(1)), fenced: false, no_network: false, output: Output::default(), left: None }));
+        let rows = || t.store.check_runs_of(&folder).unwrap();
+        let before = rows().len();
+        t.check_run(&crate::host_proto::CheckRunArgs { folder: folder.clone(), ..Default::default() }, &super::super::items::test_desktop(&repo.data)).unwrap();
+        wait_for("the owner's run to fail", || rows().len() > before && rows()[0].state == "failed");
+        t.wfrun_resume(&r.id, CLIENT_DESKTOP).unwrap();
+        assert_eq!(gate(&t, &g.id).state, GateState::Approved, "{name}: the gate stays");
+        let_go(&t, &r.id);
+        if pr_fails {
+            // the stage waits for the pull request, which is all that is left
+            assert_eq!(t.wfrun_get(&r.id).unwrap().state, WfState::Running);
+            t.gate_push_retry(&g.id, CLIENT_DESKTOP).unwrap();
+        }
+        let got = ended(&t, &r.id);
+        assert_eq!((got.state, got.stages[0].note.as_deref()), (WfState::Done, Some(LINK)), "{name}: {:?}", push_of(&t, &g.id));
+        assert_eq!((gate(&t, &g.id).state, requests_made(&repo)), (GateState::Approved, if pr_fails { 2 } else { 1 }), "{name}");
+        assert_eq!((got.stages[0].check_fixes.len(), stage_answer(&t, &r.id)), (0, asked), "{name}: nothing runs again");
+    }
+}
+
+/// A push still going when the run is gone on with keeps its gate and the answer of the checks. Once it lands the stage ends on it; when it
+/// fails, "Thử lại" pushes what was approved.
+#[cfg(unix)]
+#[test]
+fn a_push_that_is_going_keeps_its_gate_when_the_run_goes_on() {
+    const LINK: &str = "https://host/o/r/pull/7";
+    for (name, fails) in [("going", false), ("going-fails", true)] {
+        let repo = Repo::new(name);
+        repo.stub_gh();
+        let p = repo.path();
+        run(p, &["checkout", "-q", "-b", "fix/g"]);
+        fs_write(p, "c.txt", "new\n");
+        let (t, _, s) = checked_rig(&repo);
+        let r = begin(&t, &repo, vec![s]);
+        let g = the_gate(&t, &r);
+        let (held, release) = (repo.root.join("held"), repo.root.join("release"));
+        a_hook_on_origin(&repo, &format!("touch '{}'\ni=0\nwhile [ ! -e '{}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\nexit {}", held.display(), release.display(), u8::from(fails)));
+        hold(&t, &r.id);
+        t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap();
+        wait_for("the push to reach origin", || held.exists());
+        let asked = stage_answer(&t, &r.id);
+        assert!(asked[0].0.is_some() && asked[0].1 == "passed", "{name}: {asked:?}");
+        t.wfrun_cancel(&r.id).unwrap();
+        t.wfrun_resume(&r.id, CLIENT_DESKTOP).unwrap();
+        if !fails {
+            // changed while the push is in flight
+            fs_write(p, "d.txt", "later\n");
+        }
+        let_go(&t, &r.id);
+        assert_eq!((gate(&t, &g.id).state, push_of(&t, &g.id).pushing), (GateState::Approved, true), "{name}");
+        assert_eq!(t.wfrun_get(&r.id).unwrap().state, WfState::Running, "{name}");
+        std::fs::write(&release, "").unwrap();
+        if fails {
+            pushed_or_failed(&t, &g.id);
+            assert!(push_of(&t, &g.id).error.is_some(), "{:?}", push_of(&t, &g.id));
+            assert_eq!((gate(&t, &g.id).state, t.wfrun_get(&r.id).unwrap().state, requests_made(&repo)), (GateState::Approved, WfState::Running, 0));
+            std::fs::remove_file(repo.bare.join("hooks/pre-receive")).unwrap();
+            t.gate_push_retry(&g.id, CLIENT_DESKTOP).unwrap();
+        }
+        let got = ended(&t, &r.id);
+        assert_eq!((got.state, got.stages[0].note.as_deref()), (WfState::Done, Some(LINK)), "{name}: {:?}", push_of(&t, &g.id));
+        assert_eq!((requests_made(&repo), stage_answer(&t, &r.id)), (1, asked), "{name}: nothing runs again");
+    }
+}
+
+/// A push that failed with nothing sent is asked again of a stage with checks; a stage without them keeps the approval.
+#[cfg(unix)]
+#[test]
+fn an_approval_whose_push_sent_nothing_is_dropped_only_for_a_stage_with_checks() {
+    for (name, checks) in [("sent-checked", true), ("sent-plain", false)] {
+        let repo = Repo::new(name);
+        repo.stub_gh();
+        let p = repo.path();
+        run(p, &["checkout", "-q", "-b", "fix/n"]);
+        fs_write(p, "c.txt", "new\n");
+        let (t, _, mut s) = checked_rig(&repo);
+        if !checks {
+            s.checks.clear();
+        }
+        let r = begin(&t, &repo, vec![s]);
+        let g = the_gate(&t, &r);
+        a_hook_on_origin(&repo, "exit 1");
+        hold(&t, &r.id);
+        t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap();
+        pushed_or_failed(&t, &g.id);
+        t.wfrun_cancel(&r.id).unwrap();
+        t.wfrun_resume(&r.id, CLIENT_DESKTOP).unwrap();
+        let now = t.store.gate_stage_get(&r.id, "s1").unwrap().map(|x| (x.id, x.state));
+        assert_eq!(now, (!checks).then(|| (g.id.clone(), GateState::Approved)), "{name}");
+        super::engine::PAUSED_RUNS.lock().unwrap().retain(|x| x != &r.id);
+        t.wfrun_cancel(&r.id).unwrap();
+    }
+}
+
+/// A run ended while its push gate is read and measured gets no gate.
+#[cfg(unix)]
+#[test]
+fn a_run_ended_while_its_push_gate_is_built_gets_no_gate() {
+    let repo = Repo::new("ended-in-build");
+    repo.stub_gh();
+    let p = repo.path();
+    run(p, &["checkout", "-q", "-b", "fix/e"]);
+    fs_write(p, "c.txt", "new\n");
+    let (t, _, mut s) = checked_rig(&repo);
+    s.checks.clear();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<bool>();
+    let me = t.clone();
+    *t.check_work.hook.lock().unwrap() = Some((
+        "built",
+        Box::new(move || {
+            let run = rx.recv().unwrap();
+            // a stage the run does not have is no stage without checks
+            let unknown = me.push_checks(&run, "nope").is_err();
+            me.wfrun_cancel(&run).unwrap();
+            done_tx.send(unknown).unwrap();
+        }),
+    ));
+    let r = begin(&t, &repo, vec![s]);
+    tx.send(r.id.clone()).unwrap();
+    let unknown = done_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    wait_for("the build to end", || t.push.building.lock().unwrap().is_empty());
+    assert!(t.store.gate_stage_get(&r.id, "s1").unwrap().is_none());
+    assert!(unknown);
+}

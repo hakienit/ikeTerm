@@ -191,15 +191,14 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
             return Err(format!("the gate of stage {} is at most {GATE_MAX} characters on one line, with no hidden character", s.id));
         }
     }
-    checks_not_run(w)?;
     if serde_json::to_string(w).map_err(|e| e.to_string())?.len() > WORKFLOW_BYTES_MAX {
         return Err(format!("a workflow is at most {WORKFLOW_BYTES_MAX} bytes"));
     }
     Ok(())
 }
 
-/// Until the engine runs them (V4-4) a stage must never read checked when nothing checks it: no such workflow is saved, started or gone on
-/// with. R10 removes this and both its callers.
+/// On a host that runs no checks (a system or a processor it cannot fence them on) a stage must never read as checked: a workflow with
+/// stage checks is not started there, not gone on with, and no stage of it ends.
 pub fn checks_not_run(w: &Workflow) -> Result<(), String> {
     let Some(s) = w.stages.iter().find(|s| !s.checks.is_empty()) else { return Ok(()) };
     Err(crate::lang::tr(format!("chặng {}: host này chưa chạy được kiểm tra của chặng", s.id), format!("stage {}: this host does not run a stage's checks yet", s.id)))
@@ -485,7 +484,9 @@ pub(crate) mod tests {
         assert!(validate_workflow(&flow(), &here).is_ok());
         let mut checked = flow();
         checked.stages[0].checks = vec!["test".into()];
-        let refused = validate_workflow(&checked, &here).unwrap_err();
+        // kept on every host: one that runs no checks refuses the run of it
+        validate_workflow(&checked, &here).unwrap();
+        let refused = checks_not_run(&checked).unwrap_err();
         assert!(refused.contains("chưa chạy được") || refused.contains("does not run"), "{refused}");
         let mut many: Vec<String> = (0..11).map(|i| format!("c{i}")).collect();
         for bad in [vec!["a\u{200b}b".into()], vec!["a".into(), "A".into()], vec![String::new()], vec![" a".into()], vec!["a ".into()], vec!["x".repeat(41)], std::mem::take(&mut many)] {

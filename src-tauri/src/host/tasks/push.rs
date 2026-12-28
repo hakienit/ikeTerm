@@ -9,7 +9,9 @@
 //! - The push runs on a thread of its own (`push_start`) and writes its result on the gate; a failure keeps the gate approved, with the
 //!   message, and the Desktop retries (`gate.push_retry`). The Desktop edits the text while the gate is pending (`gate.push_edit`).
 //! - The log has ids, the branch, the head, the address (redacted), who decided and the link; never the title, the body or a token.
+use super::check_runs::full_local;
 use super::*;
+use crate::host::repoid;
 use crate::git::review::{self, PrAsk, PushText};
 use crate::host::runtime::cut_text;
 use crate::host::store::clean_url;
@@ -39,6 +41,11 @@ fn bad(m: impl Into<String>) -> ErrorBody {
     err(ErrorCode::InvalidArgs, m)
 }
 
+/// Why a push gate of a stage with checks cannot be approved. It names no check: the phone shows it.
+fn unchecked() -> String {
+    tr("Nội dung này chưa có đủ kiểm tra đạt. Chạy kiểm tra, rồi bấm “Kiểm tra lại”.", "Not every check has passed for this content. Run the checks, then press “Check again”.")
+}
+
 fn look_again() -> String {
     tr("Nội dung push đã đổi; xem lại rồi duyệt", "The push changed; look at it again")
 }
@@ -47,6 +54,46 @@ impl Tasks {
     /// Whether the stage was found to have nothing to push; the mark is taken: the stage ends on it.
     pub(super) fn push_nothing(&self, run: &str, stage: &str) -> bool {
         self.push.nothing.lock().unwrap().remove(&(run.to_string(), stage.to_string()))
+    }
+
+    /// The checks the stage of a push gate requires; `Err`: it asked for some and which cannot be told.
+    fn push_checks(&self, run: &str, stage: &str) -> Result<Vec<String>, ()> {
+        if let Some(ctx) = self.wf_runs.lock().unwrap().get(run) {
+            return ctx.workflow.stages.iter().find(|s| s.id == stage).map(|s| s.checks.clone()).ok_or(());
+        }
+        match self.store.stage_checks_text(run, stage) {
+            Ok(None) => Ok(vec![]),
+            _ => Err(()),
+        }
+    }
+
+    /// Blocks new content of a gate of a stage with checks, unmeasured. A reason of the push part itself stays.
+    fn push_unchecked(&self, run: &str, stage: &str, p: &mut PushGate) {
+        if self.push_checks(run, stage).is_ok_and(|names| names.is_empty()) {
+            return;
+        }
+        p.blocked.get_or_insert_with(unchecked);
+    }
+
+    /// What a gate is about to show, held against the stage's checks: they are asked of the content, and the push part is read again.
+    /// Blocked unless every one passed and nothing moved meanwhile (13.9). Called with no lock held.
+    fn push_measured(&self, cwd: &str, run: &str, stage: &str, p: &mut PushGate, again: impl FnOnce(&PushGate) -> PushGate) {
+        let names = self.push_checks(run, stage);
+        if p.blocked.is_some() || names.as_ref().is_ok_and(Vec::is_empty) {
+            return;
+        }
+        // the folder as the stage's own checks take it
+        let folder = repoid::approved_folder(cwd).filter(|_| full_local(cwd));
+        let passed = names.is_ok_and(|n| folder.is_some_and(|f| self.checks_unmet(&f, None, Some(&n)).is_ok_and(|u| u.unmet.is_empty())));
+        #[cfg(test)]
+        self.at("pushed-checked");
+        let still = passed && {
+            let now = again(p);
+            (&now.stamp, &now.head) == (&p.stamp, &p.head)
+        };
+        if !still {
+            p.blocked = Some(unchecked());
+        }
     }
 
     /// Builds the push gate of a stage on a thread of its own, then asks for a pass over the run. Once for a (run, stage) at a time.
@@ -62,7 +109,8 @@ impl Tasks {
         let (root, label) = (root.clone(), label.to_string());
         let spawned = std::thread::Builder::new().name("push-gate".into()).spawn(move || {
             let title = one_line(&root.title);
-            let p = review::push_payload(me.store.dir(), &root.cwd, &PushText { title: &title, body: &body, branch: None, fallback: &key.0 });
+            let read = || review::push_payload(me.store.dir(), &root.cwd, &PushText { title: &title, body: &body, branch: None, fallback: &key.0 });
+            let mut p = read();
             let going = me.wfrun_get(&key.0).is_ok_and(|r| r.state == crate::host_proto::RunState::Running);
             let mut kick = going;
             if going {
@@ -70,16 +118,25 @@ impl Tasks {
                 if !p.stamp.is_empty() && p.total == 0 && p.paths_total == 0 {
                     me.push.nothing.lock().unwrap().insert(key.clone());
                 } else {
-                    let made = me.store.gate_ensure_stage(&root.id, &key.0, &key.1, &label, Some(&p));
+                    me.push_measured(&root.cwd, &key.0, &key.1, &mut p, |_| read());
+                    #[cfg(test)]
+                    me.at("built");
+                    // looked at again: the read and the measure take a while, and a run that ended in them gets no gate. An end takes `sched`
+                    let made = {
+                        let _one_pass = me.sched.lock().unwrap_or_else(|e| e.into_inner());
+                        me.wfrun_get(&key.0).is_ok_and(|r| r.state == crate::host_proto::RunState::Running).then(|| me.store.gate_ensure_stage(&root.id, &key.0, &key.1, &label, Some(&p)))
+                    };
                     match made {
-                        Ok((gate, made)) => {
+                        // ended meanwhile: the pass asked for below does nothing then, and builds anew for a run gone on with since
+                        None => {}
+                        Some(Ok((gate, made))) => {
                             if made {
                                 me.announce_gate("gate.created", &root, &gate);
                                 let workflow = me.wfrun_get(&key.0).map(|r| r.workflow_id).unwrap_or_default();
                                 me.reaction(json!({ "kind": "wfrun.gate", "task": root.id, "run": key.0, "workflow": workflow, "state": "running", "stage": key.1 }));
                             }
                         }
-                        Err(e) => {
+                        Some(Err(e)) => {
                             // no pass is asked for: it would build again and fail again
                             let _ = me.log.append_linked(None, "gate.push_failed_build", json!({ "run": key.0, "stage": key.1, "error": cut_text(&e, 300) }), me.corr_of(&root.id).as_deref(), None);
                             kick = false;
@@ -121,7 +178,11 @@ impl Tasks {
             self.push_not_busy(&task, &gate, by)?;
             // the folder as it is now: the stamp does not cover the config, the branch or the address
             // ponytail: read on the caller's thread (the phone's request, a request thread), each git command capped
-            let fresh = self.push_fresh(&task, &gate, &p);
+            let mut fresh = self.push_fresh(&task, &gate, &p);
+            // other content than the one whose checks passed: not measured on the request of the one who approves
+            if (&fresh.stamp, &fresh.head) != (&p.stamp, &p.head) {
+                self.push_unchecked(gate.run.as_deref().unwrap_or_default(), gate.stage.as_deref().unwrap_or_default(), &mut fresh);
+            }
             let _one = self.push.lock.lock().unwrap_or_else(|e| e.into_inner());
             let now = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no gate {}", gate.id)))?;
             if now.state != GateState::Pending {
@@ -264,6 +325,7 @@ impl Tasks {
             Err(f) if reopen => {
                 // nothing left: the approval does not hold for what the folder is now
                 let mut fresh = fresh.unwrap_or_else(|| PushGate { pushing: false, ..p.clone() });
+                self.push_unchecked(now.run.as_deref().unwrap_or_default(), now.stage.as_deref().unwrap_or_default(), &mut fresh);
                 fresh.rev = p.rev.saturating_add(1);
                 let _ = self.store.gate_push_reopen(&now.id, &fresh);
                 data["error"] = json!(f.message);
@@ -368,7 +430,9 @@ impl Tasks {
                 let Some(me) = self.me.upgrade() else { return Ok(gate) };
                 let (g, t) = (gate.clone(), task.clone());
                 let _ = std::thread::Builder::new().name("push-gate".into()).spawn(move || {
-                    let fresh = me.push_fresh(&t, &g, &p);
+                    let mut fresh = me.push_fresh(&t, &g, &p);
+                    let (run, stage) = (g.run.clone().unwrap_or_default(), g.stage.clone().unwrap_or_default());
+                    me.push_measured(&t.cwd, &run, &stage, &mut fresh, |f| me.push_fresh(&t, &g, f));
                     let _one = me.push.lock.lock().unwrap_or_else(|e| e.into_inner());
                     // still pending, and as it was read: an edit or a decision in the meantime stands
                     if let Ok(Some(now)) = me.store.gate_get(&g.id)

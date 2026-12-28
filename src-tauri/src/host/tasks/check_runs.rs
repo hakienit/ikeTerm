@@ -74,9 +74,9 @@ pub(super) struct Work {
     /// Tests: how often a content was measured.
     #[cfg(test)]
     pub(super) measures: std::sync::atomic::AtomicUsize,
-    /// Tests: the passes of the engine.
+    /// Tests: the runs that show a row cannot be read.
     #[cfg(test)]
-    pub(super) passes: std::sync::atomic::AtomicUsize,
+    pub(super) lookup_lost: AtomicBool,
     #[cfg(test)]
     pub(super) hook: Mutex<Option<Hook>>,
     /// Tests only: the folder and `by` of each ended work that asked for checks.
@@ -91,6 +91,8 @@ struct Now {
     stop: Arc<AtomicBool>,
     /// "Dừng" was pressed on it: the host's end sets `stop` too, and is no press.
     pressed: bool,
+    /// Its run was cancelled: it ends stopped, also when it was about to go back in line.
+    cancelled: bool,
     /// The stop for all automatic work told it to end: its row reads so.
     swept: bool,
 }
@@ -211,6 +213,11 @@ fn preparing<'a>(ctx: &Ctx<'a>, row: &CheckRunRow) -> Option<&'a CheckRunRow> {
 /// Said first of a run that did not go while the owner has the fence turned off.
 fn fence_off() -> String {
     tr("Máy này đang tắt hàng rào nên lệnh kiểm tra không chạy. Bật hàng rào rồi chạy lại.", "The fence is turned off on this machine, so the check command is not run. Turn the fence on, then run again.")
+}
+
+/// Said where the owner's switch for fenced runs only refuses a check, on a machine that cannot fence one.
+fn only_fenced_off() -> String {
+    tr("Máy này không rào được lệnh kiểm tra, mà “Chỉ chạy khi có hàng rào” đang bật, nên lệnh không được chạy.", "This machine cannot fence check commands and “Only run when fenced” is on, so the command is not run.")
 }
 
 /// The command of the list that `row` was asked with: its arguments, its time limit and its ports.
@@ -341,8 +348,8 @@ impl Tasks {
             }
             let Some(row) = row else { return Some(unmet_of(name, "never")) };
             match self.stale_of(row, &ctx) {
-                // the folder is gone: its last results stand, since there is no content to look at
-                Some("unmeasured") if gone => (row.state != "passed").then(|| unmet_of(name, &row.state)),
+                // the folder is gone: its last results stand for "Xong", since there is no content to look at; never for a stage
+                Some("unmeasured") if gone && names.is_none() => (row.state != "passed").then(|| unmet_of(name, &row.state)),
                 Some(_) => Some(unmet_of(name, "stale")),
                 None => (row.state != "passed").then(|| unmet_of(name, &row.state)),
             }
@@ -698,7 +705,7 @@ impl Tasks {
         ctx.content.get_or_init(|| self.measure(ctx.folder))
     }
 
-    fn measure(&self, folder: &str) -> Result<Content, String> {
+    pub(super) fn measure(&self, folder: &str) -> Result<Content, String> {
         let got = crate::git::content::read(self.store.dir(), folder);
         #[cfg(test)]
         {
@@ -764,8 +771,8 @@ impl Tasks {
                 // has nothing to turn on
                 if ctx.state.set.off && ctx.state.missing.is_none() && (unpressed || only.is_some()) {
                     fence_off()
-                } else if let Some(only) = only {
-                    only
+                } else if only.is_some() {
+                    only_fenced_off()
                 } else if unpressed && restarted {
                     tr("App đã khởi động lại khi kiểm tra đang chờ. Bấm “Chạy lại” để chạy không rào.", "The app restarted while the check was waiting. Press “Run again” to run it without the fence.")
                 } else if unpressed {
@@ -793,7 +800,7 @@ impl Tasks {
                     // in the app's language; a fence turned off is said only where the switch refuses: without the switch the press runs
                     _ if row.folder == row.repo => match sandbox::refusal(ctx.state) {
                         Some(_) if ctx.state.set.off && ctx.state.missing.is_none() => fence_off(),
-                        Some(_) => tr("Máy này không rào được lệnh kiểm tra, mà “Chỉ chạy khi có hàng rào” đang bật, nên lệnh không được chạy.", "This machine cannot fence check commands and “Only run when fenced” is on, so the command is not run."),
+                        Some(_) => only_fenced_off(),
                         None if !sandbox::fences(ctx.state) => tr("Lệnh chuẩn bị chưa chạy đạt ở thư mục chính của repo. Bấm “Chạy lại” để chạy không rào.", "The setup command has not passed in the repo's own folder yet. Press “Run again” to run it without the fence."),
                         None => tr("Lệnh chuẩn bị chưa chạy đạt ở thư mục chính của repo. Bấm “Chạy lại” để chạy nó.", "The setup command has not passed in the repo's own folder yet. Press “Run again” to run it."),
                     },
@@ -1184,7 +1191,7 @@ impl Tasks {
             match self.store.check_run_gate(&row.id, |row| may_start(&state, &list, row), Some(&running)) {
                 Ok(CheckGate::Open) => {
                     self.check_place_taken();
-                    *now = Some(Now { id: row.id.clone(), folder: row.folder.clone(), stop: stop.clone(), pressed: false, swept: false });
+                    *now = Some(Now { id: row.id.clone(), folder: row.folder.clone(), stop: stop.clone(), pressed: false, cancelled: false, swept: false });
                 }
                 Ok(CheckGate::Ended(ended)) => {
                     drop((now, starting));
@@ -1203,8 +1210,8 @@ impl Tasks {
         // a lần chạy that started while this was looked at: it waits again, as if the run had been seen
         if self.headless_in(&row.folder) {
             let mut now = self.check_work.now.lock().unwrap();
-            // a press that came meanwhile is kept; the host's end is none, and leaves the row for the next one
-            let stopped = now.as_ref().is_some_and(|run| run.pressed);
+            // a press or a cancel that came meanwhile is kept; the host's end is neither, and leaves the row for the next one
+            let stopped = now.as_ref().is_some_and(|run| run.pressed || run.cancelled);
             let back = if stopped { CheckRunRow { state: "stopped".into(), ended_at: Some(now_iso()), ..row } } else { row };
             let written = self.store.check_run_update(&back, "running");
             *now = None;
@@ -1368,17 +1375,22 @@ impl Tasks {
 
     /// The state of a row changed: every client of a run whose stage shows it hears, and the run is looked at again.
     fn check_moved(&self, id: &str) {
-        match self.store.runs_showing_check(id) {
+        let shown = self.store.runs_showing_check(id);
+        #[cfg(test)]
+        let shown = if self.check_work.lookup_lost.load(Ordering::SeqCst) { Err(String::new()) } else { shown };
+        match shown {
             Ok(runs) => {
                 for run in runs {
                     self.push_run(&run);
                     self.kick_run(&run);
                 }
             }
-            // which runs show it cannot be read: each open one is looked at again, since this may be its only wake
+            // which runs show it cannot be read: each run this host knows as going is looked at again, later if need be, since this may be its
+            // only wake
             Err(_) => {
-                for run in self.store.wfruns_open().unwrap_or_default() {
-                    self.kick_run(&run);
+                let going: Vec<String> = self.wf_runs.lock().unwrap().keys().cloned().collect();
+                for run in going {
+                    self.kick_later(&run);
                 }
             }
         }
@@ -1388,7 +1400,7 @@ impl Tasks {
     /// written down. The stop for all automatic work ends its own rows (`check_sweep`). A row that cannot be written stays.
     pub(super) fn check_cancel(&self, id: &str) {
         // held over the read and the write, as in `check_stop`
-        let now = self.check_work.now.lock().unwrap();
+        let mut now = self.check_work.now.lock().unwrap();
         let Ok(Some(row)) = self.store.check_run(id) else { return };
         if row.pressed {
             return;
@@ -1400,7 +1412,8 @@ impl Tasks {
                 self.check_ended(&stopped);
                 self.checks_wake();
             }
-        } else if let Some(run) = now.as_ref().filter(|run| run.id == id) {
+        } else if let Some(run) = now.as_mut().filter(|run| run.id == id) {
+            run.cancelled = true;
             run.stop.store(true, Ordering::SeqCst);
         }
     }

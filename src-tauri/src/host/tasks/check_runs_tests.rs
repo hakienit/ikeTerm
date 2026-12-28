@@ -399,7 +399,9 @@ fn the_owners_switch_and_a_host_that_cannot_fence() {
     let got = last(&r);
     assert_eq!((got.state.as_str(), got.reason.as_deref()), ("refused", Some("fence")));
     let state: SandboxState = sandbox::check_state(&r.d);
-    assert_eq!(got.message, sandbox::refusal(&state));
+    // in the app's language; the refusal of a run or a gate is the older English one
+    assert!(sandbox::refusal(&state).is_some());
+    assert_eq!(got.message, Some(super::only_fenced_off()));
     assert_eq!(ran(&r).len(), 1);
 }
 
@@ -1830,7 +1832,7 @@ fn a_put_that_is_refused_writes_neither_a_role_nor_the_workflow() {
         (&q, vec![lib_role("third", "T"), lib_role("extra", "E")], ErrorCode::InvalidArgs),
         (&q, vec![lib_role("third", "T"), lib_role("third", "T")], ErrorCode::InvalidArgs),
         (&q, vec![lib_role("third", "")], ErrorCode::InvalidArgs),
-        (&flow("wf-q", "third", &["test"]), vec![lib_role("third", "T")], ErrorCode::InvalidArgs),
+        (&flow("wf-q", "third", &["a", "A"]), vec![lib_role("third", "T")], ErrorCode::InvalidArgs),
         (&same_name, vec![lib_role("third", "T")], ErrorCode::Exists),
     ] {
         assert_eq!(put(&r, w, roles, None).unwrap_err().code, code, "{w:?}");
@@ -3680,4 +3682,41 @@ fn a_close_whose_checks_cannot_be_read_or_whose_key_cannot_be_used_closes_nothin
     assert_eq!(next.item_close_by(&item, &r.desk, now.status, now.rev, Some(&shown)).unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(r.t.store.item_get(&item).unwrap().unwrap().rev, now.rev);
     assert_eq!(over_rows(&r, &item), []);
+}
+
+#[test]
+fn a_folder_that_is_gone_is_never_passed_for_a_stage() {
+    let r = rig("gone-stage");
+    one(&r);
+    press(&r);
+    r.t.checks_pass();
+    let names = ["test".to_string()];
+    let unmet = |names: Option<&[String]>| r.t.checks_unmet(&r.repo, None, names).unwrap().unmet.into_iter().map(|u| u.state).collect::<Vec<_>>();
+    assert_eq!((unmet(Some(&names)), unmet(None)), (vec![], vec![]));
+    std::fs::rename(&r.repo, r.d.join("moved")).unwrap();
+    // "Xong" keeps the last results; a stage takes none of a folder nobody can read
+    assert_eq!((unmet(Some(&names)), unmet(None)), (vec!["stale".to_string()], vec![]));
+}
+
+#[test]
+fn a_cancel_is_not_lost_when_the_row_was_about_to_go_back_in_line() {
+    let r = rig("back-cancelled");
+    one(&r);
+    let id = press(&r).id;
+    // as a row a stage asked for: a cancel leaves a pressed one
+    sql(&r, "UPDATE check_runs SET pressed = 0");
+    let (repo, row_id) = (r.repo.clone(), id.clone());
+    let run: Arc<Mutex<Option<Execution>>> = Default::default();
+    let started = run.clone();
+    at(&r, "taken", move |t| {
+        *started.lock().unwrap() = Some(hang_in(t, &repo));
+        t.check_cancel(&row_id);
+    });
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "stopped");
+    let run = run.lock().unwrap().take().unwrap();
+    over(&r, &run);
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "stopped");
+    assert!(ran(&r).is_empty());
 }

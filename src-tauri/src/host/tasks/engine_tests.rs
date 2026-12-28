@@ -2951,7 +2951,7 @@ fn checked(name: &str, checks: &[&str], prepare: bool) -> Checked {
 }
 
 impl Checked {
-    /// A workflow of one stage with one step, saved as something else wrote it: no host takes stage checks from a client yet.
+    /// A workflow of one stage with one step, written to the store as it is.
     fn flow(&self, id: &str, checks: &[&str], fix: Option<u32>, gate: &str) {
         let mut s = stage("s1", Arrangement::Sequence, &[("a", "dev", "work")]);
         s.checks = checks.iter().map(|c| (*c).into()).collect();
@@ -3554,6 +3554,8 @@ fn a_run_does_not_go_on_while_a_check_of_it_is_still_being_stopped() {
     assert_eq!((e.code, e.message.contains("still stopping")), (ErrorCode::Exists, true), "{}", e.message);
     c.linger.store(false, Ordering::SeqCst);
     c.wait_states(&r.id, &[("test", "stopped")]);
+    // the row is written just before the worker is done with it
+    wait_for("the check to be over", || !c.t.stage_checks_stopping(&r.id).unwrap());
     c.hold_checks.store(false, Ordering::SeqCst);
     c.t.wfrun_resume(&r.id, "desktop").unwrap();
     assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
@@ -3700,4 +3702,173 @@ fn a_row_the_stage_made_stays_its_own_when_the_one_it_was_measured_against_ended
     wait_for("the stage's own row to go", || c.rows() == 2 && c.states(&r.id) == [("test".to_string(), "running".to_string())]);
     c.t.wfrun_cancel(&r.id).unwrap();
     c.wait_states(&r.id, &[("test", "stopped")]);
+}
+
+/// Ends the held check fixer as one that succeeded.
+fn fixer_ends(c: &Checked) {
+    let sink = c.held.lock().unwrap().remove(0);
+    sink.event(RunEvent::Finished { outcome: Outcome::Succeeded, result: Some(answer("done", &[], json!({}))), exit_code: None });
+}
+
+/// A stage whose check does not pass at first, so that a check fixer runs; the fixer leaves `edit` in the folder and the check passes
+/// then. `meanwhile` is SQL run while the fixer works. The stage's own gate follows.
+fn gate_after_fixer(name: &str, edit: Option<(&str, &str)>, meanwhile: Option<&str>) -> (Checked, WorkflowRun, Gate) {
+    let c = checked(name, &["test"], false);
+    c.flow("wf", &["test"], Some(1), "Review");
+    c.codes.lock().unwrap().push_back(1);
+    c.hold_fixer.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    wait_for("the check fixer", || c.held.lock().unwrap().len() == 1);
+    if let Some((file, text)) = edit {
+        std::fs::write(c.repo.join(file), text).unwrap();
+    }
+    if let Some(sql) = meanwhile {
+        c.t.store.conn_for_tests().execute_batch(sql).unwrap();
+    }
+    fixer_ends(&c);
+    wait_for("the gate", || c.t.store.gate_stage_get(&r.id, "s1").unwrap().is_some());
+    let gate = c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap();
+    (c, r, gate)
+}
+
+#[test]
+fn a_gate_says_that_a_check_fixer_changed_files() {
+    let start_gone = "UPDATE wf_run_stages SET checks = json_remove(checks, '$.start')";
+    for (name, edit, meanwhile, deciding) in [
+        ("note-none", None, None, None),
+        ("note-files", Some(("a.txt", "two\n")), None, Some(false)),
+        ("note-deciding", Some(("package.json", "{}\n")), None, Some(true)),
+        // nothing says what was there before
+        ("note-no-start", None, Some(start_gone), Some(true)),
+        ("note-no-flag", Some(("a.txt", "two\n")), Some("UPDATE wf_run_stages SET checks = json_remove(checks, '$.startFlagged')"), Some(true)),
+    ] {
+        let (c, _, g) = gate_after_fixer(name, edit, meanwhile);
+        assert_eq!(g.check_fix.as_ref().map(|f| f.deciding), deciding, "{name}");
+        // every reader of gates, and the text of the stage read back; no pass writes over what is edited here
+        pause_run(&c.t, g.run.as_deref().unwrap());
+        let listed = c.t.gate_list(&GateList::default()).unwrap();
+        assert_eq!(listed[0].check_fix.as_ref().map(|f| f.deciding), deciding, "{name}");
+        for text in ["not json", "[]"] {
+            c.t.store.conn_for_tests().execute("UPDATE wf_run_stages SET checks = ?1", [text]).unwrap();
+            assert_eq!(c.t.store.gate_get(&g.id).unwrap().unwrap().check_fix.map(|f| f.deciding), Some(true), "{name} {text}");
+        }
+        c.t.store.conn_for_tests().execute_batch("UPDATE wf_run_stages SET checks = NULL").unwrap();
+        assert!(c.t.store.gate_get(&g.id).unwrap().unwrap().check_fix.is_none(), "{name}");
+        resume_run(g.run.as_deref().unwrap());
+    }
+}
+
+#[test]
+fn a_stage_that_ran_no_check_fixer_has_no_note() {
+    let c = checked("note-no-fixer", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "Review");
+    let r = c.begin("wf", "desktop");
+    wait_for("the gate", || c.t.store.gate_stage_get(&r.id, "s1").unwrap().is_some());
+    assert!(c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap().check_fix.is_none());
+}
+
+/// An approval of a stage that had not ended when its run did counts no more; one whose push is going stays, for its result.
+#[test]
+fn going_on_with_a_run_drops_the_approval_of_a_stage_that_had_not_ended() {
+    let pushing = serde_json::to_string(&crate::host_proto::PushGate { pushing: true, ..Default::default() }).unwrap();
+    for (name, going) in [("approval-dropped", false), ("approval-pushing", true)] {
+        let (c, r, g) = gate_after_fixer(name, Some(("a.txt", "two\n")), None);
+        pause_run(&c.t, &r.id);
+        c.t.gate_decide(&GateDecide { id: g.id.clone(), approve: true, ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        c.t.wfrun_cancel(&r.id).unwrap();
+        if going {
+            c.t.store.conn_for_tests().execute("UPDATE gates SET push = ?1", [&pushing]).unwrap();
+        }
+        c.t.wfrun_resume(&r.id, "desktop").unwrap();
+        let now = c.t.store.gate_stage_get(&r.id, "s1").unwrap();
+        assert_eq!(now.map(|x| x.id), going.then(|| g.id.clone()), "{name}");
+        resume_run(&r.id);
+        if !going {
+            c.t.kick_run(&r.id);
+            wait_for("the gate asked again", || c.t.store.gate_stage_get(&r.id, "s1").unwrap().is_some());
+            let again = c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap();
+            assert_eq!(again.state, GateState::Pending);
+            assert_ne!(again.id, g.id);
+            // what the check fixer changed is still said: going on keeps it
+            assert_eq!(again.check_fix.map(|f| f.deciding), Some(false));
+        }
+    }
+}
+
+#[test]
+fn a_run_that_joined_a_check_does_not_go_on_while_that_check_is_being_killed() {
+    let c = checked("joined-stop", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    c.linger.store(true, Ordering::SeqCst);
+    let first = c.begin("wf", "desktop");
+    c.wait_states(&first.id, &[("test", "running")]);
+    let second = c.begin("wf", "desktop");
+    let id = |run: &str| c.stage(run).checks.first().and_then(|x| x.id.clone());
+    wait_for("the second run to join", || id(&second.id) == id(&first.id));
+    c.t.wfrun_cancel(&second.id).unwrap();
+    c.t.wfrun_cancel(&first.id).unwrap();
+    let e = c.t.wfrun_resume(&second.id, "desktop").unwrap_err();
+    assert_eq!((e.code, e.message.contains("still stopping")), (ErrorCode::Exists, true), "{}", e.message);
+    c.linger.store(false, Ordering::SeqCst);
+    wait_for("the check to be over", || !c.t.stage_checks_stopping(&second.id).unwrap());
+    c.hold_checks.store(false, Ordering::SeqCst);
+    c.t.wfrun_resume(&second.id, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &second.id).state, WfState::Done, "{:?}", c.stage(&second.id));
+}
+
+#[test]
+fn a_stage_goes_on_when_the_runs_that_show_a_row_cannot_be_read() {
+    let c = checked("lookup-lost", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    c.t.check_work.lookup_lost.store(true, Ordering::SeqCst);
+    c.hold_checks.store(false, Ordering::SeqCst);
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done, "{:?}", c.stage(&r.id));
+}
+
+/// The folder is away for the one look whether it is there, and back before the answer is compared: a stage takes no result of content
+/// nobody looked at.
+#[test]
+fn a_stage_takes_no_result_of_a_folder_that_is_away_as_it_is_looked_at() {
+    let c = checked("back-again", &["test"], false);
+    c.flow("wf", &["test"], None, "");
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    c.wait_states(&r.id, &[("test", "running")]);
+    // the check passes on what was there; then the content changes, and the folder is away as it is looked at
+    let (t, repo, away) = (c.t.clone(), c.repo.clone(), c.d.join("away"));
+    *c.t.check_work.hook.lock().unwrap() = Some((
+        "measuring",
+        Box::new(move || {
+            std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+            std::fs::rename(&repo, &away).unwrap();
+            *t.check_work.hook.lock().unwrap() = Some(("answering", Box::new(move || std::fs::rename(&away, &repo).unwrap())));
+        }),
+    ));
+    c.hold_checks.store(false, Ordering::SeqCst);
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Failed, "{:?}", c.stage(&r.id));
+    assert_eq!(c.states(&r.id), [("test".to_string(), "stale".to_string())]);
+    // a stage with no fix loop has no use for the content before its checks, and does not measure it
+    let kept = c.t.store.stage_checks_text(&r.id, "s1").unwrap().unwrap();
+    assert!(kept.contains("\"rows\"") && !kept.contains("\"start\""), "{kept}");
+}
+
+#[test]
+fn a_gate_says_deciding_when_either_is_not_empty() {
+    let c = checked("note-either", &["test"], false);
+    c.flow("wf", &["test"], Some(1), "Review");
+    std::fs::write(c.repo.join("package.json"), "{}\n").unwrap();
+    c.codes.lock().unwrap().push_back(1);
+    c.hold_fixer.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    wait_for("the check fixer", || c.held.lock().unwrap().len() == 1);
+    std::fs::remove_file(c.repo.join("package.json")).unwrap();
+    std::fs::write(c.repo.join("a.txt"), "two\n").unwrap();
+    fixer_ends(&c);
+    wait_for("the gate", || c.t.store.gate_stage_get(&r.id, "s1").unwrap().is_some());
+    let gate = c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap();
+    assert_eq!(gate.check_fix.map(|f| f.deciding), Some(true));
 }

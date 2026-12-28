@@ -171,6 +171,12 @@ function decidable(title, sub, detail, kind, id, may, extra = {}) {
   const small = document.createElement("small");
   small.textContent = sub;
   li.append(small);
+  if (extra.fixed) {
+    const warn = document.createElement("p");
+    warn.className = "warn";
+    warn.textContent = extra.fixed;
+    li.append(warn);
+  }
   if (detail) {
     const pre = document.createElement("pre");
     pre.className = "detail";
@@ -231,6 +237,10 @@ function proposalLine(p, may, profileRev) {
 const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt chặng" };
 function gateLine(g, may) {
   const where = g.run ? "Lần chạy " + g.run + (g.stage ? " · " + g.stage : "") : "Task " + g.task;
+  // a check fixer changed files after the steps: said wherever the gate can be approved
+  const fixed = g.checkFix
+    ? "Người sửa đã đổi tệp sau khi các bước chạy xong." + (g.checkFix.deciding ? " Trong các tệp đã đổi có tệp quyết định kiểm tra chạy gì." : "")
+    : undefined;
   if (g.push) {
     const p = g.push;
     const noApprove = p.blocked
@@ -245,10 +255,10 @@ function gateLine(g, may) {
       "gate",
       g.id,
       may,
-      { noApprove, bind: { head: p.head, stamp: p.stamp, textHash: p.textHash } },
+      { noApprove, fixed, bind: { head: p.head, stamp: p.stamp, textHash: p.textHash } },
     ];
   }
-  return [(GATE[g.kind] ?? String(g.kind)) + ": " + (g.title || g.task), where, "", "gate", g.id, may];
+  return [(GATE[g.kind] ?? String(g.kind)) + ": " + (g.title || g.task), where, "", "gate", g.id, may, { fixed }];
 }
 
 /** All of what a push gate sends, as text: the page approves only what it shows. */

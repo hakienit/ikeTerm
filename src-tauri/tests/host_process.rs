@@ -87,6 +87,22 @@ fn desktop_dir(name: &str) -> TestDir {
     d
 }
 
+/// Linux fences no check yet: the host does not say it runs a stage's checks, and keeps a workflow that has them. That no run of it
+/// starts there is tested without the real host, which sends no audited command in a test that runs by itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_host_says_no_stage_checks_and_keeps_a_workflow_that_has_them() {
+    let d = desktop_dir("stage-checks");
+    let c = ensure_host(&d, Path::new(EXE)).expect("iketerm-host starts and answers");
+    assert!(!c.hello.caps.iter().any(|x| x == CAP_WORKFLOW_CHECKS), "{:?}", c.hello.caps);
+    let role = Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() };
+    assert!(c.request(Command::RoleSave(role)).unwrap().ok);
+    let step = WorkflowStep { id: "a".into(), role: "dev".into(), task: "work".into() };
+    let stage = Stage { id: "s1".into(), name: "Build".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, checks: vec!["test".into()], steps: vec![step], fix_loop: None, gate: String::new(), push: false };
+    let saved = c.request(Command::WorkflowSave(Workflow { id: "wf-checks".into(), name: "Checked".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
+    assert!(saved.ok, "{saved:?}");
+}
+
 fn spawn_ticker(c: &HostClient, session: &str) {
     let argv: Vec<String> = if cfg!(windows) {
         ["powershell", "-NoProfile", "-Command", "$i=0; while ($true) { 'tick ' + $i; $i++; Start-Sleep -Milliseconds 200 }"].map(String::from).to_vec()

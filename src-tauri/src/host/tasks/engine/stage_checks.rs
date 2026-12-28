@@ -7,6 +7,7 @@
 use super::super::check_runs::{full_local, proven};
 use super::super::checks::{made_now, void_of, Body};
 use super::*;
+use crate::git::content::Content;
 use crate::host::repoid;
 use crate::host::store::CheckRunRow;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,14 @@ struct Kept {
     /// The number of the check fixer made for this answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fix: Option<u32>,
+    /// The content before any check of the stage ran (13.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<String>,
+    #[serde(default, rename = "startFlagged", skip_serializing_if = "Option::is_none")]
+    start_flagged: Option<bool>,
+    /// What check fixers left different: `files`, or `deciding` when a file of those that decide what the checks run is among them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changed: Option<String>,
     /// Why the stage was answered with no check run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<String>,
@@ -67,6 +76,16 @@ pub(super) fn own_rows(raw: &str) -> Vec<String> {
 
 fn not_approved(name: &str) -> String {
     tr(format!("Giai đoạn cần kiểm tra {name} mà repo chưa duyệt."), format!("The stage needs the check {name}, which the repo has not approved."))
+}
+
+/// What check fixers left: `None` when the content is the one of `start`. What cannot be told says the graver word.
+fn changed_word(start: Option<&str>, start_flagged: Option<bool>, now: Option<&Content>) -> Option<String> {
+    let word = match (start, now) {
+        (Some(start), Some(now)) if now.stamp == start => return None,
+        (Some(_), Some(now)) if start_flagged == Some(false) && now.flagged.is_empty() => "files",
+        _ => "deciding",
+    };
+    Some(word.into())
 }
 
 /// The note of a stage that failed on its checks: the names and states that fit, then how many more.
@@ -252,7 +271,11 @@ impl Tasks {
                 // nothing written: the run went on meanwhile, and the pass it asked for may have found this job still here
                 Ok(false) => me.kick_later(&job.0),
                 // what was queued before it failed is run and shown all the same
-                Err(_) => {
+                Err(why) => {
+                    // one line a try, and tries grow apart; a reason that may hold a path is not kept
+                    let why = if why.contains(['/', '\\']) { "not said".to_string() } else { cut_text(&why, NOTE_MAX) };
+                    let corr = me.wfrun_get(&job.0).ok().and_then(|run| me.corr_of(&run.task_id));
+                    let _ = me.log.append_linked(None, "wfrun.checks_failed", json!({ "run": job.0, "stage": job.1, "why": why }), corr.as_deref(), None);
                     me.checks_wake();
                     me.push_run(&job.0);
                     me.kick_later(&job.0);
@@ -304,9 +327,20 @@ impl Tasks {
         if !def.checks.iter().any(|n| unasked(&kept, n)) && kept.rows.iter().any(|r| r.id.as_ref().is_some_and(open)) {
             return Ok(false);
         }
+        // the content before any check of the stage ran: what a check fixer changed is told from it (13.9)
+        let fixed = self.check_fixers(run_id, sid) > 0;
+        if def.fix_loop.is_some() && kept.start.is_none() && kept.rows.is_empty() && !fixed {
+            let start = self.measure(folder).ok();
+            kept.start_flagged = start.as_ref().map(|c| !c.flagged.is_empty());
+            kept.start = start.map(|c| c.stamp);
+        }
         // the folder as it is before the measure, which may take long
         let folder_made = made_now(folder).map_err(|()| "the folder cannot be read".to_string())?;
+        #[cfg(test)]
+        self.at("measuring");
         let measured = self.checks_unmet(folder, None, Some(&def.checks)).map_err(|e| e.message)?;
+        // the content at the answer, when a check fixer ran
+        let at_answer = fixed.then(|| self.measure(folder).ok());
         #[cfg(test)]
         if !kept.rows.is_empty() {
             self.at("answering");
@@ -390,6 +424,9 @@ impl Tasks {
                 (row.exit_code, row.fenced) = ran.map_or((None, None), |r| (r.exit_code, r.fenced));
                 row.flagged = ran.map(|r| r.flagged.clone()).filter(|f| !f.is_empty());
             }
+            if let Some(now) = &at_answer {
+                kept.changed = changed_word(kept.start.as_deref(), kept.start_flagged, now.as_ref());
+            }
         } else {
             // a row asked by another since ours ended is the one to wait for; one that is open stays, since `rows` may be older than it
             for row in kept.rows.iter_mut().filter(|r| going(&r.name) && !r.id.as_ref().is_some_and(open)) {
@@ -402,7 +439,7 @@ impl Tasks {
         }
         let wrote = self.stage_checks_write(run_id, sid, raw.as_deref(), &kept);
         // a row that is not written down would be no cancel's to end
-        if wrote.is_err() {
+        if !matches!(wrote, Ok(true)) {
             for id in &made_here {
                 self.check_cancel(id);
             }
@@ -421,8 +458,10 @@ impl Tasks {
     }
 
     /// Whether a check a stage of the run made itself is still being stopped, after a cancel.
-    pub(super) fn stage_checks_stopping(&self, run: &str) -> Result<bool, String> {
-        Ok(self.store.stage_checks_of_run(run)?.iter().flat_map(|raw| own_rows(raw)).any(|id| self.check_stopping(&id)))
+    pub(in crate::host::tasks) fn stage_checks_stopping(&self, run: &str) -> Result<bool, String> {
+        // every row it still waits for, one it joined too: a resume would join it again
+        let waited = |raw: &String| Kept::read(Some(raw)).rows.into_iter().filter(|r| r.state.is_none()).filter_map(|r| r.id);
+        Ok(self.store.stage_checks_of_run(run)?.iter().flat_map(waited).any(|id| self.check_stopping(&id)))
     }
 }
 

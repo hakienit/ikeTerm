@@ -2047,8 +2047,26 @@ impl Store {
         }
         for st in stages {
             tx.execute("UPDATE wf_run_stages SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2", params![id, st]).map_err(db_err)?;
-            // the answer of its checks goes: they are asked again (what else the text holds stays)
-            tx.execute("UPDATE wf_run_stages SET checks = json_remove(checks, '$.rows', '$.fix', '$.note') WHERE run_id = ?1 AND stage = ?2 AND json_valid(checks)", params![id, st]).map_err(db_err)?;
+            // a push that is going, or whose commit went out: its gate and the answer of the checks stay, and the stage only finishes it
+            let out: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM gates WHERE kind = 'stage' AND run_id = ?1 AND run_stage = ?2 AND state = 'approved' \
+                     AND CASE WHEN json_valid(push) THEN json_extract(push, '$.pushing') IS 1 OR json_extract(push, '$.pushed') IS NOT NULL END)",
+                    params![id, st],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            if !out {
+                // the answer of its checks goes: they are asked again (what else the text holds stays)
+                tx.execute("UPDATE wf_run_stages SET checks = json_remove(checks, '$.rows', '$.fix', '$.note') WHERE run_id = ?1 AND stage = ?2 AND json_valid(checks)", params![id, st]).map_err(db_err)?;
+                // and with it the approval: it does not count for what may be changed from here on. A stage without checks keeps it
+                tx.execute(
+                    "DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND run_stage = ?2 AND state = 'approved' \
+                     AND EXISTS (SELECT 1 FROM wf_run_stages WHERE run_id = ?1 AND stage = ?2 AND checks IS NOT NULL)",
+                    params![id, st],
+                )
+                .map_err(db_err)?;
+            }
             tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2 AND state != 'succeeded'", params![id, st]).map_err(db_err)?;
         }
         tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
@@ -2670,7 +2688,8 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
 /// The last column says a Task is the root of a run. `wf_runs` is scanned for it, `task_id` behind `snapshot`: not for a step, which is no root.
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin, CASE WHEN run_id IS NULL AND plan_id IS NULL THEN tasks.id IN (SELECT task_id FROM wf_runs) ELSE 0 END FROM tasks";
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push,
-    (SELECT CASE WHEN json_valid(s.checks) THEN CAST(json_extract(s.checks, '$.changed') AS TEXT) END FROM wf_run_stages s WHERE s.run_id = gates.run_id AND s.stage = gates.run_stage) FROM gates";
+    (SELECT CASE WHEN s.checks IS NULL THEN NULL WHEN NOT json_valid(s.checks) THEN 'deciding' WHEN json_type(s.checks) <> 'object' THEN 'deciding' \
+     ELSE CAST(json_extract(s.checks, '$.changed') AS TEXT) END FROM wf_run_stages s WHERE s.run_id = gates.run_id AND s.stage = gates.run_stage) FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
     outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped, agent_id, agent_version FROM executions";
@@ -3042,7 +3061,7 @@ mod tests {
         sql(r#"UPDATE wf_run_stages SET checks = '{"rows":[],"changed":7}' WHERE stage = 's1'"#);
         assert_eq!(fix(), Some(CheckFix { deciding: true }), "a value that is no text never breaks the gate list");
         sql("UPDATE wf_run_stages SET checks = 'not json' WHERE stage = 's1'");
-        assert_eq!(fix(), None, "a row that does not read never breaks the gate list");
+        assert_eq!(fix(), Some(CheckFix { deciding: true }), "a row that does not read never breaks the gate list, and says the graver word");
         let _ = std::fs::remove_dir_all(&d);
     }
 
