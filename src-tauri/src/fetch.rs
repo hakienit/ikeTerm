@@ -133,6 +133,8 @@ pub(crate) fn run_capped_to(mut cmd: Command, input: Option<String>, timeout: Du
             return Err(e.to_string());
         }
     }
+    // looked at again soon, then less often: most commands end in a few ms, and a caller runs many of them one after another
+    let mut pause = Duration::from_millis(1);
     let code = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status.code();
@@ -147,7 +149,8 @@ pub(crate) fn run_capped_to(mut cmd: Command, input: Option<String>, timeout: Du
             let _ = child.wait();
             break None;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(50));
     };
     let until = Instant::now() + Duration::from_secs(2);
     Ok(ExecOutput { code, stdout: taken(out, until), stderr: taken(err, until) })

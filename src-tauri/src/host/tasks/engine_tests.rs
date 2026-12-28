@@ -1851,8 +1851,9 @@ fn a_state_that_cannot_be_read_makes_the_next_step_wait_and_never_fail_the_run_a
     assert_eq!(got.stages[1].steps[0].state, StepState::Pending, "the step waits");
     assert_eq!(events_of(&log, "automatic.read_failed").len(), 1, "one line for the whole outage");
     // reads work and the host is running again: the kick alone goes on, with nothing waiting afterwards
-    t.store.fail_guard_for_tests(false);
+    // the stop first, while reads still fail: a kick that reads a stopped host is dropped, and only a re-arm would ask again
     t.store.set_stopped_for_tests(false);
+    t.store.fail_guard_for_tests(false);
     wait_for("the run to go on by the kick", || run_state(&t, &run.id) == WfState::Done);
     wait_for("no kick left", || t.switch.kicks.lock().unwrap().is_empty());
     // a second outage is a second line, and the sweep ends the run that waits in it
