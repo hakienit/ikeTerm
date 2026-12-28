@@ -90,12 +90,12 @@ mod started {
 
     /// A stand-in for a fence that starts: it runs what it is given, the start mark first.
     fn through() -> Result<Fence, String> {
-        Ok(Fence { program: "/usr/bin/env".into(), args: vec![], absent: vec![] })
+        Ok(Fence { program: "/usr/bin/env".into(), args: vec![], ..Default::default() })
     }
 
     /// One that starts and never gets to what it was given.
     fn stuck(then: &str) -> Result<Fence, String> {
-        Ok(Fence { program: "/bin/sh".into(), args: ["-c", then].map(OsString::from).to_vec(), absent: vec![] })
+        Ok(Fence { program: "/bin/sh".into(), args: ["-c", then].map(OsString::from).to_vec(), ..Default::default() })
     }
 
     fn no_way() -> Result<(Box<dyn std::any::Any>, u16), String> {
@@ -301,6 +301,19 @@ mod started {
     }
 
     #[test]
+    fn the_filter_of_a_fence_reaches_what_the_run_starts() {
+        let t = temp("filter");
+        let j = job(&t, "echo in");
+        // a stand-in that says what is at the filter's number, then goes on to what it was given
+        let fenced = |_: &sandbox::RunFolders, _: &Path| {
+            let args = ["-c", "cat <&4; exec \"$@\"", "sh"].map(OsString::from).to_vec();
+            Ok(Fence { program: "/bin/sh".into(), args, filter: Some(b"filter ".to_vec()), ..Default::default() })
+        };
+        let done = j.run_with(true, &AtomicBool::new(false), &fenced, &|_, _, _| no_way());
+        assert_eq!((&done.ended, text(&done).as_str()), (&Ended::Exited(Some(0)), "filter in\n"));
+    }
+
+    #[test]
     fn with_no_fence_or_no_start_mark_the_command_does_not_run() {
         let t = temp("nofence");
         let mut j = job(&t, "touch ran");
@@ -314,7 +327,7 @@ mod started {
             assert!(no(&done), "{then}: {:?}", done.ended);
         }
         // one whose program is not there
-        let gone = |_: &sandbox::RunFolders, _: &Path| Ok(Fence { program: "/no/such/fence".into(), args: vec![], absent: vec![] });
+        let gone = |_: &sandbox::RunFolders, _: &Path| Ok(Fence { program: "/no/such/fence".into(), args: vec![], ..Default::default() });
         assert!(no(&j.run_with(true, &running, &gone, &|_, _, _| no_way())));
         // one that stays: the time limit says there was no fence, not that the check took too long; "Dừng" says stopped
         j.limit = Duration::from_millis(400);
@@ -428,7 +441,7 @@ mod started {
     fn group(t: &Temp) -> (Child, String) {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", "sleep 30 & echo $!; wait"]).current_dir(&t.0).stdout(Stdio::piped());
-        command_fence::session(&mut cmd, None).unwrap();
+        command_fence::session(&mut cmd, None, None).unwrap();
         let mut leader = cmd.spawn().unwrap();
         let mut line = String::new();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(leader.stdout.take().unwrap()), &mut line).unwrap();
@@ -801,7 +814,7 @@ mod started {
         std::os::unix::fs::symlink(dir.join("target"), dir.join("link")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("way")).unwrap();
         let absent: Vec<PathBuf> = ["left", "full", "link", "way/behind", "nothing"].iter().map(|n| dir.join(n)).collect();
-        let fenced = |_: &sandbox::RunFolders, _: &Path| Ok(Fence { program: "/usr/bin/env".into(), args: vec![], absent: absent.clone() });
+        let fenced = |_: &sandbox::RunFolders, _: &Path| Ok(Fence { program: "/usr/bin/env".into(), args: vec![], absent: absent.clone(), ..Default::default() });
         let done = job(&t, "true").run_with(true, &AtomicBool::new(false), &fenced, &|_, _, _| no_way());
         assert_eq!(done.ended, Ended::Exited(Some(0)));
         assert!(!dir.join("left").exists());
@@ -824,7 +837,7 @@ mod started {
         let t = temp("note");
         let data = t.0.join("data");
         let mount = t.0.join("work/never");
-        let fenced = |_: &sandbox::RunFolders, _: &Path| Ok(Fence { program: "/usr/bin/env".into(), args: vec![], absent: vec![mount.clone()] });
+        let fenced = |_: &sandbox::RunFolders, _: &Path| Ok(Fence { program: "/usr/bin/env".into(), args: vec![], absent: vec![mount.clone()], ..Default::default() });
         // the note is written after the start: waited for
         let j = job(&t, &format!("note={}/check-runs/$$.json; until [ -s \"$note\" ]; do sleep 0.05; done; cat \"$note\"; echo; echo $$", data.display()));
         let done = j.run_with(true, &AtomicBool::new(false), &fenced, &|_, _, _| no_way());

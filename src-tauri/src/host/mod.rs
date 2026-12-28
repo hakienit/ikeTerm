@@ -11,6 +11,7 @@ pub mod ceiling;
 pub mod client;
 /// The fence, the proxy and the runner of a check (V4-2, IKE-412); `tasks/check_runs.rs` calls them.
 mod command_fence;
+mod command_filter;
 mod command_proxy;
 mod command_run;
 pub mod desktops;

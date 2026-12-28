@@ -259,8 +259,8 @@ fn run_with(check: &Check, stop: &AtomicBool, timing: Timing, fencing: &Fencing,
     environment(&mut cmd, std::env::vars_os(), check, &tmp.0, go.as_ref().map(|g| g.0.as_path()), port);
     cmd.current_dir(check.folder).stdin(Stdio::null());
 
-    let absent = fence.map(|f| f.absent).unwrap_or_default();
-    let (ended, output, left) = supervise(check, cmd, &absent, stop, timing);
+    let (absent, filter) = fence.map(|f| (f.absent, f.filter)).unwrap_or_default();
+    let (ended, output, left) = supervise(check, cmd, &absent, filter.as_deref(), stop, timing);
 
     remove_mount_points(absent.iter());
     drop(proxy);
@@ -320,7 +320,7 @@ fn collect(mut from: std::io::PipeReader) -> std::io::Result<(Arc<Mutex<Sink>>, 
 }
 
 /// Starts `cmd`, waits for it under the time limit and `stop`, and ends it with all it started.
-fn supervise(check: &Check, mut cmd: Command, absent: &[PathBuf], stop: &AtomicBool, timing: Timing) -> (Ended, Output, Option<Left>) {
+fn supervise(check: &Check, mut cmd: Command, absent: &[PathBuf], filter: Option<&[u8]>, stop: &AtomicBool, timing: Timing) -> (Ended, Output, Option<Left>) {
     let fenced = check.fence.is_some();
     // what the system says of a start that fails: of the fence's program when fenced
     let failed = |e: std::io::Error| (if fenced { Ended::NoFence(command_fence::refuse(&e.to_string())) } else { Ended::NotStarted(e.to_string()) }, Output::default(), None);
@@ -340,7 +340,7 @@ fn supervise(check: &Check, mut cmd: Command, absent: &[PathBuf], stop: &AtomicB
     if stop.load(Ordering::SeqCst) {
         return (Ended::Stopped, Output::default(), None);
     }
-    let mut started = match Running::start(cmd, fenced) {
+    let mut started = match Running::start(cmd, fenced, filter) {
         Ok(s) => s,
         Err(e) => return failed(e),
     };
@@ -428,13 +428,13 @@ struct Running {
 
 #[cfg(unix)]
 impl Running {
-    fn start(mut cmd: Command, fenced: bool) -> std::io::Result<Running> {
+    fn start(mut cmd: Command, fenced: bool, filter: Option<&[u8]>) -> std::io::Result<Running> {
         // `cmd` is dropped here: it holds the writing end of the output, which would never end otherwise
         let (child, mark) = if fenced {
-            let (child, mark) = command_fence::spawn(&mut cmd)?;
+            let (child, mark) = command_fence::spawn(&mut cmd, filter)?;
             (child, Some(mark))
         } else {
-            command_fence::session(&mut cmd, None)?;
+            command_fence::session(&mut cmd, None, None)?;
             (cmd.spawn()?, None)
         };
         Ok(Running { child, mark, marked: !fenced, strays: vec![] })
@@ -639,7 +639,7 @@ impl Drop for Job {
 
 #[cfg(windows)]
 impl Running {
-    fn start(mut cmd: Command, _fenced: bool) -> std::io::Result<Running> {
+    fn start(mut cmd: Command, _fenced: bool, _filter: Option<&[u8]>) -> std::io::Result<Running> {
         use std::os::windows::io::AsRawHandle;
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::JobObjects::*;

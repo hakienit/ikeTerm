@@ -96,8 +96,8 @@ fn a_fence_refuses_a_low_port_and_runs_the_program_after_the_start_mark() {
         assert!(make(3000).is_err());
         return;
     }
-    // WSL is not supported yet
-    if cfg!(target_os = "linux") && wsl_here() {
+    // a Linux machine that is not supported yet
+    if never().is_some() {
         assert!(make(3000).is_err());
         return;
     }
@@ -427,7 +427,7 @@ fn a_temporary_folder_that_is_a_link_gets_no_fence() {
 fn the_way_to_the_proxy_is_one_rule_out() {
     let was: Vec<std::ffi::OsString> = ["-D", "P0=/h", "-p", "(version 1)\n(deny default)\n"].map(Into::into).to_vec();
     let mac = cfg!(target_os = "macos");
-    let mut fence = Fence { program: "/usr/bin/sandbox-exec".into(), args: was.clone(), absent: vec![] };
+    let mut fence = Fence { program: "/usr/bin/sandbox-exec".into(), args: was.clone(), ..Default::default() };
     // a port that is typed, and a socket nothing takes into the fence yet: refused, and no rule
     assert!(fence.reach_proxy(&Way::Port(4000), &[3000, 4000]).is_err());
     assert!(fence.reach_proxy(&Way::Socket("/t/proxy.sock".into()), &[]).is_err());
@@ -529,20 +529,20 @@ fn a_started_program_holds_the_mark_and_nothing_else_of_the_host() {
     let held = fs::File::open("/dev/null").unwrap();
     // SAFETY: a plain call on a descriptor of this test.
     unsafe { libc::fcntl(held.as_raw_fd(), libc::F_SETFD, 0) };
-    let look = format!("[ -e /dev/fd/{} ] && exit 7; [ -e /dev/fd/3 ] && exit 8; exit 0", held.as_raw_fd());
+    let look = format!("[ -e /dev/fd/{} ] && exit 7; [ -e /dev/fd/3 ] && exit 8; [ -e /dev/fd/4 ] && exit 9; exit 0", held.as_raw_fd());
     let argv: Vec<OsString> = ["/bin/sh", "-c", look.as_str()].map(OsString::from).to_vec();
     // the mark's own text, with no fence before it
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", MARK, "sh"]).args(&argv);
-    let (mut child, mark) = spawn(&mut cmd).unwrap();
+    let (mut child, mark) = spawn(&mut cmd, None).unwrap();
     assert!(started(mark));
     let code = child.wait().unwrap().code();
-    assert_eq!(code, Some(0), "7: the host's descriptor came along; 8: the mark's stayed open");
-    let (mut child, mark) = spawn(Command::new("/bin/sh").args(["-c", "exit 0"])).unwrap();
+    assert_eq!(code, Some(0), "7: the host's descriptor came along; 8: the mark's stayed open; 9: something sits where the filter goes");
+    let (mut child, mark) = spawn(Command::new("/bin/sh").args(["-c", "exit 0"]), None).unwrap();
     assert!(!started(mark), "no mark written");
     child.wait().unwrap();
     // a program that is not there: an error, or no mark
-    if let Ok((mut child, mark)) = spawn(&mut Command::new("/no/such/program")) {
+    if let Ok((mut child, mark)) = spawn(&mut Command::new("/no/such/program"), None) {
         assert!(!started(mark));
         child.wait().unwrap();
     }
@@ -563,7 +563,7 @@ fn a_program_does_not_run_when_the_mark_cannot_be_written() {
 fn a_started_program_leads_a_session_of_its_own() {
     use std::process::Stdio;
     // `cat` waits on the pipe this test holds
-    let (mut child, _mark) = spawn(Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null())).unwrap();
+    let (mut child, _mark) = spawn(Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()), None).unwrap();
     let pid = child.id() as libc::pid_t;
     // SAFETY: a plain call about a child of this test.
     let session = unsafe { libc::getsid(pid) };
@@ -599,4 +599,153 @@ fn a_port_something_listens_on_is_taken() {
         assert!(std::time::Instant::now() < until, "{port} stays taken");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+#[test]
+fn never_by_gives_a_reason_for_a_system_no_check_can_be_fenced_on() {
+    let linux = Some("6.8.0-45-generic");
+    assert_eq!((never_by(linux, false, "x86_64"), never_by(linux, false, "aarch64")), (None, None));
+    for (release, marks, arch) in [(Some("5.15.153.1-microsoft-standard-WSL2"), false, "x86_64"), (linux, true, "x86_64"), (None, false, "x86_64"), (linux, false, "riscv64")] {
+        assert_eq!(never_by(release, marks, arch), Some("this system is not supported yet"), "{release:?} {marks} {arch}");
+    }
+    if !cfg!(target_os = "linux") {
+        assert_eq!(never(), None);
+    }
+}
+
+#[test]
+fn bwrap_is_told_to_read_its_filter() {
+    let all = words(&bwrap(&Lists::default(), Path::new("/h/w")).unwrap());
+    let told = all.windows(2).position(|w| w == ["--seccomp", "4"]);
+    assert!(told.is_some() && told < all.iter().position(|a| a == "--"), "{all:?}");
+}
+
+/// What a shell standing in for `bwrap` reads at the filter's number: the bytes given, to their end. The mark still comes by its own.
+#[cfg(unix)]
+#[test]
+fn the_filter_is_read_at_its_number_to_its_end_beside_the_mark() {
+    let bytes: Vec<u8> = (0..=255).collect();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", MARK, "sh", "/bin/sh", "-c", "cat <&4"]).stdout(std::process::Stdio::piped());
+    let (child, mark) = spawn(&mut cmd, Some(&bytes)).unwrap();
+    assert!(started(mark));
+    let done = child.wait_with_output().unwrap();
+    assert!(done.status.success() && done.stdout == bytes, "{done:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_mark_and_the_filter_are_put_right_when_each_sits_at_the_others_number() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let (mark, to_mark) = std::io::pipe().unwrap();
+    let (filter, mut to_filter) = std::io::pipe().unwrap();
+    std::io::Write::write_all(&mut to_filter, b"filter").unwrap();
+    drop(to_filter);
+    let (m, f) = (to_mark.as_raw_fd(), filter.as_raw_fd());
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", MARK, "sh", "/bin/sh", "-c", "cat <&4"]).stdout(std::process::Stdio::piped());
+    // in the child, before what `session` adds: the mark's source to 4 and the filter's to 3. The numbers of the tests are not touched.
+    // SAFETY: only calls that are safe between `fork` and `exec`.
+    unsafe {
+        cmd.pre_exec(move || {
+            let (a, b) = (libc::fcntl(m, libc::F_DUPFD, 10), libc::fcntl(f, libc::F_DUPFD, 10));
+            if libc::dup2(a, 4) == -1 || libc::dup2(b, 3) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    session(&mut cmd, Some(4), Some(3)).unwrap();
+    let child = cmd.spawn().unwrap();
+    drop((to_mark, filter));
+    assert!(started(mark));
+    let done = child.wait_with_output().unwrap();
+    assert_eq!(done.stdout, b"filter", "{done:?}");
+}
+
+/// One program in the real `bwrap` of this machine, behind the fence with this filter: whether the start mark came, and the exit code.
+#[cfg(unix)]
+fn fenced(folder: &Path, filter: Option<&[u8]>, argv: &[&str]) -> (bool, Option<i32>) {
+    let lists = Lists { allow_write: vec![folder.to_path_buf()], ..Default::default() };
+    let argv: Vec<OsString> = argv.iter().map(OsString::from).collect();
+    let mut cmd = bwrap(&lists, folder).unwrap().command(&argv);
+    let (mut child, mark) = spawn(&mut cmd, filter).unwrap();
+    (started(mark), child.wait().unwrap().code())
+}
+
+/// Ends with the error number of making one socket, or of one call by its number; 0: it was made.
+#[cfg(unix)]
+const SOCKET: &str = "socket(my $s, $ARGV[0] + 0, $ARGV[1] + 0, 0) ? exit 0 : exit($! + 0)";
+#[cfg(unix)]
+const CALL: &str = "my @a = map { $_ + 0 } @ARGV; my $n = shift @a; exit(syscall($n, @a) == -1 ? $! + 0 : 0)";
+
+#[cfg(unix)]
+#[test]
+#[ignore = "starts the real `bwrap` of this Linux machine"]
+fn fence_linux_makes_four_families_of_sockets() {
+    if !bwrap_starts() {
+        return;
+    }
+    let t = temp("families");
+    let folder = fs::canonicalize(&t.0).unwrap();
+    let perl = |code: &str, args: &[&str]| [&["/usr/bin/perl", "-e", code][..], args].concat().iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    let outside = |argv: &[String]| Command::new(&argv[0]).args(&argv[1..]).status().unwrap().code();
+    let ours = filter(std::env::consts::ARCH).expect("NOT MEASURED: no filter for this processor");
+    // one instruction, "allow"
+    let open: Vec<u8> = [0x06u16.to_ne_bytes().as_slice(), &[0, 0], &0x7fff_0000u32.to_ne_bytes()].concat();
+    let inside = |filter: &[u8], argv: &[String]| {
+        let (marked, code) = fenced(&folder, Some(filter), &argv.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(marked, "the program did not start in the fence: {argv:?}");
+        code
+    };
+
+    // family 38 first, outside: where the kernel has none, the answer is 97 there too and nothing would be measured
+    let family = perl(SOCKET, &["38", "5"]);
+    assert_eq!(outside(&family), Some(0), "NOT MEASURED: this kernel makes no socket of family 38 outside the fence");
+    assert_eq!(inside(&open, &family), Some(0), "NOT MEASURED: the fence itself, with a filter that allows all, makes no socket of family 38");
+    assert_eq!(inside(&ours, &family), Some(97));
+
+    for (family, kind) in [("1", "1"), ("2", "1"), ("10", "1"), ("16", "3")] {
+        let argv = perl(SOCKET, &[family, kind]);
+        assert_eq!(outside(&argv), Some(0), "NOT MEASURED: this machine makes no socket of family {family} outside the fence");
+        assert_eq!(inside(&ours, &argv), Some(0), "family {family}");
+    }
+
+    // `io_uring_setup` and `keyctl`
+    for args in [&["425", "1", "0"][..], &[if cfg!(target_arch = "aarch64") { "219" } else { "250" }, "0", "-3", "0"]] {
+        let argv = perl(CALL, args);
+        let was = outside(&argv);
+        assert!(was.is_some_and(|code| code != 38), "NOT MEASURED: {args:?} is not there outside the fence: {was:?}");
+        assert_ne!(inside(&open, &argv), Some(38), "NOT MEASURED: {args:?} is not there in the fence without the filter");
+        assert_eq!(inside(&ours, &argv), Some(38), "{args:?}");
+    }
+
+    // the folder shown empty: something is listed there outside, else nothing is measured
+    let var = perl("opendir(my $d, '/usr/local/var') or exit 0; exit((grep { !/^[.][.]?$/ } readdir $d) ? 1 : 0)", &[]);
+    assert_eq!(outside(&var), Some(1), "NOT MEASURED: nothing is listed in /usr/local/var outside the fence");
+    assert_eq!(inside(&ours, &var), Some(0), "/usr/local/var is not empty in the fence");
+
+    let held = perl("exit(!-e '/proc/self/fd/0' ? 2 : -e '/proc/self/fd/3' || -e '/proc/self/fd/4' ? 1 : 0)", &[]);
+    assert_eq!(inside(&ours, &held), Some(0), "the program holds a descriptor of the start");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "starts the real `bwrap` of this Linux machine"]
+fn fence_linux_starts_nothing_without_its_filter() {
+    if !bwrap_starts() {
+        return;
+    }
+    let t = temp("no-filter");
+    let folder = fs::canonicalize(&t.0).unwrap();
+    let ran = folder.join("ran");
+    let argv = ["/usr/bin/touch", ran.to_str().unwrap()];
+    for none in [None, Some(&[][..])] {
+        let (marked, code) = fenced(&folder, none, &argv);
+        assert!(!marked && !ran.exists(), "{none:?}: started, {code:?}");
+    }
+    let ours = filter(std::env::consts::ARCH).expect("NOT MEASURED: no filter for this processor");
+    let (marked, code) = fenced(&folder, Some(&ours), &argv);
+    assert!(marked && code == Some(0) && ran.exists(), "NOT MEASURED: the same fence with its filter does not start: {marked} {code:?}");
 }

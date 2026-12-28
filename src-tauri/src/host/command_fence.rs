@@ -5,6 +5,7 @@
 //! A path is data: it reaches `sandbox-exec` by `-D` and `(param …)` and `bwrap` as an argument of its own, never inside the profile's text.
 
 use crate::git::hardened::{clean_path, find_program};
+use crate::host::command_filter::filter;
 use crate::host::command_proxy::Way;
 use crate::host::runtime::claude::sandbox::{self, RunFolders};
 use crate::host_proto::SandboxState;
@@ -23,6 +24,8 @@ pub const MIN_PORT: u16 = 1024;
 const MARK: &str = r#"printf . >&3 && exec 3>&- && exec "$@""#;
 #[cfg(unix)]
 const MARK_FD: i32 = 3;
+/// The descriptor `bwrap` reads its filter from.
+const FILTER_FD: i32 = 4;
 
 /// The system folders that are there at all inside `bwrap`. `/run`, where the sockets of Docker and of the desktop session lie, is not. Of
 /// Nix there are its store and its profiles.
@@ -64,13 +67,15 @@ pub struct Lists {
 }
 
 /// A fence ready to start a program in.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Fence {
     pub program: PathBuf,
     /// Everything before the program that runs inside.
     pub args: Vec<OsString>,
     /// `bwrap`: names that were not there as the arguments were made, and may be left behind as mount points.
     pub absent: Vec<PathBuf>,
+    /// Linux: what `bwrap` reads at `FILTER_FD`.
+    pub filter: Option<Vec<u8>>,
 }
 
 pub(super) fn refuse(why: &str) -> String {
@@ -263,7 +268,7 @@ pub fn profile(lists: &Lists, ports: &[u16]) -> Result<Fence, String> {
         args.extend(["-D".into(), one]);
     }
     args.extend(["-p".into(), text.into()]);
-    Ok(Fence { program: "/usr/bin/sandbox-exec".into(), args, absent: vec![] })
+    Ok(Fence { program: "/usr/bin/sandbox-exec".into(), args, ..Default::default() })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -294,7 +299,7 @@ fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> 
     }
     // a mount covers the ones made before it, so a folder comes before what it holds
     all.sort_by_key(|(p, mount)| (p.components().count(), *mount as u8));
-    let mut args: Vec<OsString> = ["--new-session", "--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"].map(OsString::from).to_vec();
+    let mut args: Vec<OsString> = ["--new-session", "--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--seccomp", &FILTER_FD.to_string(), "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"].map(OsString::from).to_vec();
     let mut done: Vec<(PathBuf, Mount)> = vec![];
     let (mut absent, mut hidden): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
     for (path, mount) in all {
@@ -347,7 +352,7 @@ fn bwrap_over(lists: &Lists, folder: &Path, system: &[&str], empty: &[&str]) -> 
         args.extend(["--remount-ro".into(), at.into()]);
     }
     args.extend(["--chdir".into(), folder.into(), "--".into()]);
-    Ok(Fence { program: "bwrap".into(), args, absent })
+    Ok(Fence { program: "bwrap".into(), args, absent, filter: None })
 }
 
 /// Whether a Linux is the one inside Windows: `release` is the name of its kernel, `marks` whether what only that one has is there.
@@ -355,10 +360,22 @@ fn wsl(release: &str, marks: bool) -> bool {
     marks || release.to_ascii_lowercase().contains("microsoft")
 }
 
-/// `wsl` of this machine. A kernel name that cannot be read counts as yes.
-fn wsl_here() -> bool {
-    let marks = ["/run/WSL", "/proc/sys/fs/binfmt_misc/WSLInterop"].iter().any(|p| Path::new(p).exists());
-    std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().is_none_or(|release| wsl(&release, marks))
+/// Why no check can ever be fenced on this Linux machine; None elsewhere. Read once per host process.
+pub(super) fn never() -> Option<&'static str> {
+    static NEVER: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *NEVER.get_or_init(|| {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let marks = ["/run/WSL", "/proc/sys/fs/binfmt_misc/WSLInterop"].iter().any(|p| Path::new(p).exists());
+        never_by(std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().as_deref(), marks, std::env::consts::ARCH)
+    })
+}
+
+/// `release`: the kernel's name, None when it cannot be read.
+fn never_by(release: Option<&str>, marks: bool, arch: &str) -> Option<&'static str> {
+    let known = release.is_some_and(|r| !wsl(r, marks)) && filter(arch).is_some();
+    (!known).then_some("this system is not supported yet")
 }
 
 /// The fence of one check on this system: `run` says the folder, `tmp` is the check's temporary folder, `ports` the typed ones, and `st`
@@ -369,13 +386,14 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
     if cfg!(target_os = "macos") {
         profile(&lists, ports)
     } else if cfg!(target_os = "linux") {
-        if wsl_here() {
-            return Err(refuse("this system is not supported yet"));
+        if let Some(why) = never() {
+            return Err(refuse(why));
         }
         let folder = std::fs::canonicalize(&run.folder).map_err(|e| refuse(&e.to_string()))?;
         let mut fence = bwrap(&lists, &folder)?;
         // on the login PATH, which a run gets too, and never inside the folder that is fenced
         fence.program = find_program("bwrap", &clean_path(&folder), &folder).map_err(|e| refuse(&e))?;
+        fence.filter = Some(filter(std::env::consts::ARCH).ok_or_else(|| refuse("this system is not supported yet"))?);
         Ok(fence)
     } else {
         Err(refuse("this system has no fence"))
@@ -406,10 +424,10 @@ impl Fence {
     }
 }
 
-/// Gives what `cmd` starts a session of its own, and leaves it its three standard descriptors and no other of the host but `mark`, which
-/// it gets at the mark's number.
+/// Gives what `cmd` starts a session of its own, and leaves it its three standard descriptors and no other of the host but `mark` and
+/// `filter`, which it gets at their numbers.
 #[cfg(unix)]
-pub fn session(cmd: &mut Command, mark: Option<std::os::fd::RawFd>) -> std::io::Result<()> {
+pub fn session(cmd: &mut Command, mark: Option<std::os::fd::RawFd>, filter: Option<std::os::fd::RawFd>) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: a plain call on a struct of this function.
@@ -427,11 +445,19 @@ pub fn session(cmd: &mut Command, mark: Option<std::os::fd::RawFd>) -> std::io::
             for fd in MARK_FD..top {
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             }
-            // should that pipe sit at the mark's number, a failed `exec` writes there instead, and its first byte is not the mark
-            if let Some(mark) = mark
-                && (libc::dup2(mark, MARK_FD) == -1 || libc::fcntl(MARK_FD, libc::F_SETFD, 0) == -1)
-            {
-                return Err(std::io::Error::last_os_error());
+            // both are copied out of the way before either is put: one may sit at the other's number
+            let aside = |fd: Option<i32>| match fd.map(|fd| libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, FILTER_FD + 1)) {
+                Some(-1) => Err(std::io::Error::last_os_error()),
+                copy => Ok(copy),
+            };
+            // should the error pipe sit at one of the numbers, a failed `exec` writes there instead, and its first byte is not the mark
+            for (from, to) in [(aside(mark)?, MARK_FD), (aside(filter)?, FILTER_FD)] {
+                // the copy `dup2` makes stays open over `exec`
+                if let Some(from) = from
+                    && libc::dup2(from, to) == -1
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -439,16 +465,38 @@ pub fn session(cmd: &mut Command, mark: Option<std::os::fd::RawFd>) -> std::io::
     Ok(())
 }
 
-/// Starts `cmd` in a session of its own (`session`) with the start mark. The file reads the mark (`started`).
+/// Starts `cmd` in a session of its own (`session`) with the start mark, and `filter` to be read at `FILTER_FD`. The file reads the mark
+/// (`started`).
 #[cfg(unix)]
-pub fn spawn(cmd: &mut Command) -> std::io::Result<(std::process::Child, std::io::PipeReader)> {
+pub fn spawn(cmd: &mut Command, filter: Option<&[u8]>) -> std::io::Result<(std::process::Child, std::io::PipeReader)> {
     use std::os::fd::AsRawFd;
-    // both ends close on `exec`: the program's own copy is made in `session`
+    // every end closes on `exec`: the program's own copies are made in `session`
     let (read, write) = std::io::pipe()?;
-    session(cmd, Some(write.as_raw_fd()))?;
+    let filter = match filter {
+        Some(bytes) => {
+            // written whole, which the pipe holds, and closed before the start: what reads it reads to its end
+            let (from, mut to) = std::io::pipe()?;
+            std::io::Write::write_all(&mut to, bytes)?;
+            Some(from)
+        }
+        None => None,
+    };
+    session(cmd, Some(write.as_raw_fd()), filter.as_ref().map(AsRawFd::as_raw_fd))?;
     let child = cmd.spawn()?;
     drop(write);
     Ok((child, read))
+}
+
+/// Tests: whether `bwrap` starts here. With `IKT_FENCE_MUST=1` a machine where it does not fails the test.
+#[cfg(all(unix, test))]
+pub fn bwrap_starts() -> bool {
+    let done = Command::new("bwrap").args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "true"]).output();
+    let works = done.is_ok_and(|o| o.status.success());
+    if !works {
+        assert!(std::env::var_os("IKT_FENCE_MUST").is_none_or(|v| v != "1"), "IKT_FENCE_MUST=1 and `bwrap` does not start here");
+        eprintln!("skipped: `bwrap` does not start here");
+    }
+    works
 }
 
 /// Tests: whether the start mark came, i.e. the fence started. No byte, or another one, and the program did not run behind it.
