@@ -739,6 +739,8 @@ export const en: Record<string, string> = {
   "Gửi tới {name}": "Send to {name}",
   "Tab khác": "Other tab",
   "Bỏ qua": "Dismiss",
+  "Đã bỏ qua": "Skipped",
+  "Đã đóng": "Closed",
   "Hội thoại": "Conversation",
   "Nhắn cho {title}": "Message {title}",
   "Nhắn cho agent… (Enter gửi, Shift+Enter xuống dòng)": "Message the agent… (Enter sends, Shift+Enter adds a line)",

@@ -69,7 +69,7 @@ const STATE_LABEL = {
   running: "Đang chạy",
   succeeded: "Xong",
   failed: "Hỏng",
-  skipped: "Bỏ qua",
+  skipped: "Đã bỏ qua",
   cancelled: "Đã hủy",
   defects_left: "Còn lỗi chặn",
 } as const;

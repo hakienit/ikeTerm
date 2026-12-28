@@ -33,7 +33,7 @@ export const STATE_WORD: Record<string, string> = {
   cancelled: "Đã hủy",
   limit_reached: "Chạm giới hạn",
   pending: "Chờ",
-  skipped: "Bỏ qua",
+  skipped: "Đã bỏ qua",
   defects_left: "Còn lỗi",
   proposed: "Đề xuất",
   approved: "Đã duyệt",

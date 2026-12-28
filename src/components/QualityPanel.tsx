@@ -112,7 +112,7 @@ export function QualityPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>{tr("Repo")}</TableHead>
-                <TableHead className="text-right">{tr("Đóng")}</TableHead>
+                <TableHead className="text-right">{tr("Đã đóng")}</TableHead>
                 <TableHead className="text-right">{tr("Lỗi")}</TableHead>
                 <TableHead className="text-right">{tr("Tỷ lệ")}</TableHead>
               </TableRow>

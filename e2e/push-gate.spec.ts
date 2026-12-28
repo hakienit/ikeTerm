@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 import { callsTo, emit, installTauri, refuseCalls, setFake, stagePushGate, type Fake } from "./mock";
+import { translate } from "../src/lib/translate";
 
 // H2b / IKE-273: the push gate of a workflow stage, as the Desktop shows and decides it (docs/h2b-gated-push-spec.md, AC11, AC16, AC20-AC22, AC28).
 // Written from the contract (8.2 wire, 8.3 UI), before the UI exists. Test ids and button names it relies on:
@@ -915,4 +916,24 @@ test("at the smallest window the buttons of a run stay inside it, clear of the t
       expect(apart, `${id}: ${label} is clear of the title`).toBe(true);
     }
   }
+});
+
+test("in English a skipped stage reads Skipped, and the key of the Inbox button still reads Dismiss", async ({ page }) => {
+  // one Vietnamese key holds one English word: the state has its own, apart from the button
+  expect(translate("en", "Bỏ qua")).toBe("Dismiss");
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(page, { hostWorkflows: true, wfWorkflows: [], wfRuns: [run("Ship it", [{ ...stage("docs", "Docs"), state: "skipped" }])] } as any);
+  const w = (s: string) => translate("en", s);
+  await page
+    .getByRole("group", { name: w("Chế độ xem") })
+    .getByRole("button", { name: "Agents" })
+    .click();
+  await page
+    .getByRole("group", { name: w("Cách xem"), exact: true })
+    .getByRole("button", { name: w("Quy trình"), exact: true })
+    .click();
+  const view = page.getByTestId("workflow-runs");
+  await view.getByTestId("run-wr-1").click();
+  await expect(view.getByTestId("run-stage-docs")).toContainText("Skipped", { timeout: 2000 });
+  await expect(view.getByTestId("run-stage-docs")).not.toContainText("Dismiss");
 });

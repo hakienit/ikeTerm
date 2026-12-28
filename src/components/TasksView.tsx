@@ -738,7 +738,9 @@ export function TasksView({
                             {v && (
                               <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption) text-muted-foreground">
                                 {c.flag === "failed" && <Badge variant="error">{tr("Lỗi")}</Badge>}
-                                <span className="truncate">{jobLabel(v)}</span>
+                                <span className="truncate" title={jobLabel(v)}>
+                                  {jobLabel(v)}
+                                </span>
                               </span>
                             )}
                             {!v && c.given && (
