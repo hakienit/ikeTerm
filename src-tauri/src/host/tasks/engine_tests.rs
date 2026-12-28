@@ -1673,6 +1673,24 @@ fn events_of(log: &EventLog, kind: &str) -> Vec<Value> {
     log.tail(0, 5000).into_iter().filter(|e| e["type"] == kind).map(|e| e["data"].clone()).collect()
 }
 
+/// The end of a run goes over the steps' Tasks and then over every Task of the run: one that cannot be cancelled is counted once.
+#[test]
+fn a_step_task_that_cannot_be_cancelled_is_counted_once_by_the_end_of_its_run() {
+    let (t, log, d) = rig("stop-counted-once");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let run = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    wait_going(&t, &run.id);
+    let task = task_of(&t, &run.id, "s1", "a");
+    t.store.conn_for_tests().execute_batch(&format!("CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", task.id)).unwrap();
+    stop_all(&t);
+    let said = events_of(&log, "automatic.cleanup_failed");
+    assert_eq!(said.iter().find(|x| x["run"] == run.id.as_str()).map(|x| x["left"].clone()), Some(json!(1)), "{said:?}");
+    t.store.conn_for_tests().execute_batch("DROP TRIGGER stuck_task;").unwrap();
+    stop_all(&t);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A workflow with a step that hangs and a stage after it, and one whose first stage ends in a gate.
 fn two_stage_flows(t: &Tasks) {
     let fine = ok("fine", json!({}));

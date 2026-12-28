@@ -2,6 +2,7 @@
 //! Pure: `tasks/evals.rs` reads the rows and the results.
 use crate::host::steprun;
 use crate::host::store::EvalRow;
+use crate::host::workflow::is_fixer_step;
 use crate::host_proto::*;
 use chrono::DateTime;
 use std::collections::{BTreeMap, HashMap};
@@ -47,16 +48,13 @@ impl Kept {
     }
 }
 
-/// The fixer's runs are on the Task of step `.fix`.
-const FIX_STEP: &str = ".fix";
-
 /// The group of a row: its key and its name. Plain tasks (and Plan steps) are the group with no key.
 fn group_of(row: &EvalRow, by: By, kept: &HashMap<String, Kept>) -> (String, String) {
     match by {
         By::Workflow => (row.workflow.clone().unwrap_or_default(), row.workflow_name.clone().unwrap_or_default()),
         By::Role => {
             let k = row.run.as_ref().and_then(|r| kept.get(r));
-            let role = row.role.clone().or_else(|| (row.step.as_deref() == Some(FIX_STEP)).then(|| k.and_then(|k| k.fixers.get(row.stage.as_deref()?).cloned())).flatten());
+            let role = row.role.clone().or_else(|| row.step.as_deref().is_some_and(is_fixer_step).then(|| k.and_then(|k| k.fixers.get(row.stage.as_deref()?).cloned())).flatten());
             let role = role.unwrap_or_default();
             let name = k.and_then(|k| k.names.get(&role).cloned()).unwrap_or_else(|| role.clone());
             (role, name)
@@ -107,7 +105,7 @@ pub fn fold(rows: &[EvalRow], by: By, kept: &HashMap<String, Kept>) -> (BTreeMap
             g.seconds += s;
             g.timed += 1;
         }
-        g.fix_runs += u32::from(row.step.as_deref() == Some(FIX_STEP));
+        g.fix_runs += u32::from(row.step.as_deref().is_some_and(is_fixer_step));
         g.reruns += u32::from(row.attempt > 1);
         for tool in &row.denied {
             *denied.entry(key.clone()).or_default().entry(tool.clone()).or_default() += 1;
@@ -199,6 +197,14 @@ mod tests {
             step("ex-qa", "wr-1", "s1", "b", Some("qa")),
             step("ex-fix", "wr-1", "s1", ".fix", None),
         ]
+    }
+
+    #[test]
+    fn a_check_fixers_run_counts_as_a_fixers_run_under_the_fix_loops_role() {
+        let rows = vec![step("ex-check", "wr-1", "s1", ".checkfix", None)];
+        let (g, _) = fold(&rows, By::Role, &kept());
+        assert_eq!(g.keys().collect::<Vec<_>>(), ["dev"]);
+        assert_eq!(g["dev"].fix_runs, 1);
     }
 
     #[test]

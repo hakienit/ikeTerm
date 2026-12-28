@@ -29,11 +29,12 @@ use super::column_rules::RuleLink;
 use super::switch::{stop_cause, StopCause};
 use crate::lang::tr;
 use crate::host::workflow::{self as wf};
+#[cfg(test)]
+use crate::host::workflow::CHECK_FIXER;
+pub(super) use crate::host::workflow::FIXER;
 use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
 
-/// The step id of the fixer of a stage's fix loop in the Tasks of a run (never a step id of a workflow: those have no dot).
-pub const FIXER: &str = ".fix";
 pub(super) const TASK_MAX: usize = 16 * 1024;
 const TICKET_MAX: usize = 200;
 const NOTE_MAX: usize = 300;
@@ -711,6 +712,7 @@ impl Tasks {
         }
         self.wf_runs.lock().unwrap().remove(id);
         self.kick_settled(id);
+        self.place_drop(&places::Of::Run(id.to_string()));
         let _ = self.store.gates_settle_run(id);
         let run = match before {
             Some(run) => Some(run),
@@ -721,19 +723,19 @@ impl Tasks {
         let mut left = 0u32;
         let Some(run) = run else {
             // an unreadable row: the run is ended and the steps cannot be read, so the Tasks of its steps are cancelled by id alone
-            match self.store.task_ids_open_of_run(id) {
-                Ok(ids) => left += ids.iter().filter(|tid| self.cancel_task(tid).is_err()).count() as u32,
-                Err(_) => left += 1,
-            }
+            left += self.cancel_open_of_run(id, &[]);
             self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON) }));
             let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id, "left": left }));
             return self.cleanup_result(by_stop, left);
         };
+        // the steps' Tasks first: what became of each is the step's state
+        let mut seen: Vec<String> = Vec::new();
         for st in &run.stages {
             for p in st.steps.iter().filter(|p| !ended(p.state)) {
                 // a step whose Task has ended already stays as it ended
                 let mut state = StepState::Cancelled;
                 if let Some(tid) = &p.task {
+                    seen.push(tid.clone());
                     match self.task(tid) {
                         Ok(t) => match t.observed {
                             TaskObserved::Succeeded => state = StepState::Succeeded,
@@ -753,15 +755,11 @@ impl Tasks {
                 let _ = self.store.wfstep_set(id, &st.id, &p.id, state, None);
             }
             if !ended(st.state) {
-                // the fixer of the stage's fix loop may be going
-                match self.store.task_of_run_step(id, &st.id, FIXER, st.round) {
-                    Ok(Some(t)) if matches!(of_task(&t), StepState::Pending | StepState::Running) => left += self.cancel_task(&t.id).is_err() as u32,
-                    Ok(_) => {}
-                    Err(_) => left += 1,
-                }
                 let _ = self.store.wfstage_set(id, &st.id, StepState::Cancelled, None);
             }
         }
+        // then every other Task of the run that has not ended, found by the run and not by a step's name: a fixer of any number
+        left += self.cancel_open_of_run(id, &seen);
         if left > 0 {
             let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id, "left": left }));
         }
@@ -827,6 +825,24 @@ impl Tasks {
 
     /// The ended runs kept: the newest this many (what `wfrun.list` can read at most).
     pub const RUNS_KEPT: u32 = 200;
+
+    /// Cancels every Task of the run that has not ended, but for those in `done`. Answers how many could not be.
+    fn cancel_open_of_run(&self, run: &str, done: &[String]) -> u32 {
+        match self.store.task_ids_open_of_run(run) {
+            Ok(ids) => ids.iter().filter(|t| !done.contains(t) && self.cancel_task(t).is_err()).count() as u32,
+            Err(_) => 1,
+        }
+    }
+
+    /// Makes and runs a check fixer's Task of the run's first stage under `number`, as the engine starts a step.
+    #[cfg(test)]
+    pub(super) fn launch_check_fixer_for_tests(&self, run_id: &str, number: u32) {
+        let run = self.wfrun_get(run_id).unwrap();
+        let root = self.task(&run.task_id).unwrap();
+        let ctx = self.wf_runs.lock().unwrap().get(run_id).cloned().unwrap();
+        let stage = RunStage { round: number, ..run.stages[0].clone() };
+        let _ = self.launch_task(&root, &run, &ctx, &stage, CHECK_FIXER, "fixer", "Fix the checks", "");
+    }
 
     /// Deletes the ended runs past the newest `RUNS_KEPT`. The log gets a count, never what a run held.
     pub(super) fn prune_runs(&self) {

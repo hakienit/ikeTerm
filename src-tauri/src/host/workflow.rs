@@ -5,6 +5,16 @@ use crate::host::tasks::hidden;
 use crate::host_proto::*;
 use std::collections::HashSet;
 
+/// The step id of a stage's fixer Task: the one for the findings, and the one for checks that are not met. No step of a workflow can have
+/// either id.
+pub const FIXER: &str = ".fix";
+pub const CHECK_FIXER: &str = ".checkfix";
+
+/// Whether a Task of this step is a fixer's: it runs as the fixer of the stage's fix loop.
+pub fn is_fixer_step(step: &str) -> bool {
+    step == FIXER || step == CHECK_FIXER
+}
+
 pub const ROLES_MAX: usize = 64;
 pub const WORKFLOWS_MAX: usize = 200;
 const ID_MAX: usize = 64;

@@ -197,11 +197,11 @@ impl Store {
         .map_err(db_err)
     }
 
-    /// The ids of the step Tasks of a run that still have an agent (by their Executions), by SQL alone (no row is parsed): what the sweep cancels when
-    /// the run itself does not read.
+    /// The ids of the Tasks of a run that have not ended (also one made and never started) or still have an agent (by their Executions), by SQL alone
+    /// (no row is parsed): what the end of a run cancels, whether or not the run itself reads.
     pub(in crate::host) fn task_ids_open_of_run(&self, run: &str) -> Result<Vec<String>, String> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(&format!("SELECT t.id FROM tasks t WHERE t.run_id = ?1 AND {AGENT_LEFT} ORDER BY t.rowid")).map_err(db_err)?;
+        let mut st = c.prepare(&format!("SELECT t.id FROM tasks t WHERE t.run_id = ?1 AND ((t.desired <> 'cancelled' AND t.observed IN ('new', 'running')) OR {AGENT_LEFT}) ORDER BY t.rowid")).map_err(db_err)?;
         let rows = st.query_map([run], |r| r.get(0)).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
     }

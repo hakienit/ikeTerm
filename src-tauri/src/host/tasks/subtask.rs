@@ -153,7 +153,7 @@ impl Tasks {
         let link = self.task(task_id).ok().and_then(|t| t.run).ok_or(())?;
         let kept: Kept = serde_json::from_str(&self.store.wfrun_snapshot(&link.run).map_err(|_| ())?).map_err(|_| ())?;
         let stage = kept.workflow.stages.iter().find(|s| s.id == link.stage).ok_or(())?;
-        let role = if link.step == super::engine::FIXER { stage.fix_loop.as_ref().map(|f| f.fixer.clone()) } else { stage.steps.iter().find(|x| x.id == link.step).map(|x| x.role.clone()) }.ok_or(())?;
+        let role = if crate::host::workflow::is_fixer_step(&link.step) { stage.fix_loop.as_ref().map(|f| f.fixer.clone()) } else { stage.steps.iter().find(|x| x.id == link.step).map(|x| x.role.clone()) }.ok_or(())?;
         // a record of the Role in any state: the check of the approval reads it; a Role with none is a Role with no definition, as before
         match self.store.agent_reads(std::slice::from_ref(&role)) {
             Ok(rows) => Ok((!rows.is_empty()).then_some(role)),
