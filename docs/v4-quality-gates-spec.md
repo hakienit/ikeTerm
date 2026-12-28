@@ -372,8 +372,11 @@ What it does **not** protect:
 - The proxy itself, on macOS: its port asks for no password, so any program on the machine can use it while a check runs, for the listed domains only. A password would stand in the check's environment, and such a program has a network of its own anyway. On Linux the same holds for programs of the same user: while a check runs they can use the proxy's socket, for the listed domains.
 - On macOS, a process that outlives its check keeps the right to connect to the old proxy port, which another program may hold later.
 - If the proxy itself cannot start (not only `reach_proxy`), the check runs fenced with no network, and its result holds `noNetwork`: less network, never less fence.
-- On Linux, `--unshare-net` may not cover every type of socket. This is not measured.
-- On Linux, a socket in a folder the check may read can be reached.
+- On Linux, a program in a check makes sockets of four families only: unix, IPv4, IPv6 and netlink. `io_uring` and the kernel's key store answer as if they were not there. A 32-bit program does not run in a check.
+- On both systems, a socket in the check's own folder can be reached, whoever listens on it.
+- On Linux, a check can reach a socket that another program keeps in a folder the check may read. If that program runs commands, the check can start work outside its fence. This was looked at on one Ubuntu machine, where no program kept a socket in a folder the fence shows. A machine with Nix, or with more services, was not measured.
+- On Linux, when the temporary folder of a second ikeTerm host lies in the folder that is checked, or in another folder the fence shows, the check can use the proxy of that host's check while it runs: the domains listed there.
+- On WSL, and on a processor other than x86_64 and arm64, no check runs: the host does not offer them.
 - An approval given without a network, when the network comes with a later release: on Linux, if V4-2 came out before R4b, lists already approved would gain the listed domains without a new approval. So both are released together (10.10).
 - Lookups: with `*.x` on the list a check can make the host look up any name under `x`, and so tell something to whoever answers for `x`. It may send to `x` in any case.
 - The folder itself. A check can change or delete any file in it that is not in `.git` or `.claude`, committed or not.
