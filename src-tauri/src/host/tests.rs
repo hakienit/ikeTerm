@@ -3269,7 +3269,7 @@ mod service {
         // AC12: a wrong credential says nothing about whether the run exists
         let (_, wrong) = Raw::open(&rig.d, "hook", &"0".repeat(32));
         let (_, other) = Raw::open(&rig.d, "hook", &format!("{}{}", &c1[..c1.len() - 1], if c1.ends_with('0') { '1' } else { '0' }));
-        assert_eq!(refusal(&wrong), refusal(&other));
+        assert!(refusal(&wrong) == refusal(&other), "a wrong value is answered the same whether or not the run exists");
         // AC15, AC16: the value is nowhere the host writes or answers
         let mut said = vec![format!("{:?}", c.hello), format!("{:?}", hook.hello), format!("{wrong:?}")];
         said.push(serde_json::to_string(&c.call::<ListOk>(Command::List(Empty {})).unwrap()).unwrap());
@@ -3278,7 +3278,10 @@ mod service {
         }
         said.push(serde_json::to_string(&c.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 1000 })).unwrap()).unwrap());
         let argv: Vec<String> = terms.spawned.lock().unwrap().iter().flat_map(|s| s.argv.clone()).collect();
-        let files = files_under(&rig.d);
+        let mut files = files_under(&rig.d);
+        let store = super::super::store::searchable_store(&rig.d);
+        assert!(holds(&store, &one.id), "the search finds the run's row");
+        files.push((super::super::store::db_path(&rig.d), store));
         for secret in [&c1, &c2] {
             assert!(said.iter().chain(argv.iter()).all(|t| !t.contains(secret.as_str())), "an answer, a log line or an argument holds a credential");
             let found: Vec<_> = files.iter().filter(|(_, bytes)| holds(bytes, secret)).map(|(p, _)| p.clone()).collect();

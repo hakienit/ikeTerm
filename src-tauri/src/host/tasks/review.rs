@@ -179,40 +179,34 @@ mod tests {
         for (n, (raw, want)) in cases.iter().enumerate() {
             // "Tạo PR"
             let ok = t.pr_made(&root, "desktop", done(raw));
-            assert_eq!(ok.url.as_str(), want.unwrap_or(""), "case {n}: the answer");
+            assert!(ok.url.as_str() == want.unwrap_or(""), "case {n}: the answer");
             if want.is_some() {
-                assert_eq!(kept(&d, &root.id).as_deref(), *want, "case {n}: the column");
+                assert!(kept(&d, &root.id).as_deref() == *want, "case {n}: the column");
             }
             // the push gate
             let gate = t.store.gate_ensure_stage(&root.id, "wr-x", &format!("s{n}"), "Push", Some(&PushGate { branch: "fix/x".into(), pushing: true, ..Default::default() })).unwrap().0;
             t.push_done(&root, &gate, "desktop", None, Ok(done(raw)));
             let now = t.store.gate_get(&gate.id).unwrap().unwrap();
-            assert_eq!(now.push.as_ref().and_then(|p| p.url.as_deref()), *want, "case {n}: the gate as stored and as `gate.get` shows it");
+            assert!(now.push.as_ref().and_then(|p| p.url.as_deref()) == *want, "case {n}: the gate as stored and as `gate.get` shows it");
             assert!(now.push.as_ref().is_some_and(crate::host::tasks::push::push_done_now), "case {n}: the push is done whether or not its address cleaned");
         }
         // the lines of the log: the address only when cleaned, and the notice without it
         let (created, pushed) = (logged(&log, "review.pr_created"), logged(&log, "push.done"));
         assert_eq!((created.len(), pushed.len()), (5, 5));
         for (n, (_, want)) in cases.iter().enumerate() {
-            assert_eq!(created[n]["url"].as_str(), *want, "case {n}: review.pr_created");
-            assert_eq!(pushed[n]["url"].as_str(), *want, "case {n}: push.done");
+            assert!(created[n]["url"].as_str() == *want, "case {n}: review.pr_created");
+            assert!(pushed[n]["url"].as_str() == *want, "case {n}: push.done");
         }
         assert_eq!(logged(&log, "push.url_not_kept").len(), 4);
         // the canary is in no byte of the store or of the log (every `gate.*` line included)
-        let mut files: Vec<PathBuf> = ["host.db", "host.db-wal", "host.db-shm"].iter().map(|f| d.join(f)).collect();
-        files.extend(std::fs::read_dir(d.join("events")).unwrap().flatten().map(|e| e.path()));
-        assert!(files.len() > 3, "the log has a file");
-        let mut store_bytes = 0;
-        for f in files {
-            let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let bytes = if name == "host.db" { std::fs::read(&f).expect("host.db is read") } else { std::fs::read(&f).unwrap_or_default() };
-            if name.starts_with("host.db") {
-                store_bytes += bytes.len();
-            }
+        let store = crate::host::store::searchable_store(&d);
+        assert!(store.windows(20).any(|w| w == b"https://h/o/r/pull/1"), "the search finds a kept address");
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(d.join("events")).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap_or_default())).collect();
+        assert!(!files.is_empty(), "the log has a file");
+        files.push(("the store".into(), store));
+        for (name, bytes) in files {
             assert!(!bytes.windows(6).any(|w| w == b"CANARY"), "the canary reached {name}");
         }
-        // the store is mostly in its `-wal` until a checkpoint: what the scan looked at is the three files together
-        assert!(store_bytes > 4096, "the scan looked at a store with rows in it ({store_bytes} bytes)");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

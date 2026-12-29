@@ -1260,12 +1260,12 @@ mod tests {
         ] {
             let i = made(&r, ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some(url.into()) }), ..new_item("S") });
             stored.push_str(&serde_json::to_string(&i).unwrap());
-            assert_eq!(i.source.unwrap().url.as_deref(), Some(want), "{url}");
+            assert!(i.source.unwrap().url.as_deref() == Some(want), "work_items.source_url is not {want}");
         }
         assert!(!stored.contains("CANARY"), "an answer holds the canary");
         let nul = "https://h/o\u{0}/CANARY";
         let long = format!("https://h/{}CANARY", "a".repeat(4096));
-        for url in [
+        for (n, url) in [
             "javascript:alert(1)//CANARY",
             "ftp://h/CANARY",
             "git+ssh://user:CANARY@h/o/r",
@@ -1297,22 +1297,24 @@ mod tests {
             "https://h/o\n/CANARY",
             nul,
             long.as_str(),
-        ] {
+        ].into_iter().enumerate() {
             let e = r.t.item_create(&ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some(url.into()) }), ..new_item("S") }, &r.by);
-            let e = e.err().unwrap_or_else(|| panic!("{} was kept", url.chars().take(30).collect::<String>()));
+            let e = e.err().unwrap_or_else(|| panic!("link {n}, which is to be refused, was kept"));
             assert_eq!(e.code, ErrorCode::InvalidArgs);
             said.push_str(&format!("{:?} {}", e.code, e.message));
         }
         // a legal link that is refused says why and what to do, and never echoes the link
         let e = r.t.item_create(&ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some("https://medium.com/@u".into()) }), ..new_item("S") }, &r.by).unwrap_err();
-        assert!(e.message.contains('@') && e.message.contains('?') && !e.message.contains("medium"), "{}", e.message);
+        assert!(e.message.contains('@') && e.message.contains('?') && !e.message.contains("medium"), "the refusal is to name `@` and `?`, and not the link");
         // an edit of the link is cleaned too
         let one = made(&r, new_item("E"));
         let edited = r.t.item_edit(&ItemEdit { id: one.id.clone(), source: Some(ItemSource { tracker: "jira".into(), key: "K-2".into(), url: Some("https://x:CANARY@h/p?q=CANARY".into()) }), ..Default::default() }, &r.by).unwrap();
-        assert_eq!(edited.source.unwrap().url.as_deref(), Some("https://h/p"));
-        assert!(!said.contains("CANARY") && !said.contains("SECRET"), "no error text holds the canary: {said}");
-        let mut files: Vec<PathBuf> = ["host.db", "host.db-wal", "host.db-shm"].iter().map(|f| r.d.join(f)).collect();
-        files.extend(std::fs::read_dir(r.d.join("events")).unwrap().flatten().map(|f| f.path()));
+        assert!(edited.source.unwrap().url.as_deref() == Some("https://h/p"), "work_items.source_url after an edit");
+        assert!(!said.contains("CANARY") && !said.contains("SECRET"), "an error text holds a part of a link");
+        let store = crate::host::store::searchable_store(&r.d);
+        assert!(store.windows(27).any(|w| w == b"https://h:8443/o/r/issues/1"), "the search finds a kept link");
+        assert!(!store.windows(6).any(|w| w == b"CANARY" || w == b"SECRET"), "the canary is in the store");
+        let files: Vec<PathBuf> = std::fs::read_dir(r.d.join("events")).unwrap().flatten().map(|f| f.path()).collect();
         let _ = r.log.append(None, "probe", json!({}));
         for f in files {
             let bytes = std::fs::read(&f).unwrap_or_default();

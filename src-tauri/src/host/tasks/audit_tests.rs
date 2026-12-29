@@ -1114,10 +1114,10 @@ fn the_first_key_is_made_by_the_host_saved_read_back_under_its_own_name_and_one_
     }
     assert!(!hay.contains(&key), "the key is in a row, an answer or an event");
     let raw_key = (0..32).map(|i| u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).unwrap()).collect::<Vec<u8>>();
-    for f in std::fs::read_dir(&h.d).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("host.db")) {
-        let bytes = std::fs::read(f.path()).unwrap();
-        assert!(!bytes.windows(64).any(|w| w == key.as_bytes()) && !bytes.windows(32).any(|w| w == raw_key.as_slice()), "{:?} holds the key", f.file_name());
-    }
+    let store = crate::host::store::searchable_store(&h.d);
+    let kid = last(&h).key_id.expect("a keyed row");
+    assert!(store.windows(kid.len()).any(|w| w == kid.as_bytes()), "the search finds the rows");
+    assert!(!store.windows(64).any(|w| w == key.as_bytes()) && !store.windows(32).any(|w| w == raw_key.as_slice()), "the store holds the key");
 }
 
 #[test]

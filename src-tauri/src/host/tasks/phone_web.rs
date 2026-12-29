@@ -1423,7 +1423,9 @@ mod tests {
         let state = t.phone_web_status(CLIENT_DESKTOP).unwrap();
         assert_eq!((state.devices.len(), state.pairing_code), (1, None), "the code is used up");
         // the token is only a hash on the host
-        let db = std::fs::read(_d.join("host.db")).unwrap();
+        let db = crate::host::store::searchable_store(&_d);
+        let device = &state.devices[0].id;
+        assert!(db.windows(device.len()).any(|w| w == device.as_bytes()), "the search finds the phone's row");
         assert!(!db.windows(token.len()).any(|w| w == token.as_bytes()));
         let code = t.phone_web_pair(CLIENT_DESKTOP).unwrap().pairing_code.unwrap();
         let wrong = if code == "111111" { "222222" } else { "111111" };

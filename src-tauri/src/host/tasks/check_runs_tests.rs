@@ -233,13 +233,14 @@ fn a_value_printed_across_the_cut_reaches_no_file_of_the_host() {
     let got = last(&r);
     assert_eq!((got.state.as_str(), got.exit_code), ("failed", Some(1)));
     let kept = got.output.unwrap();
-    assert!(kept.starts_with("***yyy") && kept.len() < 8192, "{}", &kept[..20]);
+    assert!(kept.starts_with("***yyy") && kept.len() < 8192, "check_runs.out_tail is not the covered end of the output");
     assert_eq!(got.output_bytes, Some(printed.len() as u64));
-    let mut all = Vec::new();
+    let mut all = crate::host::store::searchable_store(&r.d);
     written(&r.d, &mut all);
-    assert!(holds(&all, "***yyy"), "the tail is on disk");
+    // the control is the whole kept tail, longer than a page
+    assert!(holds(&all, &kept), "the search finds the kept tail");
     for part in [&canary()[..canary().len() / 2], &canary()[canary().len() / 2..]] {
-        assert!(!holds(&all, part), "{part}");
+        assert!(!holds(&all, part), "a file of the host or a row holds a part of the value");
     }
 }
 
@@ -329,15 +330,16 @@ fn each_way_a_command_ends_has_its_state() {
         let id = press(&r).id;
         r.t.checks_pass();
         let got = row(&r, &id);
-        assert_eq!((got.state.as_str(), got.reason.as_deref(), got.exit_code), (state, reason, code));
+        assert!((got.state.as_str(), got.reason.as_deref(), got.exit_code) == (state, reason, code), "check_runs: state, reason or exit_code of the run to be {state}");
     }
     let got = last(&r);
     let message = got.message.unwrap();
-    assert!(message.starts_with("Không khởi động được npm. "), "{message}");
+    assert!(message.starts_with("Không khởi động được npm. "), "the message of a program that did not start");
     let args = CheckResultsArgs { folder: r.repo.clone() };
     let english = crate::lang::as_if("en", || r.t.check_results(&args, &r.desk)).unwrap().checks.remove(0).run.unwrap().message.unwrap();
-    assert!(english.starts_with("npm could not be started."), "{english}");
-    let mut all = Vec::new();
+    assert!(english.starts_with("npm could not be started."), "that message in English");
+    let mut all = crate::host::store::searchable_store(&r.d);
+    assert!(holds(&all, "npm test"), "the search finds the command of the rows");
     written(&r.d, &mut all);
     assert!(!holds(&all, secret), "what the runner said of the path is written nowhere");
 }

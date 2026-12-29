@@ -674,6 +674,36 @@ pub fn db_path(dir: &Path) -> PathBuf {
     dir.join("host.db")
 }
 
+/// For a test that looks for a text in the store: the bytes of every file of it (`-wal` too), then every text and blob of
+/// every table, read by SQL, so that a value which lies on more than one page is whole.
+#[cfg(test)]
+pub(crate) fn searchable_store(dir: &Path) -> Vec<u8> {
+    let path = db_path(dir);
+    // the files first: a connection that is the last to close folds the `-wal` into the database
+    let mut all = std::fs::read(&path).expect("the store is there");
+    for end in ["-wal", "-shm"] {
+        let mut name = path.clone().into_os_string();
+        name.push(end);
+        all.extend(std::fs::read(name).unwrap_or_default());
+    }
+    let c = Connection::open(&path).unwrap();
+    let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    for table in tables {
+        let mut st = c.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let columns = st.column_count();
+        let mut rows = st.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for i in 0..columns {
+                if let rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) = row.get_ref(i).unwrap() {
+                    all.extend_from_slice(b);
+                    all.push(0);
+                }
+            }
+        }
+    }
+    all
+}
+
 pub(super) fn new_id(prefix: &str) -> Result<String, String> {
     let mut b = [0u8; 6];
     // "host.db" first: `from_store` in tasks.rs takes the host's own failures for `internal`, not for the asker's fault.

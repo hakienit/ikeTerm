@@ -723,7 +723,8 @@ mod tests {
         }
         let ok = t.api_token_create(&a, CLIENT_DESKTOP).unwrap();
         assert!(ok.secret.starts_with("ikt_") && ok.secret.len() == 68);
-        let db = std::fs::read(crate::host::store::db_path(&d)).unwrap();
+        let db = crate::host::store::searchable_store(&d);
+        assert!(db.windows(ok.token.id.len()).any(|w| w == ok.token.id.as_bytes()), "the search finds the token's row");
         assert!(!db.windows(ok.secret.len()).any(|w| w == ok.secret.as_bytes()), "the secret is not kept");
         let _ = std::fs::remove_dir_all(&d);
     }
