@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sơ đồ lần chạy quy trình (V5-5)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+:root{--background:#0e0e13;--foreground:#ececf1;--card:#17171e;--popover:#17171e;--primary:oklch(0.58 0.2 277);--primary-fg:oklch(0.99 0 0);--muted:#202029;--muted-fg:#9a9aa8;--destructive:oklch(0.704 0.191 22.216);--border:oklch(1 0 0 / 9%);--input:oklch(1 0 0 / 13%);--ring:oklch(0.64 0.17 277);--waiting:#f5a524;--busy:#3ecf8e;--error:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
+header.doc{padding:12px 16px;border-bottom:1px solid var(--border)}header.doc h1{margin:0;font-size:15px}
+.sec{padding:8px 16px 16px;border-bottom:1px solid var(--border)}.sec h2{font-size:14px;margin:8px 0}
+.note{margin:4px 0;color:var(--muted-fg);font-size:12px;max-width:900px}
+p,h3,h4,h5,ul,dl,dd{margin:0}ul{list-style:none;padding:0}
+.i{width:12px;height:12px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button{font:inherit;color:inherit}
+button.b{display:inline-flex;flex-shrink:0;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 12px;border:1px solid transparent;border-radius:8px;font-weight:500;font-size:12.8px;white-space:nowrap;cursor:pointer;background:none}
+button.b.xs{height:24px;padding:0 10px;font-size:12px}button.b.sq{width:24px;padding:0}
+button.b.def{background:var(--primary);color:var(--primary-fg)}button.b.out{border-color:var(--input);background:color-mix(in oklch,var(--input) 30%,transparent)}
+button.b.des{background:color-mix(in oklch,var(--destructive) 20%,transparent);color:var(--destructive)}
+button:disabled{opacity:.5}
+button:focus-visible,input:focus-visible,summary:focus-visible,pre:focus-visible,.focus{outline:none;border-color:var(--ring)!important;box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent)}
+.badge{display:inline-flex;flex-shrink:0;align-items:center;gap:4px;height:20px;padding:0 8px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.busy{background:color-mix(in srgb,var(--busy) 15%,transparent);color:var(--busy)}.badge.waiting{background:color-mix(in srgb,var(--waiting) 15%,transparent);color:var(--waiting)}
+.badge.error{background:color-mix(in srgb,var(--error) 15%,transparent);color:var(--error)}.badge.outline{border-color:var(--border)}
+.small{color:var(--muted-fg);font-size:12px;overflow-wrap:anywhere}
+.mono,code{font-family:ui-monospace,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+.card{border:1px solid var(--border);border-radius:14px;background:var(--card);min-width:0}
+.pad{padding:10px 12px}
+.alert{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;font-size:13px}
+.alert>.i{margin-top:3px}.alert>span{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+.alert.err{border-color:color-mix(in srgb,var(--error) 45%,transparent);background:color-mix(in srgb,var(--error) 8%,transparent)}.alert.err>.i{color:var(--error)}
+.alert.warn-a{border-color:color-mix(in srgb,var(--waiting) 45%,transparent);background:color-mix(in srgb,var(--waiting) 8%,transparent)}.alert.warn-a>.i{color:var(--waiting)}
+button.b.ghost{color:var(--muted-fg);background:none}
+[hidden]{display:none!important}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin-top:8px}.box{flex:1 1 280px;max-width:380px}
+.narrow{width:320px;max-width:100%;outline:1px dashed var(--border);outline-offset:2px}
+.run{container-type:inline-size;display:flex;flex-direction:column;gap:8px;min-width:0}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.bar .grow{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+.seg{display:inline-flex;padding:2px;border:1px solid var(--border);border-radius:8px}.seg span{padding:2px 10px;border-radius:6px;font-size:12px;color:var(--muted-fg)}.seg span.on{background:var(--muted);color:var(--foreground)}
+.split{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:start}
+@container (min-width:860px){.split.open{grid-template-columns:minmax(0,1fr) 22rem}}
+.stage-nav{display:flex;flex-wrap:wrap;gap:4px}
+.canvas{position:relative;height:520px;overflow:hidden;border:1px solid var(--border);border-radius:14px;background:var(--background);cursor:grab;touch-action:none}
+.canvas:active{cursor:grabbing}.world{position:absolute;left:0;top:0;transform-origin:0 0}
+.col{display:flex;flex-direction:column;gap:6px;min-width:0}.tools{display:flex;gap:4px}
+.world>svg{position:absolute;left:0;top:0;overflow:visible}.world path{fill:none;stroke:var(--muted-fg);stroke-width:1.2}.world path.back{stroke-dasharray:4 4}
+.band{position:absolute;border:1px dashed var(--border);border-radius:14px}.band b{position:absolute;left:10px;top:6px;font-size:11px;font-weight:600;color:var(--muted-fg)}
+.group-par{position:absolute;border:1px dashed var(--input);border-radius:10px}.group-par i{position:absolute;right:8px;top:2px;font-size:10px;font-style:normal;color:var(--muted-fg)}
+.node{position:absolute;display:flex;flex-direction:column;justify-content:center;gap:3px;padding:6px 10px;text-align:left;border:1px solid var(--border);border-radius:14px;background:var(--card);cursor:pointer;overflow:hidden}
+.node.pill{flex-direction:row;align-items:center;justify-content:space-between;gap:6px;border-radius:999px;padding:0 10px}
+.node.s-pending,.node.s-skipped,.node.s-cancelled{color:var(--muted-fg)}
+.node.s-running{border-color:color-mix(in srgb,var(--busy) 50%,transparent)}
+.node.s-waiting,.node.s-retry,.node.s-defects{border-color:color-mix(in srgb,var(--waiting) 50%,transparent);background:color-mix(in srgb,var(--waiting) 8%,var(--card))}
+.node.s-failed{border-color:color-mix(in srgb,var(--error) 45%,transparent);background:color-mix(in srgb,var(--error) 8%,var(--card))}
+.node[aria-pressed=true]{border-color:var(--ring);box-shadow:0 0 0 2px color-mix(in oklch,var(--ring) 40%,transparent)}
+.nt{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:600}.nt span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted-fg);white-space:nowrap}
+.panel{display:flex;flex-direction:column;gap:10px;padding:12px;min-width:0}.panel h3{font-size:14px;overflow-wrap:anywhere;flex:1;min-width:0}
+.panel h4{font-size:12px;font-weight:600;margin-bottom:4px}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;font-size:12px}.facts dt{color:var(--muted-fg)}.facts dd{overflow-wrap:anywhere}
+.tries li{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:12px;padding:3px 0}.tries li+li{border-top:1px solid var(--border)}
+pre{margin:0;max-height:140px;overflow:auto;padding:8px 10px;border-radius:10px;background:var(--muted);font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre .ctl{color:var(--waiting)}
+</style>
+<body>
+<header class="doc"><h1>Sơ đồ lần chạy quy trình (V5-5)</h1>
+<p class="note">Bản nháp bố cục theo <code>docs/v5-run-canvas-spec.md</code>; dữ liệu mẫu, không gọi host. Bàn phím: Tab đi qua các nút theo thứ tự chạy, Enter mở khung nút, Esc đóng và trả tiêu điểm về nút; khi tiêu điểm ở nền sơ đồ: phím mũi tên để dời, <code>+</code> <code>-</code> để phóng, <code>0</code> về đầu.</p></header>
+<section class="sec"><h2>1. Đang chạy: tuần tự, song song, kiểm tra, cổng duyệt, vòng sửa đang ở vòng 2</h2><div class="run" data-scene="going"></div></section>
+<section class="sec"><h2>2. Chọn một nút: khung bên cạnh</h2>
+<p class="note">Ba loại khung: bước của tác tử (đang mở), nút kiểm tra, cổng duyệt đang chờ bạn. Chữ vào, ra chỉ đọc khi mở khung, là chữ thuần.</p>
+<div class="run" data-scene="chosen" data-open="build:ui"></div>
+<div class="row"><div class="box" data-panel="check"></div><div class="box" data-panel="gate"></div><div class="box" data-panel="reading"></div></div></section>
+<section class="sec"><h2>3. Lần chạy hỏng</h2><p class="note">Nút hỏng được đưa vào tầm nhìn; khung của nó mở sẵn ở đây để xem, trong app chỉ mở khi bạn chọn. Các nút sau đó ghi lý do bỏ qua.</p><div class="run" data-scene="failed" data-open="build:server"></div></section>
+<section class="sec"><h2>4. Nhật ký sự kiện đã bị xóa</h2><p class="note">Hình, trạng thái, thời lượng vẫn đủ; chỉ mục "Lịch sử" đổi thành một câu.</p><div class="run" data-scene="pruned" data-open="build:ui"></div></section>
+<section class="sec"><h2>5. Lần chạy khoảng 60 nút</h2><p class="note">Không gập bớt giai đoạn: mở ra ở nút đang chạy, giữ cỡ chữ đọc được (không nhỏ hơn 75%), có danh sách giai đoạn để nhảy tới.</p><div class="run" data-scene="big"></div></section>
+<section class="sec"><h2>6. Hẹp 320 px</h2><p class="note">Một cột: các bước song song xếp trong một khung nét đứt. Khung nút thay chỗ sơ đồ, có nút "Về sơ đồ".</p>
+<div class="row"><div class="narrow"><div class="run" data-scene="going"></div></div><div class="narrow"><div class="run" data-scene="failed" data-open="build:server"></div></div></div></section>
+<section class="sec"><h2>Mọi trạng thái, và khi chưa vẽ được</h2><div class="row" id="states"></div>
+<div class="row">
+<div class="box card pad"><p class="small">Đang đọc sơ đồ…</p></div>
+<div class="box card pad"><p class="small">Lần chạy này không có nút nào.</p></div>
+<div class="box alert err"><span>Chưa đọc được sơ đồ: mất kết nối tới host.</span><button class="b out xs">Làm mới</button></div>
+<div class="box alert warn-a"><span>Host này chưa vẽ được sơ đồ của lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.</span></div>
+</div></section>
+<script>
+const ICON={agent:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',fork:'<path d="M12 3v7M6 21v-4l6-7 6 7v4"/>',join:'<path d="M6 3v4l6 7 6-7V3M12 14v7"/>',
+loop:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',check:'<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>',
+approval:'<path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3z"/><path d="m9 12 2 2 4-4"/>',push:'<path d="M12 19V5M5 12l7-7 7 7"/>',wait:'<path d="M5 22h14M5 2h14M7 2v5l5 5-5 5v5M17 2v5l-5 5 5 5v5"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>'};
+const icon=k=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+const STATE={pending:["Chưa tới","outline"],running:["Đang chạy","busy"],done:["Xong","busy"],failed:["Hỏng","error"],skipped:["Bỏ qua","outline"],cancelled:["Đã hủy","outline"],defects:["Còn lỗi chặn","waiting"],waiting:["Chờ bạn","waiting"],retry:["Chờ thử lại","waiting"]};
+const badge=s=>`<span class="badge ${STATE[s][1]}">${STATE[s][0]}</span>`;
+const n=(id,kind,name,state,meta="",more={})=>({id,kind,name,state,meta,...more});
+const stage=(name,rows)=>({name,rows});
+function feature(v){
+  const g=v==="going"||v==="chosen", f=v==="failed", p=v==="pruned";
+  const after=(state,meta="")=>f?["skipped","lỗi ở trước"]:p?["done",meta]:[state,""];
+  const x=(id,kind,name,a,more)=>n(id,kind,name,a[0],a[1],more);
+  return [
+    stage("1 · Kế hoạch",[[n("plan:spec","agent","Phân tích","done","1 phút 40 giây")],[n("plan:design","agent","Kiến trúc","done","3 phút 05 giây")],[n("plan:.gate","approval","Duyệt bản kế hoạch","done","bạn đã duyệt 14:08")]]),
+    stage("2 · Xây",[
+      [n("build:.fork","fork","Chia nhánh","done")],
+      [n("build:ui","agent","Giao diện",g?"running":"done",g?"Vòng 2":"6 phút 12 giây"),n("build:server","agent","Máy chủ",f?"failed":"done",f?"Lần 2/2 · Mất liên lạc":"4 phút 51 giây")],
+      [x("build:.join","join","Gộp nhánh",after(p?"done":"pending"))],
+      [x("build:.fix","loop","Vòng sửa",g?["running","Vòng 2/3"]:after("done","Vòng 1/3"))],
+      [x("build:.checks","check","Kiểm tra",after("pending","48 giây"))]]),
+    stage("3 · Giao",[[x("ship:qa","agent","Kiểm thử",after("pending","2 phút 30 giây"))],[x("ship:.push","push","Duyệt push",after("pending","bạn đã duyệt 14:31"))]])];
+}
+function big(){
+  const names=["Phân tích","Kiến trúc","Giao diện","Máy chủ","Kiểm thử"];
+  return Array.from({length:10},(_,i)=>{const st=i<5?"done":i===5?"running":"pending";const k=`s${i}`;
+    return stage(`${i+1} · Phần ${i+1}`,[[n(k+":.fork","fork","Chia nhánh",i<=5?"done":"pending")],
+      [n(k+":a","agent",names[i%5],st,i<5?"2 phút":""),n(k+":b","agent",names[(i+2)%5],i<=5?"done":"pending",i<=5?"3 phút":"")],
+      [n(k+":.join","join","Gộp nhánh",i<5?"done":"pending")],[n(k+":.checks","check","Kiểm tra",i<5?"done":"pending",i<5?"40 giây":"")],
+      [n(k+":.gate","approval","Duyệt phần "+(i+1),i<5?"done":"pending")]])});
+}
+const pill=k=>k==="fork"||k==="join";
+function layout(stages,narrow){
+  const W=narrow?230:200,GAP=20,H=62,PH=30,VG=26,PAD=12,cols=narrow?1:2,full=cols*W+(cols-1)*GAP+2*PAD+20;
+  let y=8;const nodes=[],bands=[],groups=[],edges=[];let prev=[];
+  for(const s of stages){
+    const top=y;y+=26;let first=null;
+    for(const row of s.rows){
+      const h=pill(row[0].kind)?PH:H, stack=narrow&&row.length>1, rowTop=y;
+      const boxes=row.map((node,i)=>{const w=pill(node.kind)?170:W;
+        const x=stack?(full-w)/2:(full-(row.length*w+(row.length-1)*GAP))/2+i*(w+GAP);
+        const b={...node,x,y:stack?y+14+i*(h+8):y,w,h};nodes.push(b);return b;});
+      const total=stack?14+row.length*(h+8):h;
+      let ends=boxes.map(b=>({cx:b.x+b.w/2,top:b.y,bot:b.y+b.h,x:b.x,cy:b.y+b.h/2}));
+      if(stack){const g={x:(full-W)/2-8,y:rowTop,w:W+16,h:total+2};groups.push(g);ends=[{cx:full/2,top:g.y,bot:g.y+g.h,x:g.x,cy:g.y}];}
+      for(const a of prev)for(const b of ends)edges.push({a,b});
+      first=first||ends[0];prev=ends;y+=total+VG;
+      const loop=boxes.find(b=>b.kind==="loop");
+      if(loop)edges.push({back:true,from:{x:loop.x,cy:loop.y+loop.h/2},to:{x:first.x,cy:first.cy},left:PAD});
+    }
+    y-=VG-PAD;bands.push({name:s.name,x:4,y:top,w:full-8,h:y-top});y+=VG;
+  }
+  return {nodes,bands,groups,edges,w:full,h:y};
+}
+const path=e=>e.back?`M${e.from.x} ${e.from.cy}H${e.left}V${e.to.cy}H${e.to.x}`:`M${e.a.cx} ${e.a.bot}C${e.a.cx} ${e.a.bot+16} ${e.b.cx} ${e.b.top-16} ${e.b.cx} ${e.b.top}`;
+const box=r=>`left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
+const nodeHtml=b=>{const label=`${b.name}, ${STATE[b.state][0]}${b.meta?", "+b.meta:""}`;
+  return `<button class="node s-${b.state}${pill(b.kind)?" pill":""}" style="${box(b)}" data-id="${b.id}" aria-pressed="false" aria-label="${label}" title="${label}">
+  <span class="nt">${icon(b.kind)}<span>${b.name}</span></span>${pill(b.kind)?`<span class="nm">${STATE[b.state][0]}</span>`:`<span class="nm">${badge(b.state)}<span>${b.meta}</span></span>`}</button>`};
+const text=(t)=>`<pre tabindex="0">${t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\x1b/g,'<span class="ctl">\\x1b</span>')}</pre>`;
+const facts=rows=>`<dl class="facts">${rows.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>`;
+const history=(pruned,rows)=>`<div><h4>Lịch sử</h4>${pruned?'<p class="small">Nhật ký sự kiện của lần chạy này đã bị xóa; sơ đồ đọc từ trạng thái đã lưu.</p>':`<ul class="tries">${rows.map(([t,s])=>`<li><span class="mono">${t}</span><span>${s}</span></li>`).join("")}</ul>`}</div>`;
+const head=(b,close,narrow)=>`<div class="bar">${narrow&&close?'<button class="b out xs" data-close>Về sơ đồ</button>':""}<h3>${b.name}</h3>${badge(b.state)}${!narrow&&close?`<button class="b ghost xs sq" data-close aria-label="Đóng khung nút">${icon("x")}</button>`:""}</div>`;
+function panel(b,scene,close,narrow){
+  const pruned=scene==="pruned";
+  if(b.kind==="check")return head(b,close,narrow)+facts([["Lệnh đã duyệt",'<code>pnpm test --run</code>'],["Mã thoát","0"],["Thời lượng","48 giây"]])+`<div><h4>Đầu ra đã giữ</h4>${text("Test Files  12 passed\n     Tests  86 passed")}</div>`;
+  if(b.kind==="approval"||b.kind==="push")return head(b,close,narrow)+(b.state==="waiting"
+    ?`<p class="small">Quy trình dừng ở đây cho tới khi bạn trả lời.</p><div class="bar"><button class="b def xs">Duyệt</button><button class="b out xs">Từ chối</button></div>`
+    :facts([["Trạng thái",b.meta||STATE[b.state][0]]]))+history(pruned,[["14:02:10","Chờ bạn"]]);
+  if(b.kind!=="agent")return head(b,close,narrow)+(b.kind==="loop"?facts([["Vòng",b.meta.replace("Vòng ","")],["Người sửa","Sửa lỗi"]]):"")+history(pruned,[["14:09:02",STATE[b.state][0]]]);
+  if(b.state==="pending"||b.state==="skipped")return head(b,close,narrow)+`<p class="small">${b.state==="skipped"?"Bỏ qua: một bước trước đó hỏng.":"Chưa tới nút này."}</p>`;
+  const failed=b.state==="failed",running=b.state==="running";
+  return head(b,close,narrow)
+    +(failed?'<div class="alert err"><span>Mất liên lạc: host khởi động lại khi lần chạy còn đang đi.</span></div>':"")
+    +facts([["Bắt đầu","14:09:02"],["Kết thúc",running?"chưa":failed?"không rõ":"14:15:14"],["Thời lượng",running||failed?"không tính":"6 phút 12 giây"],["Chi phí",running?"chưa có":failed?"$0.18":"$0.42"],["Lượt",running?"chưa có":failed?"7":"18"]])
+    +`<div><h4>Các lần chạy</h4><ul class="tries">${running?'<li><b>Vòng 1 · lần 1</b><span>Xong</span><span>5 phút 02 giây</span><span>$0.37</span><span>15 lượt</span></li><li><b>Vòng 2 · lần 1</b><span>Đang chạy</span></li>':failed?'<li><b>Lần 1</b><span>Hỏng</span><span>2 phút 11 giây</span><span>$0.18</span><span>7 lượt</span></li><li><b>Lần 2</b><span>Mất liên lạc</span></li>':'<li><b>Lần 1</b><span>Xong</span><span>6 phút 12 giây</span><span>$0.42</span><span>18 lượt</span></li>'}</ul></div>`
+    +`<div><h4>Đầu vào</h4>${text("Thêm nút xuất CSV cho trang báo cáo. Kế hoạch: một nút trên thanh công cụ, tải tệp theo bộ lọc đang chọn.")}</div>`
+    +`<div><h4>Đầu ra</h4>${running?'<p class="small">Chưa có: nút đang chạy.</p>':failed?'<p class="small">Không có.</p>':text('Đã thêm nút. Xem <a href="x">trang mẫu</a> tại http://localhost:3000/bao-cao\n\x1b[32m3 tệp đổi\x1b[0m')}</div>`
+    +history(pruned,[["14:09:02","Đang chạy"],...(running?[]:[["14:15:14",STATE[b.state][0]]])]);
+}
+const RUN={going:["running","Đang chạy",'<button class="b des xs">Hủy lần chạy</button>'],failed:["failed","Hỏng",'<button class="b out xs">Chạy tiếp từ bước hỏng</button><button class="b out xs">Chạy lại từ đầu</button>'],pruned:["done","Xong",""]};
+RUN.chosen=RUN.big=RUN.going;
+document.querySelectorAll(".run").forEach(el=>{
+  const scene=el.dataset.scene, narrow=!!el.closest(".narrow"), stages=scene==="big"?big():feature(scene), L=layout(stages,narrow), R=RUN[scene];
+  el.innerHTML=`<div class="bar"><b class="grow">Làm tính năng · Xuất CSV cho báo cáo</b>${badge(R[0]==="running"?"running":R[0]==="failed"?"failed":"done")}
+    <span class="seg" role="group" aria-label="Cách xem lần chạy"><span>Danh sách</span><span class="on">Sơ đồ</span></span><button class="b out xs">Làm mới</button>${R[2]}</div>
+    ${scene==="big"?`<div class="bar"><button class="b out xs" data-go="run">Tới nút đang chạy</button><div class="stage-nav">${stages.map((s,i)=>`<button class="b ghost xs" data-stage="${i}">${s.name.split(" · ")[1]}</button>`).join("")}</div><span class="small">${L.nodes.length} nút</span></div>`:""}
+    <div class="split"><div class="col"><div class="canvas" tabindex="0" role="group" aria-label="Sơ đồ lần chạy"><div class="world" style="width:${L.w}px;height:${L.h}px">
+    <svg width="${L.w}" height="${L.h}" aria-hidden="true">${L.edges.map(e=>`<path class="${e.back?"back":""}" d="${path(e)}"/>`).join("")}</svg>
+    ${L.bands.map(b=>`<div class="band" style="${box(b)}"><b>${b.name}</b></div>`).join("")}${L.groups.map(g=>`<div class="group-par" style="${box(g)}"><i>Song song</i></div>`).join("")}${L.nodes.map(nodeHtml).join("")}</div>
+    </div><div class="tools"><button class="b out xs sq" data-z="1" aria-label="Phóng to">+</button><button class="b out xs sq" data-z="-1" aria-label="Thu nhỏ">−</button><button class="b out xs" data-z="0">Về đầu</button></div></div>
+    <aside class="card panel" hidden></aside></div>`;
+  const cv=el.querySelector(".canvas"),world=el.querySelector(".world"),side=el.querySelector("aside"),split=el.querySelector(".split"),col=el.querySelector(".col");
+  let z=1,x=0,y=0,open=null;
+  const draw=()=>world.style.transform=`translate(${x}px,${y}px) scale(${z})`;
+  const home=()=>{z=Math.max(.75,Math.min(1,(cv.clientWidth-16)/L.w));x=(cv.clientWidth-L.w*z)/2;y=8;draw();};
+  const show=b=>{ // the node is brought into view, at the zoom already chosen
+    const px=b.x*z+x,py=b.y*z+y;if(px<8||px+b.w*z>cv.clientWidth-8)x=cv.clientWidth/2-(b.x+b.w/2)*z;
+    if(py<8||py+b.h*z>cv.clientHeight-8)y=cv.clientHeight/3-b.y*z;draw();};
+  const close=()=>{if(!open)return;const node=el.querySelector(`[data-id="${open}"]`);node.setAttribute("aria-pressed","false");open=null;side.hidden=true;split.classList.remove("open");col.hidden=false;home();show(L.nodes.find(b=>b.id===node.dataset.id));node.focus();};
+  const pick=id=>{el.querySelectorAll(".node").forEach(e=>e.setAttribute("aria-pressed",e.dataset.id===id));const b=L.nodes.find(b=>b.id===id);open=id;
+    side.innerHTML=panel(b,scene,true,narrow);side.hidden=false;split.classList.add("open");if(narrow)col.hidden=true;else{home();show(b);}side.querySelector("[data-close]").onclick=close;};
+  el.addEventListener("click",e=>{const node=e.target.closest(".node");if(node){pick(node.dataset.id);return;}
+    const b=e.target.closest("button");if(!b)return;
+    if(b.dataset.z){const d=+b.dataset.z;if(!d)home();else{z=Math.min(1.5,Math.max(.75,z+d*.1));draw();}}
+    if(b.dataset.go||b.dataset.stage){const t=b.dataset.stage?L.nodes.find(q=>q.id===`s${b.dataset.stage}:.fork`):L.nodes.find(q=>q.state==="running");y=cv.clientHeight/4-t.y*z;x=(cv.clientWidth-L.w*z)/2;draw();}});
+  el.addEventListener("keydown",e=>{if(e.key==="Escape")close();
+    if(e.target!==cv)return;const m={ArrowUp:[0,40],ArrowDown:[0,-40],ArrowLeft:[40,0],ArrowRight:[-40,0]}[e.key];
+    if(m){x+=m[0];y+=m[1];draw();e.preventDefault();}if(e.key==="+"||e.key==="="){z=Math.min(1.5,z+.1);draw();}if(e.key==="-"){z=Math.max(.75,z-.1);draw();}if(e.key==="0")home();});
+  // a node reached by Tab is moved into view; the box itself never scrolls
+  world.addEventListener("focusin",e=>{cv.scrollTop=cv.scrollLeft=0;show(L.nodes.find(b=>b.id===e.target.dataset.id));});
+  let at=null;cv.addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;at=[e.clientX-x,e.clientY-y];cv.setPointerCapture(e.pointerId);});
+  cv.addEventListener("pointermove",e=>{if(at){x=e.clientX-at[0];y=e.clientY-at[1];draw();}});cv.addEventListener("pointerup",()=>at=null);
+  home();
+  if(scene==="big")show(L.nodes.find(b=>b.state==="running"));
+  if(el.dataset.open)pick(el.dataset.open);
+});
+const sample=(id,kind,name,state,meta)=>({id,kind,name,state,meta});
+for(const [k,b] of Object.entries({check:sample("c","check","Kiểm tra","done",""),gate:sample("g","approval","Duyệt bản kế hoạch","waiting",""),reading:sample("r","agent","Máy chủ","done","")})){
+  const el=document.querySelector(`[data-panel="${k}"]`);el.classList.add("card","panel");
+  el.innerHTML=k==="reading"?head(b)+'<p class="small">Đang đọc…</p><p class="small">Khi host chưa đọc được kho khóa:</p><div class="alert warn-a"><span>Không hiện được chữ của nút này: chưa đọc được kho khóa để lọc.</span></div>':panel(b,"chosen",false,false);
+}
+document.getElementById("states").innerHTML=Object.keys(STATE).map(badge).join("")+'<span class="small">Lý do "Mất liên lạc" đi kèm "Hỏng" hoặc "Chờ thử lại", không phải một trạng thái.</span>';
+</script>

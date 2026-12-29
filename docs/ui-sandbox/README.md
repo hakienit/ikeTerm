@@ -610,3 +610,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Closing over unmet checks, checks of a stage (2026-12-28)
 
 `2026-12-28-v4-close-unmet.html`: V4 (`docs/v4-quality-gates-spec.md` 14.1-14.3 and AC43). The question of "Xong" while a required check has not passed (names and states, "Hủy" first and focused, asked again when the list changed, "Chạy kiểm tra", the states while it sends or cannot send), and the check rows of a stage in a run with every state, the opened command and output, and the note of a gate whose content the check fixer changed; the dialog and the first rows also at 240 px. Status: Draft, drawn after the build.
+
+## Run canvas (2026-12-29)
+
+`2026-12-29-run-canvas.html`: V5-5 (IKE-429, `docs/v5-run-canvas-spec.md`). "Sơ đồ" of a workflow run: a run going on (sequence, parallel, check, approval, fix loop in round 2), the panel of a node, a failed run, a run whose events are gone, about 60 nodes, 320 px, every state word, loading, empty, error and an old host; keyboard works in the draft. Status: Draft; no wait for layout approval, the design system is the gate.
