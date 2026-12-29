@@ -381,6 +381,17 @@ test("11.5: a host that is not ready is not called an older one", async ({ page 
   expect(await saves(page)).toEqual([]);
 });
 
+test("AC1: the ports of a check of a remote host are of that host", async ({ page }) => {
+  const card = await openCard(page, { hosts: [H1], checkLists: { local: holds(), h1: { ...holds(), main: "/data/app" } } });
+  await page.getByRole("combobox", { name: "Máy", exact: true }).click();
+  await page.getByRole("option", { name: "build-01" }).click();
+  const path = card.getByRole("textbox", { name: "Đường dẫn repo trên host", exact: true });
+  await path.fill("/srv/app");
+  await path.press("Enter");
+  await page.getByTestId("checks-add").click();
+  await expect(card.getByRole("textbox", { name: "Mở cổng trên host này", exact: true })).toBeVisible();
+});
+
 test("AC1, AC2: a remote host has its own list, with no suggestion, and is saved to by its id", async ({ page }) => {
   const checkLists = { local: holds(), h1: { ...holds(), main: "/data/app" } };
   const card = await openCard(page, { hosts: [H1], checkLists, repoScripts: { install: "npm ci", test: "npm test" } });

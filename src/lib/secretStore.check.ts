@@ -54,6 +54,10 @@ for (const v of all) {
 eq(seen.size >= 10, true, "the states have their own lines");
 eq(viewLines(ready(st("keychain", undefined, { pending: 3 })), vi)[1].includes("3"), true, "pending count shown");
 eq(viewLines(ready(st("keychain")), vi).length, 1, "no pending line at zero");
+// another machine is "host này", this one "máy này"
+for (const s of [st("keychain"), st("credman"), st("file", "linux"), st("file", "switch"), st("keychain", undefined, { pending: 3 })])
+  eq(viewLines(ready(s), vi, true).join(" ").includes("máy này"), false, `remote ${viewKey(ready(s))}`);
+eq(viewLines(ready(st("keychain")), vi, true), ["Token của host này nằm trong kho khóa của hệ thống."], "the remote host's");
 eq(viewLines({ phase: "error", error: "host offline" }, vi)[0].includes("host offline"), true, "error cause shown");
 eq(viewLines(ready(st("unavailable", "locked")), vi)[0].includes("hộp thoại"), true, "locked text names the dialog that can stay");
 eq(viewLines(ready(st("absent")), vi), ["Không có kho khóa, chưa lưu token."], "absent text");

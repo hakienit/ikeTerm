@@ -222,9 +222,13 @@ test("AC26: each host has its own state and its own switch: the picked host is t
   await expect.poll(async () => (await storeCalls(page)).some((a) => a.hostId === "h1")).toBe(true);
   const sw = settings.getByTestId("secret-store-file");
   await expect(sw).not.toBeChecked();
+  // the picked host is another machine: its sentences say so
+  await expect(settings.getByText("Giữ token trong tệp trên host này")).toBeVisible();
   await sw.click();
+  await expect(settings.getByTestId("secret-store-file-warning")).toContainText("một tệp trên host này");
   await settings.getByTestId("secret-store-file-warning").getByTestId("secret-store-file-confirm").click();
   await expect(sw).toBeChecked();
+  await expect(settings.getByTestId("secret-store")).toContainText("trên host này");
   expect((await storeCalls(page)).filter((a) => a.inFile === true)).toEqual([expect.objectContaining({ hostId: "h1", inFile: true })]);
 });
 

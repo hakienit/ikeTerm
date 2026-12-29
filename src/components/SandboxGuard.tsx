@@ -286,7 +286,7 @@ function SecretStoreSection({ hostId, store, why, widenedBy }: { hostId: string;
       </SecretStoreRow>
       {s && showSwitch(s) && (
         <SettingRow
-          title={tr("Giữ token trong tệp trên máy này")}
+          title={store.remote ? tr("Giữ token trong tệp trên host này") : tr("Giữ token trong tệp trên máy này")}
           description={tr("Mặc định tắt: kho khóa của hệ thống an toàn hơn một tệp. Bật khi host không dùng được kho khóa.")}
           htmlFor="secret-store-file"
           keywords="token secret tệp file kho khóa key store"
@@ -307,7 +307,9 @@ function SecretStoreSection({ hostId, store, why, widenedBy }: { hostId: string;
             <AlertDescription className="flex flex-col gap-2 text-xs">
               <span>
                 {tr(
-                  "Token sẽ nằm trong một tệp trên máy này, kém an toàn hơn kho khóa: chương trình nào chạy dưới tài khoản của bạn cũng đọc được, và tệp có trong bản sao lưu. Lần chạy có hàng rào vẫn không đọc được.",
+                  store.remote
+                    ? "Token sẽ nằm trong một tệp trên host này, kém an toàn hơn kho khóa: chương trình nào chạy dưới tài khoản của bạn cũng đọc được, và tệp có trong bản sao lưu. Lần chạy có hàng rào vẫn không đọc được."
+                    : "Token sẽ nằm trong một tệp trên máy này, kém an toàn hơn kho khóa: chương trình nào chạy dưới tài khoản của bạn cũng đọc được, và tệp có trong bản sao lưu. Lần chạy có hàng rào vẫn không đọc được.",
                 )}
               </span>
               <span className="flex gap-2">

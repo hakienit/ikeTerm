@@ -31,6 +31,12 @@ const STATUS_TEXT: Record<PushStatus, string> = {
   rejected: "Đã từ chối. Nhánh vẫn ở máy này, chưa có gì được đẩy lên.",
 };
 
+/** The same for a gate of a remote host: the branch stays there, not on this machine. */
+const REMOTE_TEXT: Partial<Record<PushStatus, string>> = {
+  failed: "Push chưa xong. Nhánh vẫn ở host này.",
+  rejected: "Đã từ chối. Nhánh vẫn ở host này, chưa có gì được đẩy lên.",
+};
+
 const Row = ({ label, children, testid }: { label: string; children: React.ReactNode; testid?: string }) => (
   <>
     <dt className="text-muted-foreground">{label}</dt>
@@ -44,12 +50,15 @@ const Row = ({ label, children, testid }: { label: string; children: React.React
 export function PushGateDialog({
   gate,
   hostName,
+  remote,
   ready,
   actions,
   onClose,
 }: {
   gate: Gate | null;
   hostName: string;
+  /** The gate is on another machine than this one. */
+  remote: boolean;
   ready: boolean;
   actions: PushGateActions;
   onClose: () => void;
@@ -135,7 +144,9 @@ export function PushGateDialog({
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" data-testid="push-gate-dialog">
         <DialogHeader>
           <DialogTitle>{tr("Duyệt push")}</DialogTitle>
-          <DialogDescription>{status ? tr(STATUS_TEXT[status]) : gone ? tr("Gate không còn.") : tr("Đang đọc gate push…")}</DialogDescription>
+          <DialogDescription>
+            {status ? tr((remote && REMOTE_TEXT[status]) || STATUS_TEXT[status]) : gone ? tr("Gate không còn.") : tr("Đang đọc gate push…")}
+          </DialogDescription>
         </DialogHeader>
         {!ready && (
           <Alert variant="warning" data-testid="push-gate-offline">

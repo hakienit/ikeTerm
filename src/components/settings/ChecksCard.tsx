@@ -439,7 +439,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
                   {read.canRun && (
                     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
                       <label className="flex flex-col gap-1">
-                        {tr("Mở cổng trên máy này")}
+                        {hostId === LOCAL_HOST ? tr("Mở cổng trên máy này") : tr("Mở cổng trên host này")}
                         <Input
                           onKeyDown={noSubmit}
                           aria-describedby={`check-${c.id}-ports`}

@@ -25,12 +25,12 @@ function why(p: Probe): string {
   switch (p.kind) {
     case "hostkey":
       return tr(
-        "ikeTerm chưa biết khóa SSH của máy này, hoặc khóa đã đổi. Chạy lệnh dưới đây trong một terminal, xác nhận khóa, rồi bấm Thử kết nối lại. ikeTerm không bao giờ tắt việc kiểm tra khóa.",
+        "ikeTerm chưa biết khóa SSH của host này, hoặc khóa đã đổi. Chạy lệnh dưới đây trong một terminal, xác nhận khóa, rồi bấm Thử kết nối lại. ikeTerm không bao giờ tắt việc kiểm tra khóa.",
       );
     case "auth":
-      return tr("Máy này từ chối khóa SSH. ikeTerm không hỏi mật khẩu: dùng ssh-agent, hoặc điền tệp khóa trong mục Nâng cao.");
+      return tr("Host này từ chối khóa SSH. ikeTerm không hỏi mật khẩu: dùng ssh-agent, hoặc điền tệp khóa trong mục Nâng cao.");
     case "missing":
-      return tr("Máy này chưa có iketerm-host, hoặc đường dẫn sai. Cài iketerm-host lên máy đó, hoặc điền đường dẫn trong mục Nâng cao.");
+      return tr("Host này chưa có iketerm-host, hoặc đường dẫn sai. Cài iketerm-host lên máy đó, hoặc điền đường dẫn trong mục Nâng cao.");
     default:
       return p.message;
   }

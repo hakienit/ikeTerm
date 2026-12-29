@@ -506,6 +506,7 @@ export function WorkflowRunsView({
         <PushGateDialog
           gate={w.gateOf(pushing.hostId, pushing.id)}
           hostName={hostName(pushing.hostId)}
+          remote={pushing.hostId !== LOCAL_HOST}
           ready={w.hosts.find((h) => h.id === pushing.hostId)?.state.state === "connected"}
           actions={{
             decide: (g, approve) => w.decidePush(pushing.hostId, g, approve),

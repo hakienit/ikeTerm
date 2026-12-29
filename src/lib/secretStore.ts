@@ -23,7 +23,7 @@ export function viewKey(v: StoreView): string {
 }
 
 /** The lines for a view, the first one is the state; a second one tells how many tokens are still in the old file. */
-export function viewLines(v: StoreView, tr: Tr): string[] {
+export function viewLines(v: StoreView, tr: Tr, remote = false): string[] {
   if (v.phase === "loading") return [tr("Đang kiểm tra nơi lưu token…")];
   if (v.phase === "error") return [tr("Chưa hỏi được host về nơi lưu token: {why}", { why: v.error })];
   const s = v.state;
@@ -32,10 +32,10 @@ export function viewLines(v: StoreView, tr: Tr): string[] {
     case "keychain":
       return s.pending > 0
         ? [
-            tr("Token của máy này nằm trong kho khóa của hệ thống."),
+            tr(remote ? "Token của host này nằm trong kho khóa của hệ thống." : "Token của máy này nằm trong kho khóa của hệ thống."),
             tr("Còn {n} token chưa chuyển khỏi tệp cũ; bấm Thử lại hoặc khởi động lại.", { n: s.pending }),
           ]
-        : [tr("Token của máy này nằm trong kho khóa của hệ thống.")];
+        : [tr(remote ? "Token của host này nằm trong kho khóa của hệ thống." : "Token của máy này nằm trong kho khóa của hệ thống.")];
     case "credman":
       return [tr("Token nằm trong Credential Manager của Windows.")];
     case "absent":
@@ -49,13 +49,21 @@ export function viewLines(v: StoreView, tr: Tr): string[] {
     default:
       switch (s.reason) {
         case "linux":
-          return [tr("Token nằm trong tệp trên máy này (chỉ chủ máy đọc được). Linux chưa dùng kho khóa.")];
+          return [
+            tr(
+              remote
+                ? "Token nằm trong tệp trên host này (chỉ chủ máy đọc được). Linux chưa dùng kho khóa."
+                : "Token nằm trong tệp trên máy này (chỉ chủ máy đọc được). Linux chưa dùng kho khóa.",
+            ),
+          ];
         case "legacy":
           return [tr("Không có kho khóa: host vẫn đọc tệp secrets.json cũ và không xóa nó.")];
         case "unreadable":
           return [tr("Tệp secrets.json hỏng, không đọc được; ikeTerm không sửa nó.")];
         default:
-          return [tr("Token nằm trong tệp trên máy này, không có kho khóa (đã bật).")];
+          return [
+            tr(remote ? "Token nằm trong tệp trên host này, không có kho khóa (đã bật)." : "Token nằm trong tệp trên máy này, không có kho khóa (đã bật)."),
+          ];
       }
   }
 }

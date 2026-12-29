@@ -2370,12 +2370,12 @@ export const en: Record<string, string> = {
   "Xóa lần chạy?": "Delete run?",
   "Lần chạy này, các Task và kết quả của các bước sẽ bị xóa khỏi host. Không hoàn tác được.":
     "This run, its Tasks and the results of its steps are deleted from the host. This cannot be undone.",
-  "ikeTerm chưa biết khóa SSH của máy này, hoặc khóa đã đổi. Chạy lệnh dưới đây trong một terminal, xác nhận khóa, rồi bấm Thử kết nối lại. ikeTerm không bao giờ tắt việc kiểm tra khóa.":
-    "ikeTerm does not know this machine's SSH key yet, or the key has changed. Run the line below in a terminal, confirm the key, then press Test connection again. ikeTerm never turns the key check off.",
-  "Máy này từ chối khóa SSH. ikeTerm không hỏi mật khẩu: dùng ssh-agent, hoặc điền tệp khóa trong mục Nâng cao.":
-    "This machine refused the SSH key. ikeTerm never asks for a password: use ssh-agent, or fill in a key file under Advanced.",
-  "Máy này chưa có iketerm-host, hoặc đường dẫn sai. Cài iketerm-host lên máy đó, hoặc điền đường dẫn trong mục Nâng cao.":
-    "This machine has no iketerm-host, or the path is wrong. Install iketerm-host there, or fill in the path under Advanced.",
+  "ikeTerm chưa biết khóa SSH của host này, hoặc khóa đã đổi. Chạy lệnh dưới đây trong một terminal, xác nhận khóa, rồi bấm Thử kết nối lại. ikeTerm không bao giờ tắt việc kiểm tra khóa.":
+    "ikeTerm does not know this host's SSH key yet, or the key has changed. Run the line below in a terminal, confirm the key, then press Test connection again. ikeTerm never turns the key check off.",
+  "Host này từ chối khóa SSH. ikeTerm không hỏi mật khẩu: dùng ssh-agent, hoặc điền tệp khóa trong mục Nâng cao.":
+    "This host refused the SSH key. ikeTerm never asks for a password: use ssh-agent, or fill in a key file under Advanced.",
+  "Host này chưa có iketerm-host, hoặc đường dẫn sai. Cài iketerm-host lên máy đó, hoặc điền đường dẫn trong mục Nâng cao.":
+    "This host has no iketerm-host, or the path is wrong. Install iketerm-host there, or fill in the path under Advanced.",
   "Xóa host {name} khỏi danh sách? Máy đó và những gì đang chạy trên nó không bị đụng tới.":
     "Remove host {name} from the list? That machine and what runs on it are left alone.",
   "Xóa host": "Remove host",
@@ -4016,4 +4016,14 @@ export const en: Record<string, string> = {
   "Kết quả đang chờ bạn duyệt.": "The result is waiting for your approval.",
   "Một bước trước đó không xong.": "An earlier step did not finish.",
   "Push không thành công.": "The push did not go through.",
+  "Token của host này nằm trong kho khóa của hệ thống.": "Tokens on this host are in the system key store.",
+  "Token nằm trong tệp trên host này (chỉ chủ máy đọc được). Linux chưa dùng kho khóa.":
+    "Tokens are in a file on this host (readable by its owner only). Linux does not use a key store yet.",
+  "Token nằm trong tệp trên host này, không có kho khóa (đã bật).": "Tokens are in a file on this host, with no key store (switched on).",
+  "Giữ token trong tệp trên host này": "Keep tokens in a file on this host",
+  "Token sẽ nằm trong một tệp trên host này, kém an toàn hơn kho khóa: chương trình nào chạy dưới tài khoản của bạn cũng đọc được, và tệp có trong bản sao lưu. Lần chạy có hàng rào vẫn không đọc được.":
+    "Tokens will be kept in a file on this host, which is less safe than the key store: any program running under your account can read it, and the file is in backups. A fenced run still cannot read it.",
+  "Push chưa xong. Nhánh vẫn ở host này.": "The push did not finish. The branch is still on this host.",
+  "Đã từ chối. Nhánh vẫn ở host này, chưa có gì được đẩy lên.": "Rejected. The branch is still on this host; nothing was pushed.",
+  "Mở cổng trên host này": "Open ports on this host",
 };

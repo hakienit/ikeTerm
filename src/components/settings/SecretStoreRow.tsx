@@ -14,7 +14,7 @@ import { SettingRow } from "./ui";
  */
 export function SecretStoreRow({ store, fenceHint = true, children }: { store: SecretStore; fenceHint?: boolean; children?: ReactNode }) {
   const { view, busy, actionError } = store;
-  const lines = viewLines(view, tr);
+  const lines = viewLines(view, tr, store.remote);
   const retry = view.phase === "ready" && showRetry(view.state);
   return (
     <SettingRow

@@ -452,7 +452,7 @@ test("Settings > Remote hosts: add with checks, test the connection, the first-c
   await dialog.getByRole("button", { name: "Lưu" }).click();
   const nokey = settings.getByTestId("host-row").filter({ hasText: "No key" });
   await nokey.getByRole("button", { name: "Thử kết nối No key" }).click();
-  await expect(nokey.getByTestId("host-test")).toContainText("Máy này từ chối khóa SSH");
+  await expect(nokey.getByTestId("host-test")).toContainText("Host này từ chối khóa SSH");
   await expect(nokey.getByTestId("host-test")).toContainText("Permission denied (publickey)");
   await settings.getByRole("button", { name: "Thêm host" }).first().click();
   await dialog.getByLabel("Tên", { exact: true }).fill("Ok box");

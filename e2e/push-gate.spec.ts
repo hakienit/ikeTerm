@@ -416,6 +416,25 @@ test("a rejected push gate says so in the footer and the dialog, which offers no
   for (const name of ["Duyệt push", "Từ chối", "Thử lại", "Kiểm tra lại"]) await expect(dialog.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
+test("a rejected push gate of a remote host says the branch stays on that host", async ({ page }) => {
+  const g = stagePushGate();
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [],
+    wfRuns: [],
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: { h1: { workflows: [], runs: [run("Remote run")], gates: [g] } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+  await view.getByTestId("run-h1/wr-1").click();
+  const dialog = await openDialog(page, view);
+  const rejected = stagePushGate({ state: "rejected", decidedBy: "desktop", decidedAt: "2026-12-10T10:05:00Z" });
+  await hostChanges(page, "gate.decided", rejected, "h1");
+  await expect(dialog).toContainText("Đã từ chối. Nhánh vẫn ở host này");
+});
+
 test("a host that is not connected shows why, and the dialog sends no decision, retry or edit", async ({ page }) => {
   const g = stagePushGate();
   await boot(page, {

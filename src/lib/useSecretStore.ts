@@ -42,6 +42,8 @@ export function useSecretStore(hostId: string = LOCAL_HOST) {
     }
   }
   return {
+    /** The sentences name "host này" for another machine, "máy này" for this one. */
+    remote: hostId !== LOCAL_HOST,
     view,
     state: view.phase === "ready" ? view.state : undefined,
     busy,
