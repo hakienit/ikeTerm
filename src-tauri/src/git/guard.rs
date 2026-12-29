@@ -2450,9 +2450,11 @@ mod tests {
         }
         // a mark of a comment and a description of a branch are no paths
         let repo = r.repo("prose");
-        git(&repo, &["config", "core.commentchar", "//"]);
         git(&repo, &["config", "branch.main.description", "// see the notes"]);
-        assert!(strict.at(&repo, &["status"], Who::Auto).is_ok());
+        git(&repo, &["config", "core.commentchar", "//"]);
+        // what this git does with the mark is what is expected
+        let takes = Command::new("git").current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").arg("status").output().unwrap().status.success();
+        assert_eq!(strict.at(&repo, &["status"], Who::Auto).is_ok(), takes);
     }
 
     /// A home in the form Windows gives it, at a place a test can write: where this is not Windows it lies under the folder asked from.
@@ -2703,16 +2705,26 @@ mod tests {
             }
             assert!(strict.missing(&repo).is_some_and(|w| w.contains("remote.far.url")), "{url}");
         }
-        // an empty address takes back those before it, and one after it counts again
-        let repo = r.repo("taken-back");
-        git(&repo, &["config", "branch.main.remote", "inner"]);
-        for url in ["https://h/o/r.git", ""] {
-            git(&repo, &["config", "--add", "remote.inner.url", url]);
+        // an empty address takes back those before it, and one after it counts again; what is expected is what this git answers, in
+        // each of these orders
+        for (name, urls) in [("taken-back", &["https://h/o/r.git", ""][..]), ("other-order", &["", "https://h/o/r.git"]), ("folder-first", &["../folder", "", "https://h/o/r.git"])] {
+            let repo = r.repo(name);
+            git(&repo, &["config", "branch.main.remote", "inner"]);
+            for url in urls {
+                git(&repo, &["config", "--add", "remote.inner.url", url]);
+            }
+            let said = git(&repo, &["ls-remote", "--get-url"]);
+            let got = strict.at(&repo, &["fetch"], Who::Auto);
+            if said.starts_with("https://") {
+                assert!(got.is_ok(), "{name}");
+            } else {
+                let why = got.expect_err(name).text;
+                assert!(said != "inner" || why.contains("inner"), "{name}: {why}");
+            }
+            assert!(strict.at(&repo, &["fetch"], Who::Press).is_ok(), "the button is free");
+            git(&repo, &["config", "--add", "remote.inner.url", "https://h/o/r.git"]);
+            assert_eq!(strict.at(&repo, &["fetch"], Who::Auto).is_ok(), git(&repo, &["ls-remote", "--get-url"]).starts_with("https://"), "{name}");
         }
-        assert!(strict.at(&repo, &["fetch"], Who::Auto).expect_err("taken back").text.contains("inner"));
-        assert!(strict.at(&repo, &["fetch"], Who::Press).is_ok(), "the button is free");
-        git(&repo, &["config", "--add", "remote.inner.url", "https://h/o/r.git"]);
-        assert!(strict.at(&repo, &["fetch"], Who::Auto).is_ok());
     }
 
     #[test]

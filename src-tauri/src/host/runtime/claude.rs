@@ -509,6 +509,15 @@ fn conversation(v: &mut Value, agent: bool, out: &mut Vec<RunEvent>) {
     }
 }
 
+/// The failure of a run whose sign-in has ended. The page knows this exact text and says it in its own words.
+const SIGN_IN_ENDED: &str = "claude: the sign-in has ended";
+
+/// The message of Claude Code when the sign-in has ended and it cannot renew it, at the start of the answer of a run.
+fn sign_in_ended(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("Failed to authenticate: OAuth session expired") || t.starts_with("Failed to authenticate: this login reached its time limit")
+}
+
 /// The usage-limit message of Claude Code ("You've hit your session limit · resets 3:45pm"): the kind and when it resets.
 fn limit_message(text: &str) -> Option<(String, Option<String>)> {
     let t = text.trim_start();
@@ -589,8 +598,12 @@ impl Parser {
         let text = word(v, "result");
         let failed = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
         let subtype = word(v, "subtype").unwrap_or_default();
-        // Only an answer that is an error is a limit: a good answer may quote the message.
-        let outcome = if let Some((kind, resets)) = text.as_deref().filter(|_| failed || subtype != "success").and_then(limit_message) {
+        // Only an answer that is an error says either of these: a good answer may quote the message.
+        let error = text.as_deref().filter(|_| failed || subtype != "success");
+        // before the limit: no time brings an ended sign-in back, even when a limit was told earlier in the run
+        let outcome = if error.is_some_and(sign_in_ended) {
+            Outcome::Failed(SIGN_IN_ENDED.into())
+        } else if let Some((kind, resets)) = error.and_then(limit_message) {
             if !self.limit_told {
                 out.events.push(RunEvent::Limit { kind, resets_at: resets });
             }

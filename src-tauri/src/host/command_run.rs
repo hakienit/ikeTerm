@@ -897,6 +897,9 @@ impl Left {
         #[cfg(unix)]
         for note in std::fs::read_dir(notes(data)).into_iter().flatten().flatten() {
             let at = note.path();
+            if folders_note(&at) {
+                continue;
+            }
             match Old::read(&at) {
                 Some(old) => found.push(old),
                 None => {
@@ -957,6 +960,60 @@ impl Left {
     }
 }
 
+/// How long a note of folders alone is kept.
+#[cfg(unix)]
+const FOLDERS_KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The clock of such a note: seconds since 1970.
+#[cfg(unix)]
+fn unix_secs() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Removes of `noted` the folders that are the host's: each only when it is a folder (no link) of the user, directly under the
+/// temporary folder, under a name the host gives. Returns those under such a name that are folders elsewhere, which stay.
+#[cfg(unix)]
+fn remove_private(noted: &[PathBuf]) -> Vec<&Path> {
+    let temp = std::fs::canonicalize(std::env::temp_dir()).ok();
+    // SAFETY: a plain call.
+    let me = unsafe { libc::geteuid() };
+    let mut elsewhere = vec![];
+    for noted in noted {
+        let Some(name) = noted.file_name().and_then(|n| n.to_str()).filter(|n| private_name(n)) else { continue };
+        let up = noted.parent().and_then(|up| std::fs::canonicalize(up).ok());
+        let Some(temp) = temp.as_ref().filter(|t| up.as_ref() == Some(*t)) else {
+            if noted.is_absolute() && noted.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                elsewhere.push(noted.as_path());
+            }
+            continue;
+        };
+        let at = temp.join(name);
+        if at.symlink_metadata().is_ok_and(|m| m.is_dir() && std::os::unix::fs::MetadataExt::uid(&m) == me) {
+            let _ = std::fs::remove_dir_all(&at);
+        }
+    }
+    elsewhere
+}
+
+/// The folders a note names.
+#[cfg(unix)]
+fn noted_folders(note: &serde_json::Value) -> Vec<PathBuf> {
+    note["folders"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect()
+}
+
+/// A note of folders alone, left when a check was over and its folders lay outside the temporary folder of that host. It names no
+/// process: it holds no check and nothing is sent for it. What may be removed now is, and the note goes when none is left, or
+/// after `FOLDERS_KEPT_FOR`. `false`: not such a note.
+#[cfg(unix)]
+fn folders_note(at: &Path) -> bool {
+    let Some(note) = hardened::read_regular(at, 64 * 1024, false).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return false };
+    let Some(since) = note["keptSince"].as_u64().filter(|_| note["pid"].is_null()) else { return false };
+    if remove_private(&noted_folders(&note)).is_empty() || unix_secs().saturating_sub(since) >= FOLDERS_KEPT_FOR.as_secs() {
+        let _ = std::fs::remove_file(at);
+    }
+    true
+}
+
 impl Old {
     /// What goes with a check that is gone: its mount points, its private folders and its note.
     fn forget(&self) {
@@ -968,8 +1025,8 @@ impl Old {
         }
     }
 
-    /// Removes the noted private folders, each only when it is a folder (no link) of this user, directly under the temporary folder,
-    /// with a name this host gives, and nothing is in the check's process group.
+    /// Removes the noted private folders (see `remove_private`), and only when nothing is in the check's process group. Those that
+    /// lie outside the temporary folder of this host are noted again, alone, for a host that has theirs.
     #[cfg(unix)]
     fn remove_folders(&self) {
         let now = boot_id();
@@ -977,17 +1034,15 @@ impl Old {
         if self.folders.is_empty() || !(restarted || empty(self.leader)) {
             return;
         }
-        let Ok(temp) = std::fs::canonicalize(std::env::temp_dir()) else { return };
-        // SAFETY: a plain call.
-        let me = unsafe { libc::geteuid() };
-        for noted in &self.folders {
-            let Some(name) = noted.file_name().and_then(|n| n.to_str()).filter(|n| private_name(n)) else { continue };
-            if noted.parent().and_then(|up| std::fs::canonicalize(up).ok()).as_ref() != Some(&temp) {
-                continue;
-            }
-            let at = temp.join(name);
-            if at.symlink_metadata().is_ok_and(|m| m.is_dir() && std::os::unix::fs::MetadataExt::uid(&m) == me) {
-                let _ = std::fs::remove_dir_all(&at);
+        let elsewhere = remove_private(&self.folders);
+        let dir = self.at.as_deref().and_then(Path::parent);
+        let first = elsewhere.first().and_then(|f| f.file_name()).and_then(|n| n.to_str());
+        // under the name of a folder, which no other check has: the number of this one may be another's later
+        if let (Some(dir), Some(first)) = (dir, first) {
+            let folders: Vec<_> = elsewhere.iter().map(|p| p.to_string_lossy()).collect();
+            // not kept when this fails: the old note names a number, and a later host would wait for whatever has it then
+            if let Err(e) = std::fs::write(dir.join(format!("{first}.json")), serde_json::json!({ "folders": folders, "keptSince": unix_secs() }).to_string()) {
+                eprintln!("checks: the note of folders that stay could not be written: {}", e.kind());
             }
         }
     }
@@ -1003,7 +1058,7 @@ impl Old {
         let leader = note["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 1 && *p <= i32::MAX as u32)?;
         let started = note["startedAt"].as_str().map(|s| if s.is_empty() { UNTIMED } else { s })?.to_owned();
         let absent = note["absent"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).filter(|p| p.is_absolute()).collect();
-        let folders = note["folders"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+        let folders = noted_folders(&note);
         Some(Old { at: Some(at.to_path_buf()), absent, folders, leader, started, boot: note["boot"].as_str().map(String::from), known: false, said: false, strays: vec![], legacy: None })
     }
 

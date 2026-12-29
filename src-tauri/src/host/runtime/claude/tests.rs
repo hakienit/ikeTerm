@@ -704,6 +704,34 @@ fn a_usage_limit_is_told_as_a_limit_by_the_event_and_by_the_message_alone() {
     assert!(matches!(&ended, Some((Outcome::Failed(r), _)) if !r.contains("success")), "{ended:?}");
 }
 
+#[test]
+fn an_ended_sign_in_is_a_failure_in_one_fixed_text_and_the_result_keeps_the_reason() {
+    for said in [
+        "Failed to authenticate: OAuth session expired and could not be refreshed",
+        "Failed to authenticate: this login reached its time limit and cannot be renewed",
+    ] {
+        for head in [r#""subtype":"success","is_error":true"#, r#""subtype":"error_during_execution","is_error":true"#] {
+            let (events, ended) = feed(&[INIT, &format!(r#"{{"type":"result",{head},"result":"{said}"}}"#)]);
+            assert_eq!(ended, Some((Outcome::Failed("claude: the sign-in has ended".into()), Some(said.into()))), "{head}");
+            assert!(!events.iter().any(|e| matches!(e, RunEvent::Limit { .. })), "not a limit: {events:?}");
+        }
+        // a limit told earlier in the run does not make it a limit
+        let (_, ended) = feed(&[
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}"#,
+            &format!(r#"{{"type":"result","subtype":"success","is_error":true,"result":"{said}"}}"#),
+        ]);
+        assert!(matches!(&ended, Some((Outcome::Failed(r), _)) if r == "claude: the sign-in has ended"), "{ended:?}");
+        // a good answer that quotes the words is an answer
+        let (_, ended) = feed(&[&format!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"{said}"}}"#)]);
+        assert!(matches!(ended, Some((Outcome::Succeeded, _))), "{ended:?}");
+    }
+    // another message, and the words further on in an answer, are the error they were
+    for said in ["Failed to authenticate: the key is not known", "The test printed: Failed to authenticate: OAuth session expired"] {
+        let (_, ended) = feed(&[&format!(r#"{{"type":"result","subtype":"success","is_error":true,"result":"{said}"}}"#)]);
+        assert!(matches!(&ended, Some((Outcome::Failed(r), _)) if r == "claude answered with an error"), "{said}: {ended:?}");
+    }
+}
+
 /// What `claude` 2.1.332 printed for a haiku run of "Reply with exactly one word: pong" (2026-12-03, `real_claude_headless_haiku`), with the
 /// paths, the long lists and the user's hooks taken out. A new version of Claude Code that changes the format shows here first.
 const REAL_HAIKU: &str = include_str!("fixtures/haiku-pong-2.1.332.ndjson");

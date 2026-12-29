@@ -645,9 +645,10 @@ pub fn pin_home(env: &mut BTreeMap<String, String>) {
 /// when the run ends. None: not fenced, or it could not be made (Go then fails to write its cache, as before).
 pub fn go_cache(fenced: bool, execution: &str) -> Option<PathBuf> {
     let name: String = execution.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("iketerm-go-{}-{n}-{name}", std::process::id()));
+    // no later folder has the name of an earlier one: a note of a folder that stays may name it for days
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random).ok()?;
+    let dir = std::env::temp_dir().join(format!("iketerm-go-{}-{:016x}-{name}", std::process::id(), u64::from_ne_bytes(random)));
     // new and the user's own (0700 on unix): a folder already there, made by someone else in a shared /tmp, is not taken
     #[allow(unused_mut)] // only the unix branch below changes it
     let mut b = std::fs::DirBuilder::new();
@@ -2435,6 +2436,7 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&go).unwrap().permissions()) & 0o777, 0o700, "the user's own");
         assert!(go_cache(true, "ex-cache-test").is_some_and(|g| g != go && std::fs::remove_dir(g).is_ok()), "a new one each time");
+        assert!(go.to_string_lossy().strip_suffix("-ex-cache-test").and_then(|n| n.rsplit_once('-')).is_some_and(|(_, r)| r.len() == 16 && r.bytes().all(|b| b.is_ascii_hexdigit())), "a random part: {go:?}");
         for p in [home.join(os), home.join(os).join("other"), home.join(os).join("go-build")] {
             assert!(!read.contains(&s(&p)) && !write.contains(&s(&p)), "{p:?}");
         }

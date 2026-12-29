@@ -631,6 +631,87 @@ mod started {
         assert!(!own.0.exists());
     }
 
+    /// Run by the test below with a temporary folder of its own: the host that has the folders of the note.
+    #[test]
+    fn a_host_with_the_temporary_folder_of_the_noted_folders() {
+        let Ok(data) = std::env::var("IKT_NOTED_DATA") else { return };
+        assert!(Left::find(Path::new(&data)).look(Instant::now()));
+        println!("looked");
+    }
+
+    fn notes_of(t: &Temp) -> Vec<(PathBuf, serde_json::Value)> {
+        let dir = fs::read_dir(t.0.join("data/check-runs")).unwrap();
+        dir.map(|e| e.unwrap().path()).map(|p| (p.clone(), serde_json::from_slice(&fs::read(p).unwrap()).unwrap())).collect()
+    }
+
+    #[test]
+    fn folders_outside_the_temporary_folder_stay_noted_until_a_host_that_has_them_removes_them() {
+        let t = temp("elsewhere");
+        let data = t.0.join("data");
+        let other = t.0.join("other-tmp");
+        let own = other.join(private(8));
+        fs::create_dir_all(&own).unwrap();
+        let (mut leader, child) = group(&t);
+        noted(&t, "a.json", &serde_json::json!({ "pid": leader.id(), "startedAt": "then", "boot": "another", "absent": [], "folders": [own] }).to_string());
+        assert!(Left::find(&data).look(Instant::now()));
+        // noted again as folders only: no number, so that nothing is ever held or sent for it
+        let kept = notes_of(&t);
+        assert_eq!(kept.len(), 1);
+        let keys: Vec<&str> = kept[0].1.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!((keys, &kept[0].1["folders"]), (vec!["folders", "keptSince"], &serde_json::json!([own])));
+        // a later host with the same temporary folder leaves folder and note, and sends nothing to whoever has the number
+        let mut left = Left::find(&data);
+        assert!(left.notes.is_empty() && left.look(Instant::now()));
+        assert!(own.exists() && left_notes(&t) == 1 && alive(&child) && leader.try_wait().unwrap().is_none());
+        // one with the temporary folder they are in removes them
+        let helper = format!("{}::a_host_with_the_temporary_folder_of_the_noted_folders", module_path!().split_once("::").unwrap().1);
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args([helper.as_str(), "--exact", "--nocapture"]).env("IKT_NOTED_DATA", &data).env("TMPDIR", &other).output().unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("looked"), "{out:?}");
+        assert!(!own.exists() && left_notes(&t) == 0);
+        kill_group(leader.id());
+        leader.wait().unwrap();
+    }
+
+    #[test]
+    fn a_note_of_folders_goes_when_they_are_gone_when_the_name_is_not_the_hosts_or_after_thirty_days() {
+        let t = temp("kept-notes");
+        let data = t.0.join("data");
+        let other = t.0.join("other-tmp");
+        let (old, fresh, foreign, under) = (other.join(private(9)), other.join(private(10)), other.join("iketerm-other"), under_temp(&private(11)));
+        for folder in [&old, &fresh, &foreign] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let day = 24 * 60 * 60;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let note = |name: &str, folder: &Path, since: u64| noted(&t, name, &serde_json::json!({ "folders": [folder], "keptSince": since }).to_string());
+        note("old.json", &old, now - 30 * day);
+        note("fresh.json", &fresh, now - 29 * day);
+        note("gone.json", &other.join(private(12)), now);
+        note("foreign.json", &foreign, now);
+        note("under.json", &under.0, now);
+        assert!(Left::find(&data).look(Instant::now()));
+        let kept: Vec<_> = notes_of(&t).into_iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(kept, ["fresh.json"]);
+        // only what is in the temporary folder is ever removed
+        assert!(old.exists() && fresh.exists() && foreign.exists() && !under.0.exists());
+    }
+
+    #[test]
+    fn a_check_given_up_while_its_group_may_run_leaves_no_note_of_folders() {
+        let t = temp("elsewhere-held");
+        let data = t.0.join("data");
+        let own = t.0.join("other-tmp").join(private(13));
+        fs::create_dir_all(&own).unwrap();
+        let (mut leader, child) = group(&t);
+        noted(&t, "a.json", &serde_json::json!({ "pid": leader.id(), "startedAt": "then", "boot": boot_id(), "folders": [own] }).to_string());
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        let mut left = Left::find(&data);
+        assert!(left.look(left.since + Duration::from_secs(600)), "waited for no more");
+        assert!(own.exists() && alive(&child) && left_notes(&t) == 0);
+        kill_group(leader.id());
+    }
+
     #[test]
     fn a_noted_path_that_is_not_a_private_folder_of_a_check_is_left_as_it_is() {
         let t = temp("changed-note");
