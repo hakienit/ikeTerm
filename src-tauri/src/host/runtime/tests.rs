@@ -248,3 +248,34 @@ fn what_is_said_is_passed_on_in_order_and_never_printed() {
     let (_, refused) = run(r#"[{"event":"said","kind":"thought","text":"x"}]"#);
     assert!(matches!(refused, Err(RuntimeError::Invalid(m)) if m.contains("said kind")));
 }
+
+/// AC66: what was cut before the filter looks leaves no part of a saved value, at either mark and wherever a second cut fell.
+#[test]
+fn no_part_of_a_word_before_a_mark_stays() {
+    let key = ["zq9K", "canary", "7hT2"].join("-");
+    let once = cut_text(&format!("say {key} and more words than fit"), 4 + 6 + CUT_MARK.len());
+    assert_eq!(once, format!("say {}{CUT_MARK}", &key[..6]));
+    assert_eq!(drop_cut_words(&once), format!("say {CUT_MARK}"));
+    // cut again at each place of that mark, with and without white space after what is left of it
+    let head = &once[..once.len() - CUT_MARK.len()];
+    for (at, _) in CUT_MARK.char_indices() {
+        for space in ["", " ", "\n"] {
+            // white space only after the `…`: a cut leaves no other between a mark it went through and its own
+            if !space.is_empty() && !CUT_MARK[..at].trim_end().ends_with('…') {
+                continue;
+            }
+            let left = drop_cut_words(&format!("{head}{}{space}{CUT_MARK}", &CUT_MARK[..at]));
+            assert!(left.starts_with("say ") && left.ends_with(CUT_MARK) && !left.contains(&key[..3]), "cut at byte {at} of the mark, then {space:?}");
+        }
+    }
+    // the mark of a skill, with a number of one digit and of five
+    for more in [7, 12345] {
+        let cut = cut_more(&format!("use {}", &key[..6]), more);
+        assert_eq!(drop_cut_words(&format!("{cut}\n\nnext")), format!("{}\n\nnext", cut_more("use ", more)));
+    }
+    // marks in the middle of a text, each with its own word
+    assert_eq!(drop_cut_words(&format!("a bb{CUT_MARK}\ncc dd{CUT_MARK} ee")), format!("a {CUT_MARK}\ncc {CUT_MARK} ee"));
+    // no mark, nothing goes
+    let whole = "a … b [cut] c\n[cut: x more characters not shown]";
+    assert_eq!(drop_cut_words(whole), whole);
+}

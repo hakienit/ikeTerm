@@ -16,6 +16,7 @@ mod checks;
 mod column_rules;
 mod item_view;
 mod items;
+mod run_nodes;
 pub(in crate::host) mod places;
 mod switch;
 pub(in crate::host) mod teams;
@@ -786,6 +787,7 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
         progress: Some(RunProgress { done: r.get(11)?, total: r.get(12)? }).filter(|p| p.total > 0),
+        node: None,
         stages: vec![],
         failed_checks: match r.get::<_, String>(4)?.as_str() {
             "failed" => checks::stage_failed(r.get(18)?),

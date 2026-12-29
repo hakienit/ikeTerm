@@ -221,7 +221,7 @@ A retry starts a run nobody pressed. The criteria hold the conditions of securit
 
 ### Across steps
 
-- **AC61.** After a run is deleted or pruned, no read of a node returns its input or output, and the host holds no other copy. Check: a Rust test that deletes a run, then reads each of its Tasks and searches the store files for a canary of its prompt.
+- **AC61.** After a run is deleted or pruned, no read of a node returns its input or output, and no row of the run or of its Tasks is left; V5 adds no copy anywhere. Check: a Rust test that deletes a run, then reads each of its nodes and Tasks. The clean-up of the store after a delete is IKE-496 (security, Đổi 2026-12-30).
 - **AC62.** A client without the new cap receives the runs of graph workflows in the stage form it knows (`stages`, `steps`, `round`, `loopTasks`), with "Chờ thử lại" read as running and a node skipped by a condition read as skipped. Check: a protocol test with an old client's types.
 
 ### V5-8: compare two runs
@@ -985,7 +985,7 @@ Text of a node, by kind. Of several Tasks (one for each round) it is the newest,
 | ---- | ----- | --------------- | ---- |
 | `agent` | the task part of the Task's prompt; with `whole` all of it | `result`, `failure` of the Execution | of the step |
 | `loop` | the same, of the newest fixer | the same, of the fixer | of the stage, when the loop is what failed |
-| `wait` | the task texts of its steps, from the snapshot | none | of the step: what the owner wrote |
+| `wait` | the task texts of its steps, from the snapshot | none | of the step: what the owner wrote; of the stage when the owner failed it, as the step then holds a fixed sentence only |
 | `check` | none, not even of its fixer (AC60) | none | of the stage, when the check is what failed |
 | `approval`, `push` | none | none | of the stage, when it ended there: the refusal, or the address that was pushed |
 | `fork`, `join` | none | none | none |

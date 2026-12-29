@@ -695,13 +695,13 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
     roundtrip(req(c));
     // a field it does not know is refused, not dropped: a start cannot carry what the shape does not have
     assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/r", "steps": [] } })).is_err());
-    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.resume", json!({ "id": "wr-1" })), ("eval.stats", json!({ "days": 30, "by": "role" })), ("note.list", json!({ "repo": "/r" })), ("note.add", json!({ "repo": "/r", "text": "t" })), ("note.update", json!({ "id": "nt-1", "text": "t" })), ("note.delete", json!({ "id": "nt-1" })), ("host.load", json!({ "cwd": "/r" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
+    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.nodes", json!({ "id": "wr-1" })), ("wfrun.node_text", json!({ "id": "wr-1", "node": "s:a" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.resume", json!({ "id": "wr-1" })), ("eval.stats", json!({ "days": 30, "by": "role" })), ("note.list", json!({ "repo": "/r" })), ("note.add", json!({ "repo": "/r", "text": "t" })), ("note.update", json!({ "id": "nt-1", "text": "t" })), ("note.delete", json!({ "id": "nt-1" })), ("host.load", json!({ "cwd": "/r" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
         let c: Command = serde_json::from_value(json!({ "cmd": cmd, "args": args })).unwrap();
         assert_eq!(wire(&req(c.clone()))["cmd"], cmd);
         roundtrip(req(c));
     }
     let run = WorkflowRun {
-        failed_checks: Default::default(),
+        failed_checks: Default::default(), node: None,
         id: "wr-1".into(),
         workflow_id: "wf-1".into(),
         name: "Ship".into(),
@@ -2220,4 +2220,27 @@ fn a_close_names_what_is_unmet_only_when_it_has_something_to_say() {
     for wire in [plain, over] {
         assert_eq!(serde_json::to_value(serde_json::from_value::<super::ItemClose>(wire.clone()).unwrap()).unwrap(), wire);
     }
+}
+
+/// The answers of docs/v5-run-canvas-spec.md 14.2, read and written back the same: what is `None`, empty or false has no key.
+#[test]
+fn the_reads_of_a_run_as_nodes_have_the_wire_shape_of_the_spec() {
+    fn same<T: serde::Serialize + serde::de::DeserializeOwned>(wire: serde_json::Value) {
+        assert_eq!(serde_json::to_value(serde_json::from_value::<T>(wire.clone()).unwrap()).unwrap(), wire);
+    }
+    same::<RunNodesOk>(serde_json::json!({"run": "wr-1", "cut": true, "roles": {"dev": "UI"}, "edges": [{"from": "b:.fork", "to": "b:ui"}], "nodes": [
+        {"id": "b:.fork", "kind": "fork", "stage": "b", "state": "succeeded", "attempts": 0},
+        {"id": "b:ui", "kind": "agent", "stage": "b", "role": "dev", "state": "failed", "why": "restarted", "attempts": 1, "tries": [
+            {"execution": "ex-1", "round": 0, "attempt": 1, "outcome": "failed", "startedAt": "s", "endedAt": "e", "ms": 5, "costUsd": 0.5, "turns": 7}]},
+        {"id": "b:.fix", "kind": "loop", "stage": "b", "max": 3, "round": 0, "state": "pending", "attempts": 0},
+        {"id": "b:.wait", "kind": "wait", "stage": "b", "steps": [{"id": "m", "role": "dev"}], "checks": ["lint"], "state": "waiting", "attempts": 0},
+        {"id": "b:.push", "kind": "push", "stage": "b", "label": "Push", "state": "succeeded", "attempts": 0,
+            "gate": {"id": "gt-1", "askedAt": "a", "decidedAt": "d", "by": "desktop"}}]}));
+    same::<RunNodeGet>(serde_json::json!({"id": "wr-1", "node": "b:ui"}));
+    same::<RunNodeGet>(serde_json::json!({"id": "wr-1", "node": "b:ui", "whole": true}));
+    same::<RunNodeTextOk>(serde_json::json!({"state": "secrets_unread"}));
+    same::<RunNodeTextOk>(serde_json::json!({"state": "ok", "execution": "ex-2", "round": 0, "attempt": 2, "input": {"text": "t"},
+        "output": {"text": "head", "left": 3, "tail": "end"}, "failure": {"text": "f"}, "note": {"text": "n"}}));
+    let held = NodeText { text: "words".into(), left: None, tail: None };
+    assert!(!format!("{held:?}").contains("words"));
 }

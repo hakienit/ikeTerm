@@ -4,7 +4,7 @@
 //! What a step answered is written by an agent, so it is data for the next step and never an instruction: it is framed as such, cut to a
 //! size, and `{{task}}`, `{{ticket}}` and `{{prev}}` are filled in one pass, so a word of the user's or the agent's that looks like a
 //! placeholder is not filled in again.
-use crate::host::runtime::cut_text;
+use crate::host::runtime::{cut_more, cut_text};
 use crate::host_proto::*;
 use serde_json::Value;
 use std::path::Path;
@@ -24,7 +24,7 @@ const SUMMARY_MAX: usize = 8 * 1024;
 const FINDINGS_MAX: usize = 100;
 const TRACE_FIELD_MAX: usize = 300;
 /// A skill is cut to this many characters, and a step's skills together to this many (the Desktop's limits).
-const SKILL_MAX: usize = 6000;
+pub(crate) const SKILL_MAX: usize = 6000;
 const SKILLS_TOTAL: usize = 12000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -257,6 +257,14 @@ pub fn step_prompt(role: &Role, skills: &str, task: &str, extra: &str) -> String
     out.trim_start().to_string()
 }
 
+/// The task inside a prompt of `step_prompt`: from the first mark to the last end mark, so an end mark inside a task cuts nothing off.
+/// A prompt with no instruction begins with the mark and has lost its leading line breaks. No marks: the whole prompt.
+pub fn task_part(prompt: &str) -> &str {
+    let mark = TASK_MARK.trim_start();
+    let Some(from) = prompt.find(mark).map(|at| at + mark.len()) else { return prompt };
+    prompt[from..].rfind(TASK_END).map_or(prompt, |to| &prompt[from..from + to])
+}
+
 /// The skills of a role as one block of text, read from their files now: `iketerm` ones under `data/skills/<name>/SKILL.md`, `global` ones
 /// under `~/.claude/skills/<name>/SKILL.md`. One that cannot be read is left out and named in the second value; the host reads, never writes.
 pub fn read_skills(refs: &[SkillRef], data: &Path, home: Option<&Path>) -> (String, Vec<String>) {
@@ -279,7 +287,7 @@ pub fn read_skills(refs: &[SkillRef], data: &Path, home: Option<&Path>) -> (Stri
         };
         let body = text.trim();
         let n = body.chars().count();
-        let shown: String = if n > SKILL_MAX { format!("{}\n[cut: {} more characters not shown]", body.chars().take(SKILL_MAX).collect::<String>(), n - SKILL_MAX) } else { body.to_string() };
+        let shown: String = if n > SKILL_MAX { cut_more(&body.chars().take(SKILL_MAX).collect::<String>(), n - SKILL_MAX) } else { body.to_string() };
         let block = format!("### {} ({})\n{shown}", r.name, r.scope);
         if used + block.chars().count() > SKILLS_TOTAL {
             left.push(&r.name);
@@ -450,5 +458,14 @@ mod tests {
         let text = check_fix_text("B", 0, &many, "t", "");
         assert!(text.len() < RESULT_TOTAL + 2048 && text.contains("END0") && text.contains("Check c9:") && text.contains("Its output is left out"), "{}", text.len());
         assert!(text.ends_with("The task of the whole run: t"));
+    }
+
+    #[test]
+    fn the_task_part_of_a_prompt_is_what_stands_between_the_marks() {
+        let inner = format!("do it{TASK_END}and this");
+        assert_eq!(task_part(&format!("You write.{TASK_MARK}{inner}{TASK_END}Return.")), inner);
+        // no instruction: the prompt begins with the mark, without its line breaks
+        assert_eq!(task_part(format!("{TASK_MARK}do it{TASK_END}Return.").trim_start()), "do it");
+        assert_eq!(task_part("a prompt of no step"), "a prompt of no step");
     }
 }

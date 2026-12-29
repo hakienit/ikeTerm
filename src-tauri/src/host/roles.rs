@@ -74,6 +74,8 @@ pub fn need(cmd: &Command) -> Need {
         | Command::FrameworkImport(_)
         | Command::WfRunStart(_)
         | Command::WfRunGet(_)
+        | Command::WfRunNodes(_)
+        | Command::WfRunNodeText(_)
         | Command::WfRunCancel(_)
         | Command::WfRunResume(_)
         | Command::WfRunStageDone(_)
@@ -335,6 +337,13 @@ mod tests {
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
             assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
             assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
+        }
+    }
+
+    #[test]
+    fn the_node_reads_are_the_desktops_only() {
+        for c in [cmd(serde_json::json!({ "cmd": "wfrun.nodes", "args": { "id": "wr-1" } })), cmd(serde_json::json!({ "cmd": "wfrun.node_text", "args": { "id": "wr-1", "node": "s:a" } }))] {
+            assert_eq!(need(&c), Need::Desktop, "{c:?}");
         }
     }
 

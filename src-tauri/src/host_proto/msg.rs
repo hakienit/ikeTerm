@@ -11,6 +11,7 @@ use super::team::{DepartmentSave, RecordDelete, TeamSave};
 use super::workflow_use::WorkflowUseSave;
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::places::PlaceLimit;
+use super::run_nodes::RunNodeGet;
 use super::transcripts::{TranscriptGet, TranscriptKeep};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
@@ -155,6 +156,12 @@ pub enum Command {
     WfRunStart(WfRunStart),
     #[serde(rename = "wfrun.get")]
     WfRunGet(IdRef),
+    /// A run as the nodes of its graph (docs/v5-run-canvas-spec.md 14.2): no text of a task or of an answer. The Desktop's.
+    #[serde(rename = "wfrun.nodes")]
+    WfRunNodes(IdRef),
+    /// The input, output, failure and note of one node, each through the filter of the run record. The Desktop's.
+    #[serde(rename = "wfrun.node_text")]
+    WfRunNodeText(RunNodeGet),
     #[serde(rename = "wfrun.list")]
     WfRunList(WfRunList),
     /// Stops a run: the steps that have not started will not, and the runs that are going are cancelled.
@@ -550,6 +557,8 @@ pub const CAP_SANDBOX: &str = "sandbox";
 pub const CAP_SECRETS: &str = "secrets";
 /// `wfrun.resume` (IKE-233): a run that failed or was cancelled goes on from its failed step.
 pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
+/// `wfrun.nodes` and `wfrun.node_text` (V5-3): the run read as the nodes of its graph.
+pub const CAP_WFRUN_NODES: &str = "wfrun.nodes";
 /// `wfrun.item` (IKE-311): `wfrun.start` takes a Việc id, checks the Việc and links the run's root to it in the same command. A host without it
 /// refuses a start that carries one (it does not know the field).
 pub const CAP_WFRUN_ITEM: &str = "wfrun.item";

@@ -476,6 +476,9 @@ pub struct WorkflowRun {
     /// another connection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_checks: Vec<String>,
+    /// The node a push is about (docs/v5-run-canvas-spec.md 14.4): filled in a push only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

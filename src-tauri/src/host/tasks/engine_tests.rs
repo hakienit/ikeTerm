@@ -5,6 +5,7 @@ use crate::host::runtime::{AdapterCaps, RuntimeAdapter};
 use crate::host_proto::RunState as WfState;
 use crate::host::{NoObserver, RING_BYTES};
 
+mod node_tests;
 mod record_tests;
 
 const OWN: &str = "SECRET-ROLE-WORDS write code";

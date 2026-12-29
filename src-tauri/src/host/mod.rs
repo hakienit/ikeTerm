@@ -27,6 +27,7 @@ pub mod monitor_parse;
 pub mod grant;
 pub mod graph;
 pub mod plan;
+pub mod run_nodes;
 pub mod proxy;
 pub mod roles;
 pub mod redact;

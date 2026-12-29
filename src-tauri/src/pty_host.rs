@@ -926,6 +926,29 @@ impl LinkCore {
         self.transcripts_ready()?;
         self.client.call::<TranscriptKeepOk>(Command::TranscriptKeep(a)).map_err(coded)
     }
+    /// The run drawn (V5-3): the cap first, `host_too_old` with no frame without it. A remote host too.
+    fn nodes_ready(&self) -> Result<(), HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if !self.lists(CAP_WFRUN_NODES) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr("Host này chưa vẽ được sơ đồ của lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.", "This host cannot draw a run yet. Stop its terminals, then open ikeTerm again to use the new host."),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn wfrun_nodes(&self, id: String) -> Result<RunNodesOk, HostError> {
+        self.nodes_ready()?;
+        self.client.call::<RunNodesOk>(Command::WfRunNodes(IdRef { id })).map_err(coded)
+    }
+
+    /// The first read may wait on saved keys (up to 45 s), as `check_run` does.
+    pub fn wfrun_node_text(&self, a: RunNodeGet) -> Result<RunNodeTextOk, HostError> {
+        self.nodes_ready()?;
+        self.client.call_within::<RunNodeTextOk>(Command::WfRunNodeText(a), Duration::from_secs(90)).map_err(coded)
+    }
+
     /// The check lists (V4-1): the cap first, `host_too_old` with no frame without it. A remote host too, as the place commands.
     fn checks_ready(&self, cap: &str) -> Result<(), HostError> {
         self.check().map_err(|m| host_error("no_host", m))?;
@@ -2804,6 +2827,16 @@ pub fn host_place_cancel(link: State<HostLink>, host_id: Option<String>, id: Str
 
 // ---- the record of a run (V3-6): any host, as the limit of runs.
 #[tauri::command(async)]
+pub fn host_wfrun_nodes(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<RunNodesOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.wfrun_nodes(id)
+}
+
+#[tauri::command(async)]
+pub fn host_wfrun_node_text(link: State<HostLink>, host_id: Option<String>, id: String, node: String, whole: Option<bool>) -> Result<RunNodeTextOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.wfrun_node_text(RunNodeGet { id, node, whole: whole.unwrap_or(false) })
+}
+
+#[tauri::command(async)]
 pub fn host_transcript_get(link: State<HostLink>, host_id: Option<String>, execution: String, after: Option<Value>) -> Result<TranscriptOk, HostError> {
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.transcript_get(TranscriptGet { execution, after })
 }
@@ -4493,6 +4526,40 @@ mod tests {
         let base = heard.lock().unwrap().len();
         assert_eq!(remote.agent_activity().unwrap_err().code, "not_local");
         assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V5-3 (AC25): the run drawn is asked of the host of the link, a remote one too; a host without the cap gets no frame.
+    #[test]
+    fn the_node_forwards_reach_a_remote_host_and_send_nothing_without_the_cap() {
+        for name in ["host_wfrun_nodes", "host_wfrun_node_text"] {
+            assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+        }
+        let answer = |name: &str, _: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "wfrun.nodes" => json!({ "run": "wr-1", "roles": {}, "nodes": [], "edges": [] }),
+                _ => json!({ "state": "secrets_unread" }),
+            })
+        };
+        let asked = |whole| RunNodeGet { id: "wr-1".into(), node: "s:a".into(), whole };
+        let (d, heard) = fake_host("nodes-remote", &[CAP_TASKS, CAP_WFRUN_NODES], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        assert_eq!(remote.wfrun_nodes("wr-1".into()).unwrap().run, "wr-1");
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "wfrun.nodes", "args": { "id": "wr-1" } }));
+        assert_eq!(remote.wfrun_node_text(asked(false)).unwrap().state, "secrets_unread");
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "wfrun.node_text", "args": { "id": "wr-1", "node": "s:a" } }));
+        remote.wfrun_node_text(asked(true)).unwrap();
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "wfrun.node_text", "args": { "id": "wr-1", "node": "s:a", "whole": true } }));
+        let _ = std::fs::remove_dir_all(&d);
+
+        let (d, heard) = fake_host("nodes-old", &[CAP_TASKS], answer);
+        let old = linked_to(&d);
+        let before = heard.lock().unwrap().len();
+        for e in [old.wfrun_nodes("wr-1".into()).unwrap_err(), old.wfrun_node_text(asked(false)).unwrap_err()] {
+            assert!(e.code == "host_too_old" && (e.message.contains("chưa vẽ được") || e.message.contains("cannot draw a run yet")), "{}", e.message);
+        }
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame");
+        assert!(!old.is_lost());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -27,12 +27,52 @@ pub fn cut_text(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
-    const MARK: &str = "… [cut]";
-    let mut end = max.saturating_sub(MARK.len());
+    let mut end = max.saturating_sub(CUT_MARK.len());
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{MARK}", &text[..end])
+    format!("{}{CUT_MARK}", &text[..end])
+}
+
+/// The mark `cut_text` ends a text with.
+pub const CUT_MARK: &str = "… [cut]";
+/// The mark of a skill that was too long (`cut_more`), around the number of characters left out.
+const MORE_OPEN: &str = "\n[cut: ";
+const MORE_CLOSE: &str = " more characters not shown]";
+
+/// `shown` with the mark that says `left` more characters were left out.
+pub fn cut_more(shown: &str, left: usize) -> String {
+    format!("{shown}{MORE_OPEN}{left}{MORE_CLOSE}")
+}
+
+/// `text` without the word before each mark of a cut: a cut can leave the first half of a saved value there, which no filter knows. A
+/// mark that was itself cut leaves its `…` behind, so what stands before such a one goes too.
+pub fn drop_cut_words(text: &str) -> String {
+    let mut marks: Vec<(usize, usize)> = text.match_indices(CUT_MARK).map(|(at, mark)| (at, at + mark.len())).collect();
+    marks.extend(text.match_indices(MORE_OPEN).filter_map(|(at, open)| {
+        let rest = &text[at + open.len()..];
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        (digits > 0 && rest[digits..].starts_with(MORE_CLOSE)).then(|| (at, at + open.len() + digits + MORE_CLOSE.len()))
+    }));
+    marks.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (start, end) in marks {
+        out.push_str(&text[from..start]);
+        loop {
+            let kept = out.trim_end_matches(|c: char| !c.is_whitespace()).len();
+            out.truncate(kept);
+            let back = out.trim_end();
+            if !back.ends_with('…') {
+                break;
+            }
+            out.truncate(back.len() - '…'.len_utf8());
+        }
+        out.push_str(&text[start..end]);
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// Opens the block an agent ends its answer with to propose sub-tasks (`host/subtasks.rs`).

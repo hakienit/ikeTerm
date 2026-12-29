@@ -1062,6 +1062,26 @@ fn stored(t: &Tasks, id: &str) -> String {
     t.store.conn_for_tests().query_row("SELECT push FROM gates WHERE id = ?1", [id], |r| r.get(0)).unwrap()
 }
 
+/// The switch for keeping the records of runs says nothing about what filters the words of a gate.
+#[cfg(unix)]
+#[test]
+fn a_gate_keeps_its_filtered_words_with_the_records_of_runs_off() {
+    let value = made_up();
+    let made = [true, false].map(|keep| {
+        let repo = Repo::new(if keep { "gate-kept" } else { "gate-not-kept" });
+        repo.stub_gh();
+        let (t, _log) = rig_knowing(&repo, Some(&[&value]));
+        t.transcript_keep(&crate::host_proto::TranscriptKeep { keep: Some(keep.into()) }, &ItemDecider::from_proven_key("a-desktop-key")).unwrap();
+        fs_write(repo.path(), "c.txt", "new\n");
+        let r = begin_saying(&t, &repo, &format!("Ship with {value}"), &[&format!("did it with {value}")]);
+        let p = the_gate(&t, &r).push.unwrap();
+        t.cancel_all_runs();
+        (p.title, p.body)
+    });
+    assert!(made[0].0.contains("***") && made[0].1 == "did it with ***");
+    assert_eq!(made[1], made[0]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_value_the_filter_knows_is_in_no_part_of_a_push_gate_or_of_what_is_made_from_it() {

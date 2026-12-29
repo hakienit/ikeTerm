@@ -482,7 +482,7 @@ impl Tasks {
 
     /// Tests of another module: the reading of the values is `read`, so that no key store is asked.
     #[cfg(test)]
-    pub(super) fn records_knows(&self, read: impl Fn() -> Result<known::Values, known::Unread> + Send + Sync + 'static) {
+    pub(in crate::host) fn records_knows(&self, read: impl Fn() -> Result<known::Values, known::Unread> + Send + Sync + 'static) {
         assert!(self.records.known.set(Known::new(self.store.dir(), "the-token-of-a-test-host", read)).is_ok());
     }
 

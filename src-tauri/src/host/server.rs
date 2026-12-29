@@ -337,6 +337,7 @@ impl Server {
                         CAP_EXTENSIONS.to_string(),
                         CAP_SANDBOX.to_string(),
                         CAP_WFRUN_RESUME.to_string(),
+                        CAP_WFRUN_NODES.to_string(),
                         CAP_EVAL_STATS.to_string(),
                         CAP_NOTES.to_string(),
                         CAP_HOST_LOAD.to_string(),
@@ -593,6 +594,16 @@ impl Server {
                 Some(r) => r,
             },
             Command::WfRunGet(a) => answer(id, self.tasks().and_then(|t| t.wfrun_get(&a.id)).map(|run| WfRunOk { run })),
+            // reads the whole run under the store's lock, so off the connection's thread
+            Command::WfRunNodes(a) => match self.item_off(out, id, key, name, move |t, _| t.wfrun_nodes(&a.id)) {
+                None => return,
+                Some(r) => r,
+            },
+            // may wait for the key store (45 s), so never on the connection's thread
+            Command::WfRunNodeText(a) => match self.item_off(out, id, key, name, move |t, _| t.wfrun_node_text(&a)) {
+                None => return,
+                Some(r) => r,
+            },
             Command::WfRunList(a) => answer(id, self.tasks().and_then(|t| t.wfrun_list(&a)).map(|mut runs| {
                 if !proven.load(Ordering::SeqCst) {
                     // the names of a repo's checks are a proven Desktop's (C15)
@@ -935,38 +946,50 @@ impl Server {
             Command::List(_) => answer(id, Ok::<_, ErrorBody>(ListOk { sessions: self.host.list() })),
             Command::EventsTail(a) => answer(id, Ok::<_, ErrorBody>(EventsTailOk { events: self.log.tail(a.since_seq, a.limit.min(1000)) })),
             Command::EventsPage(a) => {
-                let search = a.search.trim().to_lowercase();
-                // the values only: every line has the same keys ("task", "title"), which would match every line
-                fn values(v: &serde_json::Value, out: &mut String) {
-                    match v {
-                        serde_json::Value::Object(m) => m.values().for_each(|x| values(x, out)),
-                        serde_json::Value::Array(a) => a.iter().for_each(|x| values(x, out)),
-                        serde_json::Value::String(s) => {
-                            out.push_str(&s.to_lowercase());
-                            out.push('\n');
+                // every file of the log is read (30 days, 200 MB: over half a second), so off the connection's thread: a terminal's
+                // input is read on it
+                let log = self.log.clone();
+                // one scan at a time: a search asks again before an older one ended, and each holds a day's file
+                static SCAN: Mutex<()> = Mutex::new(());
+                let page = move |_: String| {
+                    let _one = SCAN.lock().unwrap_or_else(|e| e.into_inner());
+                    let search = a.search.trim().to_lowercase();
+                    // the values only: every line has the same keys ("task", "title"), which would match every line
+                    fn values(v: &serde_json::Value, out: &mut String) {
+                        match v {
+                            serde_json::Value::Object(m) => m.values().for_each(|x| values(x, out)),
+                            serde_json::Value::Array(a) => a.iter().for_each(|x| values(x, out)),
+                            serde_json::Value::String(s) => {
+                                out.push_str(&s.to_lowercase());
+                                out.push('\n');
+                            }
+                            serde_json::Value::Number(n) => {
+                                out.push_str(&n.to_string());
+                                out.push('\n');
+                            }
+                            _ => {}
                         }
-                        serde_json::Value::Number(n) => {
-                            out.push_str(&n.to_string());
-                            out.push('\n');
+                    }
+                    let keep = |v: &serde_json::Value| {
+                        let kind = v["type"].as_str().unwrap_or("");
+                        if !a.kinds.is_empty() && !a.kinds.iter().any(|k| kind.starts_with(k.as_str())) {
+                            return false;
                         }
-                        _ => {}
-                    }
-                }
-                let keep = |v: &serde_json::Value| {
-                    let kind = v["type"].as_str().unwrap_or("");
-                    if !a.kinds.is_empty() && !a.kinds.iter().any(|k| kind.starts_with(k.as_str())) {
-                        return false;
-                    }
-                    let mut text = String::new();
-                    // the ids of the line are not searched (they are in no old line, and a search is for what a reader sees); `data` is
-                    match v {
-                        serde_json::Value::Object(m) => m.iter().filter(|(k, _)| !super::eventlog::UNSEARCHED.contains(&k.as_str())).for_each(|(_, x)| values(x, &mut text)),
-                        _ => values(v, &mut text),
-                    }
-                    search.is_empty() || text.contains(&search)
+                        let mut text = String::new();
+                        // the ids of the line are not searched (they are in no old line, and a search is for what a reader sees); `data` is
+                        match v {
+                            serde_json::Value::Object(m) => m.iter().filter(|(k, _)| !super::eventlog::UNSEARCHED.contains(&k.as_str())).for_each(|(_, x)| values(x, &mut text)),
+                            _ => values(v, &mut text),
+                        }
+                        search.is_empty() || text.contains(&search)
+                    };
+                    let (events, days, head) = log.page(a.after, a.before, a.limit.clamp(1, 1000), keep);
+                    answer(id, Ok::<_, ErrorBody>(EventsPageOk { events, days: days.into_iter().map(|(day, cost_usd, runs)| DayCost { day, cost_usd, runs }).collect(), head }))
                 };
-                let (events, days, head) = self.log.page(a.after, a.before, a.limit.clamp(1, 1000), keep);
-                answer(id, Ok::<_, ErrorBody>(EventsPageOk { events, days: days.into_iter().map(|(day, cost_usd, runs)| DayCost { day, cost_usd, runs }).collect(), head }))
+                match off_thread(out, id, page, name) {
+                    None => return,
+                    Some(r) => r,
+                }
             }
             Command::Detach(a) => {
                 attached.remove(&a.session);

@@ -1634,6 +1634,46 @@ mod service {
         rt.wait();
     }
 
+    /// AC66: the wait for saved keys holds no lock of the host, not the connection that asked and no run.
+    #[test]
+    fn a_node_text_that_waits_for_saved_keys_holds_up_neither_the_connection_nor_a_run() {
+        use crate::host::workflow::tests::role;
+        let d = dir("node-wait");
+        let log = super::super::eventlog::EventLog::open(&d.join("events"), std::process::id()).unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let tasks = super::super::tasks::Tasks::new(super::super::store::Store::open(&d).unwrap(), log.clone(), host.clone());
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        tasks.records_knows(move || {
+            let _ = entered_tx.send(());
+            let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            Ok(std::iter::empty::<String>().collect())
+        });
+        let rig = rig_serving(d.clone(), host, log, tasks);
+        let desktop = rig.desktop();
+        let _: RoleOk = desktop.call(Command::RoleSave(role("dev"))).unwrap();
+        let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": "{\"summary\":\"done\",\"findings\":[]}" }]).to_string();
+        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
+        let _: WorkflowOk = desktop.call(Command::WorkflowSave(Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
+        let ran = || {
+            let start = WfRunStart { workflow: "wf-1".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+            let id = desktop.call::<WfRunOk>(Command::WfRunStart(start)).unwrap().run.id;
+            wait_value("the run to end", || (desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: id.clone() })).unwrap().run.state == RunState::Done).then_some(()));
+            id
+        };
+        let first = ran();
+        std::thread::scope(|s| {
+            let asked = s.spawn(|| desktop.call_within::<RunNodeTextOk>(Command::WfRunNodeText(RunNodeGet { id: first.clone(), node: "s1:a".into(), whole: false }), Duration::from_secs(60)));
+            entered.recv_timeout(Duration::from_secs(10)).expect("the saved keys are asked for");
+            // on the same connection, and a run that starts now ends
+            ran();
+            assert!(!asked.is_finished(), "the text still waits");
+            release.send(()).unwrap();
+            assert_eq!(asked.join().unwrap().unwrap().state, "ok");
+        });
+    }
+
     #[test]
     fn a_workflow_is_started_by_the_desktop_only_and_runs_to_the_end_through_the_socket() {
         use crate::host::workflow::tests::role;
@@ -1698,6 +1738,11 @@ mod service {
         assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Exists);
         assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::Forbidden, "by id is the Desktop's");
         assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
+    assert_eq!(code_of(hook.call::<RunNodesOk>(Command::WfRunNodes(IdRef { id: "wr-none".into() }))), ErrorCode::Forbidden);
+    assert_eq!(code_of(desktop.call::<RunNodesOk>(Command::WfRunNodes(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
+    let of_node = || Command::WfRunNodeText(RunNodeGet { id: "wr-none".into(), node: "s1:a".into(), whole: false });
+    assert_eq!(code_of(hook.call::<RunNodeTextOk>(of_node())), ErrorCode::Forbidden);
+    assert_eq!(code_of(desktop.call::<RunNodeTextOk>(of_node())), ErrorCode::NotFound);
         // the Desktop heard the run: started, its steps, and done, each with the run and no stages
         let mut heard: Vec<String> = vec![];
         while let Ok(Event::TaskEvent { kind, run, .. }) = desktop.recv_event(Duration::from_millis(300)) {
@@ -2088,7 +2133,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2731,6 +2776,8 @@ mod service {
             ("wfrun.get", id.clone()),
             ("wfrun.cancel", id.clone()),
             ("wfrun.resume", id.clone()),
+            ("wfrun.nodes", id.clone()),
+            ("wfrun.node_text", serde_json::json!({ "id": "x-1", "node": "s:a" })),
             ("wfrun.stage_done", serde_json::json!({ "id": "x-1", "stage": "s", "ok": true })),
             ("WfRunDelete", id.clone()),
             ("eval.stats", serde_json::json!({ "days": 7, "by": "workflow" })),
@@ -3477,6 +3524,7 @@ mod service {
         before.push(CAP_WORKFLOW_PUT);
         before.push(CAP_ITEM_CLOSE_UNMET);
         before.push(CAP_CHECKS_RUN);
+        before.push(CAP_WFRUN_NODES);
         before.push(CAP_WORKFLOW_CHECKS);
         before.push(CAP_LANGUAGE);
         before.sort();
