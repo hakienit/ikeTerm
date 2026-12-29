@@ -696,6 +696,99 @@ fn the_content_hash_of_a_rule_approved_before_this_step_is_byte_equal_with_no_re
     assert_eq!(r.t.content_now(&only_qa, &qa).0, content_of(&only_qa, &qa, &BTreeMap::new()));
 }
 
+/// A stage chain with every option a workflow has: both arrangements, a manual stage, a fix loop, a gate, a push, checks, `builtin`,
+/// Vietnamese text and an emoji in a name.
+fn every_option() -> Workflow {
+    let step = |id: &str, role: &str, task: &str| WorkflowStep { id: id.into(), role: role.into(), task: task.into() };
+    let build = Stage {
+        id: "build".into(),
+        name: "Xây dựng 🚀".into(),
+        arrangement: Arrangement::Parallel,
+        mode: StageMode::Auto,
+        steps: vec![step("a", "dev", "Làm {{task}} ({{ticket}})"), step("b", "qa", "Đọc {{prev}}")],
+        fix_loop: Some(FixLoop { fixer: "dev".into(), max: 3 }),
+        gate: "Duyệt bản dựng".into(),
+        push: false,
+        checks: vec!["lint".into(), "kiểm thử".into()],
+    };
+    let ship = Stage {
+        id: "ship".into(),
+        name: "Đẩy lên".into(),
+        arrangement: Arrangement::Sequence,
+        mode: StageMode::Manual,
+        steps: vec![step("a", "dev", "Tổng kết")],
+        fix_loop: None,
+        gate: "Cho đẩy".into(),
+        push: true,
+        checks: Default::default(),
+    };
+    Workflow { id: "wf-every".into(), name: "Phát hành ⚙️".into(), description: "Đủ mọi lựa chọn".into(), stages: vec![build, ship], builtin: Some(true) }
+}
+
+/// The Roles of `fixture`, `dev` with every field of a Role filled (no `..Default::default()`: a new field stops the build here).
+fn every_role() -> Vec<Role> {
+    let words = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let skill = |scope: &str, name: &str| SkillRef { scope: scope.into(), name: name.into() };
+    let mut roles = fixture().1;
+    roles[1] = Role {
+        id: "dev".into(),
+        name: "Lập trình 🧑‍💻".into(),
+        summary: "Viết mã".into(),
+        instruction: "Build.\nThen say what changed.".into(),
+        model: Some("haiku".into()),
+        effort: Some("high".into()),
+        mcp: words(&["linear", "figma"]),
+        avoid_mcp: words(&["browser"]),
+        inputs: "Yêu cầu".into(),
+        outputs: "Bản vá".into(),
+        done: "Kiểm tra đạt".into(),
+        keys: words(&["engineer", "rust"]),
+        skills: Some(vec![skill("iketerm", "review"), skill("global", "release")]),
+        builtin: Some(true),
+    };
+    roles
+}
+
+/// Recorded from the code of before V5 (a literal, not computed here). It is one value on every system: the hashed text is JSON
+/// with its keys in order (`serde_json` is built without `preserve_order`) and holds no path, line end or time of the machine.
+const BEFORE_V5: &str = "af785827116a2f505a6384ee28ee9455d0cc8c20306bc230229cce3673cb8a1e";
+
+#[test]
+fn the_content_hash_of_a_stage_chain_with_every_option_is_the_one_recorded_before_v5_ac67() {
+    let (w, roles) = (every_option(), every_role());
+    assert_eq!(content_of(&w, &roles, &BTreeMap::new()), BEFORE_V5);
+    // as a rule reads it: saved, and read back from the store
+    let r = rig("a67");
+    for ro in &roles {
+        r.t.role_save(ro).unwrap();
+    }
+    r.t.workflow_save(&w).unwrap();
+    assert_eq!(r.t.rule_content("wf-every"), BEFORE_V5);
+}
+
+/// The same with an agent definition in force for one of the Roles, every bound field set: the `agents` key is in the text.
+const BEFORE_V5_AGENTS: &str = "4b8222a4c260a6b70d4d2d59387c48473c06d5a7849b444157f5e52a0d414a27";
+
+#[test]
+fn the_content_hash_of_a_stage_chain_with_an_agent_definition_in_force_is_the_one_recorded_before_v5_ac67() {
+    let (w, roles) = (every_option(), every_role());
+    let full = AgentLimits {
+        runtime: "fake".into(),
+        ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: Some("haiku".into()), permission_modes: vec!["plan".into()], allow: vec!["Grep".into(), "Read".into()], deny: vec!["Bash".into()] },
+        budget: AgentBudget { max_turns: Some(20), max_budget_usd: Some(1.5), max_seconds: Some(600) },
+    };
+    assert_eq!(content_of(&w, &roles, &BTreeMap::from([("dev".to_string(), full.clone())])), BEFORE_V5_AGENTS);
+    // as a rule reads it: the record saved and available, the workflow read back from the store
+    let r = rig("a67-agents");
+    for ro in &roles {
+        r.t.role_save(ro).unwrap();
+    }
+    r.t.workflow_save(&w).unwrap();
+    save(&r, &AgentDefSave { limits: full, ..req("dev") }).unwrap();
+    move_to(&r, &current(&r, "dev"), AgentState::Available).unwrap();
+    assert_eq!(r.t.rule_content("wf-every"), BEFORE_V5_AGENTS);
+}
+
 #[test]
 fn a_content_that_cannot_be_read_is_empty_and_equals_no_approval_a_record_that_does_not_parse_fails_the_whole_read() {
     let r = rig("a19-closed");
