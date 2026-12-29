@@ -441,6 +441,20 @@ for (const [what, list, said] of [
     await expect(why).not.toContainText("Kiểm tra đã có hàng rào");
   });
 
+for (const tool of ["bubblewrap", "socat"])
+  test(`a remote host without ${tool} is called a host, this machine a machine`, async ({ page }) => {
+    const card = await openCard(page, { hosts: [H1], sandbox: { missing: tool } });
+    await expect(card).toBeVisible();
+    const settings = page.getByRole("region", { name: "Cài đặt" });
+    await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+    const why = settings.getByTestId("sandbox-unfenced");
+    await expect(why).toContainText(`Máy này thiếu ${tool}`);
+    await settings.getByRole("combobox", { name: "Máy", exact: true }).click();
+    await page.getByRole("option", { name: "build-01" }).click();
+    await expect(why).toContainText(`Host này thiếu ${tool}`);
+    await expect(why).not.toContainText("Máy này");
+  });
+
 const LEAVES = [
   { how: "clearing the search", leave: (page: Page) => page.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("") },
   { how: "opening a search result", leave: (page: Page) => page.getByRole("button", { name: /Kiểm tra viên/ }).click() },

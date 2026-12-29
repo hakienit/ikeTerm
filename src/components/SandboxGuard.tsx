@@ -97,7 +97,8 @@ function useChecksRun(hostId: string, wanted: boolean): boolean {
 }
 
 /** Why the runs of a host are not fenced, or null when they are. */
-export function unfenced(s: SandboxState | null, checksRun = false): string | null {
+export function unfenced(s: SandboxState | null, hostId: string, checksRun = false): string | null {
+  const here = hostId === LOCAL_HOST;
   if (!s) return tr("Host này chưa có sandbox. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.");
   if (s.off) return tr("Sandbox đang tắt trong Cài đặt › Agent.");
   switch (s.missing) {
@@ -108,11 +109,13 @@ export function unfenced(s: SandboxState | null, checksRun = false): string | nu
       return tr("Windows không có sandbox cho Claude Code: chỉ công cụ Read và Edit bị chặn khỏi tệp của host, Bash thì không.");
     case "bubblewrap":
       return tr(
-        "Máy này thiếu bubblewrap, hoặc hệ thống không cho nó chạy. Nếu chưa có, cài bằng: sudo apt install bubblewrap socat. Nếu đã có, trên Ubuntu 24.04 thường là do AppArmor chưa nạp profile bwrap-userns-restrict; nạp bằng: {command}. Ubuntu 26.04 đã có sẵn profile này. Profile này đủ cho kiểm tra; lần chạy của tác tử có thể cần thêm bước nữa. Host dò lại sau một phút.",
+        here
+          ? "Máy này thiếu bubblewrap, hoặc hệ thống không cho nó chạy. Nếu chưa có, cài bằng: sudo apt install bubblewrap socat. Nếu đã có, trên Ubuntu 24.04 thường là do AppArmor chưa nạp profile bwrap-userns-restrict; nạp bằng: {command}. Ubuntu 26.04 đã có sẵn profile này. Profile này đủ cho kiểm tra; lần chạy của tác tử có thể cần thêm bước nữa. Host dò lại sau một phút."
+          : "Host này thiếu bubblewrap, hoặc hệ thống không cho nó chạy. Nếu chưa có, cài bằng: sudo apt install bubblewrap socat. Nếu đã có, trên Ubuntu 24.04 thường là do AppArmor chưa nạp profile bwrap-userns-restrict; nạp bằng: {command}. Ubuntu 26.04 đã có sẵn profile này. Profile này đủ cho kiểm tra; lần chạy của tác tử có thể cần thêm bước nữa. Host dò lại sau một phút.",
         { command: LOAD_BWRAP_PROFILE },
       );
     case "socat":
-      return tr("Máy này thiếu socat. Cài bằng: sudo apt install socat");
+      return tr(here ? "Máy này thiếu socat. Cài bằng: sudo apt install socat" : "Host này thiếu socat. Cài bằng: sudo apt install socat");
     case "userns":
       // "checks are fenced" only where the host runs them: not under WSL, on an unsupported processor, or on an older host
       return checksRun
@@ -133,7 +136,7 @@ const outcome = (s: SandboxState | null) =>
 export function SandboxWarning({ hostId }: { hostId: string }) {
   const [answer, setAnswer] = useState<{ s: SandboxState | null } | null>(null);
   const checksRun = useChecksRun(hostId, answer?.s?.missing === "userns");
-  const why = answer && unfenced(answer.s, checksRun);
+  const why = answer && unfenced(answer.s, hostId, checksRun);
   const [notMe, setNotMe] = useState<DesktopStatus | null>(null);
   useEffect(() => {
     let live = true;
@@ -353,7 +356,7 @@ export function SandboxCard() {
     ),
   ];
   const readLines = folderLines(readText);
-  const why = state === undefined ? null : unfenced(state, checksRun);
+  const why = state === undefined ? null : unfenced(state, hostId, checksRun);
   const fence = homeFence(!!why, state?.missing);
   return (
     <Card title={tr("Sandbox và Desktop")}>

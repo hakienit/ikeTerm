@@ -1118,6 +1118,19 @@ test("AC228: a host without records has no Bản ghi button, is sent no read, an
   expect(await writes(page)).toEqual([]);
 });
 
+test("IKE-476: a Task whose run lost its sign-in says so in ikeTerm's words, any other failure as it came", async ({ page }) => {
+  const failed = (failure: string) => ({ state: "failed", outcome: "failed", failure });
+  await boot(page, {
+    hostTasks: [task("tk-1", TITLE)],
+    executions: { "local/tk-1": [exec("e2", 2, failed("claude: the sign-in has ended")), exec("e1", 1, failed("exit 1 | tee"))] },
+  });
+  await openTask(page);
+  const lost = view(page).getByTestId("task-exec-2");
+  await expect(lost).toContainText("Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.");
+  await expect(lost).not.toContainText("the sign-in has ended");
+  await expect(view(page).getByTestId("task-exec-1")).toContainText("exit 1 | tee");
+});
+
 const REMOTE_WORLD = {
   hosts: [H1],
   hostTasks: [],
