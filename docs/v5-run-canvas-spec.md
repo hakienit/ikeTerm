@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1 and section 13 the design of V5-2 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
 
 ## Decided already, not asked again
 
@@ -63,7 +63,7 @@ A node of a graph has the states of a step today, with two additions (new words 
 | running | Đang chạy | its lần chạy goes |
 | succeeded | Xong | |
 | failed | Hỏng | attempts used up, or no policy |
-| skipped | Bỏ qua | earlier failure, rejected gate, host restart, or a false condition (the reason is shown) |
+| skipped | Đã bỏ qua | earlier failure, rejected gate, host restart, or a false condition (the reason is shown) |
 | cancelled | Đã hủy | |
 | defects_left | Còn lỗi chặn | fix loop ended with findings |
 | waiting for a person | Chờ bạn | gate, push approval, manual stage |
@@ -148,7 +148,7 @@ The node editor comes after V5 (Q1 a).
 
 ### V5-3: node events and the host's read
 
-- **AC11.** Every `wfrun.*` event and push that concerns a node carries the node id; the `stage` and `step` keys stay with the same values. An older reader that ignores the new key reads the same events. Check: a Rust test.
+- **AC11.** Every `wfrun.*` event and push that concerns one node carries the node id; one that concerns a whole stage or the run carries none (14.4). The `stage` and `step` keys stay with the same values. An older reader that ignores the new key reads the same events. Check: a Rust test.
 - **AC12.** No prompt, task text, instruction, answer, finding, note, trace text or output is in any event line or any push. Check: a Rust test with the fake adapter, a canary string in the role instructions, the task text and the fake answer; the canary is in no file of `events/` and in no pushed frame (as the W2 test for `wfrun.done`).
 - **AC13.** The host can answer, for a run, for each node: kind, state, attempt count, and for each attempt its start, end, duration, outcome, cost and turns. Check: a Rust test.
 - **AC14.** The input and the output of a node come from a read for one node at a time, in the level of `host/roles.rs` that `task.get` and `wfrun.get` have: `Need::Desktop`, a Desktop that proved its key. A connection with the host token only, or one that only says it is a Desktop, gets `forbidden`. The phone page, the bot and the local API have no command that returns them. Check: the role table test.
@@ -162,9 +162,9 @@ Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, 
 
 - **AC17.** The page of a run in "Quy trình" offers "Danh sách" and "Sơ đồ" (Q7 a); "Danh sách" is as today. Check: Playwright.
 - **AC18.** "Sơ đồ" draws the run's graph: nodes and edges as the snapshot has them, each node with its name, role, state word of section 4, "Lần n/m" when it had more than one attempt, and its duration when it ended. A mocked run with one node in every state shows each word. Check: Playwright.
-- **AC19.** A pushed `wfrun.step`, `wfrun.round` or `wfrun.gate` changes the node on screen without a reload. The page reads on open, on a pushed event and on "Làm mới", not on a timer. Check: Playwright; the mocked host counts the reads.
-- **AC20.** A node opens a panel with: state and its reason (for "Đã bỏ qua": earlier failure, gate rejected, host restarted or condition), start, end, duration, each attempt, cost, turns, the input and the output. Input and output are plain text: no link, no markup, and a control character the filter of AC66 left in is visible as its code. Check: Playwright with a tag and an address in the output.
-- **AC21.** Input and output of a node are read when its panel opens, for that node only. Check: Playwright; the mocked host counts the reads.
+- **AC19.** A pushed `wfrun.step`, `wfrun.round` or `gate.*` with the run's id changes the node on screen without a reload. The page reads on open, on a pushed event and on "Làm mới", not on a timer. Check: Playwright; the mocked host counts the reads.
+- **AC20.** A node opens a panel with: state and its reason (for "Đã bỏ qua": earlier failure, gate rejected, host restarted or condition), start, end, duration, each attempt, cost, turns, the input and the output. "Đầu vào" of an agent and of a fixer is the task it was given; the button "Xem toàn bộ" shows the whole prompt in its place: instruction, skills, task and the form of the answer (PM, 2026-12-29). Input and output are plain text: no link, no markup, and a control character the filter of AC66 left in is visible as its code. Check: Playwright with a tag and an address in the output, and with the button.
+- **AC21.** Input and output of a node are read when its panel opens, for that node only; the whole prompt only when "Xem toàn bộ" is pressed. Check: Playwright; the mocked host counts the reads.
 - **AC22.** Zoom, pan, select a node and open and close its panel work with the keyboard alone. Check: Playwright.
 - **AC23.** With a run of 200 nodes, Tab reaches the 200th node, and its panel shows its state word. The promise ends at 200: the run of a stage chain can have more nodes and is drawn (Đổi 2026-12-29, 12.4). Check: Playwright.
 - **AC24.** The canvas adds no command of its own: "Chạy tiếp", "Hủy lần chạy", "Duyệt", "Từ chối", "Đã xong" and "Không xong" are the same commands with the same confirmations as in "Danh sách", and no other command is sent from "Sơ đồ". Check: Playwright; the mocked host records the commands.
@@ -172,7 +172,7 @@ Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, 
 - **AC26.** Every new text is English when the app is in English, reusing `src/lib/en.ts` entries where they exist. Check: Playwright.
 - **AC27.** A run from before V5 draws, with the same shape a start would have made. The host makes the graph; the page has no conversion of its own. Check: a Rust test on a store of the step before; Playwright draws what the host answers.
 - **AC28.** When the event lines of a run are gone (Q5 a), the canvas still draws shape, states, durations and the panel's facts; the panel's "Lịch sử" (AC59) says "Nhật ký sự kiện của lần chạy này đã bị xóa; sơ đồ đọc từ trạng thái đã lưu." Check: Playwright, with a mocked host that has the run and no event lines.
-- **AC59.** The panel of a node has "Lịch sử": the transitions of that node (state, and the time the host wrote on the event line) in the order of the lines, read from the event lines of the run, in the local time of the Desktop. A transition pushed while the panel is open is added. Check: Playwright, with mocked event lines out of the order of arrival and a known `ts`.
+- **AC59.** The panel of an agent, a manual stage and a fix loop has "Lịch sử": the transitions of that node (state, and the time the host wrote on the event line) in the order of the lines, read from the event lines of the run, in the local time of the Desktop. An approval and a push have it from their gate: when it was asked and when it was decided. A check shows the times of each check instead (AC60); a fork and a join have none (14.6). A transition pushed while the panel is open is added. Check: Playwright, with mocked event lines out of the order of arrival and a known `ts`.
 - **AC60.** The panel of a check node (V4-5) shows the check's name, its command exactly as the owner approved it, its state word, exit code, duration and kept output as V4 AC25 and AC26 show them, and nothing an agent wrote. Check: Playwright.
 
 ### V5-6: a stage condition
@@ -234,7 +234,7 @@ A retry starts a run nobody pressed. The criteria hold the conditions of securit
 
 ### V5-4 and V5-9: QA rounds
 
-- **AC58.** Check: manual, on macOS, Windows and Linux with a scratch repo and `--model claude-haiku-5-5`. After V5-4: a real run of a stage chain with a fix loop and a gate behaves as before the upgrade, and a run left failed before the upgrade resumes. After V5-9: open the canvas of a real run and read a node's input and output; give a node a retry policy, force a failure, see "Chờ thử lại", "Lần 2/3" and the audit row; turn on "Dừng mọi việc tự động" while a retry waits; restart the host during a wait; set a condition false and see "Bỏ qua"; compare two runs. Repeat once on a remote host.
+- **AC58.** Check: manual, on macOS, Windows and Linux with a scratch repo and `--model claude-haiku-5-5`. After V5-4: a real run of a stage chain with a fix loop and a gate behaves as before the upgrade, and a run left failed before the upgrade resumes. After V5-9: open the canvas of a real run and read a node's input and output; give a node a retry policy, force a failure, see "Chờ thử lại", "Lần 2/3" and the audit row; turn on "Dừng mọi việc tự động" while a retry waits; restart the host during a wait; set a condition false and see "Đã bỏ qua"; compare two runs. Repeat once on a remote host.
 
 ## 7. Out of scope
 
@@ -805,3 +805,407 @@ The runs:
 No question. V5-2 comes out smaller than the plan's "L", and the owner sees nothing new in it.
 
 AC7 and AC9 were brought in line with this section (2026-12-29); 13.6 lists more suites than AC7 names, and all of them count.
+
+## 14. V5-3: the design (architect, 2026-12-29)
+
+Read from `main` at `badc5932`; nothing was run. It covers AC11 to AC16, AC27, AC28, AC59, AC60 and AC66, and the contract the page of V5-5 is built from. Rust paths are under `src-tauri/src/`.
+
+**In short:** two new reads and one new key. The reads touch neither `engine.rs` nor `host/graph.rs`, so they land before R1 (their tests need R0's file, 14.8), and the page needs nothing else. The key comes after R1, and the page does not wait for it. No store step, no table, nothing one-way.
+
+### 14.1 Two parts
+
+| Part | What | When |
+| ---- | ---- | ---- |
+| **N1. The reads** | `wfrun.nodes`, `wfrun.node_text`, the cap, the forwards | before R1: the pure part now, the rest after R0 |
+| **N2. The key** | the node id in the event lines and pushes (AC11) | after both commits of R1 |
+
+What the page reads, and from where:
+
+| Shown | Read |
+| ----- | ---- |
+| Shape, states, attempts, times, cost, the two times of a gate | `wfrun.nodes`, new |
+| Input, output, failure and note of one node | `wfrun.node_text`, new |
+| "Lịch sử" | `events.page`, as it is |
+| A check node | `stages[].checks` of `wfrun.get` for the names and words, `check.get` for the rest, as `StageChecks.tsx` does |
+| "Duyệt", "Từ chối", "Đã xong" and the dialog of a push | `gate.list` and the commands there are (AC24) |
+
+Options weighed for the shape:
+
+- **A read of its own (taken).** It is asked for only while "Sơ đồ" is open.
+- **More fields in `wfrun.get`.** One command less, but every answer that carries a run grows, also for a page that shows the list.
+- **The page works the states out from `wfrun.get`.** No command, but the page would then need the shape too, which AC27 leaves to the host.
+
+### 14.2 The wire
+
+| | `wfrun.nodes` | `wfrun.node_text` |
+| - | - | - |
+| Cap | `CAP_WFRUN_NODES = "wfrun.nodes"`, one for both. It promises the two reads, **not** the key of 14.4 | the same |
+| Command | `Command::WfRunNodes(IdRef)` | `Command::WfRunNodeText(RunNodeGet)` |
+| Arguments | `{ "id": run }` | `{ "id": run, "node": node, "whole"?: true }` |
+| Answer | `RunNodesOk` | `RunNodeTextOk` |
+| Level | `Need::Desktop` | `Need::Desktop` |
+| Served | `item_off`: off the connection's thread | the same |
+| Errors of the host | `forbidden`; `not_found` "no run {id}"; `internal` (the store; or the run's snapshot does not parse: "Không đọc được quy trình mà lần chạy này đã giữ." / "The workflow this run kept cannot be read.") | the same, and `not_found` "no node {node} in run {id}" |
+| Tauri command | `host_wfrun_nodes(host_id?, id)` | `host_wfrun_node_text(host_id?, id, node, whole?)` |
+| Errors of the Desktop | `HostError { code, message }`: `no_host`, and `host_too_old` with no frame sent and the sentence of AC25 | the same |
+| Waits at most | 20 s, as any call | 90 s, `call_within`, as `check_run` |
+
+The English of AC25's sentence: "This host cannot draw a run yet. Stop its terminals, then open ikeTerm again to use the new host."
+
+There is **no flag in `host_status`**: "Sơ đồ" asks, and `host_too_old` says the rest, for this machine and for a remote host alike.
+
+The types (`host_proto/run_nodes.rs`, new, camelCase, `None` and empty lists left out):
+
+```rust
+pub struct RunNodesOk {
+    pub run: String,
+    /// The names of the Roles its nodes name, as the run's snapshot has them.
+    pub roles: BTreeMap<String, String>,
+    pub nodes: Vec<RunNode>,       // in the order of `graph_of`
+    pub edges: Vec<GraphEdge>,
+    /// Older attempts were left out to fit one frame.
+    pub cut: bool,                 // left out when false
+}
+pub struct RunNode {
+    pub id: String, pub kind: NodeKind, pub stage: String,
+    pub role: Option<String>, pub label: Option<String>, pub max: Option<u32>,
+    pub checks: Vec<String>, pub steps: Vec<RunNodeStep>,
+    pub state: String, pub why: Option<String>,
+    /// `loop` only: the round the stage is in, from 0, as in `wfrun.get`.
+    pub round: Option<u32>,
+    /// All its lần chạy, every round, also those `tries` leaves out.
+    pub attempts: u32,
+    pub tries: Vec<NodeTry>,       // by round, then by attempt
+    pub gate: Option<NodeGate>,    // `approval` and `push`
+}
+pub struct RunNodeStep { pub id: String, pub role: String }          // `wait` only, no task text
+pub struct NodeTry {
+    pub execution: String, pub round: u32, pub attempt: u32,
+    pub outcome: String, pub started_at: String, pub ended_at: Option<String>, pub ms: Option<u64>,
+    pub cost_usd: Option<f64>, pub turns: Option<u32>,
+}
+pub struct NodeGate { pub id: String, pub asked_at: String, pub decided_at: Option<String>, pub by: Option<String> }
+
+pub struct RunNodeGet {
+    pub id: String, pub node: String,
+    /// "Xem toàn bộ": `input` is the whole prompt, and no other text is answered. Left out when false.
+    pub whole: bool,
+}
+pub struct RunNodeTextOk {
+    pub state: String,             // `ok` or `secrets_unread`
+    /// The lần chạy the texts are of: the newest of the node.
+    pub execution: Option<String>, pub round: Option<u32>, pub attempt: Option<u32>,
+    pub input: Option<NodeText>, pub output: Option<NodeText>, pub failure: Option<NodeText>, pub note: Option<NodeText>,
+}
+pub struct NodeText { pub text: String, pub left: Option<u64>, pub tail: Option<String> }
+```
+
+The page's mirror, in `src/lib/runGraph.ts`:
+
+```ts
+export type NodeKind = "agent" | "fork" | "join" | "loop" | "wait" | "check" | "approval" | "push";
+export type NodeState = "pending" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "defects_left" | "retry";
+export type NodeWhy = "before" | "rejected" | "gate_before" | "restarted" | "result_gate" | "not_pushed" | "nothing_to_push" | "push_failed";
+export type TryOutcome = "running" | "succeeded" | "failed" | "cancelled" | "limit_reached" | "lost";
+export type NodeTry = { execution: string; round: number; attempt: number; outcome: TryOutcome; startedAt: string; endedAt?: string; ms?: number; costUsd?: number; turns?: number };
+export type RunNode = {
+  id: string; kind: NodeKind; stage: string; role?: string; label?: string; max?: number;
+  checks?: string[]; steps?: { id: string; role: string }[];
+  state: NodeState; why?: NodeWhy; round?: number; attempts: number; tries?: NodeTry[];
+  gate?: { id: string; askedAt: string; decidedAt?: string; by?: string };
+};
+export type RunNodes = { run: string; roles: Record<string, string>; nodes: RunNode[]; edges: { from: string; to: string }[]; cut?: true };
+export type NodeText = { text: string; left?: number; tail?: string };
+export type RunNodeText = { state: "ok" | "secrets_unread"; execution?: string; round?: number; attempt?: number; input?: NodeText; output?: NodeText; failure?: NodeText; note?: NodeText };
+```
+
+**The words of `state`, all of them.** The page takes these names as they are:
+
+| On the wire | Shown | Kinds that can have it | Sent from |
+| ----------- | ----- | ---------------------- | --------- |
+| `pending` | Chưa tới | all | V5-3 |
+| `running` | Đang chạy | `agent`, `loop`, `check`, `approval`, `push` | V5-3 |
+| `waiting` | Chờ bạn | `wait`, `approval`, `push` | V5-3 |
+| `succeeded` | Xong | all | V5-3 |
+| `failed` | Hỏng | all but `fork` and `join` | V5-3 |
+| `skipped` | Đã bỏ qua | all | V5-3 |
+| `cancelled` | Đã hủy | all | V5-3 |
+| `defects_left` | Còn lỗi chặn | `loop` | V5-3 |
+| `retry` | Chờ thử lại | `agent`, `loop` | V5-7; no host sends it before |
+
+"Mất liên lạc" is no state: it is the `outcome` `lost` of an attempt.
+
+- **`state`, `why` and `outcome` are text on the wire,** as the words of a check are: V5-6 and V5-7 add words, and a strict enum would make an older Desktop lose the whole canvas over one. The page shows a word it does not know as it came, in the plain badge.
+- **The names an owner wrote** (Roles, labels, checks) are not filtered: `wfrun.get`, `workflow.get` and `gate.list` give them to the same Desktop already. **Task texts are not in the answer** (12.11).
+- **No part of a node's text is in `wfrun.nodes`,** nor is it known there that there is one. A failed node with no `why` has its reason in the panel.
+
+Examples. `wfrun.nodes`:
+
+```json
+{"run":"wr-1","roles":{"dev":"Giao diện","fix":"Sửa lỗi"},
+ "nodes":[
+  {"id":"build:.fork","kind":"fork","stage":"build","state":"succeeded","attempts":0},
+  {"id":"build:ui","kind":"agent","stage":"build","role":"dev","state":"failed","why":"restarted","attempts":2,"tries":[
+    {"execution":"ex-1","round":0,"attempt":1,"outcome":"failed","startedAt":"2026-12-29T07:09:02.120Z","endedAt":"2026-12-29T07:11:13.120Z","ms":131000,"costUsd":0.18,"turns":7},
+    {"execution":"ex-2","round":0,"attempt":2,"outcome":"lost","startedAt":"2026-12-29T07:20:00.000Z"}]},
+  {"id":"build:.join","kind":"join","stage":"build","state":"skipped","why":"before","attempts":0},
+  {"id":"build:.fix","kind":"loop","stage":"build","role":"fix","max":3,"round":0,"state":"skipped","why":"before","attempts":0},
+  {"id":"build:.push","kind":"push","stage":"build","label":"Duyệt push","state":"skipped","why":"before","attempts":0}],
+ "edges":[{"from":"build:.fork","to":"build:ui"},{"from":"build:ui","to":"build:.join"},{"from":"build:.join","to":"build:.fix"},{"from":"build:.fix","to":"build:.fork"},{"from":"build:.fix","to":"build:.push"}]}
+```
+
+`wfrun.node_text`: the panel opened, "Xem toàn bộ" pressed (`"whole":true`), and not readable:
+
+```json
+{"state":"ok","execution":"ex-2","round":0,"attempt":2,"input":{"text":"Thêm nút xuất CSV cho trang báo cáo."},"note":{"text":"the host restarted"}}
+{"state":"ok","execution":"ex-2","round":0,"attempt":2,"input":{"text":"You write the page.\n\n--- host: the task of this step ---\nThêm nút xuất CSV cho trang báo cáo.\n--- host: end of the task ---\n\nReturn a short summary…"}}
+{"state":"secrets_unread"}
+```
+
+An error, as every command gives one: `{"code":"not_found","message":"no node build:x in run wr-1"}`.
+
+**Caps.**
+
+| What | Cap | Over it |
+| ---- | --- | ------- |
+| The answer of `wfrun.nodes` | 900 KiB as JSON (a frame holds 1 MiB) | the newest attempt of every node stays; older ones are added newest first while they fit; `cut` is true and `attempts` still says how many there are |
+| `input`, the task part or the whole | 128 KiB, `Filter::text`: as much as a stored prompt may have (`store::PROMPT_MAX`), so neither is cut in practice and the task always survives | only if the filter made it longer, or for a `wait` with many long tasks: the first and the last half, `left` says how many bytes are missing between |
+| `output` | 64 KiB, `Filter::text`; the store keeps 16 KiB | the same |
+| `failure`, `note` | 4 KiB each, `Filter::text`; no writer keeps more than 4,096 bytes today | the same |
+
+The largest run a stage chain can make has 600 steps and thousands of Tasks of a fix loop (the case at `store.rs:5027`), so the first cap is reached by a run, not only in theory.
+
+### 14.3 The read of the text
+
+Text of a node, by kind. Of several Tasks (one for each round) it is the newest, of its lần chạy the last; the answer names it.
+
+| Kind | input | output, failure | note |
+| ---- | ----- | --------------- | ---- |
+| `agent` | the task part of the Task's prompt; with `whole` all of it | `result`, `failure` of the Execution | of the step |
+| `loop` | the same, of the newest fixer | the same, of the fixer | of the stage, when the loop is what failed |
+| `wait` | the task texts of its steps, from the snapshot | none | of the step: what the owner wrote |
+| `check` | none, not even of its fixer (AC60) | none | of the stage, when the check is what failed |
+| `approval`, `push` | none | none | of the stage, when it ended there: the refusal, or the address that was pushed |
+| `fork`, `join` | none | none | none |
+
+**The task part and "Xem toàn bộ" (PM, 2026-12-29).** One field, two reads: the panel opens with the task part, and the button asks again with `whole`. Two fields in one answer were weighed: one read less, but every panel would carry a long prompt that few open, and the two together could pass a frame. A place in the whole text was weighed too: the filter changes lengths, so the place would be wrong.
+
+- **The part** is what stands between the host's marks: `steprun::task_part(prompt) -> &str`, beside `step_prompt`, which writes them. It runs from the first `TASK_MARK` to the last `TASK_END`, so an end mark inside a task cuts nothing off. A prompt without an instruction begins with the mark and has lost its leading line breaks (`trim_start`), so the mark is looked for without them. No marks: the whole prompt.
+- **Both go through the same steps below:** the part is taken first, then the broken words, then the filter. No text leaves by a second path.
+- **With `whole`** only `input` is answered, with `execution`, `round` and `attempt`. If they are not those on screen, a newer lần chạy began meanwhile and the page reads the panel again. On a kind other than `agent` and `loop`, `whole` changes nothing, and the page has no button there.
+
+The order of the work, on a thread of its own (`item_off`):
+
+1. Look the run and the node up; `not_found` here. A node with nothing to show is answered now, and no key store is asked.
+2. `records_run()`, then `Run::filter(&registry.secrets())`. No lock of the host is held. No holder, or no values: `secrets_unread`, and **no** text field, not even a cleaned one.
+3. **Read the texts from the store only now,** so none waits in memory for 45 s and a run deleted meanwhile answers `not_found` (AC61).
+4. Take the broken words away, then `Filter::text`. Drop the `Run`, and the values with it.
+
+**The broken word (AC66).** The filter cleans a whole text and then cuts, so its own cut leaves no half key. What was cut **before** it does, and the mark is not only at the end:
+
+- `cut_text` ends a text with `… [cut]`, but `cut_result` puts that mark before a proposal block it kept, and a prompt holds earlier answers and findings, each with a mark of its own;
+- a skill that is too long is cut with another mark, `[cut: N more characters not shown]`, on a line of its own.
+
+So the rule is for **every** mark in the text, of both kinds. One pure function beside `cut_text` in `host/runtime/mod.rs` has it, with the two marks as constants; `steprun.rs` takes its mark from there.
+
+1. **What a mark is.** `… [cut]`; and a line break, `[cut: `, digits, ` more characters not shown]`. The line break belongs to the second mark, so the word that goes is the last one of the line before it. The number is matched as digits, whatever it is.
+2. **At each mark** the unbroken characters before it go, back to the white space before them.
+3. **Look again.** A text that already holds marks can be cut once more (`prev_text` does so with the answers it quotes, `steprun.rs:147`), and that cut can fall inside an earlier mark. So after each removal: while what is left before the mark ends in `…`, with or without white space after it, that `…` goes too, with the unbroken characters before it.
+
+A text an agent wrote with such a mark, or with `…` before one, loses a word or two, no more.
+
+**Every cut on the way into a task leaves a mark (N0, 14.8).** The rule needs one, so the texts a monitor of the host puts into a task are cut with `cut_text`: a line of a command's output (`monitor_parse.rs:198`, 500), an event (4,000), its address (1,000) and the whole task (`TASK_MAX`), all in `tasks/monitors.rs:128-162`. The limits are bytes and count the mark. In `fenced` the cut stays before the removal of tags. A task made before N0 stays as it is stored: a word cut there has no mark, and only what the filter itself knows goes.
+
+**What the filter knows:** the values saved on this machine today. One that was deleted or replaced since an old run is found only by its shape or by the name beside it.
+
+Two other cuts were looked at and need no rule. `(the start left out)` stands only in the prompt of a check fixer, which this read never returns; if that changes, the first word after it must go too. The end of what `claude` wrote on stderr (`claude.rs:852`) is cut without a mark, but it only chooses a fixed sentence and is never kept.
+
+`host_proto/run_nodes.rs` has a hand-written `Debug` for `NodeText` that prints sizes and no word, as the record's has.
+
+### 14.4 The key on events and pushes (AC11)
+
+**In the event line:** `data.node`, beside `stage` and `step`, which stay. **In the push:** `run.node`, an optional field of `WorkflowRun` that is filled in a push only.
+
+Two places were weighed for the push: a field of `Event::TaskEvent`, which every constructor in four files would have to name, or one of `WorkflowRun`, which has one full literal in production (`store.rs:768`) and one in a test (`host_proto/tests.rs:703`), while the engine builds its push by a spread. Taken: `WorkflowRun`. **N1 adds the field, always `None`, with `default` and `skip_serializing_if`,** so the bytes of `wfrun.get`, `wfrun.list` and R0's recording stay the same; N2 fills it in `engine.rs`.
+
+One pure function says the node, `node_at(kind, stage, step, manual) -> Option<String>` in `host/run_nodes.rs`:
+
+| Line or push | `node` |
+| ------------ | ------ |
+| `wfrun.step` with a step | `<stage>:<step>`; in a manual stage `<stage>:.wait` |
+| `wfrun.round` | `<stage>:.fix` |
+| `wfrun.skills_missing` | of its step; `.fix`; `.checkfix` gives `<stage>:.checks` |
+| `wfrun.checks_failed` (a line only) | `<stage>:.checks` |
+| `wfrun.step` of a stage alone, `wfrun.resumed`, `.started`, `.updated`, the ends, `.deleted`, `.pruned` | no key: they concern a stage or the run |
+
+- **An older page** ignores it: neither its types nor the Desktop's refuse an unknown field.
+- **An older host** sends none. A page never needs the key: `data.node ?? nodeOf(line)`, the same rule in `src/lib/runGraph.ts`, which it needs in any case for the lines written before V5. Two languages hold one rule, so `runGraph.check.ts` reads the lines of R0's recording once N2 is in: for each line with a `node`, `nodeOf` of the same line without it gives the same id.
+- **The reaction to extensions does not get it.** `announce_run` builds one `data` for the log line and then gives the same value to `reaction` (`engine.rs:1499-1521`). N2 puts `node` only into the copy that is logged and into the pushed `WorkflowRun`, never into `data` itself. A test holds it: what `reaction` is given has no `node`.
+- **A connection that is no proven Desktop** reads no event line (`events.tail` and `events.page` are `Need::Desktop`), but does get pushes. The key tells it nothing new: the push of a step's Task carries its stage and step already.
+- The recording of R0 gains `node` on its `wfrun.*` lines and pushes, and nothing else changes in it.
+
+**When the page reads again.** `wfrun.gate` is no event and no push on `main`, only a reaction; what is pushed is `gate.created`, `.updated`, `.decided` and `.pushed`, with `gate.run`. A push gate is made off the pass, so it can come after the last `wfrun.*`. Therefore `useWorkflowRuns.ts` reads its `detail` again on a `gate.*` of the picked run too (one line), and "Sơ đồ" reads the nodes whenever `detail` came anew. It adds no listener. Bursts join in `reader`.
+
+### 14.5 The state of a node without a row
+
+`views(graph, facts) -> Vec<RunNode>` in `host/run_nodes.rs`: pure, no store, no clock, no error, no panic on any store. It writes nothing. The facts are what one read of the store gave, under one lock, so a state and its gate are of the same moment: the run with its stages, the gates, and every Task of the run with its Executions, **without** `prompt` and `result`.
+
+The stage's own state is `S`, its round `R`.
+
+**Steps, and what stands around them.**
+
+| Kind | State |
+| ---- | ----- |
+| `agent` | its row |
+| `fork` | `succeeded` once a step of the stage began (it has a Task, or runs, or ended well or badly) or `R > 0`; else as its steps: `skipped`, `cancelled` or `pending` |
+| `join` | `succeeded` when every step did; else `cancelled` or `skipped` when a step ended otherwise; else `pending` |
+| `wait` | `succeeded` when its steps are; `S` running: `waiting`; else `S` |
+
+**The end of a stage** (`loop`, `check`, `approval`, `push`, in the order of the graph) follows one rule. A node is **passed** when `S` is `succeeded`, or when there is proof of it: a later one of them has a row of its own (a check asked, a gate), or
+
+- `loop`: every step succeeded, `S` is running, and no fixer was made in round `R`;
+- `check`: every name of the node has the state `passed`;
+- `approval`: its gate is approved; `push`: its commit is on origin.
+
+The first one not passed is **where the stage stands**; those behind it are not reached.
+
+| `S` | Where it stands | Behind it |
+| --- | --------------- | --------- |
+| pending | `pending` | `pending` |
+| running, a step still to end | `R > 0`: the loop is `running`; else `pending` | `pending` |
+| running, every step succeeded | `loop`, `check`: `running`. `approval`: `waiting` once its gate is pending. `push`: the same, and `waiting` with `push_failed` when the push went wrong. Without such a gate `running` | `pending` |
+| failed, every step succeeded | `failed` | `skipped`, `before` |
+| failed, a step did not succeed | nothing here: the step is what failed | all `skipped`, `before` |
+| defects_left | the loop, `defects_left` | `skipped`, `before` |
+| skipped, cancelled | the same word | the same word |
+
+**The reason (`why`)** is a fixed word, never the stored sentence: `before` (an earlier step or stage), `rejected`, `gate_before`, `restarted`, `result_gate` (a step that succeeded and whose result still waits for the owner, by a Grant), `not_pushed`, `nothing_to_push`, `push_failed`. It comes from the notes the engine writes as constants, compared as a whole. They are private in `engine.rs`, which is R1's, so the new file has them a second time, and a test that drives the engine to each of them holds the two together. Any other note gives no `why`.
+
+The cases of 13.5:
+
+| Case | What the canvas says |
+| ---- | -------------------- |
+| Order, parallel | the rows; the fork is done when the first branch began, the join when the last one succeeded |
+| A new round | the steps are `pending` again, the join with them; the loop is `running`; attempts of all rounds stay listed |
+| Resume | the stages from the broken one on are `pending`, steps that succeeded stay `succeeded`, and so does the fork before them. A stage broken at its checks or its gate stands `pending` there. An approval the owner gave to a stage without checks stays `succeeded` |
+| Restart | what ran is `failed`, `restarted`. A run that waited at a gate: **the gate** is `failed`, `restarted`, since the host rejected it itself (`by` is `host`), so the canvas has a place to open at |
+| Cancel | what had not ended is `cancelled`, the gate that waited too |
+| Fix loop | `running` while a fixer goes or waits for a place; `defects_left` when the rounds are used up |
+| Approval | `waiting`; the owner's no is `failed`, `rejected` |
+| Push | pushing is `running`; the owner's no is `succeeded`, `not_pushed`; nothing to push is `succeeded`, `nothing_to_push`, with no gate |
+| Checks that wait | `running` from the moment the steps are done, also while its fixer goes; its fixers are its `tries` |
+| Stop and re-arm | nothing of its own: the run waits, and what was reached stays as it was |
+| A stage with no steps | **no node** (12.3). If a damaged store has one that waits, "Danh sách" shows it and the canvas does not |
+
+**Two limits, written down.**
+
+- Between the end of the last step and the answer of the pass that follows, the loop can read `succeeded` for a moment before its fixer is made. A push follows and the page reads again.
+- A stage that failed with every step done and no proof of how far it came (the fixer could not be started at all) is told at the first node not passed. In a stage with a loop **and** checks on a host that no longer runs checks, that names the loop where the check is at fault. The note in the panel says the real cause.
+
+**Attempts** (AC13, AC15). `outcome`: `running` while it starts or runs; `lost` for a lost one; else the Execution's own; for a very old one without, its exit code. `ms` is the end minus the start and is there only with both. **A lost one has no `endedAt` and no `ms`, although the store has an `ended_at` for it:** `reconcile` writes the time of the restart there (`tasks.rs:1225`), which is no end anyone saw. `attempt` starts again at 1 in each round, since each round has its own Task.
+
+### 14.6 History (AC59, AC28)
+
+No new command. `events.page` with `{ kinds: ["wfrun."], search: <run id>, limit: 1000 }`, asked when the first panel of a run opens, and once more with `before` when 1,000 lines came. After a push, while a panel is open, once with `after: <head>`: that reads no older file. The page keeps the lines of the run and picks by node.
+
+| Kind | Lines | Without lines |
+| ---- | ----- | ------------- |
+| `agent`, `wait` | `wfrun.step` with its node: the word of `at`. And the line of its stage with `at: skipped`, since the engine writes no line for each step of a stage it skips | a node not reached has no "Lịch sử" |
+| `loop` | `wfrun.round` | the same |
+| `approval`, `push` | none is used: a plain gate's line names neither run nor stage | **from the gate row:** `askedAt` "Chờ bạn", then `decidedAt` with the word of the state. It outlives the log |
+| `check` | none | no "Lịch sử": each check has its times in `check.get` |
+| `fork`, `join` | none | no "Lịch sử" |
+
+The sentence of AC28 stands in the place of the lines when the page finds **no** line of the run at all, for an `agent`, a `wait` and a `loop` that were reached.
+
+- Not taken: a run and a stage on the line of a gate. It would change the recording while it is being made, and the row says it better.
+- Not taken: a command that reads the lines of one node in the host. It would read less (`page_of` in `eventlog.rs` shows how), and is the way to go if the measure of 14.9 is bad.
+
+### 14.7 Levels, and who gets nothing
+
+- Both commands are `Need::Desktop` in `host/roles.rs`, with a table test of their own as the record's commands have. The `match` there has no wild arm, so a command without a level does not compile.
+- **The phone page, the bot and the local API** have no command that asks for either read (AC14). N1 and N2 add nothing to what they show.
+- **A remote host** answers its Desktop through the same forwards, and the host that holds the text filters it with the values it knows.
+- `wfrun.get` still gives a Desktop the notes of stages and steps as they are, for "Danh sách". The canvas shows none of them: a note reaches it by `wfrun.node_text` only.
+
+### 14.8 Tasks
+
+| Task | Owner | Size, tier | Files | Covers | After |
+| ---- | ----- | ---------- | ----- | ------ | ----- |
+| **N0** A mark at every cut of a monitor's text | rust | XS, standard | `host/monitor_parse.rs`, `host/tasks/monitors.rs` (with their tests) | AC66 | now; on `main` before N1's third commit |
+| **N1** The reads | rust | M, **critical** | `host_proto/run_nodes.rs` (new), `host_proto/mod.rs`, `host_proto/msg.rs`, `host_proto/workflow.rs` (`node`), `host_proto/tests.rs`, `host/run_nodes.rs` (new), `host/mod.rs`, `host/store/run_nodes.rs` (new), `host/store.rs` (the `mod` line, `node: None`), `host/tasks/run_nodes.rs` (new), `host/tasks/engine_tests/node_tests.rs` (new), `host/tasks/engine_tests.rs` (one `mod` line), `host/tasks.rs` (one `mod` line), `host/runtime/mod.rs` (the marks, the rule), `host/runtime/tests.rs`, `host/steprun.rs` (its mark, `task_part`), `host/roles.rs`, `host/server.rs`, `host/tests.rs`, `pty_host.rs`, `lib.rs` | AC13 to AC16, AC25 (the forwards), AC27, AC61, AC66 | commit 1 now; commits 2 and 3 after R0 |
+| **N2** The key | rust | S, standard | `host/tasks/engine.rs`, `host/tasks/engine/stage_checks.rs`, `host/tasks/engine_tests/record_tests.rs` and its JSON | AC11, AC12 | N1, R1 |
+| **F1** The pure half of the page | frontend | M, standard | `src/lib/runGraph.ts`, `src/lib/runGraph.check.ts` (new), `package.json` | types, `nodeOf`, history, words, places | now |
+| **F2** The canvas (V5-5) | frontend | L, standard | `src/components/RunCanvas.tsx`, `src/components/RunNodePanel.tsx`, `src/lib/useRunNodes.ts` (new), `src/components/WorkflowRunsView.tsx`, `src/components/StageChecks.tsx`, `src/lib/useWorkflowRuns.ts`, `src/lib/en.ts` | AC17 to AC26, AC28, AC59, AC60 | F1 |
+| **Q** The page's tests | qa | M, standard | `e2e/run-canvas.spec.ts` (new), `e2e/mock.ts` | the Playwright checks of the same criteria | now, from 14.2 |
+| **SR** | security | | read only: 14.9 | | N1, N2 |
+| **CR** | code review | | read only | all | N1, N2, F2 |
+| **E** | EM | S | `HANDOFF.md`, `docs/frd/` | | N2 |
+
+- **N0 is a small commit of its own,** by the engineer who does N1. Its two files are in no other task here, nor in R0, R1 or other work in progress. The helper `cut` of `monitors.rs` goes, and its two other callers (an error, the output a test shows) take `cut_text` too. One assertion there changes with it: `fenced("ééé", 3)` is shorter than the mark.
+- **N1 in three commits:** (1) the types, `views` and `node_at` with their tables, pure; (2) the store read and `wfrun.nodes`; (3) `wfrun.node_text`, the forwards, and the cap on the list. A host that lists the cap has both reads.
+- **Why commits 2 and 3 wait for R0:** their tests drive the engine, and `rig`, `checked` and the fake adapters are private to `engine_tests` (13.5), so `node_tests.rs` is its child, as `record_tests.rs` is. That is one line in `engine_tests.rs`, the file R0 has. They do not wait for R1.
+- **N1 beside other work:** it shares no file with R1, `git/hardened.rs` or `git/review.rs`, and with R0 only that line. It calls `graph_of` and changes nothing in `host/graph.rs`. It shares `msg.rs`, `roles.rs`, `server.rs`, `store.rs` and `host/tests.rs` with G2 of 12.9, which comes much later.
+- **The store read** is one query over `tasks` and `executions` by `run_id` (the unique index on the run's steps serves it), with a left join, since a fixer that waits for a place has a Task and no Execution yet. It names no `prompt` and no `result`, so no later change of the answer can carry one out by accident. Not `executions_of` for each Task: that reads up to 16 KiB of text for each lần chạy.
+- `host/tasks/run_nodes.rs` starts nothing and `node_tests.rs` ends in `_tests.rs`, so the count of starts in `switch.rs` stays.
+- F2 begins when the spec gate of V5-5 is through; F1 and Q do not wait for it, as the contract is this section.
+
+| Criterion | Test (named as a sentence) | File |
+| --------- | --- | ---- |
+| AC11 | a run with a parallel stage, a round, a manual stage and checks: every `wfrun.*` line and push of 14.4's table has its node, the others have no key, `stage` and `step` are as before; an event with the key reads with the types of before; R0's JSON gains `node` only | `engine_tests/record_tests.rs`, `host_proto/tests.rs` |
+| AC11 (the reaction) | what `reaction` is given for a step, a round and an end has no `node`, while the line and the push of the same change have it | `engine_tests/record_tests.rs` |
+| AC11 (one rule) | `nodeOf` of the page gives the `node` of every line of the recording; the case is added by the frontend engineer after N2 | `src/lib/runGraph.check.ts` |
+| AC12 | the canary of the instruction, the task and the answer is in no file of `events/` and in no pushed frame of the same run | `engine_tests/record_tests.rs` |
+| AC13 | the table of 14.5 row by row on facts written by hand; then each case of 13.5 on a real engine run; the largest run fits a frame, says `cut` and keeps the newest attempt of each node | `host/run_nodes.rs`, `node_tests.rs` |
+| AC13 (reasons) | the engine driven to each fixed note gives its word | `node_tests.rs` |
+| AC14 | both commands are the Desktop's: a hook, a token and an unproven Desktop are refused. No answer of `wfrun.nodes` holds the canary of a task text, a prompt, an answer or a note | `host/roles.rs`, `host/tests.rs`, `node_tests.rs` |
+| AC15 | ended, running and lost, the lost one with an `ended_at` in the store | `host/run_nodes.rs` |
+| AC16 | the answer before and after the log is pruned is the same bytes | `node_tests.rs` |
+| AC27 | a run whose snapshot has only the keys of before checks, push and definitions draws, with the nodes `graph_of` gives | `node_tests.rs` |
+| AC61 | the run is deleted while the filter waits: `not_found`, and no text | `node_tests.rs` |
+| AC66 | a saved key cut in two by each mark: at the end, before a proposal block, in a prompt that quotes an answer, in a skill; no part of it is in the answer | `node_tests.rs` |
+| AC66 (a, every cut has a mark) | a saved key across the limit of an output line, of an event, of an address and of the whole task: each text ends in the mark there; and a run whose task is such a text answers with no part of the key | `host/monitor_parse.rs`, `host/tasks/monitors.rs`; the run in `node_tests.rs` |
+| AC66 (b, a cut through a mark) | a key cut by `cut_text`, then the text cut again at each byte place of that mark, with and without white space after the `…`: no part of the key is left | `host/runtime/tests.rs` |
+| AC66 (c, the skill's mark) | a key cut at the end of a skill's text, before the line break, with a number of one digit and of five: no part of the key is left | `host/runtime/tests.rs` |
+| AC66 | while a filter waits another command on the same connection is answered, and a run goes on | `host/tests.rs` |
+| AC66 | a canary saved as a key, and one with a token's shape, in the prompt, the answer, the failure and the note, on a run of before V5 too; the values not readable: no text field; `Debug` prints no word | `node_tests.rs`, `host_proto/run_nodes.rs` |
+| AC20 (the input) | the task part of a prompt with and without an instruction, with an end mark inside the task, and without marks; on an engine run the first read has no word of the instruction, `whole` has all and no other text, and a saved key in the instruction and one in the task are in neither; the longest prompt, all of characters JSON writes long, fits a frame uncut | `host/steprun.rs`, `node_tests.rs` |
+| AC20, AC21 (the button) | the panel shows the task; "Xem toàn bộ" reads once more, with `whole`, and shows the prompt | `e2e/run-canvas.spec.ts` |
+| AC25 | both forwards against a host without the cap: `host_too_old`, AC25's sentence, no frame, the link stays up; a remote host is asked | `pty_host.rs` |
+| AC28, AC59, AC60 | Playwright, with the mocked host | `e2e/run-canvas.spec.ts` |
+
+Checks: `scripts/rust-test.sh --lib monitor` for N0; `scripts/rust-test.sh --lib <run_nodes|node_tests|roles|host_proto|steprun|runtime|store|host::tests|pty_host>` for N1; `engine` for N2, with the counts of `switch.rs`; clippy with `--all-targets`, and for `iketerm-host`. F1: `npx tsc --noEmit` and its check. CI runs the three systems; nothing here differs by system.
+
+### 14.9 What security reads, and the risks
+
+`security-reviewer` reads the design of 14.2 to 14.4 and 14.7, then the code of N1 before the cap is listed, and the diff of N2:
+
+1. **The read of the text:** the filter before every text, the rule of the broken word for both marks and for a cut through a mark, the cuts of N0, no text with `secrets_unread`, no lock while it waits, the store read after the wait.
+2. **`wfrun.nodes`:** no task text, prompt, answer or note, also not in an error; the query names none.
+3. **The levels** of both commands, and the push to a connection that is no proven Desktop.
+4. **The key:** ids only, and none to a module of an extension.
+
+| Risk | Control |
+| ---- | ------- |
+| A state on the canvas is not what the engine did | one rule for the end of a stage; the table by hand and the cases of 13.5 on the engine; `wfrun.get` stays beside it in "Danh sách" |
+| The engine's notes change and the reasons go silent | the test that drives the engine to each |
+| Another place cuts a text with a mark of its own | the marks are constants in one place; security looks for a third |
+| `events.page` runs on the connection's thread and reads every file of the log (30 days, 200 MB) for a run with few lines, and holds a terminal's input meanwhile | not measured. One read for a run opened, not for each panel. N1 measures it on a log of 200 MB; over 300 ms the arm is answered through `off_thread` in the same file, with the same answer |
+| `wfrun.nodes` is asked again on every push of the picked run, and holds the store's lock while it reads | one query without texts, off the connection's thread, and bursts join; the test of the largest run prints the time of the read. Not measured yet |
+| Many texts asked at once each hold a thread up to 45 s | the page asks for one node at a time; only a proven Desktop can ask |
+| The prompt of a step is long (up to 128 KiB) | read only on "Xem toàn bộ", and alone in its answer |
+| An instruction that has the host's mark in it shifts where the part begins | what is shown is still filtered, and "Xem toàn bộ" shows all |
+
+**Out of scope:** the look of the canvas (V5-5 and its draft); the text of an earlier attempt or round (the panel says which one it shows; the others are in their Task, as today); a condition's result and "Chờ thử lại", which V5-6 and V5-7 send as words of `why` and `state` (`retry` has its name in 14.2 already); comparing two runs (V5-8), which can use `wfrun.nodes` as it is.
+
+### 14.10 Wording settled with this section (2026-12-29)
+
+- **AC11:** an event of a whole stage or of the run has no node id.
+- **AC19:** the push of a gate is `gate.*` with the run's id; there is no pushed `wfrun.gate`.
+- **AC20, AC21:** "Đầu vào" is the task, "Xem toàn bộ" the whole prompt, read on the button.
+- **AC59:** "Lịch sử" by kind, as in 14.6.
+- **Section 4:** the word of `skipped` is "Đã bỏ qua" in both views, as the app says today.
+
+### 14.11 For the PM
+
+No question is open. Asked and answered on 2026-12-29: "Đầu vào" of an agent shows the task it was given, and the button "Xem toàn bộ" shows the whole prompt (14.3, AC20).
