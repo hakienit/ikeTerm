@@ -2716,6 +2716,17 @@ export const en: Record<string, string> = {
   "Điện thoại": "Phone",
   "Host này chưa có sandbox. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
     "This host has no sandbox. Stop its terminals and open ikeTerm again to use the new host.",
+  "Lần chạy agent không có hàng rào: Bash đọc và sửa được mọi tệp của bạn.": "Agent runs are not fenced: Bash can read and change all your files.",
+  "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: lệnh Bash của agent không chạy được trên máy này, vì AppArmor chặn user namespace lồng mà sandbox của Claude Code cần.":
+    "Checks are fenced. Agent runs are not yet: an agent's Bash commands cannot run on this machine, because AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
+  "Lệnh Bash của agent không chạy được trên máy này. AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.":
+    "An agent's Bash commands cannot run on this machine. The machine's AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
+  "Lệnh Bash của agent không chạy được trên host này. AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.":
+    "An agent's Bash commands cannot run on this host. The machine's AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
+  "Máy này vẫn coi lần chạy agent là không có hàng rào: MCP server và hook chạy ngoài sandbox. Chỉ chạy với repo bạn tin.":
+    "This machine still counts agent runs as unfenced: MCP servers and hooks run outside the sandbox. Only run on repos you trust.",
+  "Host này vẫn coi lần chạy agent là không có hàng rào: MCP server và hook chạy ngoài sandbox. Chỉ chạy với repo bạn tin.":
+    "This host still counts agent runs as unfenced: MCP servers and hooks run outside the sandbox. Only run on repos you trust.",
   "Sandbox đang tắt trong Cài đặt › Agent.": "The sandbox is off in Settings › Agent.",
   "Windows không có sandbox cho Claude Code: chỉ công cụ Read và Edit bị chặn khỏi tệp của host, Bash thì không.":
     "Windows has no sandbox for Claude Code: only the Read and Edit tools are kept from the host's files, not Bash.",
@@ -2783,10 +2794,6 @@ export const en: Record<string, string> = {
     "This host has no bubblewrap, or the system does not let it start. If it is not installed, run: sudo apt install bubblewrap socat. If it is, on Ubuntu 24.04 the usual cause is that AppArmor has not loaded the bwrap-userns-restrict profile; load it with: {command}. Ubuntu 26.04 already has this profile. This profile is enough for checks; an agent run may need one more step. The host looks again after a minute.",
   "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",
   "Host này thiếu socat. Cài bằng: sudo apt install socat": "This host has no socat. Install it with: sudo apt install socat",
-  "Lần chạy agent chưa có hàng rào: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.":
-    "Agent runs are not fenced yet: the machine's AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
-  "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.":
-    "Checks are fenced. Agent runs are not yet: this machine's AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
   "Hệ điều hành này không có sandbox cho Claude Code.": "This operating system has no sandbox for Claude Code.",
   "Tác tử chạy không bị giới hạn": "Agents run unfenced",
   "Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.":
@@ -3998,4 +4005,15 @@ export const en: Record<string, string> = {
     'When it runs by itself, ikeTerm runs only the "command to run after creating a worktree" you set in Settings, never an install command guessed from the repo.',
   "Để trống: khi bạn tự bấm tạo workspace, ikeTerm chạy lệnh cài đặt nhận ra từ repo. Cột hoặc monitor tự giao chỉ chạy lệnh ghi ở đây.":
     "Left empty: when you press to create a workspace yourself, ikeTerm runs the install command it detects from the repo. A column or monitor that gives by itself runs only the command written here.",
+  "Bạn đã chọn không push.": "You chose not to push.",
+  "Bạn đã từ chối ở giai đoạn trước.": "You rejected it at the stage before.",
+  "Bạn đã từ chối.": "You rejected it.",
+  "Chia nhánh": "Fork",
+  "Chờ thử lại": "Waiting to retry",
+  "Cổng duyệt của giai đoạn": "Stage gate",
+  "Gộp nhánh": "Join",
+  "Host đã khởi động lại.": "The host restarted.",
+  "Kết quả đang chờ bạn duyệt.": "The result is waiting for your approval.",
+  "Một bước trước đó không xong.": "An earlier step did not finish.",
+  "Push không thành công.": "The push did not go through.",
 };

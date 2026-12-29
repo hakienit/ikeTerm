@@ -419,8 +419,8 @@ test("a remote host that cannot fence is called a host, on the card", async ({ p
   await expect(card).not.toContainText("Máy này không rào");
 });
 
-const RUNS_UNFENCED = "Lần chạy agent chưa có hàng rào: AppArmor của máy chặn user namespace lồng";
-const CHECKS_FENCED = "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: AppArmor của máy chặn user namespace lồng";
+const RUNS_UNFENCED = "Lệnh Bash của agent không chạy được trên máy này. AppArmor";
+const CHECKS_FENCED = "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: lệnh Bash của agent không chạy được trên máy này";
 
 for (const [what, list, said] of [
   ["runs checks", holds(), CHECKS_FENCED],
@@ -437,7 +437,7 @@ for (const [what, list, said] of [
     // a remote host's caps are not held by the page: the shorter sentence, whatever this machine's host does
     await settings.getByRole("combobox", { name: "Máy", exact: true }).click();
     await page.getByRole("option", { name: "build-01" }).click();
-    await expect(why).toContainText(RUNS_UNFENCED);
+    await expect(why).toContainText(RUNS_UNFENCED.replace("máy này", "host này"));
     await expect(why).not.toContainText("Kiểm tra đã có hàng rào");
   });
 

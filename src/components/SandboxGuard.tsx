@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Loader2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -15,7 +16,7 @@ import { words as stopWords } from "@/lib/automaticStop";
 import { short, unaccepted, type DesktopStatus } from "@/lib/desktopStatus";
 import { SANDBOX_SAVED } from "@/lib/checks";
 import { tr } from "@/lib/i18n";
-import { folderLines, homeFence, sameFolders } from "@/lib/readFence";
+import { bashRefused, folderLines, homeFence, openRuns, sameFolders } from "@/lib/readFence";
 import { showSwitch, tokensReadable } from "@/lib/secretStore";
 import { useSecretStore, type SecretStore } from "@/lib/useSecretStore";
 import { LOCAL_HOST } from "@/lib/workflows";
@@ -118,19 +119,106 @@ export function unfenced(s: SandboxState | null, hostId: string, checksRun = fal
       return tr(here ? "Máy này thiếu socat. Cài bằng: sudo apt install socat" : "Host này thiếu socat. Cài bằng: sudo apt install socat");
     case "userns":
       // "checks are fenced" only where the host runs them: not under WSL, on an unsupported processor, or on an older host
-      return checksRun
-        ? tr("Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.")
-        : tr("Lần chạy agent chưa có hàng rào: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.");
+      // no checks on a remote host's page, so the long one is always about this machine
+      if (checksRun)
+        return tr(
+          "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: lệnh Bash của agent không chạy được trên máy này, vì AppArmor chặn user namespace lồng mà sandbox của Claude Code cần.",
+        );
+      return tr(
+        here
+          ? "Lệnh Bash của agent không chạy được trên máy này. AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần."
+          : "Lệnh Bash của agent không chạy được trên host này. AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.",
+      );
     default:
       return tr("Hệ điều hành này không có sandbox cho Claude Code.");
   }
 }
 
 /** What an unfenced host does with a run: refuses it when the user asked for fenced runs only (IKE-227), else runs it unrestricted. */
-const outcome = (s: SandboxState | null) =>
-  s?.onlyFenced
-    ? tr("Host sẽ từ chối mọi lần chạy tác tử cho tới khi có hàng rào.")
-    : tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.");
+const outcome = (s: SandboxState | null, hostId: string) =>
+  openRuns(s).refusesBash
+    ? // only Bash is refused: what else a run starts is not fenced
+      tr(
+        hostId === LOCAL_HOST
+          ? "Máy này vẫn coi lần chạy agent là không có hàng rào: MCP server và hook chạy ngoài sandbox. Chỉ chạy với repo bạn tin."
+          : "Host này vẫn coi lần chạy agent là không có hàng rào: MCP server và hook chạy ngoài sandbox. Chỉ chạy với repo bạn tin.",
+      )
+    : s?.onlyFenced
+      ? tr("Host sẽ từ chối mọi lần chạy tác tử cho tới khi có hàng rào.")
+      : tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.");
+
+type SandboxChoice = Pick<SandboxState, "off" | "domains" | "onlyFenced" | "allowUnfenced" | "envExtra" | "readExtra">;
+
+/** The one write of a host's sandbox choice, for Settings and the warnings. `sandbox_set` replaces all of it, so the saved one is read just
+ * before and only `change` differs: what this window showed may be old. Null: the host has no sandbox. */
+async function writeSandbox(hostId: string, change: Partial<SandboxChoice>) {
+  const now = await invoke<SandboxState | null>("sandbox_get", args(hostId));
+  if (!now) return null;
+  const { off, domains, envExtra, readExtra } = now;
+  const saved = { off, domains, onlyFenced: !!now.onlyFenced, allowUnfenced: !!now.allowUnfenced, envExtra, readExtra };
+  const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), ...saved, ...change });
+  window.dispatchEvent(new Event(SANDBOX_SAVED));
+  return s;
+}
+
+/** The warning of a host whose runs are not fenced, in Settings and above every "start a run" form, with the way to have them refused. */
+function FenceWarning(p: {
+  testid: string;
+  title?: string;
+  hostId: string;
+  state: SandboxState | null;
+  why: string;
+  onSaved: (s: SandboxState | null) => void;
+  /** The page around it is writing this choice too: one write at a time, or an old switch undoes the newer one. */
+  busy?: boolean;
+  onBusy?: (busy: boolean) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
+  const { say, offer } = openRuns(p.state);
+
+  async function fence() {
+    // the button is disabled while it sends, and gone after: the focus stays on the warning
+    box.current?.focus();
+    setBusy(true);
+    p.onBusy?.(true);
+    setError(null);
+    try {
+      const next = await writeSandbox(p.hostId, { onlyFenced: true });
+      if (alive.current) p.onSaved(next);
+    } catch (e) {
+      if (alive.current) setError(String(e));
+    } finally {
+      if (alive.current) setBusy(false);
+      p.onBusy?.(false);
+    }
+  }
+
+  return (
+    <Alert ref={box} tabIndex={-1} variant="warning" data-testid={p.testid}>
+      {p.title && <AlertTitle>{p.title}</AlertTitle>}
+      <AlertDescription className="text-xs">
+        {say && <span className="block font-medium">{tr("Lần chạy agent không có hàng rào: Bash đọc và sửa được mọi tệp của bạn.")}</span>}
+        {p.why} {outcome(p.state, p.hostId)}
+        {offer && (
+          <span className="mt-2 block">
+            <Button type="button" variant="outline" size="sm" disabled={busy || p.busy} onClick={() => void fence()}>
+              {busy && <Loader2 className="animate-spin" />}
+              {tr("Chỉ chạy khi có hàng rào")}
+            </Button>
+          </span>
+        )}
+        {error && <span className="mt-1 block text-state-error">{error}</span>}
+      </AlertDescription>
+    </Alert>
+  );
+}
 
 /** Above a "start a run" form: says so when the chosen host runs its agents unfenced. Nothing while it reads, or when the host cannot be asked. */
 export function SandboxWarning({ hostId }: { hostId: string }) {
@@ -155,12 +243,15 @@ export function SandboxWarning({ hostId }: { hostId: string }) {
   return (
     <>
       {why && (
-        <Alert variant="warning" data-testid="sandbox-warning">
-          <AlertTitle>{answer!.s?.onlyFenced ? tr("Host sẽ từ chối lần chạy này") : tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
-          <AlertDescription className="text-xs">
-            {why} {outcome(answer!.s)}
-          </AlertDescription>
-        </Alert>
+        <FenceWarning
+          key={hostId}
+          testid="sandbox-warning"
+          title={answer!.s?.onlyFenced ? tr("Host sẽ từ chối lần chạy này") : openRuns(answer!.s).refusesBash ? undefined : tr("Tác tử chạy không bị giới hạn")}
+          hostId={hostId}
+          state={answer!.s}
+          why={why}
+          onSaved={(s) => setAnswer({ s })}
+        />
       )}
       {notMe && (
         <Alert variant="warning" data-testid="desktop-unaccepted">
@@ -307,23 +398,11 @@ export function SandboxCard() {
     );
     return () => void (live = false);
   }, [hostId]);
-  async function save(
-    off: boolean,
-    domains: string[],
-    onlyFenced: boolean,
-    allowUnfenced: boolean,
-    envExtra: string[] | undefined = state?.envExtra,
-    readExtra: string[] | undefined = state?.readExtra,
-  ) {
+  async function save(change: Partial<SandboxChoice>) {
     setBusy(true);
     setError(null);
     try {
-      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced, envExtra, readExtra });
-      window.dispatchEvent(new Event(SANDBOX_SAVED));
-      setState(s);
-      setText(s.domains.join("\n"));
-      setEnvText((s.envExtra ?? []).join("\n"));
-      setReadText((s.readExtra ?? []).join("\n"));
+      refresh(await writeSandbox(hostId, change), change);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -341,7 +420,7 @@ export function SandboxCard() {
       }).catch(() => false);
       if (!ok) return;
     }
-    await save(!on, state.domains, !!state.onlyFenced, !!state.allowUnfenced);
+    await save({ off: !on });
   }
   const lines = text
     .split("\n")
@@ -357,7 +436,20 @@ export function SandboxCard() {
   ];
   const readLines = folderLines(readText);
   const why = state === undefined ? null : unfenced(state, hostId, checksRun);
-  const fence = homeFence(!!why, state?.missing);
+  /** A run's Bash works and is not fenced, so it can read and change what this card tells of. */
+  const open = !!why && !bashRefused(state);
+  const fence = homeFence(open, state?.missing);
+  /** The choice as a press saved it. A box takes the new one while it still holds what it held: at the press for the one that was sent, else
+   * the old choice. What was typed stays. `text` and its like are read here as they were at the press. */
+  function refresh(s: SandboxState | null, sent: Partial<SandboxChoice> = {}) {
+    setState(s);
+    if (!s) return;
+    const next = (key: "domains" | "envExtra" | "readExtra", atPress: string) => (now: string) =>
+      now === (key in sent ? atPress : (state?.[key] ?? []).join("\n")) ? (s[key] ?? []).join("\n") : now;
+    setText(next("domains", text));
+    setEnvText(next("envExtra", envText));
+    setReadText(next("readExtra", readText));
+  }
   return (
     <Card title={tr("Sandbox và Desktop")}>
       {hosts.length > 0 && (
@@ -365,6 +457,7 @@ export function SandboxCard() {
           <PickSelect
             value={hostId}
             onChange={setHostId}
+            disabled={busy}
             label={tr("Máy")}
             options={[[LOCAL_HOST, tr("Máy này")] as [string, string], ...hosts.map((h) => [h.id, h.name] as [string, string])]}
           />
@@ -388,11 +481,7 @@ export function SandboxCard() {
       </SettingRow>
       {why && (
         <div className="px-4 py-3">
-          <Alert variant="warning" data-testid="sandbox-unfenced">
-            <AlertDescription className="text-xs">
-              {why} {outcome(state ?? null)}
-            </AlertDescription>
-          </Alert>
+          <FenceWarning key={hostId} testid="sandbox-unfenced" hostId={hostId} state={state ?? null} why={why} onSaved={refresh} busy={busy} onBusy={setBusy} />
         </div>
       )}
       {state && (
@@ -412,7 +501,7 @@ export function SandboxCard() {
             id="sandbox-only-fenced"
             checked={!!state.onlyFenced}
             disabled={busy || state.onlyFenced === undefined}
-            onCheckedChange={(on) => void save(state.off, state.domains, on, !!state.allowUnfenced)}
+            onCheckedChange={(on) => void save({ onlyFenced: on })}
           />
         </SettingRow>
       )}
@@ -422,7 +511,7 @@ export function SandboxCard() {
         key={`keep-${hostId}`}
         hostId={hostId}
         hostName={hostId === LOCAL_HOST ? tr("Máy này") : (hosts.find((h) => h.id === hostId)?.name ?? hostId)}
-        unfenced={answered === hostId && !!why}
+        unfenced={answered === hostId && open}
       />
       {state && (
         <SettingRow
@@ -437,7 +526,7 @@ export function SandboxCard() {
             id="sandbox-allow-unfenced"
             checked={!!state.allowUnfenced}
             disabled={busy || state.allowUnfenced === undefined}
-            onCheckedChange={(on) => void save(state.off, state.domains, !!state.onlyFenced, on)}
+            onCheckedChange={(on) => void save({ allowUnfenced: on })}
           />
         </SettingRow>
       )}
@@ -465,12 +554,7 @@ export function SandboxCard() {
             ) : null}
             <Textarea aria-label={tr("Domain được ra mạng")} rows={6} className="font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} />
             <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy || lines.join("\n") === state.domains.join("\n")}
-                onClick={() => void save(state.off, lines, !!state.onlyFenced, !!state.allowUnfenced)}
-              >
+              <Button type="button" size="sm" disabled={busy || lines.join("\n") === state.domains.join("\n")} onClick={() => void save({ domains: lines })}>
                 {tr("Lưu danh sách")}
               </Button>
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setText(state.defaults.join("\n"))}>
@@ -507,7 +591,7 @@ export function SandboxCard() {
                 type="button"
                 size="sm"
                 disabled={busy || state.envExtra === undefined || envLines.join("\n") === state.envExtra.join("\n")}
-                onClick={() => void save(state.off, state.domains, !!state.onlyFenced, !!state.allowUnfenced, envLines)}
+                onClick={() => void save({ envExtra: envLines })}
               >
                 {tr("Lưu biến")}
               </Button>
@@ -612,7 +696,7 @@ export function SandboxCard() {
                 type="button"
                 size="sm"
                 disabled={busy || state.readExtra === undefined || sameFolders(readLines, state.readExtra)}
-                onClick={() => void save(state.off, state.domains, !!state.onlyFenced, !!state.allowUnfenced, state.envExtra, readLines)}
+                onClick={() => void save({ readExtra: readLines })}
               >
                 {tr("Lưu thư mục")}
               </Button>
@@ -620,7 +704,7 @@ export function SandboxCard() {
           </div>
         </SettingRow>
       )}
-      <SecretStoreSection hostId={hostId} store={secrets} why={why} widenedBy={state?.widenedBy} />
+      <SecretStoreSection hostId={hostId} store={secrets} why={open ? why : null} widenedBy={state?.widenedBy} />
       {desk && (
         <SettingRow
           title={tr("Desktop được nhận")}
