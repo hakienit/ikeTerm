@@ -5,7 +5,7 @@ export type FlowCard = {
   key: string;
   kind: "agent" | "main" | "subagent" | "task" | "send" | "handoff";
   title: string;
-  /** The agent type (`hba-qa-engineer`), "main" for the session's own agent, "bash" for a command. */
+  /** The agent type (`demo-qa-engineer`), "main" for the session's own agent, "bash" for a command. */
   type: string;
   state: FlowState;
   model?: string | null;

@@ -50,7 +50,7 @@ async function queued(page: Page) {
     tokenId: "monitor:hm-1",
     tokenName: "Nightly issues",
     kind: "run",
-    body: { workflow: "wf-fix", task: "Fix HBA-2", ticket: "HBA-2", cwd: "/srv/app" },
+    body: { workflow: "wf-fix", task: "Fix DEMO-2", ticket: "DEMO-2", cwd: "/srv/app" },
     state: "pending",
     createdAt: "2026-12-07T10:00:00Z",
   };
@@ -382,7 +382,7 @@ test("agents.record.rounds", async ({ page }) => {
     name: "Fix the login error",
     taskId: "tk-root",
     state: "running",
-    ticket: "HBA-2",
+    ticket: "DEMO-2",
     createdAt: at,
     decidedBy: "desktop",
     trace: {},

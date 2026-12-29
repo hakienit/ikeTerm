@@ -24,8 +24,8 @@ eq(
 );
 eq([modeOf(snippets[0]), modeOf(snippets[2])], ["type", "send"], "an old snippet types, as the picker did");
 eq(
-  fill("test {{branch}} in {{repo}} for {{tab}}", { branch: "fix/x", repo: "/Users/me/hba-fe", tab: "Claude" }),
-  "test fix/x in hba-fe for Claude",
+  fill("test {{branch}} in {{repo}} for {{tab}}", { branch: "fix/x", repo: "/Users/me/demo-fe", tab: "Claude" }),
+  "test fix/x in demo-fe for Claude",
   "variables fill in",
 );
 eq(fill("on {{branch}}", { branch: null, repo: null, tab: "t" }), "on {{branch}}", "an unknown branch leaves the name");

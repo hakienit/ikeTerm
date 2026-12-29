@@ -698,7 +698,7 @@ Mục tiêu: ikeTerm thay Orca hoàn toàn, nhanh nhất có thể. Quyết đ�
 - Automation làm sau, chỉ khi người dùng đã chuyển hẳn sang ikeTerm.
 - Cả hai tài khoản Claude không đăng nhập lại được. Mất token là mất tài khoản.
 
-Hiện trạng Orca (đọc ngày 2026-11-16): 7 repo (hba-fe, test-bench, aurora-admin-frontend, aurora-client-frontend, ikeTerm, les, pet-tracker), 1 tài khoản Claude được quản lý (profile `cf04cbc1-…`), 4 automation đều tắt, orchestration chỉ còn dữ liệu cũ.
+Hiện trạng Orca (đọc ngày 2026-11-16): 7 repo, 1 tài khoản Claude được quản lý (profile `cf04cbc1-…`), 4 automation đều tắt, orchestration chỉ còn dữ liệu cũ.
 
 Mục 11.2 "không nhận thứ cần tài khoản" không còn áp dụng cho phần tài khoản Claude ở mục này.
 

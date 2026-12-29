@@ -4134,7 +4134,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
   const wfAgent = (id: string, label: string, phase: string, state: string, lastTool: string | null = null) => ({
     id,
     label,
-    agentType: `hba-${id}`,
+    agentType: `demo-${id}`,
     phase,
     state,
     model: "claude-sonnet-5-5",
@@ -4176,7 +4176,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
         workflows: [
           {
             id: "wf_1",
-            name: "hba-run",
+            name: "demo-run",
             status: "running",
             summary: "fix a typo",
             phases: ["Plan", "Verify", "Retro"],
@@ -4186,7 +4186,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
                 "plan it",
                 "Plan",
                 "done",
-                `Read(/Users/ikeha/iketerm/workspaces/hba-fe/${"feat-hba-588-bd-log-summary-".repeat(5)}/.hba-agents/w)`,
+                `Read(/Users/ikeha/iketerm/workspaces/demo-fe/${"feat-demo-588-cart-log-summary-".repeat(5)}/.hba-agents/w)`,
               ),
               wfAgent("qa", "verify it", "Verify", "running", "Bash(pnpm test:e2e)"),
             ],
@@ -4212,7 +4212,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
   await expect(rows.first()).toContainText("permission prompt", { timeout: 8000 });
   await rows.first().getByRole("button", { name: "Cho phép", exact: true }).click();
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args)).toContainEqual({ id: waitingId, data: "1" });
-  await expect(rows.first()).toContainText("hba-run");
+  await expect(rows.first()).toContainText("demo-run");
   // The idle session has no Workflow: one column per prompt, with the subagent that prompt started.
   await rows
     .nth(1)
@@ -4254,7 +4254,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
     .getByRole("complementary", { name: /^Câu hỏi của/ })
     .getByRole("button", { name: "Xem flow" })
     .click();
-  await expect(page.getByRole("group", { name: "Luồng" }).getByRole("button", { name: /hba-run/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Luồng" }).getByRole("button", { name: /demo-run/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Plan/, /Verify/, /Retro/]);
   // the line of the tool an agent is running is cut with an ellipsis inside its card, it does not spill past the border
   for (const card of await page.getByTestId("flow-card").all()) {
@@ -4267,7 +4267,7 @@ test("a session's flow follows its repo's Workflow run, else its prompts, and th
   // A line from the planner to the QA agent that took its result, with an arrow head.
   await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
   await page.getByRole("region", { name: "Verify" }).getByTestId("flow-card").click();
-  await expect(page.getByText("hba-qa · claude-sonnet-5-5 · Đang chạy")).toBeVisible();
+  await expect(page.getByText("demo-qa · claude-sonnet-5-5 · Đang chạy")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Chi tiết" })).toContainText("Bash(pnpm test:e2e)");
   // "By prompt" shows the same session's prompts instead.
   await page.getByRole("button", { name: "Agent con" }).click();
@@ -5784,7 +5784,7 @@ test("an Agent → agent monitor tells the test tab when the fix tab finishes, w
     agents: { 4000: { status: "busy", sessionId: "fix", name: null }, 4001: { status: "idle", sessionId: "test", name: null } },
     monitorsJson: JSON.stringify({ monitors: [monitor], snapshots: {}, lastRun: {}, errors: {}, events: [], inbox: [], pending: {} }),
   });
-  await page.evaluate(() => ((window as any).__fake.state.digest = { fix: { messages: [{ role: "agent", text: "Fixed HBA-412, 4 tests pass." }] } }));
+  await page.evaluate(() => ((window as any).__fake.state.digest = { fix: { messages: [{ role: "agent", text: "Fixed DEMO-412, 4 tests pass." }] } }));
   await openClaudeTab(page); // fix, busy
   await openClaudeTab(page); // test, idle
   const testTab = await spawnedId(page, 2);
@@ -5794,7 +5794,7 @@ test("an Agent → agent monitor tells the test tab when the fix tab finishes, w
   await expect.poll(async () => (await callsTo(page, "pty_write")).length, { timeout: 10000 }).toBe(2);
   const paste = (await callsTo(page, "pty_write"))[0].args;
   expect(paste.id).toBe(testTab);
-  expect(paste.data).toContain("đã xong lượt.\nFixed HBA-412, 4 tests pass.");
+  expect(paste.data).toContain("đã xong lượt.\nFixed DEMO-412, 4 tests pass.");
   // telling another tab is its point: no hint to move it (IKE-226)
   await page.getByRole("button", { name: "Monitor", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Monitor" });
@@ -7707,7 +7707,7 @@ test("a tab dragged from the sidebar onto the grid becomes a pane, and New pane 
   const dialog = page.getByRole("dialog", { name: "Pane mới" });
   await dialog.getByRole("radio", { name: /^t1/ }).click();
   await dialog.getByRole("radio", { name: /^Claude/ }).click();
-  await dialog.getByRole("textbox").fill("repro HBA-412");
+  await dialog.getByRole("textbox").fill("repro DEMO-412");
   await dialog.getByRole("button", { name: "Mở pane" }).click();
   await expect(panes(page)).toHaveCount(4);
   const spawn = (await callsTo(page, "pty_spawn")).at(-1)!.args;
@@ -7767,8 +7767,8 @@ test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch i
   await page.locator("aside").getByRole("button", { name: "app", exact: true }).click();
   await page.keyboard.press(`${mod}+n`);
   const dialog = page.getByRole("dialog", { name: "Workspace mới" });
-  await dialog.getByPlaceholder(/dán link Jira/).fill("https://vinova.atlassian.net/browse/HBA-412");
-  await expect(dialog.getByText("Thư mục HBA-412 · nhánh fix/HBA-412")).toBeVisible();
+  await dialog.getByPlaceholder(/dán link Jira/).fill("https://demo.atlassian.net/browse/DEMO-412");
+  await expect(dialog.getByText("Thư mục DEMO-412 · nhánh fix/DEMO-412")).toBeVisible();
   const startFrom = dialog.getByRole("combobox", { name: /Bắt đầu từ/ });
   await expect(startFrom).toHaveValue("main");
   // A name origin does not have is refused before anything runs.
@@ -7776,13 +7776,13 @@ test("⌘N opens New workspace: a pasted Jira link names it, the chosen branch i
   await expect(dialog.getByText("Không có nhánh nope")).toBeVisible();
   await expect(dialog.getByRole("button", { name: /Tạo workspace/ })).toBeDisabled();
   await startFrom.fill("develop");
-  await dialog.getByRole("textbox", { name: /Prompt đầu/ }).fill("repro HBA-412");
+  await dialog.getByRole("textbox", { name: /Prompt đầu/ }).fill("repro DEMO-412");
   await page.keyboard.press(`${mod}+Enter`);
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args))
-    .toEqual([{ repo: "/r/app", name: "HBA-412", branch: "fix/HBA-412", base: "develop", auto: false }]);
-  await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/HBA-412");
+    .toEqual([{ repo: "/r/app", name: "DEMO-412", branch: "fix/DEMO-412", base: "develop", auto: false }]);
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)!.args.cwd).toBe("/w/app/DEMO-412");
 });
 
 test("New workspace needs no name: an empty one gets a picked name that is not taken", async ({ page }) => {
@@ -9547,7 +9547,7 @@ test("the Tasks list loads the next page when its end comes into view, the toolb
   page,
 }) => {
   const many = (from: number, n: number) =>
-    Array.from({ length: n }, (_, i) => ({ key: `HBA-${from + i}`, fields: { summary: `Ticket ${from + i}`, status: { name: "To Do" }, labels: [] } }));
+    Array.from({ length: n }, (_, i) => ({ key: `DEMO-${from + i}`, fields: { summary: `Ticket ${from + i}`, status: { name: "To Do" }, labels: [] } }));
   await boot(page, {
     jira: { host: "acme.atlassian.net", flavor: "cloud", email: "a@b.c" },
     exec: {
@@ -9565,7 +9565,7 @@ test("the Tasks list loads the next page when its end comes into view, the toolb
   const aside = (await page.getByRole("complementary", { name: "Bộ lọc việc" }).boundingBox())!;
   const scope = (await page.getByRole("complementary", { name: "Bộ lọc việc" }).getByRole("group", { name: "Phạm vi" }).boundingBox())!;
   expect(scope.x + scope.width).toBeLessThanOrEqual(aside.x + aside.width);
-  await list.locator('[data-ticket="HBA-50"]').scrollIntoViewIfNeeded();
+  await list.locator('[data-ticket="DEMO-50"]').scrollIntoViewIfNeeded();
   await expect(list.locator("[data-ticket]")).toHaveCount(60, { timeout: 8000 });
   // after scrolling, the way of looking and the search box are still on screen
   await expect(page.getByRole("group", { name: "Cách xem", exact: true })).toBeInViewport();
@@ -10211,7 +10211,7 @@ test("choosing another finished workflow in the flow list redraws its lines and 
   const agent = (id: string, label: string, phase: string) => ({
     id,
     label,
-    agentType: `hba-${id}`,
+    agentType: `demo-${id}`,
     phase,
     state: "done",
     model: "claude-sonnet-5-5",
@@ -10238,8 +10238,8 @@ test("choosing another finished workflow in the flow list redraws its lines and 
         subagents: [],
         tasks: [],
         workflows: [
-          run("wf_1", "hba-plan", ["Spec", "Plan"], [agent("analyst", "spec it", "Spec"), agent("architect", "plan it", "Plan")]),
-          run("wf_2", "hba-deliver", ["Build", "Verify"], [agent("dev", "build it", "Build"), agent("qa", "verify it", "Verify")]),
+          run("wf_1", "demo-plan", ["Spec", "Plan"], [agent("analyst", "spec it", "Spec"), agent("architect", "plan it", "Plan")]),
+          run("wf_2", "demo-deliver", ["Build", "Verify"], [agent("dev", "build it", "Build"), agent("qa", "verify it", "Verify")]),
         ],
       },
     },
@@ -10251,13 +10251,13 @@ test("choosing another finished workflow in the flow list redraws its lines and 
     .first()
     .click();
   const list = page.getByRole("group", { name: "Luồng" });
-  await list.getByRole("button", { name: /hba-plan/ }).click();
+  await list.getByRole("button", { name: /demo-plan/ }).click();
   await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
   // the lines of the first workflow were routed; choosing the second must not draw them for cards that are gone
-  await list.getByRole("button", { name: /hba-deliver/ }).click();
+  await list.getByRole("button", { name: /demo-deliver/ }).click();
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Build/, /Verify/]);
   await expect(page.locator("svg[aria-hidden] path[marker-end]")).toHaveCount(1);
-  await list.getByRole("button", { name: /hba-plan/ }).click();
+  await list.getByRole("button", { name: /demo-plan/ }).click();
   await expect(page.locator("section[aria-label] h3")).toHaveText([/Spec/, /Plan/]);
   expect(errors).toEqual([]);
 });
@@ -11148,7 +11148,7 @@ test("Agents, Task: a remote host's monitor proposal waits in the same queue, na
     tokenId: "monitor:hm-1",
     tokenName: "Nightly issues",
     kind: "run",
-    body: { workflow: "wf-fix", task: "Fix HBA-2", ticket: "HBA-2", cwd: "/srv/app" },
+    body: { workflow: "wf-fix", task: "Fix DEMO-2", ticket: "DEMO-2", cwd: "/srv/app" },
     state: "pending",
     createdAt: "2026-12-07T10:00:00Z",
   };
@@ -11180,7 +11180,7 @@ test("Agents, Task: a remote host's monitor proposal waits in the same queue, na
     id: "req-m",
     run: {
       workflow: "wf-fix",
-      task: "Fix HBA-2",
+      task: "Fix DEMO-2",
       cwd: "/srv/app",
       permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
       limits: { maxTurns: 25, maxSeconds: 600 },

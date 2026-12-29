@@ -28,7 +28,7 @@ export type Role = {
   outputs: string;
   /** When the role may say it is done. */
   done: string;
-  /** Words that find the role's agent in a repo by name (`qa` finds `qa-engineer`, `hba-qa-engineer`). */
+  /** Words that find the role's agent in a repo by name (`qa` finds `qa-engineer`, `demo-qa-engineer`). */
   keys: string[];
   /** Skills of ikeTerm's library or the global `~/.claude/skills` that every run of the role carries into its prompt. */
   skills?: { scope: "iketerm" | "global"; name: string }[];
@@ -88,7 +88,7 @@ export const MAX_FIX_ROUNDS = 5;
 export const emptyFramework = (): Framework => ({ version: 1, roles: [], workflows: [], bindings: [] });
 export const newId = () => Math.random().toString(36).slice(2, 10);
 
-/** The words of an agent name: `hba-qa-engineer` is hba, qa, engineer. */
+/** The words of an agent name: `demo-qa-engineer` is demo, qa, engineer. */
 const words = (name: string) =>
   name
     .toLowerCase()
@@ -96,7 +96,7 @@ const words = (name: string) =>
     .filter(Boolean);
 
 /**
- * The repo agent that stands for a role, found by name: a key matches a word of the name (`qa` finds `hba-qa-engineer`;
+ * The repo agent that stands for a role, found by name: a key matches a word of the name (`qa` finds `demo-qa-engineer`;
  * a key of four letters or more also finds a longer word, `review` finds `reviewer`). The best match holds most of the
  * role's keys, then the shortest name, then the first alphabetically. Null when none matches. The user confirms it.
  */

@@ -204,7 +204,7 @@ function TypePage() {
         <span className="text-base font-semibold">text-base · {tr("Tiêu đề khối")}</span>
         <span className="text-sm">text-sm · {tr("Nội dung")}</span>
         <span className="text-xs text-muted-foreground">text-xs · {tr("Chú thích")}</span>
-        <span className="font-mono text-xs">font-mono · HBA-569</span>
+        <span className="font-mono text-xs">font-mono · DEMO-569</span>
       </Card>
       <Card size="lg" className="flex flex-wrap items-end gap-3">
         {["rounded-md", "rounded-lg", "rounded-xl", "rounded-full"].map((r) => (

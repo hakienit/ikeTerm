@@ -197,18 +197,18 @@ const code = (lines, hit) => `<div class="code">${lines.map((l, i) => `<div clas
 // Each kind of file: its path in the terminal, the tab label, what the body shows, the modes it offers, the footer.
 const KINDS = {
   md: {
-    name: "Markdown", path: "docs/hba-flow/REGENERATE.md", modes: ["Xem", "Nguồn"],
+    name: "Markdown", path: "docs/demo-flow/REGENERATE.md", modes: ["Xem", "Nguồn"],
     foot: ["Markdown", "UTF-8", "128 dòng", "4,1 KB"],
     body: () => `<nav class="toc"><b>Mục lục</b><a href="#">Khi nào chạy</a><a href="#">Các bước</a><a href="#">Bảng gate</a><a href="#">Ghi chú</a></nav>
-<article class="md"><h1>Tạo lại flow HBA</h1>
-<p>Agent sẽ đọc spec trong <code>docs/hba-flow/</code>, sinh lại các bước và đề xuất script cho maintainer duyệt.</p>
-<blockquote>Chỉ chạy khi spec đổi. Mọi thay đổi gate cần HBA maintainer duyệt.</blockquote>
+<article class="md"><h1>Tạo lại flow DEMO</h1>
+<p>Agent sẽ đọc spec trong <code>docs/demo-flow/</code>, sinh lại các bước và đề xuất script cho maintainer duyệt.</p>
+<blockquote>Chỉ chạy khi spec đổi. Mọi thay đổi gate cần DEMO maintainer duyệt.</blockquote>
 <h2>Các bước</h2>
 <ul><li class="task"><input type="checkbox" checked disabled>Đọc <code>gates.yaml</code></li><li class="task"><input type="checkbox" checked disabled>So với bản đang chạy</li><li class="task"><input type="checkbox" disabled>Sinh <code>flow.generated.ts</code></li></ul>
-<pre><code><span class="k">npm</span> run hba:regenerate <span class="c"># ghi vào src/flow/</span>
+<pre><code><span class="k">npm</span> run demo:regenerate <span class="c"># ghi vào src/flow/</span>
 <span class="k">git</span> diff --stat</code></pre>
 <h2>Bảng gate</h2>
-<table><tr><th>Gate</th><th>Ai duyệt</th><th>Tự động</th></tr><tr><td>schema</td><td>CI</td><td>có</td></tr><tr><td>held path</td><td>HBA maintainer</td><td>không</td></tr><tr><td>release</td><td>PM</td><td>không</td></tr></table>
+<table><tr><th>Gate</th><th>Ai duyệt</th><th>Tự động</th></tr><tr><td>schema</td><td>CI</td><td>có</td></tr><tr><td>held path</td><td>DEMO maintainer</td><td>không</td></tr><tr><td>release</td><td>PM</td><td>không</td></tr></table>
 <p>Xem thêm <a href="#">CONTRIBUTING.md</a>.</p></article>`,
   },
   code: {

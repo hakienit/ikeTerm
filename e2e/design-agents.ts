@@ -46,7 +46,7 @@ export const FAILED_JOB = {
   incidents: [{ kind: "rejected", at: Date.now() }],
 };
 
-export const NAMES = { wait: "Deliver ticket HBA-412", busy: "Fix date filter", shell: "Run cargo clippy", idle: "Tidy sidebar CSS", bg: "Nightly audit" };
+export const NAMES = { wait: "Deliver ticket DEMO-412", busy: "Fix date filter", shell: "Run cargo clippy", idle: "Tidy sidebar CSS", bg: "Nightly audit" };
 
 export const FAKE: Fake = {
   jobs: JSON.stringify([FAILED_JOB]),
@@ -108,7 +108,7 @@ export const DATA = {
           id: "wf_1",
           name: "ticket-delivery",
           status: "running",
-          summary: "HBA-412",
+          summary: "DEMO-412",
           phases: ["Spec", "Build", "Verify", "Retro"],
           agents: [
             wfAgent("product", "read the ticket, write acceptance", "Spec", "done"),
@@ -187,7 +187,7 @@ export async function scene(page: Page, extra: Fake = {}, data: object = {}) {
   await say(3, [`${green("✓")} Sidebar tidied, 2 files changed`, "", dim("> ")]);
 }
 
-// ikeTerm job on the "Deliver ticket HBA-412" tab (session a), its stage runs read from that session
+// ikeTerm job on the "Deliver ticket DEMO-412" tab (session a), its stage runs read from that session
 export const JOB = {
   ...newJob({
     id: "a1b2c3",

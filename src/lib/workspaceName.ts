@@ -1,6 +1,6 @@
 /**
  * A worktree folder name and branch from what the user typed. A pasted Jira, GitLab or GitHub link becomes its key
- * (HBA-412, mr-214, issue-88, pr-12); free text becomes a lowercase slug without accents. The folder name only uses
+ * (DEMO-412, mr-214, issue-88, pr-12); free text becomes a lowercase slug without accents. The folder name only uses
  * letters, digits, '-', '_' and '.', and does not start with '-' or '.', as the Rust side requires.
  */
 export function workspaceName(input: string): { name: string; branch: string } {

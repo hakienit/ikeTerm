@@ -12,7 +12,7 @@ const say = (k: string, p?: Record<string, string | number>) => (p ? k.replace(/
 
 eq(
   [
-    remoteHost("git@gitlab.vinova.sg:a/b.git"),
+    remoteHost("git@gitlab.example.com:a/b.git"),
     remoteHost("https://github.com/a/b"),
     remoteHost("ssh://git@github.com/a/b"),
     remoteHost("https://bitbucket.org/a/b"),

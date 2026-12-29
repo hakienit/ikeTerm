@@ -88,7 +88,7 @@ describe("ikeTerm workflows in the real app", function () {
     ]);
     expect(await give(flow)).to.deep.equal({ roles: 2, workflows: 1 });
     expect((await invoke(browser, "workflow_list")).map((w: any) => [w.id, w.stages, w.steps])).to.deep.equal([["flow-a", 2, 4]]);
-    const run = await start("flow-a", "Ship the login fix", { ticket: "IKE-9", agents: { dev: "hba-dev" } });
+    const run = await start("flow-a", "Ship the login fix", { ticket: "IKE-9", agents: { dev: "demo-dev" } });
     expect([run.state, run.name, run.ticket, run.decidedBy]).to.deep.equal(["running", "Flow flow-a", "IKE-9", "desktop"]);
     await ended(run.id, "done");
     const got = await runOf(run.id);

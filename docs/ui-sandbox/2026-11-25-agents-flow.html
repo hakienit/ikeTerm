@@ -158,7 +158,7 @@
         <div class="ovbar">
           <div class="seg" role="group" aria-label="Phạm vi">
             <button data-scope="all" aria-pressed="true">Tất cả repo</button>
-            <button data-scope="cur" aria-pressed="false">Repo hiện tại (hba-fe)</button>
+            <button data-scope="cur" aria-pressed="false">Repo hiện tại (demo-fe)</button>
           </div>
           <label class="sub"><input type="checkbox" id="hideIdle"> Ẩn session idle &gt; 1 giờ</label>
           <span class="spacer"></span>
@@ -212,7 +212,7 @@
           <div class="k">Trả lời câu hỏi</div>
           <ul><li>Workflow nào đang chạy, đang ở phase nào?</li><li>Phase đó có những agent nào (role, model), ai xong, ai lỗi?</li><li>Tốn bao nhiêu token, bao lâu?</li></ul>
           <div class="k">Dữ liệu</div>
-          <ul><li>Có sẵn trên đĩa: <span class="tag">&lt;session&gt;/workflows/wf_*.json</span> (phases, workflowProgress: agentType, state, tokens, lastToolSummary).</li><li>Tuỳ repo: telemetry riêng (HBA: <span class="tag">status</span>, <span class="tag">roles</span>) để tô thêm.</li></ul>
+          <ul><li>Có sẵn trên đĩa: <span class="tag">&lt;session&gt;/workflows/wf_*.json</span> (phases, workflowProgress: agentType, state, tokens, lastToolSummary).</li><li>Tuỳ repo: telemetry riêng (DEMO: <span class="tag">status</span>, <span class="tag">roles</span>) để tô thêm.</li></ul>
           <div class="k">Chi phí</div>
           <ul><li>1 lệnh Rust đọc file run, 1 view frontend.</li><li>R1: chỉ đọc, không đổi cách agent chạy. Không có model pipeline riêng.</li></ul>
         </section>
@@ -228,7 +228,7 @@
 <script>
 const NOTES = {
   flow: "<b>A · Flow</b>: mỗi tab Claude một làn theo thời gian (60 phút gần nhất). Subagent và background task là làn con, tách từ lúc spawn. Bấm một đoạn để xem chi tiết.",
-  pipe: "<b>B · Workflow của repo</b>: không có pipeline cố định. Cột là phase do workflow script của repo khai báo (ví dụ <code>hba-run.js</code>), thẻ là agent chạy trong phase đó. Bấm thẻ để xem prompt, tool cuối và kết quả.",
+  pipe: "<b>B · Workflow của repo</b>: không có pipeline cố định. Cột là phase do workflow script của repo khai báo (ví dụ <code>demo-run.js</code>), thẻ là agent chạy trong phase đó. Bấm thẻ để xem prompt, tool cuối và kết quả.",
   cmp: "<b>So sánh</b> hai hướng.",
 };
 document.querySelectorAll("[data-v]").forEach((b) => b.onclick = () => {
@@ -242,11 +242,11 @@ document.getElementById("note").innerHTML = NOTES.ov;
 /* ---------- Tổng quan ---------- */
 // One row per open or background session; only the newest run is read, and only when its file's mtime changes.
 const repos = [
-  { name: "hba-fe", path: "~/Documents/vinova/HBA/hba-fe", sessions: [
-    { name: "figeca", status: "busy", wf: "hba-run", phases: ["done", "done", "done", "run", "", ""], what: "Verify · 2 agent đang chạy", ago: "12p", run: 0 },
+  { name: "demo-fe", path: "~/Documents/work/demo-fe", sessions: [
+    { name: "figeca", status: "busy", wf: "demo-run", phases: ["done", "done", "done", "run", "", ""], what: "Verify · 2 agent đang chạy", ago: "12p", run: 0 },
     { name: "saithe", status: "waiting", wf: null, turns: 5, what: "Chờ bạn: Permission Bash(pnpm test)", ago: "3p", run: 2 },
-    { name: "review-231", status: "idle", wf: "hba-review", phases: ["fail", "done", "done"], what: "Xong · 1 agent lỗi (lens: code)", ago: "40p", run: 1 },
-    { name: "eval-E52", status: "idle", wf: "hba-run", phases: ["done", "done", "done", "done", "done", "done"], what: "Xong", ago: "5h", run: 0 },
+    { name: "review-231", status: "idle", wf: "demo-review", phases: ["fail", "done", "done"], what: "Xong · 1 agent lỗi (lens: code)", ago: "40p", run: 1 },
+    { name: "eval-E52", status: "idle", wf: "demo-run", phases: ["done", "done", "done", "done", "done", "done"], what: "Xong", ago: "5h", run: 0 },
   ] },
   { name: "ikeTerm", path: "~/iketerm/workspaces/ikeTerm", sessions: [
     { name: "apam", status: "busy", wf: null, turns: 3, what: "prompt #3 · les-review, les-scout đang chạy", ago: "2p", run: 2 },
@@ -254,8 +254,8 @@ const repos = [
     { name: "office-city", status: "busy", wf: null, turns: 14, what: "prompt #14 · vite build (bg)", ago: "1p", run: 2 },
     { name: "docs", status: "idle", wf: null, turns: 2, what: "Idle", ago: "3h", run: 2 },
   ] },
-  { name: "hba-be", path: "~/Documents/vinova/HBA/hba-be", sessions: [
-    { name: "api-leave", status: "shell", wf: null, turns: 4, what: "Chạy nền: pnpm test:watch", ago: "20p", run: 2 },
+  { name: "demo-be", path: "~/Documents/work/demo-be", sessions: [
+    { name: "api-cart", status: "shell", wf: null, turns: 4, what: "Chạy nền: pnpm test:watch", ago: "20p", run: 2 },
   ] },
 ];
 const rank = { waiting: 0, busy: 1, shell: 1, idle: 2 };
@@ -264,7 +264,7 @@ const hours = (ago) => ago.endsWith("h") ? parseFloat(ago) : 0;
 function renderOv() {
   let shown = 0, total = 0;
   const html = repos
-    .filter((r) => ovState.scope === "all" || r.name === "hba-fe")
+    .filter((r) => ovState.scope === "all" || r.name === "demo-fe")
     .map((r) => {
       const ss = r.sessions.filter((s) => !(ovState.hideIdle && s.status === "idle" && hours(s.ago) > 1)).sort((a, b) => rank[a.status] - rank[b.status]);
       total += r.sessions.length; shown += ss.length;
@@ -311,7 +311,7 @@ const lanes = [
     ], children: [
       { title: "Explore · tìm middleware", k: "sub", s: 4, e: 9 },
       { title: "npm test (bg)", k: "shell", s: 47, e: 60, live: true },
-      { title: "workflow hba-run · Verify", k: "sub", s: 30, e: 60, live: true },
+      { title: "workflow demo-run · Verify", k: "sub", s: 30, e: 60, live: true },
     ] },
   { id: "t2", title: "web · settings page", status: "waiting", segs: [
       { s: 0, e: 18, k: "busy", what: "Dựng form settings", tools: [2, 6, 9, 12, 16] },
@@ -387,24 +387,24 @@ first.click();
 /* ---------- B ---------- */
 // Mirrors ~/.claude/projects/<repo>/<session>/workflows/wf_*.json: the repo's own script declares phases; progress lists agents per phase.
 const runs = [
-  { id: "wf_1c1d5316", name: "hba-run", summary: "fix-leave-title-typo, risk LOW", status: "running", session: "hba-fe · figeca",
-    phases: ["Diagnose", "Plan", "▸ hba-deliver · Build", "▸ hba-deliver · Verify", "▸ hba-deliver · Fix", "Retro"],
+  { id: "wf_1c1d5316", name: "demo-run", summary: "fix-cart-title-typo, risk LOW", status: "running", session: "demo-fe · figeca",
+    phases: ["Diagnose", "Plan", "▸ demo-deliver · Build", "▸ demo-deliver · Verify", "▸ demo-deliver · Fix", "Retro"],
     agents: [
-      { phase: 0, type: "hba-researcher", label: "diagnose: leave title", state: "done", model: "sonnet-5.5", tokens: 31200, tools: 11, ms: 41000, last: "Grep \"leaveTitle\" → 3 file", prompt: "Reproduce the wrong title on Leave page; find root cause.", result: "{\"cause\":\"i18n key typo in leave.json\"}" },
-      { phase: 1, type: "hba-solution-architect", label: "plan: LOW, 1 file", state: "done", model: "sonnet-5.5", tokens: 18400, tools: 6, ms: 22000, last: "Read .hba-agents/rules/route-manifest.md", prompt: "Plan fix for i18n key typo. Risk tier?", result: "{\"risk\":\"LOW\",\"files\":[\"src/locales/en/leave.json\"]}" },
-      { phase: 2, type: "hba-frontend-engineer", label: "frontend-engineer: fix-leave-title-typo", state: "done", model: "sonnet-5.5", tokens: 46340, tools: 8, ms: 25239, last: "Rules read: rules/domain/web/ui.md applied", prompt: "Task fix-leave-title-typo, risk LOW. Worktree: …", result: "{\"changed\":1,\"tests\":\"red→green\"}" },
-      { phase: 3, type: "hba-qa-engineer", label: "qa: leave page e2e", state: "running", model: "sonnet-5.5", tokens: 22800, tools: 9, ms: 61000, last: "Bash pnpm test:e2e leave.spec.ts", prompt: "Verify acceptance: Leave page title reads 'Leave requests'.", result: "" },
-      { phase: 3, type: "hba-code-reviewer", label: "review: diff vs spec", state: "running", model: "opus-5.5", tokens: 15100, tools: 5, ms: 38000, last: "Read src/locales/en/leave.json", prompt: "Review the diff against the plan; findings only.", result: "" },
-      { phase: 4, type: "hba-frontend-engineer", label: "fix findings", state: "queued", model: "sonnet-5.5" },
-      { phase: 5, type: "hba-researcher", label: "retro: lesson?", state: "queued", model: "haiku-5.5" },
+      { phase: 0, type: "demo-researcher", label: "diagnose: cart title", state: "done", model: "sonnet-5.5", tokens: 31200, tools: 11, ms: 41000, last: "Grep \"cartTitle\" → 3 file", prompt: "Reproduce the wrong title on Cart page; find root cause.", result: "{\"cause\":\"i18n key typo in cart.json\"}" },
+      { phase: 1, type: "demo-solution-architect", label: "plan: LOW, 1 file", state: "done", model: "sonnet-5.5", tokens: 18400, tools: 6, ms: 22000, last: "Read .hba-agents/rules/route-manifest.md", prompt: "Plan fix for i18n key typo. Risk tier?", result: "{\"risk\":\"LOW\",\"files\":[\"src/locales/en/cart.json\"]}" },
+      { phase: 2, type: "demo-frontend-engineer", label: "frontend-engineer: fix-cart-title-typo", state: "done", model: "sonnet-5.5", tokens: 46340, tools: 8, ms: 25239, last: "Rules read: rules/domain/web/ui.md applied", prompt: "Task fix-cart-title-typo, risk LOW. Worktree: …", result: "{\"changed\":1,\"tests\":\"red→green\"}" },
+      { phase: 3, type: "demo-qa-engineer", label: "qa: cart page e2e", state: "running", model: "sonnet-5.5", tokens: 22800, tools: 9, ms: 61000, last: "Bash pnpm test:e2e cart.spec.ts", prompt: "Verify acceptance: Cart page title reads 'Cart items'.", result: "" },
+      { phase: 3, type: "demo-code-reviewer", label: "review: diff vs spec", state: "running", model: "opus-5.5", tokens: 15100, tools: 5, ms: 38000, last: "Read src/locales/en/cart.json", prompt: "Review the diff against the plan; findings only.", result: "" },
+      { phase: 4, type: "demo-frontend-engineer", label: "fix findings", state: "queued", model: "sonnet-5.5" },
+      { phase: 5, type: "demo-researcher", label: "retro: lesson?", state: "queued", model: "haiku-5.5" },
     ] },
-  { id: "wf_6bdb8cd4", name: "hba-review", summary: "MR !231 review", status: "completed", session: "hba-fe · figeca",
+  { id: "wf_6bdb8cd4", name: "demo-review", summary: "MR !231 review", status: "completed", session: "demo-fe · figeca",
     phases: ["Lenses", "Verify", "Report"],
     agents: [
-      { phase: 0, type: "hba-security-reviewer", label: "lens: security", state: "done", model: "opus-5.5", tokens: 52000, tools: 14, ms: 90000, last: "Grep \"dangerouslySetInnerHTML\"" },
-      { phase: 0, type: "hba-ux-reviewer", label: "lens: UX", state: "done", model: "sonnet-5.5", tokens: 33000, tools: 10, ms: 70000, last: "Read src/pages/settings.tsx" },
-      { phase: 0, type: "hba-code-reviewer", label: "lens: code", state: "failed", model: "sonnet-5.5", tokens: 9000, tools: 3, ms: 12000, last: "error: context limit" },
-      { phase: 1, type: "hba-code-reviewer", label: "verify 4 findings", state: "done", model: "opus-5.5", tokens: 21000, tools: 7, ms: 41000, last: "StructuredOutput" },
+      { phase: 0, type: "demo-security-reviewer", label: "lens: security", state: "done", model: "opus-5.5", tokens: 52000, tools: 14, ms: 90000, last: "Grep \"dangerouslySetInnerHTML\"" },
+      { phase: 0, type: "demo-ux-reviewer", label: "lens: UX", state: "done", model: "sonnet-5.5", tokens: 33000, tools: 10, ms: 70000, last: "Read src/pages/settings.tsx" },
+      { phase: 0, type: "demo-code-reviewer", label: "lens: code", state: "failed", model: "sonnet-5.5", tokens: 9000, tools: 3, ms: 12000, last: "error: context limit" },
+      { phase: 1, type: "demo-code-reviewer", label: "verify 4 findings", state: "done", model: "opus-5.5", tokens: 21000, tools: 7, ms: 41000, last: "StructuredOutput" },
       { phase: 2, type: "quick", label: "write report", state: "done", model: "haiku-5.5", tokens: 6000, tools: 2, ms: 9000, last: "Write mr-review.md" },
     ] },
   // No workflow script: rebuilt from the session transcript. Column = one prompt (turn); cards = main agent + Agent tool calls

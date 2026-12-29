@@ -126,7 +126,7 @@ export function NewPaneDialog({ open, repos, worktrees, presets, initial, onOpen
               <Textarea
                 rows={2}
                 value={prompt}
-                placeholder={tr("Ví dụ: repro HBA-412 trên nhánh này")}
+                placeholder={tr("Ví dụ: repro DEMO-412 trên nhánh này")}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && go()}
               />

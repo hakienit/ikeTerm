@@ -156,23 +156,23 @@ kbd { font: 11px "Geist Mono", monospace; border: 1px solid var(--line2); border
     <div class="field"><span>Repo</span><div class="opts" role="radiogroup" id="dRepo"></div></div>
     <div class="field"><span>Worktree</span><div class="opts" role="radiogroup" id="dWt"></div></div>
     <div class="field"><span>Mở</span><div class="opts" role="radiogroup" id="dKind"></div></div>
-    <div class="field" id="dPromptF"><span>Prompt đầu (tuỳ chọn)</span><textarea id="dPrompt" rows="2" placeholder="Ví dụ: repro HBA-412 trên nhánh này"></textarea></div>
+    <div class="field" id="dPromptF"><span>Prompt đầu (tuỳ chọn)</span><textarea id="dPrompt" rows="2" placeholder="Ví dụ: repro DEMO-412 trên nhánh này"></textarea></div>
     <div class="foot"><button type="button" class="btn" id="dCancel">Huỷ</button><button type="button" class="btn primary" id="dOk">Mở pane</button></div>
   </form>
 </dialog>
 
 <script>
 // ---------- sample data: one repo with a primary worktree and several feature worktrees ----------
-const REPO = "hba-fe";
+const REPO = "demo-fe";
 const WTS = [
   { id: "develop", branch: "develop", primary: true, color: "var(--w1)", changed: 0, ahead: 0, behind: 2,
-    tabs: [{ id: "t1", title: "triage", kind: "claude", status: "busy", topic: "Repro HBA-412", subs: [["qa-engineer", "Viết test repro HBA-412", false], ["Explore", "Tìm chỗ tính số ngày phép", false], ["code-reviewer", "Review diff", true]] },
+    tabs: [{ id: "t1", title: "triage", kind: "claude", status: "busy", topic: "Repro DEMO-412", subs: [["qa-engineer", "Viết test repro DEMO-412", false], ["Explore", "Tìm chỗ tính tổng giỏ hàng", false], ["code-reviewer", "Review diff", true]] },
            { id: "t2", title: "dev server", kind: "shell", status: null, topic: "pnpm dev · :3000", subs: [] }] },
-  { id: "fix-412", branch: "fix/HBA-412-half-day", color: "var(--w2)", changed: 4, ahead: 2, behind: 0,
-    tabs: [{ id: "t3", title: "fix", kind: "claude", status: "waiting", topic: "Sửa file leave.ts?", subs: [["frontend-engineer", "Sửa rounding", false]] },
+  { id: "fix-412", branch: "fix/DEMO-412-rounding", color: "var(--w2)", changed: 4, ahead: 2, behind: 0,
+    tabs: [{ id: "t3", title: "fix", kind: "claude", status: "waiting", topic: "Sửa file cart.ts?", subs: [["frontend-engineer", "Sửa rounding", false]] },
            { id: "t4", title: "test", kind: "claude", status: "idle", topic: "Chờ fix xong", subs: [] }] },
-  { id: "leave-api", branch: "feat/leave-api", color: "var(--w3)", changed: 12, ahead: 5, behind: 1,
-    tabs: [{ id: "t5", title: "leave-api", kind: "claude", status: "busy", topic: "Nối API leave", subs: [["Explore", "Đọc API contract", false], ["qa-engineer", "Acceptance tests", false], ["security-reviewer", "Auth review", false], ["general-purpose", "Đổi DTO", false], ["Explore", "Tìm usage", true]] }] },
+  { id: "cart-api", branch: "feat/cart-api", color: "var(--w3)", changed: 12, ahead: 5, behind: 1,
+    tabs: [{ id: "t5", title: "cart-api", kind: "claude", status: "busy", topic: "Nối API cart", subs: [["Explore", "Đọc API contract", false], ["qa-engineer", "Acceptance tests", false], ["security-reviewer", "Auth review", false], ["general-purpose", "Đổi DTO", false], ["Explore", "Tìm usage", true]] }] },
   { id: "review-220", branch: "review/!220", color: "var(--w4)", changed: 0, ahead: 0, behind: 0,
     tabs: [{ id: "t6", title: "review", kind: "claude", status: "idle", topic: "Đã review !220", subs: [] }] },
   { id: "old-1", branch: "feat/old-report", color: "var(--w5)", changed: 0, ahead: 0, behind: 14, tabs: [] },
@@ -334,15 +334,15 @@ function opts(el, items, key) {
   el.onclick = (e) => { const b = e.target.closest("[data-v]"); if (b) { dState[key] = b.dataset.v; renderDialog(); } };
 }
 function renderDialog() {
-  opts($("#dRepo"), [["hba-fe", "hba-fe", "7 worktree"], ["ikeTerm", "ikeTerm", "1 worktree"], ["test-bench", "test-bench", "1 worktree"]], "repo");
-  const wts = dState.repo === "hba-fe" ? WTS.map((w) => [w.id, w.branch, w.primary ? "primary" : `${w.tabs.length} tab`, w.color]) : [["main", "main", "primary", "var(--w1)"]];
+  opts($("#dRepo"), [["demo-fe", "demo-fe", "7 worktree"], ["ikeTerm", "ikeTerm", "1 worktree"], ["test-bench", "test-bench", "1 worktree"]], "repo");
+  const wts = dState.repo === "demo-fe" ? WTS.map((w) => [w.id, w.branch, w.primary ? "primary" : `${w.tabs.length} tab`, w.color]) : [["main", "main", "primary", "var(--w1)"]];
   opts($("#dWt"), [...wts, ["new", "+ Worktree mới…", "tạo nhánh mới từ primary"]], "wt");
   opts($("#dKind"), [["claude", "Claude", "agent"], ["shell", "Shell", "terminal"], ["dev", "pnpm dev", "preset"]], "kind");
   $("#dPromptF").hidden = dState.kind !== "claude";
 }
 let dSlot = null;
 function openDialog(slot, wt = null) {
-  dSlot = slot; dState = { repo: "hba-fe", wt: wt ?? (gridMode === "worktree" ? focusWt : "develop"), kind: "claude" };
+  dSlot = slot; dState = { repo: "demo-fe", wt: wt ?? (gridMode === "worktree" ? focusWt : "develop"), kind: "claude" };
   renderDialog(); $("#dlg").showModal();
 }
 $("#dCancel").onclick = () => $("#dlg").close();

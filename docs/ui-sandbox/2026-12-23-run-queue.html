@@ -118,7 +118,7 @@ const fenced = b('busy', 'Có hàng rào'), open = b('waiting', 'Không có hàn
 const running = sec('Đang chạy', 'var(--busy)', [
   row({ title: 'Viết test cho hộp Việc', note: 'ikeTerm', ago: '12 phút', stop: 'Dừng agent' }),
   row({ title: 'Rà soát hằng đêm', host: 'build-01', folder: 'ikeTerm', note: 'Quy trình · bước tiếp chờ chỗ chạy', ago: '1 giờ', stop: 'Hủy lần chạy' }),
-  row({ title: LONG, badges: fenced, host: 'Máy này', folder: 'hba-fe-works-workspaces', viec: 'IKE-412', note: 'Chờ chỗ chạy', ago: '18 phút', stop: 'Hủy lệnh chờ' }),
+  row({ title: LONG, badges: fenced, host: 'Máy này', folder: 'demo-fe-works-workspaces', viec: 'IKE-412', note: 'Chờ chỗ chạy', ago: '18 phút', stop: 'Hủy lệnh chờ' }),
   row({ title: 'tk-8f3a21', badges: open, host: 'build-01', note: 'Chờ chỗ chạy', ago: '4 phút', stop: 'Hủy lệnh chờ' }),
 ], `<p class="line">Máy này: đang chạy 4/4 lần chạy không giao diện</p><p class="line">build-01: đang chạy 2 lần chạy không giao diện</p>`);
 const done = sec('Vừa xong', 'var(--muted-fg)', [

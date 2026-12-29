@@ -124,7 +124,7 @@ const SAMPLE_CHAT = [
 
 const longCard = (wrap: boolean) => (
   <div className={cn("w-56 rounded-lg border p-2 text-xs", !wrap && "whitespace-nowrap")}>
-    <b>HBA-482 Nhân viên thuộc department L1–L3 vẫn hiển thị trong office card</b>
+    <b>DEMO-482 Đơn đã hủy vẫn hiển thị trong danh sách đơn hàng</b>
     <div className="text-muted-foreground">Jira · ikeTerm</div>
   </div>
 );

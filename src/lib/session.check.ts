@@ -77,8 +77,8 @@ same(
 same(
   [
     "Sửa lỗi đăng nhập",
-    "https://vinova.atlassian.net/browse/HBA-412",
-    "https://gitlab.vinova.sg/hba/hba-fe/-/merge_requests/214",
+    "https://demo.atlassian.net/browse/DEMO-412",
+    "https://gitlab.example.com/demo/demo-fe/-/merge_requests/214",
     "https://github.com/hakienit/ikeTerm/pull/12",
     "https://github.com/hakienit/ikeTerm/issues/88",
     "--evil name",
@@ -86,7 +86,7 @@ same(
   ].map(workspaceName),
   [
     { name: "sua-loi-dang-nhap", branch: "sua-loi-dang-nhap" },
-    { name: "HBA-412", branch: "fix/HBA-412" },
+    { name: "DEMO-412", branch: "fix/DEMO-412" },
     { name: "mr-214", branch: "mr-214" },
     { name: "pr-12", branch: "pr-12" },
     { name: "issue-88", branch: "issue-88" },

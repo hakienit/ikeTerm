@@ -14,8 +14,8 @@ eq(pathGet(null, "a"), undefined, "no result");
 
 const rule = (over: Partial<GateRule> = {}): GateRule => ({
   id: "r1",
-  repo: "/r/hba",
-  workflow: "hba-run",
+  repo: "/r/demo",
+  workflow: "demo-run",
   label: "Chờ duyệt kế hoạch",
   field: "status",
   equals: "GATE1",
@@ -26,34 +26,34 @@ const rule = (over: Partial<GateRule> = {}): GateRule => ({
   ],
   ...over,
 });
-eq(ruleMatches(rule(), "/r/hba", "hba-run", result), true, "repo, workflow and field match");
-eq(ruleMatches(rule(), "/r/other", "hba-run", result), false, "another repo does not match a repo rule");
-eq(ruleMatches(rule({ repo: null }), "/r/other", "hba-run", result), true, "a rule for every repo matches any repo");
-eq(ruleMatches(rule(), "/r/hba", "hba-plan", result), false, "another workflow does not match");
-eq(ruleMatches(rule({ equals: "NEEDS_PM" }), "/r/hba", "hba-run", result), false, "another value does not match");
-eq(ruleMatches(rule({ field: "revision", equals: "0" }), "/r/hba", "hba-run", result), true, "numbers compare as text");
-eq(ruleMatches(rule({ field: "ok", equals: "false" }), "/r/hba", "hba-run", result), true, "booleans compare as text");
-eq(ruleMatches(rule({ field: "missing", equals: "x" }), "/r/hba", "hba-run", result), false, "a missing field never matches");
+eq(ruleMatches(rule(), "/r/demo", "demo-run", result), true, "repo, workflow and field match");
+eq(ruleMatches(rule(), "/r/other", "demo-run", result), false, "another repo does not match a repo rule");
+eq(ruleMatches(rule({ repo: null }), "/r/other", "demo-run", result), true, "a rule for every repo matches any repo");
+eq(ruleMatches(rule(), "/r/demo", "demo-plan", result), false, "another workflow does not match");
+eq(ruleMatches(rule({ equals: "NEEDS_PM" }), "/r/demo", "demo-run", result), false, "another value does not match");
+eq(ruleMatches(rule({ field: "revision", equals: "0" }), "/r/demo", "demo-run", result), true, "numbers compare as text");
+eq(ruleMatches(rule({ field: "ok", equals: "false" }), "/r/demo", "demo-run", result), true, "booleans compare as text");
+eq(ruleMatches(rule({ field: "missing", equals: "x" }), "/r/demo", "demo-run", result), false, "a missing field never matches");
 
 eq(
   fillTemplate("run {{runId}} of {{workflow}}: {{result.plan.title}} / {{result.nope}} / {{result.plan.files}}", {
     runId: "wf_1",
-    workflow: "hba-run",
+    workflow: "demo-run",
     result,
   }),
-  'run wf_1 of hba-run: CSV /  / ["a.ts","b.ts"]',
+  'run wf_1 of demo-run: CSV /  / ["a.ts","b.ts"]',
   "variables fill in; a missing one is empty; an object is shown as JSON",
 );
 
-const run = (over = {}) => ({ id: "wf_1", name: "hba-run", status: "completed", updated: 1000, result, ...over });
-const view = (runs: ReturnType<typeof run>[], last: number | null, rules = [rule()]) => activeGate(rules, "/r/hba", runs, last);
+const run = (over = {}) => ({ id: "wf_1", name: "demo-run", status: "completed", updated: 1000, result, ...over });
+const view = (runs: ReturnType<typeof run>[], last: number | null, rules = [rule()]) => activeGate(rules, "/r/demo", runs, last);
 const g = view([run()], 500)!;
 eq([g.rule.label, g.shown, g.runId, g.actions.map((a) => a.label)], ["Chờ duyệt kế hoạch", "3 files, HIGH", "wf_1", ["Duyệt", "Từ chối"]], "an open gate");
-eq(g.actions[0].prompt, 'duyệt plan. Chạy lại hba-run với gate1="approved" cho run wf_1 (CSV).', "the prompt is filled");
+eq(g.actions[0].prompt, 'duyệt plan. Chạy lại demo-run với gate1="approved" cho run wf_1 (CSV).', "the prompt is filled");
 eq(view([run()], null) !== null, true, "no prompt read yet: the gate holds");
 eq(view([run()], 1000) !== null, true, "a prompt at the very time the run ended is the one that started it");
 eq(view([run()], 1500), null, "a prompt after the run ended answers the gate");
-eq(view([run({ id: "wf_2", name: "hba-plan", result: { status: "x" } }), run()], 500), null, "only the newest run can hold a gate");
+eq(view([run({ id: "wf_2", name: "demo-plan", result: { status: "x" } }), run()], 500), null, "only the newest run can hold a gate");
 eq(view([run({ status: "running" })], 500), null, "a run still going holds no gate");
 eq(view([run({ status: "failed", result: null })], 500), null, "a failed run holds no gate");
 eq(view([run({ result: null })], 500), null, "a run with no result holds no gate");

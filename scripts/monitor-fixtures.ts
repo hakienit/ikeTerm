@@ -26,8 +26,8 @@ const itemCases: [string, K, unknown[]][] = [
     [
       {
         issues: [
-          { key: "HBA-1", fields: { summary: "Login", status: { name: "To Do" }, reporter: { emailAddress: "a@x.com", displayName: "A" } } },
-          { key: "HBA-2", fields: { summary: "Crash" } },
+          { key: "DEMO-1", fields: { summary: "Login", status: { name: "To Do" }, reporter: { emailAddress: "a@x.com", displayName: "A" } } },
+          { key: "DEMO-2", fields: { summary: "Crash" } },
         ],
       },
     ],
@@ -154,9 +154,9 @@ const items = itemCases.map(([name, k, outputs]) => ({
 }));
 const it = (id: string, state: string, title = id) => ({ id, state, title });
 const changeCases: [string, K, Change][] = [
-  ["jira new, not asked", { kind: "issue", tool: "jira", params: { events: "status" } }, { item: it("HBA-1", "To Do", "HBA-1 a"), from: null }],
-  ["jira new, asked", { kind: "issue", tool: "jira", params: { events: "new,status" } }, { item: it("HBA-1", "To Do", "HBA-1 a"), from: null }],
-  ["jira status", { kind: "issue", tool: "jira", params: { events: "status" } }, { item: it("HBA-2", "Reopened", "HBA-2 b"), from: "In QA" }],
+  ["jira new, not asked", { kind: "issue", tool: "jira", params: { events: "status" } }, { item: it("DEMO-1", "To Do", "DEMO-1 a"), from: null }],
+  ["jira new, asked", { kind: "issue", tool: "jira", params: { events: "new,status" } }, { item: it("DEMO-1", "To Do", "DEMO-1 a"), from: null }],
+  ["jira status", { kind: "issue", tool: "jira", params: { events: "status" } }, { item: it("DEMO-2", "Reopened", "DEMO-2 b"), from: "In QA" }],
   ["linear status not asked", { kind: "issue", tool: "linear", params: { events: "new" } }, { item: it("IKE-1", "Done", "IKE-1 x"), from: "Todo" }],
   ["gitlab issue labels", { kind: "issue", tool: "gitlab", params: { events: "status" } }, { item: it("#7", "a, b|3", "#7 Bug"), from: "a|3" }],
   ["gitlab issue labels emptied", { kind: "issue", tool: "gitlab", params: { events: "status" } }, { item: it("#7", "|3", "#7 Bug"), from: "a|3" }],

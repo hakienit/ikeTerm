@@ -154,8 +154,8 @@
 
 <script>
 const tabs = [
-  { id: "t1", title: "Claude", repo: "hba-fe", branch: "fix/leave-title", status: "busy" },
-  { id: "t2", title: "Claude (2)", repo: "hba-fe", branch: "main", status: "waiting", waitingFor: "Permission: Bash(pnpm test)" },
+  { id: "t1", title: "Claude", repo: "demo-fe", branch: "fix/cart-title", status: "busy" },
+  { id: "t2", title: "Claude (2)", repo: "demo-fe", branch: "main", status: "waiting", waitingFor: "Permission: Bash(pnpm test)" },
   { id: "t3", title: "apam", repo: "ikeTerm", branch: "apam", status: "idle" },
 ];
 // mode: send (Enter now, queued while busy) | type (into the input, you press Enter) ; scope: all | <repo>
@@ -166,8 +166,8 @@ let actions = [
   { id: "a4", name: "Review diff", icon: "🔍", text: "Review diff hiện tại so với main: lỗi, thiếu test, đặt tên.", mode: "send", scope: "all" },
   { id: "a5", name: "Commit", icon: "✅", text: "Commit thay đổi trên {{branch}} với message rõ ràng.", mode: "type", scope: "all" },
   { id: "a6", name: "Viết handoff", icon: "📝", text: "Cập nhật HANDOFF.md: đã làm gì, còn mở gì.", mode: "send", scope: "all" },
-  { id: "a7", name: "Lint + typecheck", icon: "🧹", text: "Chạy pnpm lint và pnpm typecheck, sửa lỗi.", mode: "send", scope: "hba-fe" },
-  { id: "a8", name: "MR description", icon: "📄", text: "Viết MR description theo template của repo cho {{branch}}.", mode: "type", scope: "hba-fe" },
+  { id: "a7", name: "Lint + typecheck", icon: "🧹", text: "Chạy pnpm lint và pnpm typecheck, sửa lỗi.", mode: "send", scope: "demo-fe" },
+  { id: "a8", name: "MR description", icon: "📄", text: "Viết MR description theo template của repo cho {{branch}}.", mode: "type", scope: "demo-fe" },
   { id: "a9", name: "Build + cài app", icon: "📦", text: "Build bản app và cài vào /Applications như HANDOFF.", mode: "send", scope: "ikeTerm" },
 ];
 const commands = [
@@ -180,7 +180,7 @@ let active = "t2", editing = false, recent = [
   { at: Date.now() - 4 * 60000, name: "Đang làm gì?", tab: "Claude" },
   { at: Date.now() - 22 * 60000, name: "Chạy lại test", tab: "Claude (2)" },
 ];
-const lines = { t1: [["u", "> fix the leave page title"], ["t", "⏺ Edit(leave-page.tsx)"], ["", "Đã sửa, đang chạy test…"]], t2: [["u", "> xem lỗi Sentry"], ["t", "⏺ Bash(pnpm test)"], ["", "Cho phép chạy pnpm test? 1 Có · 2 Luôn · Esc Không"]], t3: [["u", "> vẽ draft thao tác nhanh"], ["", "Xong lượt."]] };
+const lines = { t1: [["u", "> fix the cart page title"], ["t", "⏺ Edit(cart-page.tsx)"], ["", "Đã sửa, đang chạy test…"]], t2: [["u", "> xem lỗi Sentry"], ["t", "⏺ Bash(pnpm test)"], ["", "Cho phép chạy pnpm test? 1 Có · 2 Luôn · Esc Không"]], t3: [["u", "> vẽ draft thao tác nhanh"], ["", "Xong lượt."]] };
 const typed = {};
 const tab = () => tabs.find((t) => t.id === active);
 const fill = (s, t) => s.replaceAll("{{branch}}", t.branch).replaceAll("{{repo}}", t.repo).replaceAll("{{tab}}", t.title);

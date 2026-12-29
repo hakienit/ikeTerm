@@ -941,7 +941,7 @@ export const en: Record<string, string> = {
   "nhánh mới cho một task": "a new branch for a task",
   "shell mặc định": "default shell",
   "Prompt đầu (tuỳ chọn)": "First prompt (optional)",
-  "Ví dụ: repro HBA-412 trên nhánh này": "e.g. reproduce HBA-412 on this branch",
+  "Ví dụ: repro DEMO-412 trên nhánh này": "e.g. reproduce DEMO-412 on this branch",
   "Dán vào tab khi Claude sẵn sàng; bạn bấm Enter để gửi.": "Pasted into the tab once Claude is ready; you press Enter to send it.",
   "Mở pane": "Open pane",
   "Bỏ khỏi lưới, giữ tab": "Remove from the grid, keep the tab",

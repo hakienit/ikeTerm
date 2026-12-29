@@ -116,8 +116,8 @@
     <section class="col"><h2><span class="dot" style="background:var(--waiting)"></span>Cần bạn<span class="count">2</span></h2>
       <article class="card gate" tabindex="0">
         <div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">Xuất CSV bảng đơn hàng</span><span class="time">6 ph</span></div>
-        <div class="meta"><span>hba-fe</span><span class="mono">feat/orders-csv</span></div>
-        <div class="row"><span class="chip gate" data-t="Mở flow của session">⛨ Chờ duyệt kế hoạch</span><span class="mono mut">hba-run</span></div>
+        <div class="meta"><span>demo-fe</span><span class="mono">feat/orders-csv</span></div>
+        <div class="row"><span class="chip gate" data-t="Mở flow của session">⛨ Chờ duyệt kế hoạch</span><span class="mono mut">demo-run</span></div>
         <div class="what quote">Kế hoạch: thêm <span class="mono">exportCsv()</span> vào OrdersTable, 3 file, rủi ro HIGH. Cần duyệt trước khi build.</div>
         <div class="row">
           <button class="b primary" data-fill="approve">Duyệt…</button>
@@ -127,7 +127,7 @@
       </article>
       <article class="card" tabindex="0">
         <div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">Sửa lỗi đăng nhập SSO</span><span class="time">2 ph</span></div>
-        <div class="meta"><span>hba-fe</span><span class="mono">fix/sso-redirect</span></div>
+        <div class="meta"><span>demo-fe</span><span class="mono">fix/sso-redirect</span></div>
         <div class="what" style="color:var(--waiting)">Chờ quyền · Bash: npm run test</div>
         <div class="row"><button class="b primary">Cho phép</button><button class="b">Luôn cho phép</button><button class="b ghost">Từ chối</button></div>
       </article>
@@ -155,11 +155,11 @@
 <section class="screen" id="s-term">
   <p class="hint" style="max-width:760px">Bấm <b>Duyệt…</b> trên thẻ: app mở tab Claude của session và điền sẵn prompt vào ô nhập. Bạn đọc, sửa rồi tự nhấn Enter. Lời duyệt là lời của bạn; app không gửi.</p>
   <div class="term" role="group" aria-label="Tab Claude">
-    <div class="bar"><span class="dot" style="background:var(--waiting)"></span><b>Xuất CSV bảng đơn hàng</b><span class="mut">hba-fe · feat/orders-csv</span></div>
-    <pre>● Workflow hba-run đã kết thúc ở Gate 1.
+    <div class="bar"><span class="dot" style="background:var(--waiting)"></span><b>Xuất CSV bảng đơn hàng</b><span class="mut">demo-fe · feat/orders-csv</span></div>
+    <pre>● Workflow demo-run đã kết thúc ở Gate 1.
   stage: gate1 · status: GATE1
   Kế hoạch: thêm exportCsv() vào OrdersTable, 3 file, rủi ro HIGH.</pre>
-    <div class="input" id="termInput"><span id="termText">duyệt plan. Chạy lại hba-run với gate1="approved" và build = plan.build của run wf_f0f2675c.</span><span class="caret"></span></div>
+    <div class="input" id="termInput"><span id="termText">duyệt plan. Chạy lại demo-run với gate1="approved" và build = plan.build của run wf_f0f2675c.</span><span class="caret"></span></div>
   </div>
   <p class="hint" style="margin-top:10px">Mẫu nằm trong luật gate (bước 4), có biến <span class="mono">{{result.status}}</span> <span class="mono">{{result.plan.title}}</span> <span class="mono">{{runId}}</span> <span class="mono">{{workflow}}</span>. Mỗi luật có tối đa ba nút.</p>
 </section>
@@ -168,7 +168,7 @@
 <section class="screen" id="s-flow">
   <div class="flowhead">
     <button class="b ghost" data-go="board">← Agents</button>
-    <b style="font-size:15px">Xuất CSV bảng đơn hàng</b><span class="mut">hba-fe · feat/orders-csv</span>
+    <b style="font-size:15px">Xuất CSV bảng đơn hàng</b><span class="mut">demo-fe · feat/orders-csv</span>
     <span style="flex:1"></span>
     <button class="b" data-t="Mở terminal">⌘ Mở terminal</button>
   </div>
@@ -208,8 +208,8 @@
 <!-- 4 rules -->
 <section class="screen" id="s-rule">
   <div class="detail">
-    <h2>hba-run <span class="pill">Repo · hba-fe</span> <span class="pill" style="color:var(--waiting);background:color-mix(in srgb,var(--waiting) 14%,transparent)">chạy qua lead</span></h2>
-    <div class="mut">HBA end-to-end run of one task between human gates: diagnose, plan, deliver, retro</div>
+    <h2>demo-run <span class="pill">Repo · demo-fe</span> <span class="pill" style="color:var(--waiting);background:color-mix(in srgb,var(--waiting) 14%,transparent)">chạy qua lead</span></h2>
+    <div class="mut">DEMO end-to-end run of one task between human gates: diagnose, plan, deliver, retro</div>
 
     <h3 style="margin:16px 0 0;font-size:13px">Luật gate <span class="mut" style="font-weight:400">· lưu trong ikeTerm, không ghi vào repo</span></h3>
     <div class="rules" id="rules"></div>
@@ -233,7 +233,7 @@
         <span class="ok">✓ Khớp</span> · hiện: “Kế hoạch: thêm exportCsv() vào OrdersTable…” · biến <span class="mono">{{result.plan.title}}</span> = “Xuất CSV bảng đơn hàng”</div>
       <div style="display:flex;gap:8px"><button class="b primary" data-t="Đã lưu luật">Lưu luật</button><button class="b ghost" id="cancelRule">Hủy</button></div>
     </div>
-    <p class="hint" style="margin-top:14px">Không có luật thì run xong chỉ hiện Xong. Tên trường do repo tự đặt (HBA dùng <span class="mono">stage</span> và <span class="mono">status</span>); ikeTerm không đoán.</p>
+    <p class="hint" style="margin-top:14px">Không có luật thì run xong chỉ hiện Xong. Tên trường do repo tự đặt (DEMO dùng <span class="mono">stage</span> và <span class="mono">status</span>); ikeTerm không đoán.</p>
   </div>
 </section>
 <div id="toast" role="status"></div>
@@ -254,7 +254,7 @@ document.addEventListener("click", (e) => {
   const s = e.target.closest("[data-s]"); if (s) { document.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b === s)); document.querySelectorAll(".screen").forEach((x) => x.classList.toggle("on", x.id === "s-" + s.dataset.s)); return; }
   const g = e.target.closest("[data-go]"); if (g) return document.querySelector(`[data-s="${g.dataset.go}"]`).click();
   const f = e.target.closest("[data-fill]");
-  if (f) { $("termText").textContent = f.dataset.fill === "approve" ? 'duyệt plan. Chạy lại hba-run với gate1="approved" và build = plan.build của run wf_f0f2675c.' : "Từ chối plan của run wf_f0f2675c. Lý do: "; document.querySelector('[data-s="term"]').click(); return toast("Điền vào ô nhập của tab, chưa gửi"); }
+  if (f) { $("termText").textContent = f.dataset.fill === "approve" ? 'duyệt plan. Chạy lại demo-run với gate1="approved" và build = plan.build của run wf_f0f2675c.' : "Từ chối plan của run wf_f0f2675c. Lý do: "; document.querySelector('[data-s="term"]').click(); return toast("Điền vào ô nhập của tab, chưa gửi"); }
   const o = e.target.closest("[data-open]"); if (o) { $("gateDrawer").style.display = "block"; return; }
   const c = e.target.closest("[data-close]"); if (c) { $("gateDrawer").style.display = "none"; return; }
   if (e.target.id === "addRule") { $("form").style.display = "grid"; return; }

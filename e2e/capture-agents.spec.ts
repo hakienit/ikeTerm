@@ -53,7 +53,7 @@ const FAILED_JOB = {
 const FAKE: Fake = {
   jobs: JSON.stringify([FAILED_JOB]),
   agents: {
-    4000: { status: "waiting", waitingFor: "Xin quyền chạy pnpm test:e2e", sessionId: "a", name: "Giao ticket HBA-412" },
+    4000: { status: "waiting", waitingFor: "Xin quyền chạy pnpm test:e2e", sessionId: "a", name: "Giao ticket DEMO-412" },
     4001: { status: "busy", sessionId: "b", name: "Sửa bộ lọc ngày" },
     4002: { status: "shell", sessionId: "c", name: "Chạy cargo clippy" },
     4003: { status: "idle", sessionId: "d", name: "Dọn CSS sidebar" },
@@ -109,7 +109,7 @@ const DATA = {
           id: "wf_1",
           name: "ticket-delivery",
           status: "running",
-          summary: "HBA-412",
+          summary: "DEMO-412",
           phases: ["Spec", "Build", "Verify", "Retro"],
           agents: [
             wfAgent("product", "đọc ticket, viết acceptance", "Spec", "done"),
@@ -376,7 +376,7 @@ test("b7 permission", async ({ page }) => {
   // no ikeTerm job here: a tab running a job opens its flow, not the question pane
   await scene(page, { jobs: null });
   await agents(page);
-  const card = column(page, "Cần bạn").getByRole("article", { name: "Giao ticket HBA-412" });
+  const card = column(page, "Cần bạn").getByRole("article", { name: "Giao ticket DEMO-412" });
   await expect(card).toBeVisible({ timeout: 8000 });
   await page.waitForTimeout(2200);
   await page.mouse.move(1, 1);
@@ -614,7 +614,7 @@ async function workflowFlow(page: Page) {
   await scene(page, { jobs: null });
   await agents(page);
   await page
-    .getByRole("article", { name: "Giao ticket HBA-412" })
+    .getByRole("article", { name: "Giao ticket DEMO-412" })
     .getByRole("button", { name: /^Xem flow của/ })
     .click();
   const pane = page.getByRole("complementary", { name: /^Câu hỏi của/ });
@@ -727,7 +727,7 @@ test("c1 to c5 conversation", async ({ page }) => {
   await page.screenshot({ path: `${OUT}/37-c5-cli${SUF}.png` });
 });
 
-// J: an ikeTerm job on the "Giao ticket HBA-412" tab (session a), its stage runs read from that session
+// J: an ikeTerm job on the "Giao ticket DEMO-412" tab (session a), its stage runs read from that session
 const FEATURE = SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!;
 const JOB = {
   ...newJob({
@@ -756,7 +756,7 @@ const stage = (n: number, status: string, extra: object = {}) => ({
 async function jobScene(page: Page, runs: object[], jobOver: object = {}) {
   await scene(page, { jobs: JSON.stringify([{ ...JOB, ...jobOver }]) }, { activity: { ...DATA.activity, a: { subagents: [], tasks: [], workflows: runs } } });
   await agents(page);
-  const card = page.getByRole("article", { name: "Giao ticket HBA-412" });
+  const card = page.getByRole("article", { name: "Giao ticket DEMO-412" });
   await expect(card).toBeVisible({ timeout: 8000 });
   await page.waitForTimeout(3500); // the activity poll
   await page.mouse.move(1, 1);
@@ -784,7 +784,7 @@ test("j3 j4 job at its gate", async ({ page }) => {
   await cardShot(page, card, "39-j3-bar");
 });
 
-// J3/T8: the job ran in the "Giao ticket HBA-412" tab (seq 1; seq 0 is the tab the app opens), the other tabs share its folder
+// J3/T8: the job ran in the "Giao ticket DEMO-412" tab (seq 1; seq 0 is the tab the app opens), the other tabs share its folder
 test("j3 job only on its own tab", async ({ page }) => {
   await jobScene(page, [stage(1, "GATE", { gate: "Duyệt spec và kế hoạch" })], { tabSeq: 1 });
   await mark(page, page.locator("main").getByRole("region", { name: "Cần bạn", exact: true }));

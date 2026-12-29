@@ -111,12 +111,12 @@ const COLS = [
 ];
 // Sample sessions. `git`: uncommitted files and unpushed commits of the tab's worktree.
 const S = [
-  { id: 1, title: "Sửa lỗi đăng nhập SSO", repo: "hba-fe", branch: "fix/sso-redirect", status: "waiting", waitingFor: "permission prompt", what: "Bash: npm run test -- sso.spec.ts", since: 2, links: [{ k: "ext", t: "← Jira HBA-812" }] },
-  { id: 2, title: "Review develop", repo: "hba-fe", branch: "figeca", status: "waiting", waitingFor: "input needed", what: "Hỏi: giữ API cũ cho mobile hay bỏ luôn?", since: 9, links: [{ k: "a2a", t: "→ test-bench" }] },
+  { id: 1, title: "Sửa lỗi đăng nhập SSO", repo: "demo-fe", branch: "fix/sso-redirect", status: "waiting", waitingFor: "permission prompt", what: "Bash: npm run test -- sso.spec.ts", since: 2, links: [{ k: "ext", t: "← Jira DEMO-812" }] },
+  { id: 2, title: "Review develop", repo: "demo-fe", branch: "figeca", status: "waiting", waitingFor: "input needed", what: "Hỏi: giữ API cũ cho mobile hay bỏ luôn?", since: 9, links: [{ k: "a2a", t: "→ test-bench" }] },
   { id: 3, title: "Agents board", repo: "ikeTerm", branch: "main", status: "busy", what: "Implement · 2 agent đang chạy", since: 4, phase: true, links: [] },
   { id: 4, title: "flaky-test-fix", repo: "ikeTerm", branch: "", status: "busy", bg: true, what: "Phiên nền (--bg), không có tab", since: 12, links: [] },
   { id: 5, title: "npm run dev", repo: "aurora-admin", branch: "feat/table", status: "shell", what: "Lệnh nền đang chạy: vite (cổng 5173)", since: 31, links: [] },
-  { id: 6, title: "Bảng phân quyền", repo: "aurora-admin", branch: "feat/roles", status: "idle", what: "Đã thêm cột quyền và test", since: 18, git: { files: 7, unpushed: 0 }, links: [{ k: "msg", t: "SendMessage → hba-fe" }] },
+  { id: 6, title: "Bảng phân quyền", repo: "aurora-admin", branch: "feat/roles", status: "idle", what: "Đã thêm cột quyền và test", since: 18, git: { files: 7, unpushed: 0 }, links: [{ k: "msg", t: "SendMessage → demo-fe" }] },
   { id: 7, title: "Refactor monitor", repo: "ikeTerm", branch: "refactor/monitor", status: "idle", what: "Xong 3 commit, chưa push", since: 42, git: { files: 0, unpushed: 3 }, links: [] },
   { id: 8, title: "Docs đối thủ", repo: "ikeTerm", branch: "main", status: "idle", what: "Đã viết báo cáo 2026-11-25", since: 75, git: { files: 0, unpushed: 0 }, links: [] },
   { id: 9, title: "Thử login", repo: "pet-tracker", branch: "", status: "exited", what: "Đã thoát", since: 130, links: [] },

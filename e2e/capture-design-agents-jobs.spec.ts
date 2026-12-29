@@ -11,7 +11,7 @@ test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/design/frames"
 test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1, locale: "en-US" });
 
 const rest = (page: Page) => page.mouse.move(1, 1);
-// the job ran in the "Deliver ticket HBA-412" tab (seq 1; seq 0 is the tab the app opens): only that tab shows it
+// the job ran in the "Deliver ticket DEMO-412" tab (seq 1; seq 0 is the tab the app opens): only that tab shows it
 const own = { tabSeq: 1 };
 const bar = (c: ReturnType<Page["locator"]>) => c.getByRole("img", { name: new RegExp(`^${t("Giai đoạn {n} trên {total}", { n: "\\d+", total: "\\d+" })}$`) });
 

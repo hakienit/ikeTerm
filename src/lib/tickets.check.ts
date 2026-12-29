@@ -44,8 +44,8 @@ eq(
   "gh list",
 );
 eq(
-  parseList("gitlab", gl, JSON.stringify([{ iid: 88, title: "Date", web_url: "https://gl/i/88", state: "opened", labels: ["p2"] }]), "/r/hba")[0],
-  { key: "#88", title: "Date", url: "https://gl/i/88", state: "opened", source: "gitlab", repo: "/r/hba", labels: ["p2"] },
+  parseList("gitlab", gl, JSON.stringify([{ iid: 88, title: "Date", web_url: "https://gl/i/88", state: "opened", labels: ["p2"] }]), "/r/demo")[0],
+  { key: "#88", title: "Date", url: "https://gl/i/88", state: "opened", source: "gitlab", repo: "/r/demo", labels: ["p2"] },
   "glab list",
 );
 eq(

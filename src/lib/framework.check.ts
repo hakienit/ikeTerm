@@ -39,12 +39,12 @@ const role = (id: string, over: Partial<Role> = {}): Role => ({
   ...over,
 });
 
-// suggestions by name: the repo's own agent names differ (qa-engineer, hba-qa-engineer, les-qa, code-reviewer)
+// suggestions by name: the repo's own agent names differ (qa-engineer, demo-qa-engineer, les-qa, code-reviewer)
 const agents = [
   "backend-engineer",
   "code-reviewer",
   "frontend-engineer",
-  "hba-qa-engineer",
+  "demo-qa-engineer",
   "les-qa",
   "product-analyst",
   "qa-engineer",
@@ -58,7 +58,7 @@ eq(
     agents.filter((x) => x !== "les-qa"),
   ),
   "qa-engineer",
-  "in one repo's own agents: qa-engineer is shorter than hba-qa-engineer",
+  "in one repo's own agents: qa-engineer is shorter than demo-qa-engineer",
 );
 eq(
   suggestAgent(role("review", { keys: ["review"] }), agents),
@@ -68,7 +68,7 @@ eq(
 eq(suggestAgent(role("sa", { keys: ["architect"] }), agents), "solution-architect", "an architect role");
 eq(suggestAgent(role("ba", { keys: ["analyst", "business"] }), agents), "product-analyst", "a BA role");
 eq(suggestAgent(role("tester", { keys: ["tester"] }), agents), null, "no match, no suggestion");
-eq(suggestAgent(role("qa", { keys: ["qa"] }), ["les-qa", "hba-qa-engineer"]), "les-qa", "shorter wins");
+eq(suggestAgent(role("qa", { keys: ["qa"] }), ["les-qa", "demo-qa-engineer"]), "les-qa", "shorter wins");
 eq(suggestAgent(role("dev", { keys: ["frontend", "backend"] }), agents), "backend-engineer", "equal matches and length: the first by name");
 eq(suggestAgent(role("qa", { keys: ["qa", "engineer"] }), ["qa-engineer", "backend-engineer"]), "qa-engineer", "more keys held wins over a shorter name");
 // a key matches a word of the name, not any piece of it: "dev" must not find "devops-engineer", nor "engineer" every engineer

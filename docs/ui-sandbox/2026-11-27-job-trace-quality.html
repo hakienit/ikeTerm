@@ -175,7 +175,7 @@ Dùng công cụ tracker (MCP) đã cấu hình cho repo này. Xong báo lại t
 </section>
 
 <section class="screen" id="s-q">
-  <div class="flowhead"><b style="font-size:15px">Chất lượng</b><span class="mut">cửa sổ</span><div class="seg"><button aria-pressed="false">7 ngày</button><button aria-pressed="true">30 ngày</button><button aria-pressed="false">90 ngày</button></div><select><option>Tất cả repo</option><option>test-bench</option><option>hba-fe</option></select><select><option>Mọi workflow</option></select></div>
+  <div class="flowhead"><b style="font-size:15px">Chất lượng</b><span class="mut">cửa sổ</span><div class="seg"><button aria-pressed="false">7 ngày</button><button aria-pressed="true">30 ngày</button><button aria-pressed="false">90 ngày</button></div><select><option>Tất cả repo</option><option>test-bench</option><option>demo-fe</option></select><select><option>Mọi workflow</option></select></div>
   <div class="kpi">
     <div><div class="v" style="color:var(--error)">4,2%</div><div class="k">Tỷ lệ lỗi · mục tiêu dưới 1%</div><div class="bar2"><i style="width:84%;background:var(--error)"></i><u style="left:20%"></u></div></div>
     <div><div class="v">3 / 71</div><div class="k">Job lỗi / job đã đóng</div></div>
@@ -192,14 +192,14 @@ Dùng công cụ tracker (MCP) đã cấu hình cho repo này. Xong báo lại t
       <div class="hint" style="margin-top:6px">Một job chỉ tính một lần, dù dính nhiều nguyên nhân.</div></div>
     <div><b>Theo repo</b>
       <table><tr><th>Repo</th><th>Đóng</th><th>Lỗi</th><th>Tỷ lệ</th></tr>
-        <tr><td>hba-fe</td><td>48</td><td>1</td><td><span class="pill ok">2,1%</span></td></tr>
+        <tr><td>demo-fe</td><td>48</td><td>1</td><td><span class="pill ok">2,1%</span></td></tr>
         <tr><td>test-bench</td><td>23</td><td>2</td><td><span class="pill bad">8,7%</span></td></tr></table></div>
   </div>
   <div style="margin-top:14px"><b>Job lỗi gần đây</b>
     <table><tr><th>Job</th><th>Repo</th><th>Nguyên nhân</th><th>Trace</th><th></th></tr>
       <tr><td>Xuất CSV</td><td>test-bench</td><td><span class="pill bad">Test live thất bại</span></td><td class="mono">TB-214 · !482</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr>
       <tr><td>Sửa SSO</td><td>test-bench</td><td><span class="pill bad">Bạn từ chối ở gate Verify</span></td><td class="mono">TB-209 · !477</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr>
-      <tr><td>Bộ lọc ngày</td><td>hba-fe</td><td><span class="pill bad">FAILED chặng Build</span></td><td class="mono">HB-88 · chưa có MR</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr></table>
+      <tr><td>Bộ lọc ngày</td><td>demo-fe</td><td><span class="pill bad">FAILED chặng Build</span></td><td class="mono">HB-88 · chưa có MR</td><td><button class="b ghost" data-t="Mở trace">Mở</button></td></tr></table>
     <div class="hint" style="margin-top:6px">Nút "Đánh dấu mở lại" nằm trên job đã đóng, thêm một lỗi vào con số này. Dữ liệu lưu trong thư mục ikeTerm, không ghi vào repo.</div></div>
 </section>
 <div id="toast" role="status"></div>

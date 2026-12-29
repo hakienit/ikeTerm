@@ -22,7 +22,7 @@ const agent = (phase: string, state: WorkflowAgent["state"], label = phase): Wor
 });
 const run: WorkflowRun = {
   id: "wf",
-  name: "hba-run",
+  name: "demo-run",
   status: "running",
   summary: "",
   phases: ["Plan", "Build", "Verify", "Retro"],
@@ -161,7 +161,7 @@ eq(defaultRun([]), null, "no run: prompts");
 const job = { id: "a1b2c3", workflow: { name: "Ticket → MR", stages: [{ name: "Build" }, { name: "Verify" }] } };
 eq(jobRunOf("ike-a1b2c3-2", job), { workflow: "Ticket → MR", stage: "Verify", n: 2 }, "stage 2 of this job");
 eq(jobRunOf("ike-ffffff-1", job), { workflow: "", stage: "", n: 1 }, "another job's run: only its number");
-eq(jobRunOf("hba-run", job), null, "a repo's own run");
+eq(jobRunOf("demo-run", job), null, "a repo's own run");
 // the list: repos with something waiting for the user first, then working ones; inside a repo the board's column order, oldest first
 const items = [
   { id: "a1", repo: "/r/a", col: "done", since: 1 },

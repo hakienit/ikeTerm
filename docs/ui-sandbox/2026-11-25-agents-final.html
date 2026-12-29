@@ -209,49 +209,49 @@
 /* ---------- Mock data: same shapes the app reads (activity, digest, monitor store) ---------- */
 const now = Date.now(), ago = (m) => now - m * 60000;
 const fmtAgo = (t) => { const m = Math.round((now - t) / 60000); return m < 60 ? m + "p" : Math.round(m / 60) + "h"; };
-const sources = { jira: { name: "Jira · HBA", sub: "jql: assignee = me" }, ci: { name: "GitLab CI", sub: "pipeline develop" }, sentry: { name: "Sentry", sub: "hba-fe prod" }, cron: { name: "Cron 09:00", sub: "daily standup" } };
+const sources = { jira: { name: "Jira · DEMO", sub: "jql: assignee = me" }, ci: { name: "GitLab CI", sub: "pipeline develop" }, sentry: { name: "Sentry", sub: "demo-fe prod" }, cron: { name: "Cron 09:00", sub: "daily standup" } };
 const links = [
-  { id: "l1", kind: "ext", from: "jira", to: "figeca", name: "Jira: issue mới gán cho tôi", on: true, events: [{ at: ago(3), text: "HBA-812 Leave title typo → In Progress", status: "sent" }, { at: ago(140), text: "HBA-809 Calendar export lỗi", status: "sent" }] },
-  { id: "l2", kind: "ext", from: "ci", to: "figeca", name: "CI develop failed", on: true, events: [{ at: ago(48), text: "Pipeline #8812 failed: e2e leave.spec.ts", status: "sent" }, { at: ago(52), text: "Pipeline #8811 failed: lint", status: "sent" }] },
-  { id: "l3", kind: "ext", from: "ci", to: "api-leave", name: "CI hba-be", on: true, events: [{ at: ago(22), text: "Pipeline #1203 failed: unit leave.service", status: "queued" }] },
+  { id: "l1", kind: "ext", from: "jira", to: "figeca", name: "Jira: issue mới gán cho tôi", on: true, events: [{ at: ago(3), text: "DEMO-812 Button label typo → In Progress", status: "sent" }, { at: ago(140), text: "DEMO-809 Calendar export lỗi", status: "sent" }] },
+  { id: "l2", kind: "ext", from: "ci", to: "figeca", name: "CI develop failed", on: true, events: [{ at: ago(48), text: "Pipeline #8812 failed: e2e cart.spec.ts", status: "sent" }, { at: ago(52), text: "Pipeline #8811 failed: lint", status: "sent" }] },
+  { id: "l3", kind: "ext", from: "ci", to: "api-cart", name: "CI demo-be", on: true, events: [{ at: ago(22), text: "Pipeline #1203 failed: unit cart.service", status: "queued" }] },
   { id: "l4", kind: "ext", from: "sentry", to: "saithe", name: "Sentry: lỗi mới", on: true, events: [{ at: ago(2), text: "TypeError: cannot read 'days' of undefined", status: "held" }, { at: ago(9), text: "ChunkLoadError settings.tsx", status: "held" }] },
   { id: "l5", kind: "ext", from: "cron", to: "apam", name: "Standup 09:00", on: false, events: [{ at: ago(1500), text: "Tóm tắt việc hôm qua", status: "sent" }] },
-  { id: "l6", kind: "a2a", from: "figeca", to: "review", name: "Khi figeca xong lượt → review", when: "xong lượt", on: true, events: [{ at: ago(95), text: "figeca xong lượt: build fix-leave-title", status: "sent" }] },
+  { id: "l6", kind: "a2a", from: "figeca", to: "review", name: "Khi figeca xong lượt → review", when: "xong lượt", on: true, events: [{ at: ago(95), text: "figeca xong lượt: build fix-cart-title", status: "sent" }] },
   { id: "l7", kind: "a2a", from: "review", to: "figeca", name: "Khi review xong lượt → figeca", when: "xong lượt", on: true, events: [{ at: ago(70), text: "review xong lượt: 2 finding", status: "sent" }] },
   { id: "l8", kind: "a2a", from: "saithe", to: "apam", name: "Khi saithe kẹt → apam", when: "kẹt", on: true, events: [{ at: ago(30), text: "saithe có thể đang kẹt 12 phút", status: "error", err: "apam đang bận, quá 3 lần thử" }] },
-  { id: "l9", kind: "msg", from: "figeca", to: "apam", name: "SendMessage figeca → apam", on: true, events: [{ at: ago(4), text: "cần token hba-fe staging", status: "sent" }] },
+  { id: "l9", kind: "msg", from: "figeca", to: "apam", name: "SendMessage figeca → apam", on: true, events: [{ at: ago(4), text: "cần token demo-fe staging", status: "sent" }] },
   { id: "l10", kind: "msg", from: "apam", to: "sekoh", name: "SendMessage apam → sekoh", on: true, events: [{ at: ago(6), text: "Kiểm lại draft agents-final, chỉ đọc", status: "sent" }] },
 ];
 const sessions = [
-  { id: "figeca", repo: "hba-fe", status: "busy", branch: "fix/leave-title", since: 12, wf: "hba-run", what: "▸ hba-deliver · 2 agent đang chạy", bar: ["", "", "fail", "run", "q"],
-    convo: [["u", "Sửa title Leave page"], ["tl", "Edit(leave-page.tsx)"], ["a", "Đã sửa, chờ verify."]],
+  { id: "figeca", repo: "demo-fe", status: "busy", branch: "fix/cart-title", since: 12, wf: "demo-run", what: "▸ demo-deliver · 2 agent đang chạy", bar: ["", "", "fail", "run", "q"],
+    convo: [["u", "Sửa title Cart page"], ["tl", "Edit(cart-page.tsx)"], ["a", "Đã sửa, chờ verify."]],
     prompts: [
-      { title: "Sửa title Leave page", src: { kind: "you" }, cards: [{ kind: "main", t: "Sửa title Leave page", state: "done", m: "8.1k tok · 4 phút" }] },
-      { title: "HBA-812 → In Progress", src: { kind: "ext", link: "l1", text: "Jira · HBA-812 → In Progress" }, cards: [
-        { kind: "main", t: "Đọc issue HBA-812, lập plan", state: "done", m: "12k tok · 6 phút" },
+      { title: "Sửa title Cart page", src: { kind: "you" }, cards: [{ kind: "main", t: "Sửa title Cart page", state: "done", m: "8.1k tok · 4 phút" }] },
+      { title: "DEMO-812 → In Progress", src: { kind: "ext", link: "l1", text: "Jira · DEMO-812 → In Progress" }, cards: [
+        { kind: "main", t: "Đọc issue DEMO-812, lập plan", state: "done", m: "12k tok · 6 phút" },
         { kind: "sub", k: "Explore", t: "Tìm chỗ render title", state: "done", m: "3.1k tok" }] },
       { title: "Pipeline #8812 failed", src: { kind: "ext", link: "l2", text: "GitLab CI · #8812 failed: e2e" }, cards: [
-        { kind: "main", t: "Sửa e2e leave.spec.ts", state: "done", m: "9.4k tok · 5 phút" },
+        { kind: "main", t: "Sửa e2e cart.spec.ts", state: "done", m: "9.4k tok · 5 phút" },
         { kind: "handoff", link: "l6", t: "Xong lượt → monitor gửi sang review", state: "done", m: "đã gửi · 95p" }] },
       { title: "review: 2 finding", src: { kind: "a2a", link: "l7", text: "review khi xong lượt" }, cards: [
-        { kind: "main", t: "Sửa 2 finding của review", state: "running", m: "3.2k tok", last: "Bash(pnpm test leave)" },
-        { kind: "send", link: "l9", t: "→ apam: \"cần token hba-fe staging\"", state: "done", m: "đã gửi · 4p" }] },
+        { kind: "main", t: "Sửa 2 finding của review", state: "running", m: "3.2k tok", last: "Bash(pnpm test cart)" },
+        { kind: "send", link: "l9", t: "→ apam: \"cần token demo-fe staging\"", state: "done", m: "đã gửi · 4p" }] },
     ],
-    runs: [{ id: "wf_1", name: "hba-run", status: "running", phases: [
-      { title: "Diagnose", cards: [{ kind: "agent", k: "hba-researcher", t: "diagnose: leave title", state: "done", m: "31k tok · 41s", last: "Grep \"leaveTitle\"" }] },
-      { title: "Plan", cards: [{ kind: "agent", k: "hba-solution-architect", t: "plan: LOW, 1 file", state: "done", m: "18k tok · 22s" }] },
-      { title: "▸ hba-deliver · Build", cards: [{ kind: "agent", k: "hba-frontend-engineer", t: "build: fix-leave-title-typo", state: "failed", m: "9k tok · 12s", last: "error: context limit" }] },
-      { title: "▸ hba-deliver · Verify", cards: [
-        { kind: "agent", k: "hba-qa-engineer", t: "qa: verify", state: "running", m: "22k tok · 1 phút", last: "Bash(pnpm test:e2e leave)" },
-        { kind: "agent", k: "hba-code-reviewer", t: "review: diff vs spec", state: "running", m: "15k tok · 38s", last: "Read leave.json" }] },
+    runs: [{ id: "wf_1", name: "demo-run", status: "running", phases: [
+      { title: "Diagnose", cards: [{ kind: "agent", k: "demo-researcher", t: "diagnose: cart title", state: "done", m: "31k tok · 41s", last: "Grep \"cartTitle\"" }] },
+      { title: "Plan", cards: [{ kind: "agent", k: "demo-solution-architect", t: "plan: LOW, 1 file", state: "done", m: "18k tok · 22s" }] },
+      { title: "▸ demo-deliver · Build", cards: [{ kind: "agent", k: "demo-frontend-engineer", t: "build: fix-cart-title-typo", state: "failed", m: "9k tok · 12s", last: "error: context limit" }] },
+      { title: "▸ demo-deliver · Verify", cards: [
+        { kind: "agent", k: "demo-qa-engineer", t: "qa: verify", state: "running", m: "22k tok · 1 phút", last: "Bash(pnpm test:e2e cart)" },
+        { kind: "agent", k: "demo-code-reviewer", t: "review: diff vs spec", state: "running", m: "15k tok · 38s", last: "Read cart.json" }] },
       { title: "Retro", cards: [] },
     ] }] },
-  { id: "saithe", repo: "hba-fe", status: "waiting", branch: "main", since: 3, wf: "", what: "Permission: Bash(pnpm test)", bar: ["", "", "ext", "run"], perm: true,
+  { id: "saithe", repo: "demo-fe", status: "waiting", branch: "main", since: 3, wf: "", what: "Permission: Bash(pnpm test)", bar: ["", "", "ext", "run"], perm: true,
     convo: [["u", "Xem lỗi Sentry"], ["tl", "Bash(pnpm test)"]],
-    prompts: [{ title: "Thêm filter ngày nghỉ", src: { kind: "you" }, cards: [{ kind: "main", t: "Thêm filter ngày nghỉ", state: "done", m: "7k tok" }] },
+    prompts: [{ title: "Thêm bộ lọc theo ngày", src: { kind: "you" }, cards: [{ kind: "main", t: "Thêm bộ lọc theo ngày", state: "done", m: "7k tok" }] },
       { title: "TypeError 'days'", src: { kind: "ext", link: "l4", text: "Sentry · TypeError 'days'" }, cards: [{ kind: "main", t: "Xem lỗi Sentry", state: "running", m: "2k tok", last: "Bash(pnpm test)" }] }], runs: [] },
-  { id: "review", repo: "hba-fe", status: "idle", branch: "main", since: 70, wf: "", what: "Xong · 2 finding", bar: ["", "a2a"], convo: [], prompts: [], runs: [] },
-  { id: "api-leave", repo: "hba-be", status: "busy", branch: "develop", since: 20, wf: "", what: "prompt #4 · pnpm test:watch (nền)", bar: ["", "ext", "", "run"], convo: [], prompts: [], runs: [] },
+  { id: "review", repo: "demo-fe", status: "idle", branch: "main", since: 70, wf: "", what: "Xong · 2 finding", bar: ["", "a2a"], convo: [], prompts: [], runs: [] },
+  { id: "api-cart", repo: "demo-be", status: "busy", branch: "develop", since: 20, wf: "", what: "prompt #4 · pnpm test:watch (nền)", bar: ["", "ext", "", "run"], convo: [], prompts: [], runs: [] },
   { id: "apam", repo: "ikeTerm", status: "busy", branch: "apam", since: 2, wf: "", what: "prompt #9 · les-review đang chạy", bar: ["", "", "", "", "", "", "", "", "run"], convo: [], prompts: [], runs: [] },
   { id: "sekoh", repo: "ikeTerm", status: "idle", branch: "sekoh", since: 180, wf: "", what: "Xong lượt", bar: ["", "", ""], convo: [], prompts: [], runs: [] },
 ];
@@ -283,7 +283,7 @@ function chip(l, dir) {
   return `<button class="chip ${cls}${l.on ? "" : " off"}" data-s="${dir === "in" ? l.to : l.from}" data-l="${l.id}" title="${l.name}">${l.kind === "msg" ? "✉ " : ""}${label}${extra}${l.on ? "" : " · tắt"}</button>`;
 }
 function renderOv() {
-  const shown = sessions.filter((s) => (state.scope === "all" || s.repo === "hba-fe") && !(state.hideIdle && s.status === "idle" && s.since > 60));
+  const shown = sessions.filter((s) => (state.scope === "all" || s.repo === "demo-fe") && !(state.hideIdle && s.status === "idle" && s.since > 60));
   const repos = [...new Set(shown.map((s) => s.repo))];
   document.getElementById("ovList").innerHTML = `
     <div class="tools">
@@ -461,26 +461,26 @@ const run = () => sessions.find((x) => x.id === state.session)?.runs.find((r) =>
 let simT = 528;
 const tools = (start, list) => list.map(([dt, label]) => ({ t: start + dt, label }));
 const wfRun = {
-  name: "hba-run",
-  phases: ["Diagnose", "Plan", "▸ hba-deliver · Build", "▸ hba-deliver · Verify", "▸ hba-deliver · Fix", "Retro"],
+  name: "demo-run",
+  phases: ["Diagnose", "Plan", "▸ demo-deliver · Build", "▸ demo-deliver · Verify", "▸ demo-deliver · Fix", "Retro"],
   agents: [
-    { id: "d1", phase: 0, type: "hba-researcher", label: "diagnose: leave title", model: "sonnet-5.5", s: 1, e: 42, state: "done", tok: 31200,
-      tools: tools(1, [[3, "Grep \"Leaev\" src/"], [7, "Read leave-page.tsx"], [15, "git log -S Leaev"], [38, "trả kết quả"]]), result: "Nguyên nhân: commit 974c282 đổi \"Leave\" thành \"Leaev\"" },
-    { id: "p1", phase: 1, type: "hba-solution-architect", label: "plan: LOW, 1 file", model: "sonnet-5.5", deps: ["d1"], s: 44, e: 66, state: "done", tok: 18400,
+    { id: "d1", phase: 0, type: "demo-researcher", label: "diagnose: cart title", model: "sonnet-5.5", s: 1, e: 42, state: "done", tok: 31200,
+      tools: tools(1, [[3, "Grep \"Catr\" src/"], [7, "Read cart-page.tsx"], [15, "git log -S Catr"], [38, "trả kết quả"]]), result: "Nguyên nhân: commit 974c282 đổi \"Cart\" thành \"Catr\"" },
+    { id: "p1", phase: 1, type: "demo-solution-architect", label: "plan: LOW, 1 file", model: "sonnet-5.5", deps: ["d1"], s: 44, e: 66, state: "done", tok: 18400,
       tools: tools(44, [[2, "Read route-manifest.md"], [8, "Read risk-model.md"], [19, "trả kết quả"]]), result: "Risk LOW, sửa 1 dòng" },
-    { id: "b1", phase: 2, attempt: 1, type: "hba-frontend-engineer", label: "build: sửa title", model: "sonnet-5.5", deps: ["p1"], s: 68, e: 80, state: "failed", tok: 9000,
-      tools: tools(68, [[2, "Read leave-page.tsx"], [11, "error: context limit"]]), result: "Lỗi: context limit" },
-    { id: "b2", phase: 2, attempt: 2, type: "hba-frontend-engineer", label: "build: sửa title", model: "sonnet-5.5", deps: ["b1"], retry: true, s: 83, e: 148, state: "done", tok: 46300,
-      tools: tools(83, [[3, "Read leave-page.tsx:220-235"], [12, "Edit title=\"Leave\""], [20, "prettier --check"], [61, "trả kết quả"]]), result: "Sửa 1 dòng, prettier pass" },
-    { id: "v1", phase: 3, round: 1, type: "hba-qa-engineer", label: "qa: verify", model: "sonnet-5.5", deps: ["b2"], s: 150, e: 395, state: "done", tok: 41000,
-      tools: tools(150, [[10, "pnpm typecheck"], [60, "pnpm vitest leave"], [180, "leave-page.test: heading missing"], [240, "trả kết quả"]]), result: "2 finding" },
-    { id: "v2", phase: 3, round: 1, type: "hba-code-reviewer", label: "review: diff vs spec", model: "opus-5.5", deps: ["b2"], s: 150, e: 196, state: "done", tok: 35800,
+    { id: "b1", phase: 2, attempt: 1, type: "demo-frontend-engineer", label: "build: sửa title", model: "sonnet-5.5", deps: ["p1"], s: 68, e: 80, state: "failed", tok: 9000,
+      tools: tools(68, [[2, "Read cart-page.tsx"], [11, "error: context limit"]]), result: "Lỗi: context limit" },
+    { id: "b2", phase: 2, attempt: 2, type: "demo-frontend-engineer", label: "build: sửa title", model: "sonnet-5.5", deps: ["b1"], retry: true, s: 83, e: 148, state: "done", tok: 46300,
+      tools: tools(83, [[3, "Read cart-page.tsx:220-235"], [12, "Edit title=\"Cart\""], [20, "prettier --check"], [61, "trả kết quả"]]), result: "Sửa 1 dòng, prettier pass" },
+    { id: "v1", phase: 3, round: 1, type: "demo-qa-engineer", label: "qa: verify", model: "sonnet-5.5", deps: ["b2"], s: 150, e: 395, state: "done", tok: 41000,
+      tools: tools(150, [[10, "pnpm typecheck"], [60, "pnpm vitest cart"], [180, "cart-page.test: heading missing"], [240, "trả kết quả"]]), result: "2 finding" },
+    { id: "v2", phase: 3, round: 1, type: "demo-code-reviewer", label: "review: diff vs spec", model: "opus-5.5", deps: ["b2"], s: 150, e: 196, state: "done", tok: 35800,
       tools: tools(150, [[3, "git diff develop"], [20, "git grep title="], [44, "trả kết quả"]]), result: "1 finding" },
-    { id: "f1", phase: 4, round: 1, type: "hba-frontend-engineer", label: "fix: thêm test title", model: "sonnet-5.5", deps: ["v1", "v2"], s: 398, e: 452, state: "done", tok: 22100,
-      tools: tools(398, [[4, "Read leave-page.test.tsx"], [14, "Edit thêm assert heading"], [44, "vitest: 1 passed"], [52, "trả kết quả"]]), result: "Thêm 1 assert, test pass" },
-    { id: "v3", phase: 3, round: 2, type: "hba-qa-engineer", label: "qa: verify", model: "sonnet-5.5", deps: ["f1"], loop: true, s: 455, e: null, state: "running", tok: 14800,
-      tools: tools(455, [[3, "Read leave-page.test.tsx"], [12, "pnpm vitest leave"], [64, "pnpm test:e2e leave.spec.ts"]]), next: ["Read e2e/leave.spec.ts", "playwright leave.spec.ts", "trả kết quả"] },
-    { id: "v4", phase: 3, round: 2, type: "hba-code-reviewer", label: "review: diff vs spec", model: "opus-5.5", deps: ["f1"], loop: true, s: 455, e: null, state: "running", tok: 9100,
+    { id: "f1", phase: 4, round: 1, type: "demo-frontend-engineer", label: "fix: thêm test title", model: "sonnet-5.5", deps: ["v1", "v2"], s: 398, e: 452, state: "done", tok: 22100,
+      tools: tools(398, [[4, "Read cart-page.test.tsx"], [14, "Edit thêm assert heading"], [44, "vitest: 1 passed"], [52, "trả kết quả"]]), result: "Thêm 1 assert, test pass" },
+    { id: "v3", phase: 3, round: 2, type: "demo-qa-engineer", label: "qa: verify", model: "sonnet-5.5", deps: ["f1"], loop: true, s: 455, e: null, state: "running", tok: 14800,
+      tools: tools(455, [[3, "Read cart-page.test.tsx"], [12, "pnpm vitest cart"], [64, "pnpm test:e2e cart.spec.ts"]]), next: ["Read e2e/cart.spec.ts", "playwright cart.spec.ts", "trả kết quả"] },
+    { id: "v4", phase: 3, round: 2, type: "demo-code-reviewer", label: "review: diff vs spec", model: "opus-5.5", deps: ["f1"], loop: true, s: 455, e: null, state: "running", tok: 9100,
       tools: tools(455, [[4, "git diff develop"], [41, "git grep heading src"]]), next: ["Read rules/testing.md", "trả kết quả"] },
   ],
 };

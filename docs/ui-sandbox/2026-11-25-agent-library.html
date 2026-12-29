@@ -102,7 +102,7 @@
 <div id="note">
   <b>Draft mục 3a (2026-11-25): Thư viện agent.</b> Trang mới trong Cài đặt liệt kê <b>workflows, skills, agents, rules và MCP</b> theo ba phạm vi:
   <b>Repo</b> (đọc từ repo, không bao giờ ghi), <b>Global</b> (~/.claude) và <b>ikeTerm</b> (của app, trống tới phần 3c). 3a chỉ xem; chỉ workflow chạy được.
-  Repo tự điều phối (hba-fe, LES) được nhận ra tự động: nút Chạy chỉ gửi việc dạng thường cho lead của repo. Dữ liệu mẫu.
+  Repo tự điều phối (demo-fe, LES) được nhận ra tự động: nút Chạy chỉ gửi việc dạng thường cho lead của repo. Dữ liệu mẫu.
 </div>
 <div class="tabs" role="group" aria-label="Màn hình">
   <button data-s="lib" aria-pressed="true">Cài đặt › Thư viện agent</button>
@@ -190,14 +190,14 @@ const REPOS = {
     rules: [{ name: "CLAUDE.md", desc: "EM là lead; chỉ EM sửa board; không commit private/", src: "CLAUDE.md" }],
     mcp: [{ name: "playwright", desc: "stdio", src: ".mcp.json", note: "Test live trên website" }, { name: "gitlab", desc: "stdio", src: "~/.claude.json (project)", note: "Ticket và merge request" }],
   } },
-  "hba-fe": { orch: { kind: "HBA", signals: [".hba-agents/", "hook PreToolUse chặn Workflow khi team mode tắt", "/team chỉ PM gõ (disable-model-invocation)"] }, items: {
+  "demo-fe": { orch: { kind: "DEMO", signals: [".hba-agents/", "hook PreToolUse chặn Workflow khi team mode tắt", "/team chỉ PM gõ (disable-model-invocation)"] }, items: {
     workflows: [
-      { name: "hba-run", desc: "Điểm vào mặc định của team HBA: diagnose, plan, deliver, retro", when: "Team mode ON, after intake. Args: task, worktree, risk, taskFolder…", phases: [["Diagnose",""],["Plan","Gate 1 nếu HIGH"],["Deliver","build · verify · fix"],["Retro",""]], src: ".claude/workflows/hba-run.js (sinh từ .hba-agents)" },
-      { name: "hba-plan", desc: "Spec, tham vấn song song, plan, kiểm", when: "Team mode ON… MEDIUM/HIGH", phases: [["Spec",""],["Consult",""],["Plan",""],["Check",""]], src: ".claude/workflows/hba-plan.js" },
-      { name: "hba-deliver", desc: "Build, verify, fix tới khi hết blocker/high", when: "Team mode ON… after Gate 1", phases: [["Build",""],["Verify",""],["Fix","≤ 3 vòng"]], src: ".claude/workflows/hba-deliver.js" },
+      { name: "demo-run", desc: "Điểm vào mặc định của team DEMO: diagnose, plan, deliver, retro", when: "Team mode ON, after intake. Args: task, worktree, risk, taskFolder…", phases: [["Diagnose",""],["Plan","Gate 1 nếu HIGH"],["Deliver","build · verify · fix"],["Retro",""]], src: ".claude/workflows/demo-run.js (sinh từ .hba-agents)" },
+      { name: "demo-plan", desc: "Spec, tham vấn song song, plan, kiểm", when: "Team mode ON… MEDIUM/HIGH", phases: [["Spec",""],["Consult",""],["Plan",""],["Check",""]], src: ".claude/workflows/demo-plan.js" },
+      { name: "demo-deliver", desc: "Build, verify, fix tới khi hết blocker/high", when: "Team mode ON… after Gate 1", phases: [["Build",""],["Verify",""],["Fix","≤ 3 vòng"]], src: ".claude/workflows/demo-deliver.js" },
     ],
     skills: [{ name: "team (command)", desc: "PM only: bật/tắt team mode", src: ".claude/commands/team.md" }],
-    agents: [{ name: "hba-frontend-engineer", desc: "Role HBA", src: ".claude/agents/" }, { name: "hba-qa-engineer", desc: "Role HBA", src: ".claude/agents/" }],
+    agents: [{ name: "demo-frontend-engineer", desc: "Role DEMO", src: ".claude/agents/" }, { name: "demo-qa-engineer", desc: "Role DEMO", src: ".claude/agents/" }],
     rules: [{ name: ".hba-agents/rules/git.md", desc: "Một worktree mỗi session, nhánh <prefix>/<desc> từ origin/develop", src: ".hba-agents/rules/git.md" }],
     mcp: [{ name: "gitlab", desc: "stdio", src: ".mcp.json" }],
   } },

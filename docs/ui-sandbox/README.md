@@ -466,7 +466,7 @@ only; buttons show a toast.
 
 `2026-11-25-agent-library.html`: draft for part 3a of item 3 (an agent library in ikeTerm). A Settings page,
 "Thư viện agent", lists workflows, skills, agents, rules and MCP servers (name and transport only, never a command, URL or token) by scope: Repo (read from the repo, never written), Global
-(`~/.claude`) and ikeTerm (empty until part 3c). Read-only; only workflows run. A repo that orchestrates itself (hba-fe:
+(`~/.claude`) and ikeTerm (empty until part 3c). Read-only; only workflows run. A repo that orchestrates itself (demo-fe:
 `.hba-agents/` and a Workflow hook; LES: `LES-AGENT.md`) is detected, and its Run button only sends the task as plain text
 to the repo's lead. The run dialog picks repo, workflow, the task, where (new worktree or an open tab), how (prefill or
 send now), shows the exact prompt, and for a LES repo's new worktree offers `les team on`. A third screen shows the three

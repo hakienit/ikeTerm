@@ -183,16 +183,16 @@ function show(v) {
 
 /* ---------- Shared mock data ---------- */
 const sources = [
-  { id: "jira", name: "Jira · HBA", kind: "issue", sub: "jql: assignee = me" },
+  { id: "jira", name: "Jira · DEMO", kind: "issue", sub: "jql: assignee = me" },
   { id: "ci", name: "GitLab CI", kind: "ci", sub: "pipeline develop" },
-  { id: "sentry", name: "Sentry", kind: "error", sub: "hba-fe prod" },
+  { id: "sentry", name: "Sentry", kind: "error", sub: "demo-fe prod" },
   { id: "cron", name: "Cron 09:00", kind: "cron", sub: "daily standup" },
 ];
 const sessions = [
-  { id: "figeca", repo: "hba-fe", status: "busy", wf: "hba-run", what: "▸ hba-deliver · 2 agent đang chạy", turns: ["", "ev", "", "a2a", "run"] },
-  { id: "saithe", repo: "hba-fe", status: "waiting", wf: "", what: "Permission: Bash(pnpm test)", turns: ["", "", "ev", "run"] },
-  { id: "review", repo: "hba-fe", status: "idle", wf: "", what: "Xong · review MR !231", turns: ["", "a2a"] },
-  { id: "api-leave", repo: "hba-be", status: "busy", wf: "", what: "prompt #4 · pnpm test:watch (nền)", turns: ["", "ev", "", "run"] },
+  { id: "figeca", repo: "demo-fe", status: "busy", wf: "demo-run", what: "▸ demo-deliver · 2 agent đang chạy", turns: ["", "ev", "", "a2a", "run"] },
+  { id: "saithe", repo: "demo-fe", status: "waiting", wf: "", what: "Permission: Bash(pnpm test)", turns: ["", "", "ev", "run"] },
+  { id: "review", repo: "demo-fe", status: "idle", wf: "", what: "Xong · review MR !231", turns: ["", "a2a"] },
+  { id: "api-cart", repo: "demo-be", status: "busy", wf: "", what: "prompt #4 · pnpm test:watch (nền)", turns: ["", "ev", "", "run"] },
   { id: "apam", repo: "ikeTerm", status: "busy", wf: "", what: "prompt #9 · les-review đang chạy", turns: ["", "", "", "", "", "", "", "", "run"] },
   { id: "sekoh", repo: "ikeTerm", status: "idle", wf: "", what: "Xong lượt", turns: ["", "", "msg"] },
 ];
@@ -201,16 +201,16 @@ const ago = (m) => now - m * 60000;
 // kind: ext (monitor from a source), a2a (agent → agent monitor), msg (SendMessage seen in a transcript)
 const links = [
   { id: "l1", kind: "ext", from: "jira", to: "figeca", name: "Jira: issue mới gán cho tôi", on: true, events: [
-    { at: ago(3), text: "HBA-812 Leave title typo → In Progress", status: "sent" },
-    { at: ago(140), text: "HBA-809 Calendar export lỗi", status: "sent" },
+    { at: ago(3), text: "DEMO-812 Button label typo → In Progress", status: "sent" },
+    { at: ago(140), text: "DEMO-809 Calendar export lỗi", status: "sent" },
   ] },
   { id: "l2", kind: "ext", from: "ci", to: "figeca", name: "CI develop failed", on: true, events: [
-    { at: ago(48), text: "Pipeline #8812 failed: e2e leave.spec.ts", status: "sent" },
+    { at: ago(48), text: "Pipeline #8812 failed: e2e cart.spec.ts", status: "sent" },
     { at: ago(52), text: "Pipeline #8811 failed: lint", status: "sent" },
     { at: ago(300), text: "Pipeline #8790 failed: typecheck", status: "sent" },
   ] },
-  { id: "l3", kind: "ext", from: "ci", to: "api-leave", name: "CI hba-be", on: true, events: [
-    { at: ago(22), text: "Pipeline #1203 failed: unit leave.service", status: "queued" },
+  { id: "l3", kind: "ext", from: "ci", to: "api-cart", name: "CI demo-be", on: true, events: [
+    { at: ago(22), text: "Pipeline #1203 failed: unit cart.service", status: "queued" },
   ] },
   { id: "l4", kind: "ext", from: "sentry", to: "saithe", name: "Sentry: lỗi mới", on: true, events: [
     { at: ago(2), text: "TypeError: cannot read 'days' of undefined (12 user)", status: "held" },
@@ -220,7 +220,7 @@ const links = [
     { at: ago(1500), text: "Tóm tắt việc hôm qua", status: "sent" },
   ] },
   { id: "l6", kind: "a2a", from: "figeca", to: "review", name: "Khi figeca xong lượt → review", when: "idle", on: true, events: [
-    { at: ago(95), text: "figeca đã xong lượt: build fix-leave-title", status: "sent" },
+    { at: ago(95), text: "figeca đã xong lượt: build fix-cart-title", status: "sent" },
   ] },
   { id: "l7", kind: "a2a", from: "review", to: "figeca", name: "Khi review xong lượt → figeca sửa finding", when: "idle", on: true, events: [
     { at: ago(70), text: "review đã xong lượt: 2 finding", status: "sent" },
@@ -288,19 +288,19 @@ renderOv();
 
 /* ---------- 2 · Flow with sources ---------- */
 const flowCols = [
-  { title: "#1 Sửa title Leave page", src: { kind: "you", text: "Bạn gõ" }, cards: [{ k: "Agent chính", t: "Sửa title Leave page", main: true, m: "Xong · 8.1k tok · 4 phút" }] },
-  { title: "#2 HBA-812 → In Progress", src: { kind: "ext", text: "← Jira · HBA-812 → In Progress", link: "l1" }, cards: [
-    { k: "Agent chính", t: "Đọc issue HBA-812, lập plan", main: true, m: "Xong · 12k tok · 6 phút" },
-    { k: "hba-solution-architect", t: "plan: LOW, 1 file", m: "Xong · 18k tok" },
+  { title: "#1 Sửa title Cart page", src: { kind: "you", text: "Bạn gõ" }, cards: [{ k: "Agent chính", t: "Sửa title Cart page", main: true, m: "Xong · 8.1k tok · 4 phút" }] },
+  { title: "#2 DEMO-812 → In Progress", src: { kind: "ext", text: "← Jira · DEMO-812 → In Progress", link: "l1" }, cards: [
+    { k: "Agent chính", t: "Đọc issue DEMO-812, lập plan", main: true, m: "Xong · 12k tok · 6 phút" },
+    { k: "demo-solution-architect", t: "plan: LOW, 1 file", m: "Xong · 18k tok" },
   ] },
   { title: "#3 Pipeline #8812 failed", src: { kind: "ext", text: "← GitLab CI · #8812 failed: e2e", link: "l2" }, cards: [
-    { k: "Agent chính", t: "Sửa e2e leave.spec.ts", main: true, m: "Xong · 9.4k tok · 5 phút" },
+    { k: "Agent chính", t: "Sửa e2e cart.spec.ts", main: true, m: "Xong · 9.4k tok · 5 phút" },
     { k: "→ handoff", t: "Xong lượt → monitor gửi sang review", handoff: true, m: "đã gửi · 95p trước", link: "l6" },
   ] },
   { title: "#4 review: 2 finding", src: { kind: "a2a", text: "← review khi xong lượt", link: "l7" }, cards: [
     { k: "Agent chính", t: "Sửa 2 finding của review", main: true, m: "Đang chạy · 3.2k tok", run: true },
-    { k: "SendMessage", t: "→ gửi tới apam: \"cần token hba-fe staging\"", send: true, m: "đã gửi · 4p trước", link: "l9" },
-    { k: "hba-qa-engineer", t: "qa: verify", m: "Đang chạy", run: true },
+    { k: "SendMessage", t: "→ gửi tới apam: \"cần token demo-fe staging\"", send: true, m: "đã gửi · 4p trước", link: "l9" },
+    { k: "demo-qa-engineer", t: "qa: verify", m: "Đang chạy", run: true },
   ] },
 ];
 let selCard = "3-0";
@@ -323,7 +323,7 @@ function renderFlowSide() {
   const [i, j] = selCard.split("-").map(Number), k = flowCols[i].cards[j];
   const l = k.link && links.find((x) => x.id === k.link);
   side.innerHTML = `<h3>${k.t}</h3><div class="mut">${k.k} · ${k.m}</div>
-    ${k.send ? `<div class="sec">Tool call</div><div class="q mono">SendMessage({ to: "apam", message: "cần token hba-fe staging…" })</div><div class="sec">Phía nhận</div><div class="mut" style="font-size:12px">apam nhận lúc 4p trước. Chưa kiểm transcript bên nhận ghi tin này thế nào; draft chỉ vẽ chiều gửi.</div>` : ""}
+    ${k.send ? `<div class="sec">Tool call</div><div class="q mono">SendMessage({ to: "apam", message: "cần token demo-fe staging…" })</div><div class="sec">Phía nhận</div><div class="mut" style="font-size:12px">apam nhận lúc 4p trước. Chưa kiểm transcript bên nhận ghi tin này thế nào; draft chỉ vẽ chiều gửi.</div>` : ""}
     ${k.handoff ? `<div class="sec">Monitor agent → agent</div><div class="q">${l.name}\nKhi: figeca xong lượt\nĐích: review · giao: tự động</div>${eventList(l)}` : ""}
     ${!k.send && !k.handoff ? `<div class="sec">Nguồn của prompt</div><div class="q">${flowCols[i].src.text}</div>` : ""}
     <div style="display:flex;gap:6px;margin-top:12px"><button class="b">Mở terminal</button>${l ? `<button class="b" id="toGraph">Xem trên sơ đồ</button>` : ""}</div>`;
@@ -338,8 +338,8 @@ const pos = {};
 // sources on the left; sessions grouped by repo in two columns
 sources.forEach((s, i) => pos[s.id] = { x: 30, y: 60 + i * 110, w: 170, h: 46 });
 const repoBoxes = [
-  { repo: "hba-fe", x: 330, y: 30, w: 220, h: 300 },
-  { repo: "hba-be", x: 330, y: 360, w: 220, h: 120 },
+  { repo: "demo-fe", x: 330, y: 30, w: 220, h: 300 },
+  { repo: "demo-be", x: 330, y: 360, w: 220, h: 120 },
   { repo: "ikeTerm", x: 700, y: 30, w: 230, h: 230 },
 ];
 for (const b of repoBoxes) sessions.filter((s) => s.repo === b.repo).forEach((s, i) => pos[s.id] = { x: b.x + 20, y: b.y + 34 + i * 88, w: b.w - 40, h: 50 });
