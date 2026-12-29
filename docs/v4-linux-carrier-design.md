@@ -283,11 +283,13 @@ This shows that the carrier works and that the expected refusals hold. **It does
 
 ### On a Linux machine of ours, before L-ON
 
+**All rows passed on 2026-12-29** (Ubuntu 24.04.5 arm64), Nix aside. M10 was run in the Linux app itself. CI runs the public tests on x86_64 and, on request, on arm64.
+
 **M1 to M6, M8 and M9 run on L-B as soon as the machine is there**: the tests call the runner by `way_out` and need no cap, so they do not wait for R10. M7 and M10 run on the commit of L-ON, built there and not pushed, and with it the five `carrier_` tests and M5 once more, this time with a real host that is killed. Security's nine measurements are M1 to M9; **M9 goes first**, since its answers can change the mounts. Each refusal has a control that works outside the fence; a control that does not work means NOT MEASURED, which is a failure.
 
 | | What | File |
 | - | ---- | ---- |
-| **M0** | **Done 2026-12-28, but for one point:** the first probe fails in state A and passes in state B, and the commands are in L-W. Left: the same after a restart of the machine | by hand |
+| **M0** | **Done 2026-12-29:** the first probe fails in state A and passes in state B, and the commands are in L-W. The same after a restart of the machine, an ordinary one and a hard one: passed 2026-12-29 | by hand |
 | **M1** | The `403` round trip and a listed domain, with `/bin/sh` as `dash` and as `bash` | public tests, `/bin/sh` changed on the machine |
 | **M2** | The same with Ubuntu's AppArmor restriction on: that is state B, so M1 there answers it | public tests |
 | **M3** | Refused: a path socket outside the mounts, an abstract socket, the machine's `127.0.0.1`, a direct IP address, an unlisted domain by the port and by the socket | public tests |
@@ -301,7 +303,7 @@ This shows that the carrier works and that the expected refusals hold. **It does
 
 - **The machine has two states.** **A**, as installed: the limit is on and there is no profile. **B**: the limit is on and the profile is loaded. M0 runs in A and then in B; M1 to M9 run in B, since nothing is fenced in A. M10 runs in both: in A the card names the limit and a pressed check reads "Không rào"; then B, a new approval, and the rest of M10. The third state, with the limit off, is CI's. The machine goes into it for one row only, the nested user namespace of M9: the limit off **and** the profile unloaded, since each of them refuses such a namespace by itself. After it both are put back, and the first probe is run again before anything else in state B.
 - **M9.** Each refused family has a control outside the fence that works. If a socket under a mounted folder can start work, that folder is hidden by name (L8) before the cap, and M1 to M8 are run again.
-- M10 can use the Desktop on the Mac with the Linux machine as a remote host. Then no Linux screen is needed. The Linux app itself is looked at in the Linux leg of the QA round (P8).
+- M10 needs the Linux app: "Xong" and the card are read there, not from a Mac.
 - CI has a real kernel and the real tools, so it already runs the public part. The private files stay away from it because its log is public.
 - One machine is one distribution. NixOS, WSL and an old `bwrap` stay unmeasured, and section 7 says what is expected. The Nix half of M9 needs a multi-user Nix on the machine and was not measured; security accepts the limit stated in 10.2 instead (2026-12-29). M9 is run again when the filter or the mounts change.
 
