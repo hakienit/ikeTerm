@@ -65,6 +65,12 @@ details.grp > summary small { color: var(--muted); font-weight: 400; margin-left
 .e2e-none { color: var(--waiting); }
 @media (max-width: 640px) { .flow dl { grid-template-columns: 1fr; } }
 </style>
+<script>
+  // a picture that was taken away says so until it is taken again
+  document.addEventListener("error", (e) => {
+    if (e.target.tagName === "IMG") e.target.replaceWith(Object.assign(document.createElement("p"), { textContent: "Ảnh đang chụp lại" }));
+  }, true);
+</script>
 </head>
 <body>
 <main>
