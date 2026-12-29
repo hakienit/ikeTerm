@@ -25,6 +25,7 @@ pub mod eventlog;
 pub mod evals;
 pub mod monitor_parse;
 pub mod grant;
+pub mod graph;
 pub mod plan;
 pub mod proxy;
 pub mod roles;

@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). Nothing is built. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
 
 ## Decided already, not asked again
 
@@ -633,9 +633,9 @@ It must still look at the code:
 
 ### 12.12 For the PM
 
-Nothing blocks V5-1. One question belongs to V5-6 and AC23, and can wait until then.
+Nothing blocks V5-1. The one question, which belongs to V5-6 and AC23, is answered.
 
-**P1. Quy trình rất lớn (hơn 200 nút, tức trên khoảng 8 giai đoạn mà giai đoạn nào cũng đầy 20 bước) có thêm được điều kiện và thử lại không?**
+**P1. (Answered by the PM, 2026-12-29: (a), no.) Quy trình rất lớn (hơn 200 nút, tức trên khoảng 8 giai đoạn mà giai đoạn nào cũng đầy 20 bước) có thêm được điều kiện và thử lại không?**
 
 - (a) Không. Quy trình đó vẫn lưu và chạy như hôm nay; lúc thêm điều kiện hoặc thử lại, trình sửa nói giới hạn là 200 nút. **Khuyến nghị:** giữ giới hạn đã chọn, và sơ đồ chỉ phải mượt tới 200 nút.
 - (b) Có. Nâng giới hạn lên 750 nút và 1.349 cạnh cho bằng quy trình lớn nhất hôm nay; sơ đồ phải đo và chạy được ở cỡ đó, thêm việc ở V5-5.

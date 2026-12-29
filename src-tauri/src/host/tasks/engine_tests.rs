@@ -98,6 +98,26 @@ fn open_gate(t: &Tasks, task: &str) -> Gate {
 }
 
 #[test]
+fn the_graph_of_a_run_is_the_one_of_its_start_whatever_becomes_of_the_workflow() {
+    use crate::host::graph::graph_of;
+    let (t, _log, d) = rig("graph-of-a-run");
+    let graph = graph_of(&save(&t, "wf-g", vec![stage("s1", Arrangement::Parallel, &[("a", "dev", HANG), ("b", "qa", HANG)])]));
+    let run = begin(&t, &d, "wf-g");
+    let of_run = || {
+        let snapshot: Value = serde_json::from_str(&t.store.wfrun_snapshot(&run.id).unwrap()).unwrap();
+        graph_of(&serde_json::from_value(snapshot["workflow"].clone()).unwrap())
+    };
+    assert_eq!(of_run(), graph);
+    let changed = graph_of(&save(&t, "wf-g", vec![stage("s2", Arrangement::Sequence, &[("c", "dev", HANG)])]));
+    assert!(changed != graph && of_run() == graph, "changed while it runs");
+    t.workflow_delete("wf-g").unwrap();
+    assert_eq!(of_run(), graph, "deleted while it runs");
+    t.wfrun_cancel(&run.id).unwrap();
+    wait_for("the run to end", || run_state(&t, &run.id) == WfState::Cancelled);
+    assert_eq!(of_run(), graph, "after it ended");
+}
+
+#[test]
 fn stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged() {
     let (t, log, d) = rig("cycle");
     std::fs::create_dir_all(d.join("skills/mine")).unwrap();
