@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30); the design of the later steps is not in this file yet.
 
 ## Decided already, not asked again
 
@@ -160,7 +160,7 @@ The node editor comes after V5 (Q1 a).
 
 Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, the design system is.
 
-- **AC17.** The page of a run in "Quy trình" offers "Danh sách" and "Sơ đồ" (Q7 a); "Danh sách" is as today. Check: Playwright.
+- **AC17.** The page of a run in "Quy trình" offers "Danh sách" and "Sơ đồ" (Q7 a); "Danh sách" is as today, but for a turning mark at "Đang chạy", which tells it from "Xong" by more than the word (EM, Đổi 2026-12-30). Check: Playwright.
 - **AC18.** "Sơ đồ" draws the run's graph: nodes and edges as the snapshot has them, each node with its name, role, state word of section 4, "Lần n/m" when it had more than one attempt, and its duration when it ended. A mocked run with one node in every state shows each word. Check: Playwright.
 - **AC19.** A pushed `wfrun.step`, `wfrun.round` or `gate.*` with the run's id changes the node on screen without a reload. The page reads on open, on a pushed event and on "Làm mới", not on a timer. Check: Playwright; the mocked host counts the reads.
 - **AC20.** A node opens a panel with: state and its reason (for "Đã bỏ qua": earlier failure, gate rejected, host restarted or condition), start, end, duration, each attempt, cost, turns, the input and the output. "Đầu vào" of an agent and of a fixer is the task it was given; the button "Xem toàn bộ" shows the whole prompt in its place: instruction, skills, task and the form of the answer (PM, 2026-12-29). Input and output are plain text: no link, no markup, and a control character the filter of AC66 left in is visible as its code. Check: Playwright with a tag and an address in the output, and with the button.
@@ -937,6 +937,8 @@ export type RunNodeText = { state: "ok" | "secrets_unread"; execution?: string; 
 
 - **`state`, `why` and `outcome` are text on the wire,** as the words of a check are: V5-6 and V5-7 add words, and a strict enum would make an older Desktop lose the whole canvas over one. The page shows a word it does not know as it came, in the plain badge.
 - **The names an owner wrote** (Roles, labels, checks) are not filtered: `wfrun.get`, `workflow.get` and `gate.list` give them to the same Desktop already. **Task texts are not in the answer** (12.11).
+- **The `why` of a skipped node:** a step has the reason of its own note, so `restarted` when a restart skipped it. A `fork` or a `join` has no note and takes the reason of its stage; after a restart that is `before` too.
+- **The panel of an `approval` or a `push`** shows the checks of its stage, with their state words, above its buttons (security's condition). They are `stages[].checks` of `wfrun.get`, which the page has already. Check: Playwright.
 - **No part of a node's text is in `wfrun.nodes`,** nor is it known there that there is one. A failed node with no `why` has its reason in the panel.
 
 Examples. `wfrun.nodes`:
@@ -1065,7 +1067,7 @@ The stage's own state is `S`, its round `R`.
 
 - `loop`: every step succeeded, `S` is running, and no fixer was made in round `R`;
 - `check`: every name of the node has the state `passed`;
-- `approval`: its gate is approved; `push`: its commit is on origin.
+- `approval`: its gate is approved; `push`: the push is done, by the engine's own test (`push_done_now`): the commit is on origin, nothing is going and nothing failed. With a pull request that failed the engine waits for a retry, so the node is not passed.
 
 The first one not passed is **where the stage stands**; those behind it are not reached.
 
@@ -1079,7 +1081,7 @@ The first one not passed is **where the stage stands**; those behind it are not 
 | defects_left | the loop, `defects_left` | `skipped`, `before` |
 | skipped, cancelled | the same word | the same word |
 
-**The reason (`why`)** is a fixed word, never the stored sentence: `before` (an earlier step or stage), `rejected`, `gate_before`, `restarted`, `result_gate` (a step that succeeded and whose result still waits for the owner, by a Grant), `not_pushed`, `nothing_to_push`, `push_failed`. It comes from the notes the engine writes as constants, compared as a whole. They are private in `engine.rs`, which is R1's, so the new file has them a second time, and a test that drives the engine to each of them holds the two together. Any other note gives no `why`.
+**The reason (`why`)** is a fixed word, never the stored sentence: `before` (an earlier step or stage), `rejected`, `gate_before`, `restarted`, `result_gate` (a step that succeeded and whose result still waits for the owner, by a Grant), `not_pushed`, `nothing_to_push`, `push_failed`. It comes from the fixed notes the engine writes, compared as a whole. `NOT_PUSHED` and `NOTHING_TO_PUSH` are public in `push.rs` and are used from there. The others are in `engine.rs`, which is R1's: the two of a rejected gate are private constants, the one of a restart is local to `lose_run`, and the two of an earlier step and an earlier stage stand where they are written. The new file has these a second time, and a test that drives the engine to each of them holds the two together. Any other note gives no `why`.
 
 The cases of 13.5:
 
