@@ -2,7 +2,6 @@
 //! it words anew turns a reason here silent and a test red.
 
 use super::*;
-use crate::git::review::tests::Repo;
 use crate::host::runtime::{cut_result, cut_text, CUT_MARK, RESULT_MAX, SUBTASKS_FENCE};
 
 /// Each node as `id state` or `id state why`.
@@ -25,6 +24,11 @@ fn until(t: &Tasks, run: &str, want: &str) {
     assert_eq!(shown(t, run), want);
 }
 
+/// Ends the pass of the engine that is going. Before a second host opens the store: a real restart leaves no pass of the old one writing.
+fn settle(t: &Tasks) {
+    drop(t.sched.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
 fn node(t: &Tasks, run: &str, id: &str) -> RunNode {
     t.wfrun_nodes(run).unwrap().nodes.into_iter().find(|n| n.id == id).unwrap()
 }
@@ -43,6 +47,8 @@ fn a_run_going_done_and_one_that_is_not_there() {
     assert_eq!((b.attempts, b.tries[0].outcome.as_str(), b.tries[0].ms), (1, "running", None));
     t.wfrun_cancel(&r.id).unwrap();
     until(&t, &r.id, "s1:.fork succeeded, s1:a succeeded, s1:b cancelled, s1:.join cancelled, s2:c cancelled");
+    // the node is cancelled at once, and its attempt ends a moment later
+    wait_for("the attempt of b to end", || node(&t, &r.id, "s1:b").tries[0].ended_at.is_some());
     assert_eq!(t.wfrun_nodes("wr-none").unwrap_err().code, ErrorCode::NotFound);
     // AC16: the events of a run are not what the nodes are read from
     let before = serde_json::to_string(&t.wfrun_nodes(&r.id).unwrap()).unwrap();
@@ -82,6 +88,7 @@ fn an_approval_waits_and_a_no_says_who_said_it() {
     // a gate that waits when the host starts again is rejected by the host
     let r = begin(&t, &d, "wf-g");
     open_gate(&t, &r.task_id);
+    settle(&t);
     let next = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events2"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     next.reconcile();
     until(&next, &r.id, "s1:a succeeded, s1:.gate failed restarted, s2:b skipped restarted");
@@ -110,7 +117,8 @@ fn a_run_lost_to_a_restart_says_so_and_its_attempt_has_no_end() {
     let fine = ok("fine", json!({}));
     save(&t, "wf-r", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", HANG), ("b", "qa", &fine)])]);
     let r = begin(&t, &d, "wf-r");
-    wait_for("a to run", || node(&t, &r.id, "s1:a").attempts == 1);
+    wait_for("a to run", || node(&t, &r.id, "s1:a").state == "running");
+    settle(&t);
     let next = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events2"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     next.reconcile();
     until(&next, &r.id, "s1:a failed restarted, s1:b skipped restarted");
@@ -129,7 +137,8 @@ fn a_restart_is_the_reason_of_what_ran_and_of_the_steps_only() {
     (s1.gate, s2.gate) = ("Go on?".into(), "Go on?".into());
     save(&t, "wf-r", vec![s1, s2]);
     let r = begin(&t, &d, "wf-r");
-    wait_for("a to run and b to end", || node(&t, &r.id, "s1:a").attempts == 1 && node(&t, &r.id, "s1:b").state == "succeeded");
+    wait_for("a to run and b to end", || node(&t, &r.id, "s1:a").state == "running" && node(&t, &r.id, "s1:b").state == "succeeded");
+    settle(&t);
     let next = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events2"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     next.reconcile();
     until(
@@ -178,6 +187,7 @@ fn a_manual_stage_is_one_node_that_waits_for_the_owner() {
 #[cfg(unix)]
 #[test]
 fn a_push_waits_says_that_it_failed_and_says_when_nothing_went() {
+    use crate::git::review::tests::Repo;
     let repo = Repo::new("nodes-push");
     repo.stub_gh();
     let (t, _, d) = rig("nodes-push");
@@ -186,20 +196,20 @@ fn a_push_waits_says_that_it_failed_and_says_when_nothing_went() {
     let mut s = stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)]);
     s.push = true;
     save(&t, "wf-p", vec![s, stage("s2", Arrangement::Sequence, &[("b", "qa", &fine)])]);
-    let start = || t.wfrun_start(&WfRunStart { workflow: "wf-p".into(), task: "t".into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+    let start = |repo: &Repo| t.wfrun_start(&WfRunStart { workflow: "wf-p".into(), task: "t".into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
     // a folder with nothing to send ends the stage with no gate
-    let r = start();
+    let r = start(&repo);
     until(&t, &r.id, "s1:a succeeded, s1:.push succeeded nothing_to_push, s2:b succeeded");
 
     std::fs::write(repo.path().join("c.txt"), "new\n").unwrap();
-    let r = start();
+    let r = start(&repo);
     let gate = open_gate(&t, &r.task_id);
     until(&t, &r.id, "s1:a succeeded, s1:.push waiting, s2:b pending");
     t.gate_decide(&GateDecide { id: gate.id, approve: false, ..Default::default() }, "desktop").unwrap();
     until(&t, &r.id, "s1:a succeeded, s1:.push succeeded not_pushed, s2:b succeeded");
 
     // the commit goes and the pull request is not made: the run still waits there, and a retry makes it
-    let r = start();
+    let r = start(&repo);
     let gate = open_gate(&t, &r.task_id);
     std::fs::write(repo.root.join("fail"), "").unwrap();
     let p = gate.push.clone().unwrap();
@@ -209,11 +219,14 @@ fn a_push_waits_says_that_it_failed_and_says_when_nothing_went() {
     t.gate_push_retry(&gate.id, "desktop").unwrap();
     until(&t, &r.id, "s1:a succeeded, s1:.push succeeded, s2:b succeeded");
 
-    // and a push that sends nothing
-    std::fs::write(repo.path().join("d.txt"), "new\n").unwrap();
-    let r = start();
+    // and a push that sends nothing, from a repo of its own: a git that records the push above in the tracking ref refuses that
+    // repo's branch before it looks for origin
+    let gone = Repo::new("nodes-push-gone");
+    gone.stub_gh();
+    std::fs::write(gone.path().join("d.txt"), "new\n").unwrap();
+    let r = start(&gone);
     let gate = open_gate(&t, &r.task_id);
-    std::fs::remove_dir_all(&repo.bare).unwrap();
+    std::fs::remove_dir_all(&gone.bare).unwrap();
     let p = gate.push.clone().unwrap();
     t.gate_decide(&GateDecide { id: gate.id, approve: true, head: Some(p.head), stamp: Some(p.stamp), text_hash: Some(p.text_hash) }, "desktop").unwrap();
     until(&t, &r.id, "s1:a succeeded, s1:.push waiting push_failed, s2:b pending");
