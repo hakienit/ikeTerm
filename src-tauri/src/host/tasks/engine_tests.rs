@@ -5,6 +5,8 @@ use crate::host::runtime::{AdapterCaps, RuntimeAdapter};
 use crate::host_proto::RunState as WfState;
 use crate::host::{NoObserver, RING_BYTES};
 
+mod record_tests;
+
 const OWN: &str = "SECRET-ROLE-WORDS write code";
 
 fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {

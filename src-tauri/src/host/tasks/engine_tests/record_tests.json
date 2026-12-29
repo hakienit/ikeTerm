@@ -1,0 +1,8455 @@
+{
+ "cancel": {
+  "audit": [
+   "key.created",
+   "wfrun.started",
+   "wfrun.cancelled",
+   "wfrun.resumed",
+   "gate.decided"
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "desktop",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Go on?",
+    "run": "<wr>",
+    "stage": "s1",
+    "state": "approved",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "cancelled",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "cancelled",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "cancelled"
+       }
+      ]
+     }
+    ],
+    "state": "cancelled",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "cancelled",
+     "task": "<tk>"
+    },
+    "type": "wfrun.cancelled"
+   },
+   {
+    "data": {
+     "at": "pending",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.resumed"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": "desktop",
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "approved"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.decided"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "done",
+     "task": "<tk>"
+    },
+    "type": "wfrun.done"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.cancelled",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "cancelled",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.resumed",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": "<time>",
+     "decidedBy": "desktop",
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "approved",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.decided",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.done",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "done",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "checks": {
+  "audit": [
+   "key.created",
+   "wfrun.started",
+   "gate.decided"
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "desktop",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Go on?",
+    "run": "<wr>",
+    "stage": "s1",
+    "state": "approved",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "rec",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "checkFixes": [
+       "<tk>"
+      ],
+      "checks": [
+       {
+        "exitCode": 1,
+        "fenced": "<fenced>",
+        "id": "<ck>",
+        "name": "test",
+        "state": "failed"
+       }
+      ],
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "rec",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "checkFixes": [
+       "<tk>"
+      ],
+      "checks": [
+       {
+        "exitCode": 0,
+        "fenced": "<fenced>",
+        "id": "<ck>",
+        "name": "test",
+        "state": "passed"
+       }
+      ],
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "rec",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "checkFixes": [
+       "<tk>"
+      ],
+      "checks": [
+       {
+        "exitCode": 0,
+        "fenced": "<fenced>",
+        "id": "<ck>",
+        "name": "test",
+        "state": "passed"
+       }
+      ],
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "rec",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: t"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": "desktop",
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "approved"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: t"
+    },
+    "type": "gate.decided"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "done",
+     "task": "<tk>"
+    },
+    "type": "wfrun.done"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": "<time>",
+     "decidedBy": "desktop",
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "approved",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.decided",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.done",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "done",
+     "taskId": "<tk>",
+     "ticket": "",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: t",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "defects left": {
+  "audit": [
+   "key.created",
+   "wfrun.started"
+  ],
+  "gates": [],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": "a",
+        "task": "<tk>"
+       },
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s1",
+      "round": 1,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "rev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": "a",
+        "task": "<tk>"
+       },
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s1",
+      "note": "1 blocker or high findings are left after 1 rounds of fixes",
+      "round": 1,
+      "state": "defects_left",
+      "steps": [
+       {
+        "id": "a",
+        "role": "rev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "note": "an earlier stage did not go through",
+      "round": 0,
+      "state": "skipped",
+      "steps": [
+       {
+        "id": "b",
+        "note": "an earlier stage did not go through",
+        "role": "dev",
+        "state": "skipped"
+       }
+      ]
+     }
+    ],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.round"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "defects_left",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "skipped",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "failed",
+     "task": "<tk>"
+    },
+    "type": "wfrun.failed"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.round",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.failed",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "failed",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "no steps": {
+  "audit": [
+   "key.created",
+   "wfrun.started",
+   "gate.decided"
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "desktop",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Go on?",
+    "run": "<wr>",
+    "stage": "s1",
+    "state": "approved",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": []
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": []
+     }
+    ],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": "desktop",
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "approved"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.decided"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "done",
+     "task": "<tk>"
+    },
+    "type": "wfrun.done"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": "<time>",
+     "decidedBy": "desktop",
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "approved",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.decided",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.done",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "done",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "nothing to push": {
+  "audit": [
+   "key.created",
+   "wfrun.started"
+  ],
+  "gate lines": [],
+  "gate pushes": [],
+  "gates": [],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "note": "nothing to push",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "done",
+     "task": "<tk>"
+    },
+    "type": "wfrun.done"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 1
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.done",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 1
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "done",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "order": {
+  "audit": [
+   "key.created",
+   "wfrun.started",
+   "gate.decided",
+   "wfrun.stage_done"
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "desktop",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Go on?",
+    "run": "<wr>",
+    "stage": "s3",
+    "state": "approved",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "pending"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "pending"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": "e",
+        "task": "<tk>"
+       },
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s3",
+      "round": 1,
+      "state": "running",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {
+     "commit": "the-fix"
+    },
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": "e",
+        "task": "<tk>"
+       },
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s3",
+      "round": 1,
+      "state": "running",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {
+     "commit": "the-fix"
+    },
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 3,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": "e",
+        "task": "<tk>"
+       },
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s3",
+      "round": 1,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "m",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {
+     "commit": "the-fix"
+    },
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 4,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "d",
+        "role": "qa",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "loopTasks": [
+       {
+        "round": 0,
+        "step": "e",
+        "task": "<tk>"
+       },
+       {
+        "round": 0,
+        "step": ".fix",
+        "task": "<tk>"
+       }
+      ],
+      "manual": false,
+      "name": "Stage s3",
+      "round": 1,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "e",
+        "role": "rev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s4",
+      "manual": true,
+      "name": "Stage s4",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "m",
+        "note": "checked by hand",
+        "role": "dev",
+        "state": "succeeded"
+       }
+      ]
+     }
+    ],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {
+     "commit": "the-fix"
+    },
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "c",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "d",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "c",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "d",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "step": "e",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "step": "e",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.round"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "step": "e",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "step": "e",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": "desktop",
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "approved"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.decided"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s4",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s4",
+     "state": "running",
+     "step": "m",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s4",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "done",
+     "task": "<tk>"
+    },
+    "type": "wfrun.done"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 4,
+     "total": 4
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {
+     "commit": "the-fix"
+    },
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.round",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": "<time>",
+     "decidedBy": "desktop",
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "approved",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.decided",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 3,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 3,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 3,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 4,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.done",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 4,
+      "total": 4
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "done",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "push rejected": {
+  "audit": [
+   "key.created",
+   "wfrun.started",
+   "gate.decided"
+  ],
+  "gate lines": [
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "run": "<wr>",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": "desktop",
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "run": "<wr>",
+      "state": "rejected"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.decided"
+   }
+  ],
+  "gate pushes": [
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Push",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": "<time>",
+     "decidedBy": "desktop",
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Push",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "rejected",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.decided",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "desktop",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Push",
+    "run": "<wr>",
+    "stage": "s1",
+    "state": "rejected",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "note": "not pushed",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "note": "not pushed",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "done",
+     "task": "<tk>"
+    },
+    "type": "wfrun.done"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "done",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.done",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "done",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>/work",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "restart": {
+  "audit": [
+   "key.created",
+   "wfrun.started"
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "host",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Go on?",
+    "run": "<wr>",
+    "stage": "s1",
+    "state": "rejected",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "note": "the host restarted",
+      "round": 0,
+      "state": "failed",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "note": "the host restarted",
+      "round": 0,
+      "state": "skipped",
+      "steps": [
+       {
+        "id": "b",
+        "note": "the host restarted",
+        "role": "dev",
+        "state": "skipped"
+       }
+      ]
+     }
+    ],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "failed",
+     "task": "<tk>"
+    },
+    "type": "wfrun.failed"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 0,
+     "total": 2
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.failed",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 2
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "failed",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ },
+ "resume": {
+  "audit": [
+   "key.created",
+   "wfrun.started",
+   "wfrun.resumed",
+   "gate.decided"
+  ],
+  "gates": [
+   {
+    "createdAt": "<time>",
+    "decidedAt": "<time>",
+    "decidedBy": "desktop",
+    "execution": null,
+    "id": "<gt>",
+    "kind": "stage",
+    "label": "Go on?",
+    "run": "<wr>",
+    "stage": "s3",
+    "state": "rejected",
+    "taskId": "<tk>"
+   }
+  ],
+  "get": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "note": "a step did not go through",
+      "round": 0,
+      "state": "failed",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "failed",
+        "task": "<tk>"
+       },
+       {
+        "id": "c",
+        "note": "an earlier step did not go through",
+        "role": "dev",
+        "state": "skipped"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "note": "an earlier stage did not go through",
+      "round": 0,
+      "state": "skipped",
+      "steps": [
+       {
+        "id": "d",
+        "note": "an earlier stage did not go through",
+        "role": "dev",
+        "state": "skipped"
+       }
+      ]
+     }
+    ],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       },
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "d",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 1,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "pending",
+      "steps": [
+       {
+        "id": "d",
+        "role": "dev",
+        "state": "pending"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "d",
+        "role": "dev",
+        "state": "running",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "round": 0,
+      "state": "running",
+      "steps": [
+       {
+        "id": "d",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "running",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   },
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [
+     {
+      "id": "s1",
+      "manual": false,
+      "name": "Stage s1",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "a",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "manual": false,
+      "name": "Stage s2",
+      "round": 0,
+      "state": "succeeded",
+      "steps": [
+       {
+        "id": "b",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       },
+       {
+        "id": "c",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     },
+     {
+      "id": "s3",
+      "manual": false,
+      "name": "Stage s3",
+      "note": "the user rejected the gate of the stage",
+      "round": 0,
+      "state": "failed",
+      "steps": [
+       {
+        "id": "d",
+        "role": "dev",
+        "state": "succeeded",
+        "task": "<tk>"
+       }
+      ]
+     }
+    ],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "lines": [
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.started"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "step": "a",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s1",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "failed",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "skipped",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "c",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "failed",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "skipped",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "failed",
+     "task": "<tk>"
+    },
+    "type": "wfrun.failed"
+   },
+   {
+    "data": {
+     "at": "pending",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.resumed"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "b",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "c",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "step": "c",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s2",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "running",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "step": "d",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "at": "succeeded",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "step": "d",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": null,
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "pending"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.created"
+   },
+   {
+    "data": {
+     "gate": {
+      "decidedBy": "desktop",
+      "execution": null,
+      "id": "<gt>",
+      "kind": "stage",
+      "state": "rejected"
+     },
+     "task": "<tk>",
+     "title": "Flow wf: IKE-9"
+    },
+    "type": "gate.decided"
+   },
+   {
+    "data": {
+     "at": "failed",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "running",
+     "task": "<tk>"
+    },
+    "type": "wfrun.step"
+   },
+   {
+    "data": {
+     "run": "<wr>",
+     "state": "failed",
+     "task": "<tk>"
+    },
+    "type": "wfrun.failed"
+   }
+  ],
+  "list": [
+   {
+    "createdAt": "<time>",
+    "decidedBy": "desktop",
+    "endedAt": "<time>",
+    "id": "<wr>",
+    "name": "Flow wf",
+    "progress": {
+     "done": 2,
+     "total": 3
+    },
+    "settings": {
+     "maxParallel": 2,
+     "runtime": "fake"
+    },
+    "stages": [],
+    "state": "failed",
+    "taskId": "<tk>",
+    "ticket": "IKE-9",
+    "trace": {},
+    "workflowId": "wf"
+   }
+  ],
+  "pushes": [
+   {
+    "execution": null,
+    "kind": "wfrun.started",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 0,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.failed",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "failed",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.resumed",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 1,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": null,
+     "decidedBy": null,
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "pending",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.created",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "gate": {
+     "createdAt": "<time>",
+     "decidedAt": "<time>",
+     "decidedBy": "desktop",
+     "execution": null,
+     "id": "<gt>",
+     "kind": "stage",
+     "label": "Go on?",
+     "run": "<wr>",
+     "stage": "s3",
+     "state": "rejected",
+     "taskId": "<tk>"
+    },
+    "kind": "gate.decided",
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.step",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "running",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   },
+   {
+    "execution": null,
+    "kind": "wfrun.failed",
+    "run": {
+     "createdAt": "<time>",
+     "decidedBy": "desktop",
+     "endedAt": "<time>",
+     "id": "<wr>",
+     "name": "Flow wf",
+     "progress": {
+      "done": 2,
+      "total": 3
+     },
+     "settings": {
+      "maxParallel": 2,
+      "runtime": "fake"
+     },
+     "stages": [],
+     "state": "failed",
+     "taskId": "<tk>",
+     "ticket": "IKE-9",
+     "trace": {},
+     "workflowId": "wf"
+    },
+    "task": {
+     "createdAt": "<time>",
+     "cwd": "<cwd>",
+     "decidedBy": "desktop",
+     "desired": "active",
+     "id": "<tk>",
+     "legacy": null,
+     "observed": "new",
+     "prompt": "",
+     "repo": null,
+     "runRoot": true,
+     "title": "Flow wf: IKE-9",
+     "updatedAt": "<time>"
+    },
+    "type": "task_event"
+   }
+  ]
+ }
+}
