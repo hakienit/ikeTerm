@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1 and section 13 the design of V5-2 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
 
 ## Decided already, not asked again
 
@@ -115,7 +115,7 @@ A **node** is a step, a fork or join, a fix loop, an approval, a push approval, 
 | Step | Part | What | Size | Needs |
 | ---- | ---- | ---- | ---- | ----- |
 | V5-1 | a | The graph record, validation, and the conversion of a stage chain (host) | M | D7, D-V05-4, **V4-5** (the check node) |
-| V5-2 | a | The engine runs every stage chain as a graph, no behaviour change | L, **high risk** | V5-1, **V4-5 and the fixes of V4-7** |
+| V5-2 | a | The engine runs every stage chain as a graph, no behaviour change | L, **high risk** (Đổi 2026-12-29: M in three parts, the risk stays high, 13.2) | V5-1, **V4-5 and the fixes of V4-7** |
 | V5-3 | a | Node id in events; the host's read of a node's facts and text | M | V5-2 |
 | V5-4 | a | QA round of V5a | S | V5-1 to V5-3, except AC3, AC6 and AC68 (part B, checked in V5-9; Đổi 2026-12-29) |
 | V5-5 | b | The canvas of a run (Desktop) | M to L | V5-3 |
@@ -141,9 +141,9 @@ The node editor comes after V5 (Q1 a).
 
 ### V5-2: the engine, no behaviour change
 
-- **AC7.** Every engine test that exists before V5-2 passes unchanged (`cargo test --manifest-path src-tauri/Cargo.toml --lib engine`, `--lib workflow`, `--lib orchestrator`), and the four scenarios of `e2e-real/workflows.spec.ts` pass against the fake adapter (that file is the QA engineer's). A test is not changed to make it pass; a change to a test is listed in the ticket. Check: those commands.
+- **AC7.** Every engine test that exists before V5-2 passes unchanged (`cargo test --manifest-path src-tauri/Cargo.toml --lib engine`, `--lib workflow`, `--lib orchestrator`), and the scenarios of `e2e-real/workflows.spec.ts` (five on 2026-12-29) pass against the fake adapter (that file is the QA engineer's). A test is not changed to make it pass; a change to a test is listed in the ticket. Check: those commands.
 - **AC8.** For a fixed fake-adapter run (sequence, parallel, fix loop with two rounds, a stage gate, a manual stage, a push stage), `wfrun.get`, `wfrun.list`, every push and every `wfrun.*` event have the same fields and values as before V5-2, apart from fields this spec adds. Check: a protocol test against a JSON recorded before the change.
-- **AC9.** A run that was `failed` or `cancelled` before the upgrade (no graph snapshot) resumes with "Chạy tiếp" and ends as it would have. Check: a Rust test on a store of the step before.
+- **AC9.** A run that was `failed` or `cancelled` before the upgrade (no graph snapshot) resumes with "Chạy tiếp" and ends as it would have. Check: a Rust test on a run stored as `main` wrote it before V5-2 (Đổi 2026-12-29: V5-2 has no store step, 13.4).
 - **AC10.** At host start a run with no retry policy behaves as in V0-4 section 8: running steps and stages fail, pending ones are skipped, note "the host restarted", the run fails, its pending stage gates are rejected by `host`; nothing is started. Check: a Rust test.
 
 ### V5-3: node events and the host's read
@@ -347,7 +347,7 @@ Read from the code of that day; nothing was run. What V4-5 changed since is mark
 
 1. **V4 to its end.** Đổi 2026-12-29: V4-1 to V4-6 are on `main` (V4-5 at `44a0bb39`). Left are checks on Linux and V4-7, the QA round with the PM. `Stage` has `checks` (names of a check list), and the engine runs them.
 2. **Q8.** Đổi 2026-12-29: built in V4-5 as `workflow.put` (cap `workflow.put`) and the button "Lưu lên host". A workflow whose stages have checks is sent only to a host that lists `workflow.checks`.
-3. **V5-1**, then **V5-2**. Đổi 2026-12-29: V4-5 fixed the check node (12.3). V5-2 changes the files V4-5 changed (`host/tasks/engine.rs`, `engine/stage_checks.rs`, the store steps), so a fix of V4-7 there and V5-2 never go side by side. The recording of AC8 is made after the fixes of V4-7 and committed before V5-2 changes a line.
+3. **V5-1**, then **V5-2**. Đổi 2026-12-29: V4-5 fixed the check node (12.3). V5-2 changes the files V4-5 changed (`host/tasks/engine.rs`, `engine/stage_checks.rs`, the store steps), so a fix of V4-7 there and V5-2 never go side by side (Đổi 2026-12-29: by the design of section 13 V5-2 changes `engine.rs` and `host/graph.rs` only). The recording of AC8 is made after the fixes of V4-7 and committed before V5-2 changes a line.
 4. **V5-3**, **V5-4** (QA of V5a), **V5-5**, **V5-6**, **V5-7**, **V5-8**, **V5-9**. V5-8 needs only V5-5, so it can go before V5-7.
 
 The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the new engine. If V5-2 is late, V5-3 and V5-5 can be built on today's engine; the EM decides that then.
@@ -639,3 +639,169 @@ Nothing blocks V5-1. The one question, which belongs to V5-6 and AC23, is answer
 
 - (a) Không. Quy trình đó vẫn lưu và chạy như hôm nay; lúc thêm điều kiện hoặc thử lại, trình sửa nói giới hạn là 200 nút. **Khuyến nghị:** giữ giới hạn đã chọn, và sơ đồ chỉ phải mượt tới 200 nút.
 - (b) Có. Nâng giới hạn lên 750 nút và 1.349 cạnh cho bằng quy trình lớn nhất hôm nay; sơ đồ phải đo và chạy được ở cỡ đó, thêm việc ở V5-5.
+
+## 13. V5-2: the design (architect, 2026-12-29)
+
+Read from `main` at `7685aa05`; nothing was run. Line numbers are of that commit. It covers AC7 to AC10. Paths are under `src-tauri/src/`; `engine.rs` is `host/tasks/engine.rs`.
+
+**In short:** V5-2 is smaller than section 6 says. It is one recording and two small changes, each of which lands alone and is taken back alone. There is no second engine, no store step and no new row.
+
+### 13.1 What decides today what runs next
+
+| Decision | Where | After V5-2 |
+| -------- | ----- | ---------- |
+| Which stage is in hand: the first row that is not `succeeded` | `engine_pass`, `engine.rs:921-935` | stays: the rows of the run |
+| Which steps may start: in a sequence all before are done, in parallel a place is free | `stage_pass`, `:986-998` and `:1026-1029` | **the graph** (part B); the most at once stays the engine's |
+| A person does the stage (`manual`) | `:961`, `manual_pass` `:1077` | stays: the kind of the stage, which `graph_of` reads too |
+| Findings go to the fixer, then the steps run again, or `defects_left` | `after_steps` `:1089`, `fix_pass` `:1109`, `wfstage_next_round` `host/store.rs:1909` | stays: rounds and answers |
+| After the steps: the checks, then the push gate or the approval, never both | `finish_stage` `:1163-1208` | **the list the graph is drawn from** (part C) |
+| What a check does that did not pass, and the share of rounds | `stage_checks_pass`, `engine/stage_checks.rs:113-165` | stays |
+| The stage before lets this one in (`after_result` of a Grant) | `enter_stage` `:1050`, `stage_ready` `:1318` | stays: a Grant is not in the workflow |
+| What is skipped when a stage fails | `stage_pass` `:1032-1041`, `fail_run` `:1271` | stays |
+| Where "Chạy tiếp" begins, and what runs again | `wfrun_resume` `:564`, `:636-645`; `host/store.rs:2070` | stays |
+| What a restart and a cancel end | `lose_run` `:1286`, `wfrun_end` `:697` | stays |
+
+**Why the order of the stages stays with the rows.** The rows are made at the start from the list `workflow.stages` (`:365-369`), and `graph_of` walks the same list. The list on the page, an older host, a restart, a cancel and "Chạy tiếp" all read the rows. An engine that took the order from the edges would add a second truth beside the rows and could delete none. A test holds that the two are the same (13.6).
+
+**The state of a node is not stored.** A step has a row. A loop, a check, an approval and a push have none: their state is what the handlers work out, and working it out writes (`gate_ensure_stage` makes the gate, `finish_stage` writes the trace). So there is no pure "state of every node" the engine could ask for, and the graph is asked only for what it can say without a side effect.
+
+### 13.2 The way taken
+
+| Option | What it means | |
+| ------ | ------------- | - |
+| A. A node engine, with a row for each node | a store step, two records of one run, every reader changed or fed twice, a one-way upgrade | not taken |
+| **B. The engine asks the graph's code for the two orders inside a stage** | the arrangement and the order at the end of a stage each stand in one place, `host/graph.rs` | **taken** |
+| C. No change; a test compares the drawing with the engine | nothing can break; two places say the order, for good | the way back, if B is taken back |
+
+B keeps D7 and D-V05-4: a stage chain is run by what its graph says, and the shape on the canvas cannot say another order than the one that ran. It does not make the engine ready for a graph of any shape. Nothing in V5 asks for that: a graph that is not a stage chain is refused (12.4), a condition may not stand where a stage has an approval, a push, a wait or checks (AC35), and a retry belongs to a step. The node editor, after V5, is the first to need more.
+
+**Part A. The recording.** Tests only (13.5). It lands before any line of the engine changes.
+
+**Part B. Steps by the edges.** One pure function in `host/graph.rs`:
+
+```rust
+/// The nodes that may go on: not done themselves, and every edge into them comes from a node that is done. In the order of `g.nodes`.
+/// A node counts as done only when `done` says so AND every node with an edge into it counts as done.
+/// The back edge of a fix loop is left out, by the rule of `validate_graph`. No error, no panic, on any graph.
+pub fn ready<'a>(g: &'a Graph, done: &dyn Fn(&GraphNode) -> bool) -> Vec<&'a GraphNode>
+```
+
+- One walk over `g.nodes` in its order. An edge that comes from a later node, and is not a loop's back edge, leaves its node not ready: a graph in a wrong order waits, it does not run.
+- `stage_pass` makes `graph_of(&ctx.workflow)` when a step is still `pending`, and gives as `done`: every node of a stage whose row is `succeeded`; in the stage in hand, an `agent` whose step is `succeeded`, a `fork` and a `join`; nothing else.
+- The loop over the steps keeps its order. A pending step starts when its node is ready **and** `going < ctx.max_parallel`. In a sequence only one node is ever ready and none is going, and `max_parallel` is at least 1, so the second test changes nothing there.
+- **Deleted from `engine.rs`:** `let parallel`, the two-armed `may`, the `continue` or `break` after it and the `if !parallel { break }` at the end of the loop. The engine reads `Arrangement` no more.
+- The graph is made in the pass and not kept in `RunCtx`, so there is no copy to go stale. It copies the task texts (a workflow is at most 256 KiB); the pass copies the whole `RunCtx` already. Not measured.
+
+**Part C. The end of a stage by the list the graph is drawn from.** `graph_of` has the rule for what follows the steps; it moves into a function of its own that both use:
+
+```rust
+/// What follows the steps of a stage, in order: its fix loop (not in a manual stage), its checks, then a push approval or an approval.
+/// Of the stage alone: a stage with no steps has these too, though `graph_of` draws no node for it.
+pub fn tail(s: &Stage) -> Vec<GraphNode>
+```
+
+- `finish_stage` keeps its name, arguments and place, merges the trace as today, then walks `tail(def)` with a `match` on the kind: `Check` is `stage_checks_pass`, `Push` and `Approval` are the two blocks there are. `Loop` does nothing here: `after_steps` settled the rounds, and must do so **before** the trace is merged, because the trace of a round with blocking findings is not merged today. `Agent`, `Fork`, `Join` and `Wait` are never in the list and fail the stage. **There is no `_` arm**, so a new kind does not compile until someone decides what it does.
+- `Succeeded` is written only after the walk is through, or by the `Push` arm, which is the last there can be.
+- **Deleted from `engine.rs`:** the tests `!def.checks.is_empty()`, `def.push` and `!def.gate.trim().is_empty()`, which said the order and "one gate" a second time. The label comes from the node.
+- **Left as it is:** `after_steps` reads `def.fix_loop` for the fixer and the rounds, and `stage_checks.rs` for its budget. That is data, not order.
+
+**A stage with no steps** (no save lets one in; only a damaged store has one) runs its checks and its gate today, because "every step succeeded" is true of none. Part C keeps that: `tail` is made from the stage and not from the drawn nodes. Taking the drawn nodes would pass over its gate. `push_done_tests` in `engine.rs:1526` calls `finish_stage` with such a stage, so it holds this.
+
+### 13.3 If less is wanted
+
+A alone is worth having: V5-3 and V5-6 change the same file and need it. B and C do not need each other, and C is the one that touches the approval, the push and the required checks. If security or the EM wants C left out, the recording of 13.5 (run 1) still holds that the drawn order is the order that ran.
+
+### 13.4 Runs in progress, and the store
+
+- **What the store holds** of a run: its snapshot `{workflow, roles[, agents]}`, a row for each stage (state, note, round, checks) and step, its Tasks with their round, its gates. V5-2 changes none of it, neither a value nor a meaning. **No store step, no floor, nothing one-way.**
+- **An update while a run goes.** How the steps run is in memory only (`RunCtx`), so the new host fails the run as today (AC10), and "Chạy tiếp" goes on from the snapshot (AC9).
+- **A run that failed or was cancelled before** has everything the new code reads: the graph is made from the snapshot's workflow.
+- **An older host on the same store** opens it and goes on with every run, also one V5-2 started. So the release can be taken back.
+
+### 13.5 What holds each behaviour today, and what is recorded first
+
+Tests without a file are in `host/tasks/engine_tests.rs`, by line. All stay unchanged (AC7).
+
+| Behaviour | Tests on `main` | Recorded before the change |
+| --------- | --------------- | -------------------------- |
+| Order, parallel | 121, 176, 209, 265, 404; `places_tests.rs` 327, 402, 1482, 1513 | run 1 |
+| Resume | 1429, 1465, 1514, 1532, 1943; with checks 3119, 3348, 3602, 3834, 3861; snapshot bytes 2557; `places_tests.rs` 665, 1593 | run 2, then resumed (AC9) |
+| Restart | 325, 2009; with checks 3643, 3664 | run 3. **No test I found restarts a host while a stage gate waits, which AC10 asks for:** this one does |
+| Cancel | 303, 228, 756, 2372, 3196, 3269, 3404 | run 4, at a waiting gate, then resumed |
+| Fix loop | 687, 740, 772, 791, 2201, 2812, 2829 | run 1 (two rounds); run 5 ends `defects_left` |
+| Approvals | 802, 890, 1492, 3834; `after_result` 440 | run 1 approved; run 2 rejected in a later stage |
+| Push gates | `push_tests.rs` 96, 202, 220, 342, 590, 797, 884, 934, 978 | run 6 |
+| Checks that wait | 3059, 3076, 3094, 3144, 3158, 3390, 3436, 3548, 3577 | run 7: a check fails, its fixer runs, the check passes, then the gate |
+| Stop and re-arm | 1729, 1852, 1914, 3436, 3622; `places_tests.rs` 571 | none: the tests hold it, and V5-2 does not touch the path |
+
+The runs:
+
+1. In one workflow: a sequence; a parallel stage; a fix loop with two rounds that ends in a gate, approved; a manual stage, closed with words.
+2. A step fails in the second stage: the rest is skipped. "Chạy tiếp", then the gate of a later stage is rejected.
+3. A host stops with a run waiting at a stage gate, and the next one starts.
+4. A cancel at a stage gate; "Chạy tiếp" asks the gate again.
+5. Findings left after the last round.
+6. A stage with `push` and nothing to push (three systems), and one whose push gate is rejected (unix, as the tests there). An approved push stays with `push_tests.rs:96`.
+7. A stage with a fix loop, checks and a gate.
+8. A stage with no steps and a gate, written to the store as it is: it waits at its gate.
+
+**For each run, one JSON:** `wfrun.get` at each point where the run waits and at its end, `wfrun.list`, the pushes and the event lines `wfrun.*` and `gate.*` in their order, `gate.list`, and the kinds of the audit rows in their order.
+
+- **Where:** `host/tasks/engine_tests/record_tests.rs`, a child of `engine_tests` (one line `mod record_tests;` there), since `masked`, `rig`, `checked` and the adapters are private to it. The name ends in `_tests.rs`, or the scans of `switch.rs` and `audit.rs` read it as production code. The JSON is a file beside it, read with `include_str!` and compared as values, so line ends on Windows do not matter.
+- **What is masked:** what `masked` masks, and the ids of check rows, which it does not know. Of an event line only `type` and `data` are taken. Of a push gate `push` is left out: its content belongs to `git/review.rs`, where other work goes on.
+- **One order every time:** in the parallel stage the adapter holds both steps; the test lets the second end only after it read the first as succeeded. A delay is not enough. `gate.decided` is announced before the pass it asks for (`host/tasks.rs:705-709`), so it stands in one list with the lines of the run; for run 6, where a push thread writes too, `gate.*` is a list of its own. `wfrun.updated` is left out: how often it comes depends on the clock. The recording is run 50 times on one machine and once by CI on the three systems **before** part B starts; a recording that differs between two runs of the same code proves nothing.
+- It is never made again to make a change pass. V5-3 adds its key to it and nothing else.
+
+### 13.6 Tasks
+
+| Task | Owner | Size, tier | Files | Covers | After |
+| ---- | ----- | ---------- | ----- | ------ | ----- |
+| **R0** The recording | rust | M, standard | `host/tasks/engine_tests/record_tests.rs` and its JSON (new), `host/tasks/engine_tests.rs` (one line) | AC8, AC9, AC10 | now |
+| **R1** Parts B and C, in two commits | rust | M, **critical** | `host/graph.rs`, `host/tasks/engine.rs` | AC7, AC8 | R0 on `main`, CI green on the three systems |
+| **Q** The five scenarios of the real app | qa | S | `e2e-real/workflows.spec.ts`, run and not changed | AC7 | R1 |
+| **SR** | security | | read only: 13.7 | | before each commit of R1 |
+| **CR** | code review | | read only | all | R0, and each commit of R1 |
+| **E** | EM | S | `HANDOFF.md`, `docs/frd/` | | R1 |
+
+**R1 in two commits:** (1) part B; (2) part C, begun only when (1) is on `main` with CI green on the three systems. Each is taken back alone. There is no contract between two sides: no command, event, type of the wire or page changes. The module comment of `engine.rs` (lines 7 to 10) says after R1 what the graph decides.
+
+- **Part B, tests in `host/graph.rs`:** `ready` over a table: a sequence with 0, 1 and all steps done; a parallel stage; a second stage before and after the first is done; in a sequence, a step that says done behind one that is not does not count; in a parallel stage, a step done beside one that is not does count; the back edge of a loop holds nothing; an edge from a later node waits. And: the ids of `graph_of(w).stages`, and the order in which its nodes reach the stages, are those of `w.stages`.
+- **Part C, tests:** the table of AC1 passes unchanged (`graph_of` uses `tail`); `tail` of a stage with no steps has its checks and its gate.
+- **V5-3 comes after R1:** it changes `announce_run` in the same file.
+- **Beside other work:** nothing here touches `git/hardened.rs` or `git/review.rs`. R0 uses the test repo of `git/review.rs` (`Repo`) and does not change it.
+
+| Criterion | Test |
+| --------- | ---- |
+| AC7 | the suites below, unchanged; Q |
+| AC8 | runs 1, 5, 6, 7 and 8 against the JSON |
+| AC9 | runs 2 and 4, resumed; the snapshot's bytes are held by the literal of `engine_tests.rs:2557`. There is no older store to build: V5-2 has no store step |
+| AC10 | run 3 |
+
+**Checks:** `scripts/rust-test.sh --lib <name>`. While working: `graph`, `engine`, `workflow`, `orchestrator`, and four that AC7 does not name and that drive or pin the engine: `push`, `places`, `column_rules`, `switch`. Before each commit of R1, once and in the background: `host::tasks`, `host::tests` and `pty_host`, because every test that starts a run goes through the changed lines (`agent_runs`, `items`, `audit`, `monitors`, `phone`, `transcripts` and others do). CI on the three systems is the last gate. Clippy with `--all-targets`, and for `iketerm-host`. `switch.rs:1077` counts the calls in `engine.rs` that start work and pins `lose_run` before `automatic_paused` in `engine_pass`: that test must pass with no number changed.
+
+### 13.7 What security reads, and the risks
+
+`security-reviewer` reads the two commits of R1, each before it lands:
+
+1. **Part C, the one that matters most.** No way to `succeeded` past a required check, an approval or a push gate; the checks before the gate; a rejected approval fails the stage; a stage with no steps still waits at its gate; no `_` arm.
+2. **Part B.** A step starts only when what is before it is done, and through `launch_step` as before, so the kill switch, the fence, the Grant, the definition and the run limit are asked for each start.
+3. **Resume and restart.** The diff has no line in `wfrun_resume`, `lose_run`, `wfrun_end`, `launch_task`, `engine/stage_checks.rs` or `host/store.rs`. If it has one, the design was left.
+
+| Risk | Control |
+| ---- | ------- |
+| The recording differs by itself, and is then trusted less or made again | one order by construction, 50 runs, the three systems first (13.5) |
+| It passes and something it does not look at changed | the tests of 13.5 stay unchanged; parts B and C land apart, so a fault names its part |
+| Run 6 uses the test repo of `git/review.rs`, where other work goes on | nothing of the gate's content is in the recording; if that work changes `Repo`, only the set-up of run 6 follows, never the JSON |
+| The trace of a round with findings slips into the run | the loop is settled before the merge (13.2); run 1 has such a round with a trace value of its own |
+| A run waits for ever, because the rows and the graph have another order | both come from one list; the test of part B |
+| `tail` drops a gate for a kind of stage | the table of AC1, both modes with every option; run 8 |
+
+**For V5-6 to settle, since a stage passed over by a condition is `skipped` and not `succeeded`:** the first stage in hand (`engine.rs:921`), where "Chạy tiếp" begins (`:564`), the stage before for `{{prev}}` and `after_result` (`:984`, `:1051`), and the count of `progress`. V5-2 leaves the four by the rows on purpose.
+
+**Out of scope:** node ids in events and the read of a node (V5-3); a graph of another shape; any change to the store, a command or the page.
+
+### 13.8 For the PM
+
+No question. V5-2 comes out smaller than the plan's "L", and the owner sees nothing new in it.
+
+AC7 and AC9 were brought in line with this section (2026-12-29); 13.6 lists more suites than AC7 names, and all of them count.
