@@ -1,6 +1,7 @@
 //! What a host monitor makes of the output of its fetch (IKE-208): the items, the changes since the last run, which of them the user
 //! asked to hear about, and one line for each. The same rules as `items`, `wants` and `describe` of the templates in
 //! `src/lib/monitor.ts`; `src/lib/monitor.fixtures.json` holds the cases both sides are checked against, so the two cannot drift.
+use crate::host::runtime::cut_text;
 use crate::lang::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -196,7 +197,7 @@ impl Kind {
             }).collect(),
             T::Log => {
                 let mut seen = HashSet::new();
-                out(0).lines().filter(|l| !l.trim().is_empty() && seen.insert(l.to_string())).map(|l| Item { id: l.into(), state: "seen".into(), title: l.chars().take(500).collect(), url: None, author: None }).collect()
+                out(0).lines().filter(|l| !l.trim().is_empty() && seen.insert(l.to_string())).map(|l| Item { id: l.into(), state: "seen".into(), title: cut_text(l, 500), url: None, author: None }).collect()
             }
             T::Health => {
                 let code = Some(out(0).trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "000".into());
@@ -312,7 +313,7 @@ pub fn diff(prev: Option<&Snapshot>, items: &[Item]) -> (Snapshot, Vec<Change>) 
 /// A fetch's stdout as JSON; anything else is an error with the start of what came back.
 fn parse_output(out: &str) -> Result<Value, String> {
     serde_json::from_str(out).map_err(|_| {
-        let start: String = out.trim().chars().take(160).collect();
+        let start = cut_text(out.trim(), 160);
         let start = if start.is_empty() { tr("(trống)", "(empty)") } else { start };
         tr(format!("Không đọc được kết quả: {start}"), format!("Cannot read the output: {start}"))
     })
@@ -445,5 +446,14 @@ mod tests {
         assert_eq!(k.by_author(vec![by(Some("alice")), by(Some("carol")), by(None), by(Some("@BOB"))]).len(), 2);
         assert!(Kind { kind: "agent".into(), tool: "agent".into(), ..Default::default() }.check().is_err(), "an agent monitor watches the app's tabs");
         assert!(Kind { kind: "issue".into(), tool: "jira".into(), ..Default::default() }.items(&["<html>".into()]).unwrap_err().contains("<html>"));
+    }
+
+    #[test]
+    fn a_line_or_an_output_cut_short_ends_in_a_mark() {
+        let log: Kind = serde_json::from_value(serde_json::json!({ "kind": "local", "tool": "log" })).unwrap();
+        let title = log.items(&["é".repeat(600)]).unwrap().remove(0).title;
+        assert!(title.ends_with("… [cut]") && title.len() <= 500, "{}", title.len());
+        let why = parse_output(&"x".repeat(300)).unwrap_err();
+        assert!(why.ends_with("… [cut]") && why.len() < 220, "{why}");
     }
 }

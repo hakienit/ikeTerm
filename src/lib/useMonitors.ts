@@ -6,6 +6,7 @@ import { toast } from "@/lib/toast";
 import {
   addToBatch,
   buildPrompt,
+  cutText,
   byAuthor,
   diff,
   due,
@@ -49,7 +50,7 @@ async function fetchAll(m: Monitor, cfg: Integrations): Promise<unknown[]> {
   for (const r of t.requests(m, cfg)) {
     const out = await invoke<ExecOutput>("monitor_exec", { cwd: m.repo, argv: r.argv, stdin: r.stdin ?? null, secret: r.secret ?? null, timeoutSecs: 30 });
     if (out.code === null) throw new Error(tr("{command}: quá 30 giây", { command: r.argv[0] }));
-    if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim().slice(0, 300) || `${r.argv[0]} exit ${out.code}`);
+    if (out.code !== 0) throw new Error(cutText((out.stderr || out.stdout).trim(), 300) || `${r.argv[0]} exit ${out.code}`);
     outputs.push(t.raw ? out.stdout : parseOutput(out.stdout));
   }
   return outputs;
@@ -60,7 +61,7 @@ export async function dryRun(m: Monitor, cfg: Integrations): Promise<Item[]> {
   if (m.kind === "agent") return [];
   if (m.kind === "cron") {
     const [out] = await fetchAll(m, cfg);
-    return out === undefined ? [] : [{ id: "output", state: "", title: String(out).trim().slice(0, 300) }];
+    return out === undefined ? [] : [{ id: "output", state: "", title: cutText(String(out).trim(), 300) }];
   }
   return template(m).items(await fetchAll(m, cfg), m, cfg);
 }
@@ -165,7 +166,7 @@ export function useMonitors(
       let next: Snapshot | undefined;
       if (m.kind === "cron") {
         const [out] = await fetchAll(m, cfg);
-        lines = [{ text: tr("Đến giờ theo lịch {cron}", { cron: m.params.cron ?? "" }) + (out ? `\n${String(out).trim().slice(0, 4000)}` : "") }];
+        lines = [{ text: tr("Đến giờ theo lịch {cron}", { cron: m.params.cron ?? "" }) + (out ? `\n${cutText(String(out).trim(), 4000)}` : "") }];
       } else {
         const t = template(m);
         const prev = live.current.store.snapshots[id] ?? null;

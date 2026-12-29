@@ -4,9 +4,11 @@ import {
   buildPrompt,
   byAuthor,
   cronMatches,
+  cutText,
   defaultTemplate,
   diff,
   due,
+  parseOutput,
   readSaved,
   rollup,
   setPlatform,
@@ -184,6 +186,21 @@ eq(
   ["x ERROR two"],
   "new log line",
 );
+// A cut is counted in bytes, mark included, goes between characters and always says it happened (the host's `cut_text`).
+eq(cutText("abcdefghij", 10), "abcdefghij", "a text that fits stays");
+eq(cutText("abcdefghijk", 10), "a… [cut]", "a cut ends with the mark");
+eq(cutText("ééééééé", 12), "é… [cut]", "no half character");
+eq(cutText("😀😀😀😀", 15), "😀… [cut]", "no half surrogate pair");
+eq(cutText("abcdefghijk", 3), "… [cut]", "shorter than the mark: the mark alone, as the host does");
+eq(lt.items(["é".repeat(300)], lm, none)[0].title, "é".repeat(245) + "… [cut]", "a long log line");
+let said = "";
+try {
+  parseOutput("é".repeat(100));
+} catch (e) {
+  said = (e as Error).message;
+}
+eq(said.endsWith("é".repeat(75) + "… [cut]"), true, "a long answer that is not JSON");
+
 setPlatform(true);
 eq(lt.requests(lm, none)[0].argv[0], "powershell.exe", "log on Windows");
 eq(

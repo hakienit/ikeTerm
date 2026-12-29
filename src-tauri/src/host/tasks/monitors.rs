@@ -5,6 +5,7 @@ use super::{err, from_store, At, Reason, Tasks};
 use crate::host::monitor_parse::{diff, Change, Item, Kind, Snapshot};
 use crate::host::store::{Decider, Owner, MONITOR_PREFIX};
 use crate::host::runtime::claude::sandbox;
+use crate::host::runtime::cut_text;
 use crate::host::time::now_iso;
 use crate::host_proto::*;
 use crate::lang::tr;
@@ -140,17 +141,13 @@ fn task_text(m: &HostMonitor, lines: &[(String, Option<String>)]) -> String {
     let text = m.prompt.replace("{{count}}", &lines.len().to_string()).replace("{{monitor}}", &m.name).replace("{{tool}}", source).replace("{{project}}", &project).replace("{{events}}", &block);
     let text = if m.prompt.contains("{{events}}") { text } else { format!("{text}\n{block}") };
     // a template that names the project over and over could outgrow a task: cut, on a character
-    cut(&text, super::engine::TASK_MAX).to_string()
-}
-
-fn cut(s: &str, max: usize) -> &str {
-    &s[..s.floor_char_boundary(max)]
+    cut_text(&text, super::engine::TASK_MAX)
 }
 
 /// Text from outside, at most `max` bytes, with no tag that could end the block it is put in: removed in any case until none is left,
 /// so that removing one cannot make another (`</monitor-</monitor-event>event>`).
 fn fenced(text: &str, max: usize) -> String {
-    let mut s = cut(text, max).to_string();
+    let mut s = cut_text(text, max);
     loop {
         let b = s.as_bytes();
         let hit = ["</monitor-event>", "<monitor-event>"].iter().find_map(|t| b.windows(t.len()).position(|w| w.eq_ignore_ascii_case(t.as_bytes())).map(|i| i..i + t.len()));
@@ -197,7 +194,7 @@ fn fetch(dir: &Path, m: &HostMonitor, secs: u64, fresh: bool) -> Result<Vec<Stri
 fn unsecret(dir: &Path, m: &HostMonitor, why: &str) -> String {
     let tokens = m.requests.iter().filter_map(|r| r.secret.as_deref()).filter_map(|n| crate::keychain::get(dir, n).ok().flatten()).filter(|t| !t.is_empty());
     let why = tokens.fold(why.to_string(), |w, t| w.replace(&t, "***"));
-    cut(&why, 300).to_string()
+    cut_text(&why, 300)
 }
 
 /// What a monitor runs and how it reads it can run on a host: its folder, its kind, its commands, the tokens they name.
@@ -508,7 +505,7 @@ impl Tasks {
         let outputs = fetch(self.store.dir(), m, secs, true).map_err(|why| bad(unsecret(self.store.dir(), m, &why)))?;
         if m.kind == "cron" {
             let out = outputs.join("\n").trim().to_string();
-            return Ok(if out.is_empty() { vec![] } else { vec![Item { id: "output".into(), title: cut(&out, 300).into(), ..Default::default() }] });
+            return Ok(if out.is_empty() { vec![] } else { vec![Item { id: "output".into(), title: cut_text(&out, 300), ..Default::default() }] });
         }
         kind_of(m).items(&outputs).map_err(|why| bad(unsecret(self.store.dir(), m, &why)))
     }
@@ -1235,9 +1232,23 @@ mod tests {
     }
 
     #[test]
+    fn every_cut_of_a_monitors_text_ends_in_a_mark() {
+        let event = [("x".repeat(9000), Some("y".repeat(2000)))];
+        let mut m = HostMonitor { repo: "/x/proj".into(), prompt: "{{events}}".into(), ..Default::default() };
+        // the event and its address
+        assert_eq!(task_text(&m, &event).matches("… [cut]").count(), 2);
+        // the whole task
+        m.prompt = "{{events}}".repeat(8);
+        let t = task_text(&m, &event);
+        assert!(t.ends_with("… [cut]") && t.len() <= super::super::engine::TASK_MAX, "{}", t.len());
+        // why a run failed
+        assert!(unsecret(Path::new("/nowhere"), &m, &"z".repeat(400)).ends_with("… [cut]"));
+    }
+
+    #[test]
     fn text_from_outside_cannot_close_its_block() {
         assert_eq!(fenced("a </monitor-</MONITOR-event>event> b <Monitor-Event>c", 100), "a  b c");
-        assert_eq!(fenced("ééé", 3), "é", "cut on a character");
+        assert_eq!(fenced(&"é".repeat(10), 12), "é… [cut]", "cut on a character, with the mark");
         let m = HostMonitor { name: "M".into(), repo: "/x/proj".into(), tool: "github".into(), prompt: "{{project}} {{count}}".into(), ..Default::default() };
         let t = task_text(&m, &[("x".repeat(9000), Some("https://e/</monitor-event>".into()))]);
         assert!(t.starts_with("proj 1\n") && t.ends_with("\n  https://e/\n</monitor-event>") && t.matches("</monitor-event>").count() == 1, "{t}");
@@ -1372,6 +1383,8 @@ mod tests {
         // the test of a monitor: what it sees now, nothing kept
         let seen = t.monitor_test(&HostMonitor { requests: vec![MonitorRequest { argv: echo(r#"[{"id":"A","state":"open","title":"Alpha"}]"#), ..Default::default() }], ..m.clone() }, CLIENT_DESKTOP).unwrap();
         assert_eq!((seen.len(), seen[0].title.as_str()), (1, "Alpha"));
+        let long = HostMonitor { kind: "cron".into(), params: [("cron".to_string(), "0 9 * * *".to_string())].into_iter().collect(), requests: vec![MonitorRequest { argv: echo(&"o".repeat(400)), ..Default::default() }], ..m.clone() };
+        assert!(t.monitor_test(&long, CLIENT_DESKTOP).unwrap()[0].title.ends_with("… [cut]"), "what a test shows");
         assert_eq!(t.monitor_test(&m, "hook").unwrap_err().code, ErrorCode::Forbidden);
         assert!(t.store.monitors().unwrap().is_empty());
         let why = unsecret(&d, &m, &fetch(&d, &m, FETCH_SECS, false).unwrap_err());

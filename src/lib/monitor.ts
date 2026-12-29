@@ -8,6 +8,18 @@ import { linearError, linearListRequest, parseLinearIssues } from "./linear.ts";
 export type MonitorKind = "issue" | "review" | "ci" | "error" | "local" | "cron" | "agent" | "custom";
 export type MonitorTool = "jira" | "linear" | "gitlab" | "github" | "sentry" | "cron" | "shell" | "agent";
 
+/**
+ * The host's `cut_text`: at most `max` bytes, the mark counted in them, never through a character. Every cut of a
+ * monitor's text ends with the mark, so what reads the text later knows its last word may be half of one.
+ */
+export function cutText(text: string, max: number): string {
+  const utf8 = new TextEncoder();
+  if (utf8.encode(text).length <= max) return text;
+  const mark = "… [cut]";
+  const { read } = utf8.encodeInto(text, new Uint8Array(Math.max(max - utf8.encode(mark).length, 0)));
+  return text.slice(0, read) + mark;
+}
+
 /** Whether what a kind sends a tab comes from outside (a tracker, a log, a command): not a schedule's own prompt or another tab's. */
 export const fetchesText = (kind: MonitorKind) => kind !== "agent" && kind !== "cron";
 
@@ -415,7 +427,7 @@ const localLog: Template = {
       String(out)
         .split(/\r?\n/)
         .filter((l) => l.trim())
-        .map((l) => [l, { id: l, state: "seen", title: l.slice(0, 500) }]),
+        .map((l) => [l, { id: l, state: "seen", title: cutText(l, 500) }]),
     ).values(),
   ],
   wants: (c) => c.from === null,
@@ -493,7 +505,7 @@ export function parseOutput(stdout: string): unknown {
   try {
     return JSON.parse(stdout);
   } catch {
-    throw new Error(tr("Không đọc được kết quả: {text}", { text: stdout.trim().slice(0, 160) || tr("(trống)") }));
+    throw new Error(tr("Không đọc được kết quả: {text}", { text: cutText(stdout.trim(), 160) || tr("(trống)") }));
   }
 }
 
