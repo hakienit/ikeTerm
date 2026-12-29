@@ -87,14 +87,13 @@ fn desktop_dir(name: &str) -> TestDir {
     d
 }
 
-/// Linux fences no check yet: the host does not say it runs a stage's checks, and keeps a workflow that has them. That no run of it
-/// starts there is tested without the real host, which sends no audited command in a test that runs by itself.
-#[cfg(target_os = "linux")]
+/// Every system runs checks (only a Linux under WSL, or on a processor with no filter, does not, and the tests run on neither): the host
+/// says it runs a stage's checks, and keeps a workflow that has them.
 #[test]
-fn a_linux_host_says_no_stage_checks_and_keeps_a_workflow_that_has_them() {
+fn a_host_says_stage_checks_and_keeps_a_workflow_that_has_them() {
     let d = desktop_dir("stage-checks");
     let c = ensure_host(&d, Path::new(EXE)).expect("iketerm-host starts and answers");
-    assert!(!c.hello.caps.iter().any(|x| x == CAP_WORKFLOW_CHECKS), "{:?}", c.hello.caps);
+    assert!(c.hello.caps.iter().any(|x| x == CAP_WORKFLOW_CHECKS), "{:?}", c.hello.caps);
     let role = Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() };
     assert!(c.request(Command::RoleSave(role)).unwrap().ok);
     let step = WorkflowStep { id: "a".into(), role: "dev".into(), task: "work".into() };

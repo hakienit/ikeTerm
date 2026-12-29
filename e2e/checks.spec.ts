@@ -593,7 +593,7 @@ test("10.7: the ports read in English", async ({ page }) => {
 
 // ---- AC54, AC63 (10.7): what the card says by the host's system and reach
 
-const LINUX = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+const LINUX = "Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này.";
 const NET = "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt.";
 const NO_NET = "Lệnh kiểm tra chạy trong hàng rào và không có mạng.";
 
@@ -601,6 +601,8 @@ for (const [what, host, line] of [
   ["fences and runs", holds([approved()]), NET],
   ["fences and does not run", { canFence: true, lists: [approved()] }, NO_NET],
   ["cannot fence", holds([approved()], false), null],
+  // WSL: its sandbox may fence, but it runs no check, so the question promises nothing
+  ["fences but is a Linux host that runs none", { canFence: true, lists: [approved()], os: "linux" }, null],
 ] as const)
   test(`AC63: the question of a host that ${what} ends with its network line`, async ({ page }) => {
     await openCard(page, { checkLists: { local: host } });
@@ -632,7 +634,7 @@ test("AC63: the question says what the host says when Lưu và duyệt is presse
 
 for (const [what, now, line] of [
   ["runs checks", { results: {} }, NET],
-  ["is a Linux host that runs none", { os: "linux" }, NO_NET],
+  ["is a Linux host that runs none", { os: "linux" }, null],
 ] as const)
   test(`AC63: the question asked again after the fence changed reads a host that ${what}`, async ({ page }) => {
     await openCard(page, { checkLists: { local: holds([approved()], false) } });
@@ -642,7 +644,9 @@ for (const [what, now, line] of [
     await expect(ask(page)).not.toContainText("trong hàng rào");
     await hostNow(page, { canFence: true, ...now });
     await yes(page).click();
-    await expect(ask(page).getByText(line)).toBeVisible();
+    // no line: the question read again drops the warning of the old answer and says nothing of a fence
+    if (line) await expect(ask(page).getByText(line)).toBeVisible();
+    else for (const said of ["trong hàng rào", "không rào được"]) await expect(ask(page)).not.toContainText(said);
     await ask(page).getByRole("button", { name: "Hủy" }).click();
     await page.getByTestId("checks-discard").click();
     await expect(state(page)).toHaveText(line === NET ? APPROVED : `${APPROVED} ${LINUX}`);
@@ -791,3 +795,30 @@ test("AC54: a Linux host that runs no check says so in its own words after Đã 
   await expect(card).not.toContainText(OLD_HOST);
   await expect(card).not.toContainText("linux");
 });
+
+for (const [os, off, runs, more, switched] of [
+  ["linux", false, true, 1, 0],
+  ["linux", true, true, 0, 1],
+  // WSL: it runs no check, so nothing is warned of and no install is offered
+  ["linux", false, false, 0, 0],
+  ["windows", false, true, 0, 0],
+] as const)
+  test(`AC3: a ${os} host that cannot fence${off ? " with its sandbox off" : ""}${runs ? "" : " and runs none"}, on the card and in the question`, async ({
+    page,
+  }) => {
+    const help = /Trên Linux, bubblewrap có thể chưa được cài hoặc đang bị AppArmor chặn\. Cách mở: Cài đặt › Agent, mục Sandbox\./;
+    const offLine = /Sandbox đang tắt trong Cài đặt › Agent\./;
+    const host = { ...holds([approved()], false), os, results: runs ? {} : undefined };
+    await openCard(page, { checkLists: { local: host }, sandbox: { off } });
+    const warned = os === "linux" && !runs ? 0 : 1;
+    await expect(state(page)).toContainText("Đã duyệt");
+    await expect(page.getByTestId("checks-card").getByText("Máy này không rào được lệnh kiểm tra")).toHaveCount(warned);
+    await expect(page.getByTestId("checks-card").getByText(help)).toHaveCount(more);
+    await expect(page.getByTestId("checks-card").getByText(offLine)).toHaveCount(switched);
+    await fields(rows(page).nth(0)).minutes.fill("9");
+    await save(page).click();
+    await expect(ask(page)).toBeVisible();
+    await expect(ask(page).getByText("Máy này không rào được lệnh kiểm tra")).toHaveCount(warned);
+    await expect(ask(page).getByText(help)).toHaveCount(more);
+    await expect(ask(page).getByText(offLine)).toHaveCount(switched);
+  });

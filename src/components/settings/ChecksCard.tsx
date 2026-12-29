@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
   networkLine,
+  runsNone,
+  fenceHelp,
   noRunWords,
   arrived,
   fillChecks,
@@ -311,7 +313,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   const { now: asksNow, held } = useAskWhenClear(!!asking);
   const had = useRef<Element | null>(null);
   const removal = !!asking && !asking.checks.length;
-  const network = asking && read.phase === "ready" ? networkLine(asking.canFence, read.canRun) : null;
+  const network = asking && read.phase === "ready" ? networkLine(asking.canFence, read.canRun, read.os) : null;
   return (
     <SettingRow
       title={tr("Lệnh kiểm tra của repo")}
@@ -355,7 +357,7 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
 
         {read.phase === "ready" && repo && !outside && (
           <>
-            {!read.canFence && <FenceWarning />}
+            {!read.canFence && <FenceWarning hostId={hostId} canRun={read.canRun} os={read.os} />}
             <div
               ref={state}
               tabIndex={-1}
@@ -576,7 +578,9 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
               )}
               {!removal && (
                 <>
-                  {!asking.canFence && <FenceWarning />}
+                  {!asking.canFence && (
+                    <FenceWarning hostId={hostId} canRun={read.phase === "ready" && read.canRun} os={read.phase === "ready" ? read.os : null} />
+                  )}
                   <ul className="flex flex-col gap-2">
                     {asking.prepare && (
                       <Command what={`${tr("Chuẩn bị")} · ${tr("tối đa {count} phút", { count: PREPARE_MINUTES })}`} command={asking.prepare} />
@@ -621,11 +625,24 @@ function Editor({ hostId, repo, onLists }: { hostId: string; repo: string; onLis
   );
 }
 
-function FenceWarning() {
+function FenceWarning({ hostId, canRun, os }: { hostId: string; canRun: boolean; os: string | null }) {
+  /** The switch of the host's sandbox; null until the host answers, so no other cause is named first. */
+  const [off, setOff] = useState<boolean | null>(null);
+  useEffect(() => {
+    invoke<{ off?: boolean } | null>("sandbox_get", hostArgs(hostId)).then(
+      (s) => setOff(!!s?.off),
+      () => setOff(false),
+    );
+  }, [hostId]);
+  const help = off === null ? null : fenceHelp(os, off);
+  if (runsNone(canRun, os)) return null;
   return (
     <Alert variant="warning">
       <ShieldOff />
-      <AlertDescription className="text-xs">{tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}</AlertDescription>
+      <AlertDescription className="text-xs">
+        {tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}
+        {help && ` ${tr(help)}`}
+      </AlertDescription>
     </Alert>
   );
 }

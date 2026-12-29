@@ -240,7 +240,8 @@ fn carrier_starts_clean_and_ends_whole() {
 sleep 31.415 >/dev/null 2>&1 &"#;
     let (child, marked) = start(&f, &fence, &["/usr/bin/perl", "-e", waits, script, "sh", &port.to_string()]);
     // the control of the last look: the mark comes only through the listener, which lasts as long as the check does
-    assert!(marked && !running(&listener).is_empty(), "NOT MEASURED: `socat` is not found by its words");
+    assert!(marked, "no start mark: {}", wrote(child));
+    assert!(!running(&listener).is_empty(), "NOT MEASURED: `socat` is not found by its words");
     let said = wrote(child);
     assert!(marked && ["waited\n", "HTTP/1.1 200", "late\n"].iter().all(|w| said.contains(w)), "{said}");
 

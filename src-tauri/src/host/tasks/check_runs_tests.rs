@@ -1427,17 +1427,20 @@ fn a_preparing_command_lost_twice_in_a_row_is_not_asked_for_a_third_time() {
 fn a_list_approved_before_checks_ran_is_void_until_approved_again() {
     let r = rig("v1-list");
     one(&r);
-    let list = r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0);
-    let old = super::super::checks::list_hash_as(1, &list.repo, list.repo_made.as_deref(), list.can_fence, &list.body).unwrap();
-    assert_ne!(Some(&old), list.approved_hash.as_ref());
-    sql(&r, &format!("UPDATE check_lists SET approved_hash = '{old}'"));
-    let got = results_in(&r, &r.repo).list.unwrap();
-    assert_eq!((got.state.as_str(), got.void.as_deref()), ("void", Some("network")));
-    let id = press(&r).id;
-    r.t.checks_pass();
-    assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("approval"), 0));
-    one(&r);
-    assert_eq!(results_in(&r, &r.repo).list.unwrap().state, "approved");
+    // every version this system has had before
+    for version in 1..super::super::checks::HASH_VERSION {
+        let list = r.t.store.check_lists(Some(&r.repo)).unwrap().remove(0);
+        let old = super::super::checks::list_hash_as(version, &list.repo, list.repo_made.as_deref(), list.can_fence, &list.body).unwrap();
+        assert_ne!(Some(&old), list.approved_hash.as_ref());
+        sql(&r, &format!("UPDATE check_lists SET approved_hash = '{old}'"));
+        let got = results_in(&r, &r.repo).list.unwrap();
+        assert_eq!((got.state.as_str(), got.void.as_deref()), ("void", Some("network")), "version {version}");
+        let id = press(&r).id;
+        r.t.checks_pass();
+        assert_eq!((row(&r, &id).state.as_str(), row(&r, &id).reason.as_deref(), ran(&r).len()), ("refused", Some("approval"), 0));
+        one(&r);
+        assert_eq!(results_in(&r, &r.repo).list.unwrap().state, "approved");
+    }
 }
 
 #[test]
@@ -2085,6 +2088,39 @@ fn settings(r: &Rig, only_fenced: bool, allow_unfenced: bool) {
 fn counts_for(r: &Rig, id: &str, by: &str, pressed: bool, preparing: bool) {
     let prepare = if preparing { ", name = '', command = 'npm ci'" } else { "" };
     sql(r, &format!("UPDATE check_runs SET by = '{by}', pressed = {}{prepare} WHERE id = '{id}'", i32::from(pressed)));
+}
+
+#[test]
+fn before_a_list_approved_as_fenced_goes_unfenced_the_machine_is_looked_at_again() {
+    let r = rig("look-again");
+    one(&r);
+    // the kept answer says there is no fence, and a new look finds one
+    fence(&r, false);
+    sandbox::next_probe_for_tests(&r.d, None);
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "passed");
+    // a new look that finds none either: the press goes without a fence
+    fence(&r, false);
+    let id = press(&r).id;
+    r.t.checks_pass();
+    assert_eq!(row(&r, &id).state, "passed");
+    let fenced: Vec<bool> = r.calls.lock().unwrap().iter().map(|c| c.fenced).collect();
+    assert_eq!((fenced, sandbox::probes_for_tests(&r.d)), (vec![true, false], 2));
+}
+
+#[test]
+fn the_machine_is_looked_at_once_for_the_rows_that_wait_in_one_pass() {
+    let r = rig("look-once");
+    approve(&r, vec![check("test", "npm test"), check("lint", "npm run lint")], None);
+    // both rows wait for the folder, and the kept answer says there is no fence
+    going(&r);
+    press_in(&r, &r.repo, None).unwrap();
+    fence(&r, false);
+    let before = sandbox::probes_for_tests(&r.d);
+    r.t.checks_pass();
+    let waiting = r.t.store.check_runs_open().unwrap().iter().filter(|row| row.state == "waiting").count();
+    assert_eq!((waiting, ran(&r).len(), sandbox::probes_for_tests(&r.d) - before), (2, 0, 1));
 }
 
 #[test]

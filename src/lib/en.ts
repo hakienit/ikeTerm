@@ -1021,7 +1021,9 @@ export const en: Record<string, string> = {
   "đích {branch}": "target {branch}",
   Xong: "Done",
   "Đã dừng cùng mọi việc tự động.": "Stopped together with all automatic work.",
-  "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.": "Fenced checks do not run on Linux in this version yet.",
+  "Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này.": "Fenced checks do not run on this Linux machine in this version yet.",
+  "Trên Linux, bubblewrap có thể chưa được cài hoặc đang bị AppArmor chặn. Cách mở: Cài đặt › Agent, mục Sandbox.":
+    "On Linux, bubblewrap may not be installed or AppArmor may be blocking it. To open it: Settings › Agent, the Sandbox section.",
   "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt.":
     "Check commands run inside the fence, and can reach the domains allowed in Settings.",
   "Lệnh kiểm tra chạy trong hàng rào và không có mạng.": "Check commands run inside the fence and have no network.",
@@ -2775,8 +2777,8 @@ export const en: Record<string, string> = {
     "This host does not have this option yet. Stop its terminals and open ikeTerm again to use the new host.",
   "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux khi sandbox không chạy được. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.":
     "The host starts no agent run it cannot fence: with the sandbox off, on Windows, or on Linux where the sandbox cannot start. Such a run fails with the reason. Terminals and Claude tabs you open yourself are not affected.",
-  "Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat":
-    "This machine has no bubblewrap, or it cannot start. Install it with: sudo apt install bubblewrap socat",
+  "Máy này thiếu bubblewrap, hoặc hệ thống không cho nó chạy. Nếu chưa có, cài bằng: sudo apt install bubblewrap socat. Nếu đã có, trên Ubuntu 24.04 thường là do AppArmor chưa nạp profile bwrap-userns-restrict; nạp bằng: {command}. Ubuntu 26.04 đã có sẵn profile này. Profile này đủ cho kiểm tra; lần chạy của tác tử có thể cần thêm bước nữa. Host dò lại sau một phút.":
+    "This machine has no bubblewrap, or the system does not let it start. If it is not installed, run: sudo apt install bubblewrap socat. If it is, on Ubuntu 24.04 the usual cause is that AppArmor has not loaded the bwrap-userns-restrict profile; load it with: {command}. Ubuntu 26.04 already has this profile. This profile is enough for checks; an agent run may need one more step. The host looks again after a minute.",
   "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",
   "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, và nếu có profile bwrap-userns-restrict thì gỡ nó: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. Host dò lại sau một phút.":
     "This machine cannot make the nested user namespace the sandbox needs, usually because of AppArmor (Ubuntu 24.04 and later). Allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 and, if the bwrap-userns-restrict profile is loaded, unload it: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. The host looks again within a minute.",

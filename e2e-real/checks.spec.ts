@@ -5,23 +5,19 @@ import { createServer, type Server } from "net";
 import { homedir } from "os";
 import { basename, join } from "path";
 import { alive, button, clickAndQuit, closeApp, dataDir, dialogShown, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
-import { attempt, call, click, exists, labelled, named, refused, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
+import { attempt, call, click, exists, labelled, named, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
 
 /**
  * Quality gates seen from the real app (V4, docs/v4-quality-gates-spec.md; IKE-412). No model is called.
  *
- * What a system can show: only macOS has a fence here, so the fence tests (AC11) run there and nowhere else. A Windows host cannot fence.
- * A Linux host runs no checks yet, so there only the card's sentence (AC54) and "Xong" not being held (AC45) are shown, and the tests of a
- * stage's checks (AC39) are pending: `STAGE_CHECKS` says where they run.
+ * What a system can show: the fence tests (AC11) are written for macOS and run there only. A Windows host cannot fence. A Linux host fences
+ * only where bubblewrap starts, so a test that needs a run with no fence switches it off there.
  * A test that cannot run on a system is skipped there, never passed.
  */
 
 const windows = process.platform === "win32";
 const mac = process.platform === "darwin";
 const linux = process.platform === "linux";
-// a host takes a quy trình with stage checks only where it runs checks
-const STAGE_CHECKS = !linux;
-const LINUX_SENTENCE = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
 const ENDED = ["passed", "failed", "timeout", "stopped", "lost", "refused"];
 
 // A check is one command with no operator (AC4), so each is a script the repo tracks: sh, or PowerShell on Windows.
@@ -109,6 +105,7 @@ describe("ikeTerm checks in the real app", function () {
     const { canFence, repo: main } = await hostSays(repo);
     const { list } = await call(browser, "host_check_save", { args: { repo: main, checks, canFence } });
     expect(list.state).to.equal("approved");
+    console.log(`      canFence of this host: ${canFence}`);
     return canFence;
   };
   const fenceOff = async () => {
@@ -176,7 +173,7 @@ describe("ikeTerm checks in the real app", function () {
     await open();
     const repo = repoWith("card", { gate: "exit 0\n" });
     await approve(repo, [check("gate")]);
-    expect((await hostSays(repo)).canRun, "only a Linux host runs no checks").to.equal(!linux);
+    expect((await hostSays(repo)).canRun, "every system's host runs checks").to.equal(true);
     await invoke(browser, "add_recent_repo", { path: repo });
     try {
       await useVietnamese(browser); // reloads the page, which then has the repo
@@ -186,8 +183,7 @@ describe("ikeTerm checks in the real app", function () {
       const state = '//*[@data-testid="checks-state"]';
       await until("the card to read the approved list", 30000, async () => (await textOf(browser, state)).includes("Đã duyệt."));
       const said = (await textOf(browser, state)).trim();
-      if (linux) expect(said).to.include(LINUX_SENTENCE);
-      else expect(said).to.equal("Đã duyệt.");
+      expect(said).to.equal("Đã duyệt.");
       expect(await textOf(browser, '//*[@data-testid="checks-card"]')).to.not.include("chưa chạy kiểm tra");
     } finally {
       // a browser that is gone must not hide what failed above
@@ -195,12 +191,11 @@ describe("ikeTerm checks in the real app", function () {
     }
   });
 
-  // On macOS the host is made unable to fence by the switch of the fence; on Windows it is unable by itself.
+  // On macOS and Linux the host is made unable to fence by the switch of the fence; on Windows it is unable by itself.
   it("a pressed check on a host that does not fence runs, and its result says it was not fenced (AC13)", async function () {
-    if (linux) this.skip();
     await open();
     const repo = repoWith("unfenced", { ok: "exit 0\n" });
-    if (mac) await fenceOff();
+    if (!windows) await fenceOff();
     expect(await approve(repo, [check("ok")]), "this host does not fence").to.equal(false);
     const run = await press(repo, "ok");
     expect([run.state, run.fenced], why(run)).to.deep.equal(["passed", false]);
@@ -267,8 +262,9 @@ describe("ikeTerm checks in the real app", function () {
   });
 
   it("at its time limit the check and what it started are gone, and it reads Quá giờ (AC15)", async function () {
-    if (linux) this.skip();
     await open();
+    // inside the Linux fence a check has process ids of its own, which this test could not look for
+    if (linux) await fenceOff();
     // "same" stays in the check's process group; "own" (macOS) leaves it for a session of its own while its parent still runs
     const wait = windows
       ? [
@@ -306,7 +302,6 @@ describe("ikeTerm checks in the real app", function () {
   });
 
   it("a Lượt giao that ends Xong queues the approved checks, and they run with the app closed (AC30, AC31)", async function () {
-    if (linux) this.skip();
     await open();
     // "hold" runs until the test lets it go, so "after" (not "bắt buộc") is still waiting when the app quits
     const after = windows ? "Set-Content -Path after.flag -Value ran\n" : "echo ran > after.flag\n";
@@ -343,34 +338,27 @@ describe("ikeTerm checks in the real app", function () {
     }
   });
 
-  it(`Xong ${linux ? "is not held on a host that runs no checks" : "is refused until the required check passes"} (AC45)`, async () => {
+  it("Xong is refused until the required check passes (AC45)", async () => {
     await open();
     const repo = repoWith("close", { gate: windows ? "if (Test-Path pass.flag) { exit 0 }\nexit 1\n" : "test -f pass.flag\n" });
-    await approve(repo, [check("gate")]);
+    const fenced = await approve(repo, [check("gate")]);
     const id = await give(repo, "succeeded");
     const unmet = async () => (await call(browser, "host_check_unmet", { args: { item: id } })).unmet;
     const close = async () => {
       const now = await item(id);
       return attempt(browser, "host_item_close", { args: { id, shownStatus: now.status, shownRev: now.rev } });
     };
-    if (!linux) {
-      const red = await ended(repo, "gate");
-      expect(red.state, why(red)).to.equal("failed");
-      expect(await unmet()).to.deep.equal([{ name: "gate", state: "failed" }]);
-      const refusal = (await close()).err;
-      expect(refusal?.code).to.equal("gate_required");
-      expect(refusal?.message).to.match(/(Kiểm tra chưa đạt|Checks not passed): gate \(/);
-      expect((await item(id)).status).to.not.equal("done");
-      // the flag is ignored by git: the content is the same, and only a new run of the check changes the answer
-      writeFileSync(join(repo, "pass.flag"), "");
-      const green = await press(repo, "gate");
-      expect(green.state, why(green)).to.equal("passed");
-    } else {
-      // the app does not ask such a host for results: it answers with AC54's sentence
-      const no = await refused(browser, "host_check_results", { args: { folder: repo } });
-      expect(no.code).to.equal("host_too_old");
-      expect(no.message).to.match(/(trên Linux|on Linux)/);
-    }
+    const red = await ended(repo, "gate");
+    expect([red.state, red.fenced], why(red)).to.deep.equal(["failed", fenced]);
+    expect(await unmet()).to.deep.equal([{ name: "gate", state: "failed" }]);
+    const refusal = (await close()).err;
+    expect(refusal?.code).to.equal("gate_required");
+    expect(refusal?.message).to.match(/(Kiểm tra chưa đạt|Checks not passed): gate \(/);
+    expect((await item(id)).status).to.not.equal("done");
+    // the flag is ignored by git: the content is the same, and only a new run of the check changes the answer
+    writeFileSync(join(repo, "pass.flag"), "");
+    const green = await press(repo, "gate");
+    expect([green.state, green.fenced], why(green)).to.deep.equal(["passed", fenced]);
     expect(await unmet()).to.deep.equal([]);
     expect((await close()).err).to.equal(undefined);
     expect((await item(id)).status).to.equal("done");
@@ -410,7 +398,6 @@ describe("ikeTerm checks in the real app", function () {
   const shows = (xpath: string, words: string) => until(`the page to show ${words}`, 30000, async () => (await textOf(browser, xpath)).includes(words));
 
   it("a stage's check runs after its steps, and neither the approval nor the push gate is there before it passes (AC39)", async function () {
-    if (!STAGE_CHECKS) this.skip();
     await open();
     const repo = repoWith("stages", { first: hold("first.flag"), second: hold("second.flag") });
     await approve(repo, [check("first"), check("second")]);
@@ -452,7 +439,6 @@ describe("ikeTerm checks in the real app", function () {
   });
 
   it("a stage whose check fails does not end: no approval is offered, and the page says which check (AC39)", async function () {
-    if (!STAGE_CHECKS) this.skip();
     await open();
     const repo = repoWith("stage-red", { red: "exit 1\n" });
     await approve(repo, [check("red")]);

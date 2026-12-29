@@ -198,12 +198,24 @@ export function checksGate(status: HostStatus | null, local: boolean): ChecksGat
  */
 export const noRunWords = (os: unknown): string =>
   os === "linux"
-    ? "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này."
+    ? "Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này."
     : "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
 
-/** 10.7, AC63: what the question of "Lưu và duyệt" says a fenced check may reach. Null on a host that cannot fence. */
-export const networkLine = (canFence: boolean, canRun: boolean): string | null => {
-  if (!canFence) return null;
+/** What the warning of a host that cannot fence adds: that the sandbox is switched off, else on Linux what may be in the way and where the owner
+ * looks. No command: it differs by release. */
+export const fenceHelp = (os: unknown, off: boolean): string | null =>
+  off
+    ? "Sandbox đang tắt trong Cài đặt › Agent."
+    : os === "linux"
+      ? "Trên Linux, bubblewrap có thể chưa được cài hoặc đang bị AppArmor chặn. Cách mở: Cài đặt › Agent, mục Sandbox."
+      : null;
+
+/** A Linux host that runs no check (WSL among them): nothing runs there, so neither the warning of an unfenced run nor the line of a fence is true. */
+export const runsNone = (canRun: boolean, os: unknown): boolean => !canRun && os === "linux";
+
+/** 10.7, AC63: what the question of "Lưu và duyệt" says a fenced check may reach. Null on a host that cannot fence or that `runsNone`. */
+export const networkLine = (canFence: boolean, canRun: boolean, os: unknown): string | null => {
+  if (!canFence || runsNone(canRun, os)) return null;
   return canRun
     ? "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt."
     : "Lệnh kiểm tra chạy trong hàng rào và không có mạng.";

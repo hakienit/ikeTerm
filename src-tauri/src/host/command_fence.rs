@@ -435,7 +435,7 @@ pub fn fence(data: &Path, run: &RunFolders, st: &SandboxState, tmp: &Path, ports
 impl Fence {
     /// Opens the way to the check's proxy and gives the port of `127.0.0.1` to tell the check (`command_proxy::env`). macOS: one rule
     /// out to that port, none of `typed`; no bind and nothing in; the last argument is the profile. Linux: with a `carrier`, its text goes
-    /// behind the `--` and carries the proxy's socket to a port inside; not used on Linux yet. An error leaves the fence as it was.
+    /// behind the `--` and carries the proxy's socket to a port inside. An error leaves the fence as it was.
     #[cfg_attr(not(unix), allow(dead_code))] // only a unix check reaches a proxy
     pub fn reach_proxy(&mut self, way: &Way, typed: &[u16]) -> Result<u16, String> {
         let port = match way {

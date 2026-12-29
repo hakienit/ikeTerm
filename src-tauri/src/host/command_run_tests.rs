@@ -362,13 +362,12 @@ mod started {
         assert_eq!(said, Some(command_fence::refuse("this system has no way to a proxy")));
     }
 
-    /// The run with the real fence of this machine, and the way out as `way_out` makes it.
+    /// `run` itself, with the real fence of this machine and the way out it takes. What stands in is given from outside: the fence's state,
+    /// made by hand, and for a test that wants another `socat` the path of `git::hardened::TEST_SEAM`, which `fence()` looks on.
     fn run_carried(j: &Job) -> Done {
         let (folder, data, st) = (j.t.0.join("work"), j.t.0.join("data"), state());
         let check = Check { data: &data, folder: &folder, git_common: None, argv: &j.argv, fence: Some(&st), ports: &j.ports, env_extra: &[], limit: j.limit };
-        let fencing = |run: &sandbox::RunFolders, tmp: &Path| command_fence::fence(&data, run, &st, tmp, &j.ports);
-        let reaching = |fence: &mut Fence, run: &sandbox::RunFolders, tmp: &Path| way_out(&check, fence, run, tmp);
-        run_with(&check, &AtomicBool::new(false), j.timing, &fencing, &reaching)
+        run(&check, &AtomicBool::new(false))
     }
 
     /// Says the variables of a proxy and whether the socket is there.

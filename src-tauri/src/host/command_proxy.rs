@@ -1,7 +1,7 @@
 //! The proxy of a check (V4-2, IKE-412; `docs/v4-quality-gates-spec.md` 10.2, Network): the one way out of a fenced check. It takes
 //! `CONNECT` to port 443 of a domain a run may reach and nothing else, looks the name up once, and dials the very address it judged. It
-//! lives as long as its value: dropped, it takes no more and cuts what it holds. The Linux proxy carrier (`command_fence`,
-//! `socat`) is not used on Linux yet, so a check there has no network path.
+//! lives as long as its value: dropped, it takes no more and cuts what it holds. On Linux `command_fence` carries its
+//! socket into the fence with `socat`; with no `socat` a check there has no network path.
 
 #[cfg(any(unix, test))]
 use std::net::{IpAddr, Ipv4Addr};
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub enum Way {
     /// macOS: this port of `127.0.0.1`.
     Port(u16),
-    /// Linux: this unix socket in the check's temporary folder, carried to a port inside the fence by `socat`; not used on Linux yet.
+    /// Linux: this unix socket in the check's temporary folder, carried to a port inside the fence by `socat`.
     Socket(PathBuf),
 }
 

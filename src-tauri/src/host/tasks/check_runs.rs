@@ -1002,11 +1002,13 @@ impl Tasks {
             }
             let mut again = None;
             let (mut moved, mut placing) = (false, false);
+            // as the line of places does: the machine is looked at again once for the rows of one reading, for the first that needs it
+            let mut probed = false;
             for row in waiting {
                 if self.checks_closed() {
                     break;
                 }
-                match self.check_go(row.clone()) {
+                match self.check_go(row.clone(), &mut probed) {
                     Went::Moved => {
                         moved = true;
                         break;
@@ -1085,16 +1087,23 @@ impl Tasks {
     }
 
     /// One waiting row: refused, left to wait, or run to its end. In the order of 10.7.
-    fn check_go(&self, row: CheckRunRow) -> Went {
+    fn check_go(&self, row: CheckRunRow, probed: &mut bool) -> Went {
         let data = self.store.dir();
         if self.fence_look_checked("check").is_err() {
             return self.check_refused(row, "fence");
         }
         // one reading of the fence for the approval, the owner's switch and the run itself
-        let state = sandbox::check_state(data);
-        let fenced = sandbox::fences(&state);
+        let mut state = sandbox::check_state(data);
         let Ok(list) = self.list_of(&row.repo) else { return Went::Stuck };
         let Some(list) = list else { return self.check_refused(row, "gone") };
+        // A failed look at the machine is kept for a minute (Linux). Before a list approved as fenced goes without a fence, it is looked at
+        // again, and the new answer is the reading.
+        if !*probed && list.can_fence && !state.set.off && !sandbox::fences(&state) {
+            *probed = true;
+            sandbox::probe_again(data);
+            state = sandbox::check_state(data);
+        }
+        let fenced = sandbox::fences(&state);
         if void_of(&list, fenced).is_some() {
             return self.check_refused(row, "approval");
         }

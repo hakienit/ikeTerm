@@ -73,6 +73,10 @@ function Recover({ d }: { d: DesktopStatus }) {
 
 const args = (hostId: string) => (hostId === LOCAL_HOST ? {} : { hostId });
 
+/** On Ubuntu 24.04 the profile comes in `apparmor-profiles` and is not loaded (measured on 24.04.5); on 26.04 it is already in place. */
+const LOAD_BWRAP_PROFILE =
+  "sudo apt install apparmor-profiles && sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict";
+
 /** Why the runs of a host are not fenced, or null when they are. */
 export function unfenced(s: SandboxState | null): string | null {
   if (!s) return tr("Host này chưa có sandbox. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.");
@@ -84,7 +88,10 @@ export function unfenced(s: SandboxState | null): string | null {
     case "windows":
       return tr("Windows không có sandbox cho Claude Code: chỉ công cụ Read và Edit bị chặn khỏi tệp của host, Bash thì không.");
     case "bubblewrap":
-      return tr("Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat");
+      return tr(
+        "Máy này thiếu bubblewrap, hoặc hệ thống không cho nó chạy. Nếu chưa có, cài bằng: sudo apt install bubblewrap socat. Nếu đã có, trên Ubuntu 24.04 thường là do AppArmor chưa nạp profile bwrap-userns-restrict; nạp bằng: {command}. Ubuntu 26.04 đã có sẵn profile này. Profile này đủ cho kiểm tra; lần chạy của tác tử có thể cần thêm bước nữa. Host dò lại sau một phút.",
+        { command: LOAD_BWRAP_PROFILE },
+      );
     case "socat":
       return tr("Máy này thiếu socat. Cài bằng: sudo apt install socat");
     case "userns":

@@ -930,9 +930,9 @@ impl LinkCore {
     fn checks_ready(&self, cap: &str) -> Result<(), HostError> {
         self.check().map_err(|m| host_error("no_host", m))?;
         if !self.lists(cap) {
-            // no restart helps a host on Linux, where none runs checks yet
+            // a Linux host that says it runs no checks is under WSL, on a processor with no filter, or old: the words name the machine
             let why = if cap == CAP_CHECKS_RUN && self.host_os().as_deref() == Some("linux") {
-                crate::lang::tr("Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.", "Fenced checks do not run on Linux in this version yet.")
+                crate::lang::tr("Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này.", "Fenced checks do not run on this Linux machine in this version yet.")
             } else {
                 crate::lang::tr(
                     "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.",
@@ -4436,7 +4436,7 @@ mod tests {
     /// advised to all but a Linux host. A host that says nothing is an older one.
     #[test]
     fn a_host_that_runs_no_checks_is_answered_by_its_system() {
-        const LINUX: &str = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+        const LINUX: &str = "Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này.";
         const RESTART: &str = "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
         for (os, said) in [(Some("linux"), LINUX), (Some("macos"), RESTART), (Some("windows"), RESTART), (None, RESTART)] {
             let list = |_: &str, _: &Value| Ok(json!({ "canFence": true, "repo": null, "lists": [] }));
@@ -4450,7 +4450,7 @@ mod tests {
             assert_eq!(heard.lock().unwrap().len(), before, "no frame");
             if os == Some("linux") {
                 let english = crate::lang::as_if("en", || core.check_run(CheckRunArgs { folder: "/r".into(), names: None, item: None, execution: None })).unwrap_err();
-                assert_eq!(english.message, "Fenced checks do not run on Linux in this version yet.");
+                assert_eq!(english.message, "Fenced checks do not run on this Linux machine in this version yet.");
             }
             let _ = std::fs::remove_dir_all(&d);
         }

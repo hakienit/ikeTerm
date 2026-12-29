@@ -109,17 +109,8 @@ pub fn run(check: &Check, stop: &AtomicBool) -> Done {
         let st = check.fence.ok_or_else(|| command_fence::refuse("this host cannot fence"))?;
         command_fence::fence(check.data, run, st, tmp, check.ports)
     };
-    let reach = |fence: &mut Fence, run: &sandbox::RunFolders, tmp: &Path| proxy(check, fence, run, tmp);
+    let reach = |fence: &mut Fence, run: &sandbox::RunFolders, tmp: &Path| way_out(check, fence, run, tmp);
     run_with(check, stop, TIMING, &fence, &reach)
-}
-
-/// The check's proxy and the way to it. The way is not used on Linux yet, so no proxy is started there.
-#[cfg(unix)]
-fn proxy(check: &Check, fence: &mut Fence, run: &sandbox::RunFolders, tmp: &Path) -> Result<(Box<dyn std::any::Any>, u16), String> {
-    if !cfg!(target_os = "macos") {
-        return Err(command_fence::refuse("this system has no way to a proxy"));
-    }
-    way_out(check, fence, run, tmp)
 }
 
 /// Starts the proxy of a check and opens the way to it in `fence`. With no way, no proxy is started and no socket made.
@@ -135,7 +126,7 @@ fn way_out(check: &Check, fence: &mut Fence, run: &sandbox::RunFolders, tmp: &Pa
 }
 
 #[cfg(not(unix))]
-fn proxy(_: &Check, _: &mut Fence, _: &sandbox::RunFolders, _: &Path) -> Result<(Box<dyn std::any::Any>, u16), String> {
+fn way_out(_: &Check, _: &mut Fence, _: &sandbox::RunFolders, _: &Path) -> Result<(Box<dyn std::any::Any>, u16), String> {
     Err(command_fence::refuse("this system has no way to a proxy"))
 }
 

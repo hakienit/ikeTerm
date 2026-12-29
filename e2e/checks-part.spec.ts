@@ -1169,7 +1169,7 @@ test("a hidden character in the name of an unmet check is seen", async ({ page }
 
 // AC54: a Linux host that runs no check is not told to restart
 
-const LINUX = "Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.";
+const LINUX = "Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này.";
 for (const [os, said] of [
   ["linux", LINUX],
   ["macos", OLD_HOST],

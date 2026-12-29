@@ -7,6 +7,8 @@ import {
   checkSuggestions,
   arrived,
   networkLine,
+  runsNone,
+  fenceHelp,
   noRunWords,
   fillChecks,
   formOf,
@@ -130,21 +132,52 @@ eq(fillChecks({ os: null }).os, null, "a host that does not say its system");
 const AC10 = "Host này chưa chạy được kiểm tra. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.";
 eq(
   ["linux", "macos", "windows", null, undefined, "Linux"].map(noRunWords),
-  ["Kiểm tra có hàng rào chưa chạy được trên Linux ở bản này.", AC10, AC10, AC10, AC10, AC10],
+  ["Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này.", AC10, AC10, AC10, AC10, AC10],
   "the words for a host that runs no check",
+);
+// a Linux host that cannot fence says what may be in the way; another system says nothing more
+eq(
+  ["linux", "macos", "windows", null, undefined, "Linux"].map((os) => fenceHelp(os, false)),
+  ["Trên Linux, bubblewrap có thể chưa được cài hoặc đang bị AppArmor chặn. Cách mở: Cài đặt › Agent, mục Sandbox.", null, null, null, null, null],
+  "the help of the fence warning",
+);
+eq(
+  ["linux", "macos"].map((os) => fenceHelp(os, true)),
+  ["Sandbox đang tắt trong Cài đặt › Agent.", "Sandbox đang tắt trong Cài đặt › Agent."],
+  "the switch is named before anything else",
+);
+eq(
+  [runsNone(false, "linux"), runsNone(true, "linux"), runsNone(false, "windows"), runsNone(false, null)],
+  [true, false, false, false],
+  "only a Linux host runs none for good",
 );
 // AC63: the last line of the approval question
 eq(
-  [networkLine(true, true), networkLine(true, false), networkLine(false, true), networkLine(false, false)],
+  [
+    networkLine(true, true, "linux"),
+    networkLine(true, false, "macos"),
+    networkLine(true, false, "linux"),
+    networkLine(false, true, null),
+    networkLine(false, false, null),
+  ],
   [
     "Lệnh kiểm tra chạy trong hàng rào, và có thể kết nối tới các tên miền được phép trong Cài đặt.",
     "Lệnh kiểm tra chạy trong hàng rào và không có mạng.",
     null,
     null,
+    null,
   ],
   "the network line",
 );
-for (const key of [noRunWords("linux"), noRunWords(null), networkLine(true, true)!, networkLine(true, false)!]) tr(key);
+for (const key of [
+  fenceHelp("linux", false)!,
+  fenceHelp("linux", true)!,
+  noRunWords("linux"),
+  noRunWords(null),
+  networkLine(true, true, null)!,
+  networkLine(true, false, null)!,
+])
+  tr(key);
 
 // a save with no answer: the list read again says whether it arrived
 const sent = toSave("/r/app", formOf(list), true);

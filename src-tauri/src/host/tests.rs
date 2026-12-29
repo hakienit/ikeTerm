@@ -2088,7 +2088,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE][..].iter().copied().filter(|c| ![CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS].contains(c) || !cfg!(target_os = "linux")).collect::<Vec<_>>());
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -3476,11 +3476,8 @@ mod service {
         before.push(CAP_CHECKS);
         before.push(CAP_WORKFLOW_PUT);
         before.push(CAP_ITEM_CLOSE_UNMET);
-        // not on Linux until a fenced check there has a way to the network
-        if !cfg!(target_os = "linux") {
-            before.push(CAP_CHECKS_RUN);
-            before.push(CAP_WORKFLOW_CHECKS);
-        }
+        before.push(CAP_CHECKS_RUN);
+        before.push(CAP_WORKFLOW_CHECKS);
         before.push(CAP_LANGUAGE);
         before.sort();
         assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4), `transcripts` (V3-6), `checks` (V4-1), `checks.run` (V4-2) and `language`");
@@ -5082,4 +5079,10 @@ mod service {
             let _ = std::fs::remove_dir_all(&d);
         }
     }
+}
+
+/// Only a Linux under WSL, or on a processor with no filter, runs no checks; the tests run on neither.
+#[test]
+fn runs_checks_follows_the_lasting_reasons() {
+    assert!(runs_checks());
 }

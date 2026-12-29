@@ -587,7 +587,7 @@ pub const CAP_PLACES: &str = "places";
 pub const CAP_TRANSCRIPTS: &str = "transcripts";
 /// The check lists of repos and their approval (V4-1): `check.list`, `check.save`. It does not promise that the host runs a check.
 pub const CAP_CHECKS: &str = "checks";
-/// Running them (V4-2): `check.run`, `check.stop` and `check.results`. `hello` lists it where the host has its runner: not on Linux yet.
+/// Running them (V4-2): `check.run`, `check.stop` and `check.results`. `hello` lists it where the host runs checks: not on Linux under WSL, or on a processor with no filter.
 pub const CAP_CHECKS_RUN: &str = "checks.run";
 /// `workflow.put` (V4-5). Refuse a stage with checks until the engine runs them.
 pub const CAP_WORKFLOW_PUT: &str = "workflow.put";

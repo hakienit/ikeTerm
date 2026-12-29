@@ -208,8 +208,9 @@ pub(super) fn list_hash(repo: &str, repo_made: Option<&str>, can_fence: bool, bo
     list_hash_as(HASH_VERSION, repo, repo_made, can_fence, body)
 }
 
-/// Raised to 2 when checks began to run (V4-2): a list approved before was not asked about the network, so it is approved once more.
-const HASH_VERSION: u32 = 2;
+/// Raised to 2 when checks began to run (V4-2), and to 3 on Linux when a fenced check there got a way to the network: a list approved before
+/// was not asked about that network, so it is approved once more.
+pub(super) const HASH_VERSION: u32 = if cfg!(target_os = "linux") { 3 } else { 2 };
 
 pub(super) fn list_hash_as(version: u32, repo: &str, repo_made: Option<&str>, can_fence: bool, body: &str) -> Option<String> {
     let body: Value = serde_json::from_str(body).ok()?;
@@ -254,7 +255,7 @@ pub(super) fn void_of(row: &CheckRow, fenced: bool) -> Option<&'static str> {
     let (None, Some(approved)) = (&row.fence_void, &row.approved_hash) else { return Some("fence") };
     let hash = |version| list_hash_as(version, &row.repo, row.repo_made.as_deref(), row.can_fence, &row.body);
     if hash(HASH_VERSION).as_ref() != Some(approved) {
-        return Some(if hash(1).as_ref() == Some(approved) { "network" } else { "changed" });
+        return Some(if (1..HASH_VERSION).any(|version| hash(version).as_ref() == Some(approved)) { "network" } else { "changed" });
     }
     // only after the hash: the path of a row that was edited is not looked at
     if let Some(then) = &row.repo_made {

@@ -98,10 +98,10 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
-/// Whether a host on this system runs checks: not on Linux yet, where a fenced check has no way to the network (spec 10.10). `hello`
+/// Whether this host runs checks: all but a Linux that can never fence one, being under WSL or on a processor with no filter. `hello`
 /// names `checks.run` by it, and the host queues and starts checks by it.
 pub(in crate::host) fn runs_checks() -> bool {
-    !cfg!(target_os = "linux")
+    command_fence::never().is_none()
 }
 
 impl Host {
