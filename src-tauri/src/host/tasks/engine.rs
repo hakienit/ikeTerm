@@ -708,6 +708,10 @@ impl Tasks {
         let done = self.store.wfrun_cancel_marked(id, by, mark, &s).map_err(from_store)?;
         if !done.ended {
             return match before {
+                // the owner's cancel again, on a cancelled run that still has an agent: its stop is asked once more
+                Some(run) if run.state == WfState::Cancelled && !self.store.task_ids_open_of_run(id).is_ok_and(|open| open.is_empty()) => {
+                    self.cleanup_result(self.cancel_open_of_run(id, &[]))
+                }
                 Some(run) => Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str()))),
                 None => Ok(false),
             };
@@ -741,7 +745,7 @@ impl Tasks {
             left += self.cancel_open_of_run(id, &[]);
             self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON) }));
             let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id, "left": left }));
-            return self.cleanup_result(by_stop, left);
+            return self.cleanup_result(left);
         };
         // the steps' Tasks first: what became of each is the step's state
         let mut seen: Vec<String> = Vec::new();
@@ -785,13 +789,18 @@ impl Tasks {
             },
             Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON) })),
         }
-        self.cleanup_result(by_stop, left)
+        self.cleanup_result(left)
     }
 
-    /// The end of `wfrun_end`: the run is ended; for the sweep an agent that may still go is an error (counted failed), never an end.
-    fn cleanup_result(&self, by_stop: bool, left: u32) -> Result<bool, ErrorBody> {
-        if by_stop && left > 0 {
-            return Err(err(ErrorCode::Internal, tr(format!("{left} bước của lần chạy chưa dừng được"), format!("{left} steps of the run could not be stopped"))));
+    /// The end of `wfrun_end`: the run is ended; an agent that may still go is an error all the same: the owner is told, and the sweep
+    /// counts the run failed and not ended.
+    fn cleanup_result(&self, left: u32) -> Result<bool, ErrorBody> {
+        if left > 0 {
+            let text = tr(
+                format!("{left} bước của lần chạy chưa dừng được. Bấm “Dừng việc tự chạy” để thử dừng lại."),
+                format!("{left} steps of the run could not be stopped. Press “Stop automatic work” to try again."),
+            );
+            return Err(err(ErrorCode::Internal, text));
         }
         Ok(true)
     }

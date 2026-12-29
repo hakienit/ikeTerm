@@ -146,12 +146,13 @@ fn sweep_count_in(c: &Connection) -> Result<u32, String> {
 /// (never by the Task's stored word, which an unreadable or never started Task leaves wrong for ever). `t` is the Task.
 const AGENT_LEFT: &str = "EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running') AND (e.desired <> 'stopped' OR t.desired <> 'cancelled'))";
 
-/// `(task, run)` of the step Tasks of runs the stop ended that still have an agent, in the caller's connection or transaction.
+/// `(task, run)` of the step Tasks of cancelled runs that still have an agent, in the caller's connection or transaction: runs the
+/// stop ended, and runs the owner cancelled when the stop of an agent could not be stored.
 fn leftovers_in(c: &Connection) -> Result<Vec<(String, String)>, String> {
     let mut st = c
-        .prepare(&format!("SELECT t.id, t.run_id FROM tasks t JOIN wf_runs w ON w.id = t.run_id WHERE w.state = 'cancelled' AND w.end_reason = ?1 AND {AGENT_LEFT} ORDER BY t.rowid"))
+        .prepare(&format!("SELECT t.id, t.run_id FROM tasks t JOIN wf_runs w ON w.id = t.run_id WHERE w.state = 'cancelled' AND {AGENT_LEFT} ORDER BY t.rowid"))
         .map_err(db_err)?;
-    let rows = st.query_map([STOP_REASON], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
@@ -206,8 +207,9 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
-    /// `(task, run)` of the step Tasks of runs the stop ended that still have an agent (by their Executions). The sweep goes through them again, so a
-    /// second stop reaches what the first could not stop although its run is `cancelled` and no longer listed. A leftover that cannot be stopped
+    /// `(task, run)` of the step Tasks of cancelled runs that still have an agent (by their Executions): a stop, the owner's cancel or the
+    /// stop of all automatic work, could not store that agent's end. The sweep goes through them again, although their runs are no longer
+    /// listed; the re-arm is held up only by those of runs the stop ended (`leftover_runs_in`). A leftover that cannot be stopped
     /// adds to `failed` on EVERY stop and re-arm sweep (once for each run): by design, it is a real failure each time.
     pub(in crate::host) fn stop_leftovers(&self) -> Result<Vec<(String, String)>, String> {
         leftovers_in(&self.conn.lock().unwrap())

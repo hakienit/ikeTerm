@@ -2346,6 +2346,41 @@ fn the_rearm_refuses_while_the_agent_of_a_run_the_stop_ended_cannot_be_stopped()
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// IKE-447: the owner's cancel that cannot store the stop of an agent says so, and a second try reaches that agent: the same cancel,
+/// or the stop of all automatic work, which counts it as failed for as long as it cannot.
+#[test]
+fn a_cancel_that_cannot_stop_an_agent_says_so_and_a_second_try_reaches_it() {
+    for by_the_stop in [false, true] {
+        let (t, _log, d) = rig(&format!("cancel-stuck-{by_the_stop}"));
+        unfenced(&d);
+        two_stage_flows(&t);
+        let run = begin(&t, &d, "wf-hang");
+        wait_going(&t, &run.id);
+        let task = task_of(&t, &run.id, "s1", "a");
+        t.store.conn_for_tests().execute_batch(&format!("CREATE TRIGGER stuck_stop BEFORE UPDATE ON executions WHEN NEW.task_id = '{}' AND NEW.desired = 'stopped' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", task.id)).unwrap();
+        let e = t.wfrun_cancel(&run.id).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert!(e.message.contains('1'), "the count is in the text: {}", e.message);
+        assert!(e.message.contains("Dừng việc tự chạy") || e.message.contains("Stop automatic work"), "the button that tries again is named: {}", e.message);
+        assert_eq!(run_state(&t, &run.id), WfState::Cancelled, "the run is cancelled all the same");
+        assert_eq!(t.wfrun_cancel(&run.id).unwrap_err().code, ErrorCode::Internal, "still so: said again");
+        if by_the_stop {
+            let out = stop_all(&t);
+            assert_eq!((out.state.ended, out.state.failed), (0, 1));
+            assert!(!t.automatic_rearm("desktop").unwrap().stopped, "a run the owner cancelled does not hold the re-arm up");
+        }
+        t.store.conn_for_tests().execute_batch("DROP TRIGGER stuck_stop;").unwrap();
+        if by_the_stop {
+            stop_all(&t);
+        } else {
+            assert_eq!(t.wfrun_cancel(&run.id).unwrap().state, WfState::Cancelled);
+        }
+        assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Stopped, "the agent was asked to stop");
+        assert_eq!(t.wfrun_cancel(&run.id).unwrap_err().code, ErrorCode::Exists, "nothing left: ended already, as before");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// Item 1: a step Task row that does not parse, a Task left `new` with no Execution: neither keeps the re-arm refused. A restart (`reconcile`) is a
 /// real way out: it marks the open Executions lost by SQL, whatever row does not parse.
 #[test]
