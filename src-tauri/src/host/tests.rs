@@ -4671,6 +4671,8 @@ mod service {
             assert!(!f.contains(&outside_text) && !f.contains(&grant_text), "a pushed frame holds a refusal text: {f}");
         }
         assert!(!started["run"].to_string().contains(folder_canary), "the run's answer holds ids only: {started}");
+        // the start answers before the engine's first pass: a cancel that comes before it leaves no execution to look at
+        wait_value("the step to run", || (tasks.wfrun_get(&run_id).unwrap().stages[0].steps[0].state == StepState::Running).then_some(()));
         ok(raw.send_json(json!({ "cmd": "wfrun.cancel", "args": { "id": run_id } })));
         wait_value("the run to end", || (tasks.wfrun_get(&run_id).unwrap().state != RunState::Running).then_some(()));
         // nothing outside: every table by SQL but `tasks` (the Task's cwd) and `workflow_uses` (the use), the files the host wrote, the events
