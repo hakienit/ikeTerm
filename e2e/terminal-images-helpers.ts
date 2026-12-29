@@ -128,11 +128,16 @@ export async function barrier(page: Page, id: string, text = "") {
   await feed(page, id, `${text}\r\n${mark}`);
   await expect(rowsOf(page, id)).toContainText(mark, { timeout: 30_000 });
 }
-/** Draws one picture and waits until the hook lists it. */
+/**
+ * Draws one picture and waits until it is decoded. The hook lists it before that, with 0 bytes: a click on it then opens
+ * nothing, and `total` counts the least charge for it instead of its size.
+ */
 export async function draw(page: Page, id: string, text: string) {
   const n = await heldCount(page, id);
   await feed(page, id, text);
-  await expect.poll(() => heldCount(page, id), { timeout: READY }).toBe(n + 1);
+  await expect
+    .poll(async () => (await held(page, id)).map((p) => p.bytes > 0), { timeout: READY, message: "the picture was not listed and decoded" })
+    .toEqual(Array(n + 1).fill(true));
 }
 
 /** The screen's point of cell (col, row), for the mouse. */
