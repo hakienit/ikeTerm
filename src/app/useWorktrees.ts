@@ -38,10 +38,20 @@ export function useWorktrees(recent: string[]) {
   }, [recent]);
   // A repo that was not listed is asked again, so its sentence goes once the owner fixed it, in ikeTerm's own terminal too.
   const failing = recent.filter((r) => r in listErrors).join("\n");
+  // outlives a new timer, so a repo that hangs is not asked a second time when another repo's list changes
+  const asking = useRef(new Set<string>());
   useEffect(() => {
     if (!failing) return;
-    // the first ask is 15 s from now: the list was asked a moment ago
-    const timer = setInterval(() => failing.split("\n").forEach((r) => void refreshWorktrees(r)), 15_000);
+    // the first ask is 15 s from now: the list was asked a moment ago. One ask at a time for each repo, and none for a
+    // hidden window: the focus that shows it reloads every list
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      for (const repo of failing.split("\n")) {
+        if (asking.current.has(repo)) continue;
+        asking.current.add(repo);
+        void refreshWorktrees(repo).finally(() => asking.current.delete(repo));
+      }
+    }, 15_000);
     return () => clearInterval(timer);
   }, [failing]);
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.

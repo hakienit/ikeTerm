@@ -262,6 +262,43 @@ test("AC18 sidebar, list rejected from the start, no focus: asked again within 1
   expect(await asked()).toBe(before);
 });
 
+for (const [name, arrange, more] of [
+  ["a slow one is not asked again meanwhile", (page: Page) => setFake(page, { hostFault: { local: { worktree_list: { never: true } } } } as never), 1],
+  ["none is asked for a hidden window", (page: Page) => page.evaluate(() => Object.defineProperty(document, "hidden", { get: () => true })), 0],
+] as const)
+  test(`AC18 sidebar, list rejected, the retry: ${name}`, async ({ page }) => {
+    await page.clock.install();
+    await boot(page, { gitRejects: { "worktree_list /r/app": MACHINE } }, { "iketerm.primarySync": "off" });
+    await expect(sentence(page, MACHINE)).toBeVisible({ timeout: 10_000 });
+    const asked = async () => (await callsTo(page, "worktree_list")).filter((c) => c.args.repo === "/r/app").length;
+    const before = await asked();
+    await arrange(page);
+    await page.clock.runFor(60_000);
+    expect(await asked()).toBe(before + more);
+  });
+
+test("AC18 sidebar, list rejected, the retry: a repo that hangs does not stop the ask of another", async ({ page }) => {
+  await page.clock.install();
+  const gitRejects = { "worktree_list /r/app": MACHINE, "worktree_list /r/other": MACHINE };
+  await boot(page, { recent: ["/r/app", "/r/other"], gitRejects }, { "iketerm.primarySync": "off" });
+  await expect(sentence(page, MACHINE)).toHaveCount(2, { timeout: 10_000 });
+  // from here the list of /r/app is never answered; /r/other is still refused
+  await page.evaluate(() => {
+    const tauri = (window as any).__TAURI_INTERNALS__;
+    const invoke = tauri.invoke.bind(tauri);
+    const asked: string[] = ((window as any).__asked = []);
+    tauri.invoke = (cmd: string, args: any, options: any) => {
+      if (cmd !== "worktree_list") return invoke(cmd, args, options);
+      asked.push(args.repo);
+      return args.repo === "/r/app" ? new Promise(() => {}) : invoke(cmd, args, options);
+    };
+  });
+  await page.clock.runFor(15_000);
+  await page.clock.runFor(15_000);
+  const asked: string[] = await page.evaluate(() => (window as any).__asked);
+  expect(asked.sort()).toEqual(["/r/app", "/r/other", "/r/other"]);
+});
+
 test("AC18 sidebar, list rejected from the start: asked once, not twice", async ({ page }) => {
   await page.clock.install();
   await boot(page, { gitRejects: { "worktree_list /r/app": MACHINE } });
