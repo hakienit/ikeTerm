@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thư mục ikeTerm không đọc được (IKE-399)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+/* the .dark tokens of src/index.css */
+:root { --background:#0e0e13; --foreground:#ececf1; --card:#17171e; --sidebar:#17171e; --primary:oklch(0.58 0.2 277); --muted:#202029; --muted-fg:#9a9aa8; --border:oklch(1 0 0 / 9%); --waiting:#f5a524; --busy:#3ecf8e; }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px; background:var(--background); color:var(--foreground); font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif; }
+h1 { margin:0 0 4px; font-size:15px; }
+h2 { margin:0 0 6px; font-size:12px; font-weight:500; color:var(--muted-fg); }
+.states { display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start; margin-top:14px; }
+.frame { width:320px; padding:8px; background:var(--sidebar); border:1px solid var(--border); border-radius:10px; }
+.row { display:flex; align-items:center; gap:8px; margin-left:16px; padding:0 10px 0 12px; font-size:12px; color:var(--muted-fg); }
+.name { flex:1; min-width:48px; padding:10px 0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--foreground); }
+.repo { display:flex; align-items:center; gap:8px; padding:10px; }
+.num { flex-shrink:0; color:color-mix(in oklch,var(--waiting) 80%,transparent); font-variant-numeric:tabular-nums; }
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; border-radius:8px; }
+button:focus-visible { outline:2px solid var(--primary); }
+.sentence { display:block; width:calc(100% - 16px); margin:-4px 0 4px 16px; padding:4px 12px 4px 39px; text-align:left; font-size:12px; color:var(--muted-fg); overflow-wrap:anywhere; }
+.clamp span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.icon { width:24px; height:24px; flex-shrink:0; color:var(--waiting); }
+.mark { flex-shrink:0; color:var(--waiting); }
+.alert { display:flex; gap:8px; margin:8px; padding:8px 10px; border:1px solid color-mix(in oklch,var(--waiting) 45%,transparent); background:color-mix(in oklch,var(--waiting) 8%,transparent); border-radius:10px; color:var(--muted-fg); overflow-wrap:anywhere; }
+.seg { display:flex; gap:4px; padding:8px; border-bottom:1px solid var(--border); font-size:12px; }
+.seg b { flex:1; text-align:center; font-weight:500; color:var(--muted-fg); }
+.seg b.on { color:var(--foreground); background:var(--muted); border-radius:8px; }
+.card { padding:8px 10px; background:var(--card); border:1px solid var(--border); border-radius:10px; font-size:12px; }
+.chip { display:inline-block; margin-top:4px; padding:2px 8px; border-radius:6px; background:var(--muted); }
+svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-2px; }
+</style>
+<h1>Thư mục ikeTerm không đọc được (IKE-399)</h1>
+<p style="margin:0;color:var(--muted-fg);font-size:12px;max-width:860px">Bản nháp bố cục, dựng theo token của app. Câu chữ của từng lý do do phía Rust gửi, trang chỉ hiện nguyên văn. Bấm vào câu để xem đủ.</p>
+<div class="states">
+  <section>
+    <h2>Sidebar 320px: không đọc thay đổi (vẫn có ↑ ↓), dấu cảnh báo trên dòng (một dấu, nhãn gồm cả câu không tự fetch nếu có), câu hai dòng, bấm mở thì hiện cả hai câu. Chật chỗ: dung lượng đĩa bỏ trước, rồi tới tên; số và dấu luôn còn</h2>
+    <div class="frame">
+      <div class="repo">kho-mau</div>
+      <div class="row"><span class="name">feat/mau</span><span class="num">↑2 ↓1</span><span class="mark" role="img" aria-label="ikeTerm không tự đọc thay đổi ở đây: cấu hình của repo đặt filter.mau.clean, có thể chạy chương trình riêng mỗi khi git đọc file. Xem bằng git trong terminal."><svg viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span></div>
+      <button class="sentence clamp" aria-expanded="false" title="ikeTerm không tự đọc thay đổi ở đây: cấu hình của repo đặt filter.mau.clean, có thể chạy chương trình riêng mỗi khi git đọc file. Xem bằng git trong terminal." onclick="this.classList.toggle('clamp')"><span>ikeTerm không tự đọc thay đổi ở đây: cấu hình của repo đặt filter.mau.clean, có thể chạy chương trình riêng mỗi khi git đọc file. Xem bằng git trong terminal.</span></button>
+    </div>
+  </section>
+  <section>
+    <h2>Không tự fetch: biểu tượng cạnh số, cả khi số bằng 0; bấm để hiện câu</h2>
+    <div class="frame">
+      <div class="repo">kho-mau</div>
+      <div class="row"><span class="name">main</span><span class="num">±3 ↓4</span><button class="icon" title="ikeTerm không tự fetch repo này: remote origin nằm trên một máy khác. Các nút Fetch, Pull và Push vẫn dùng được." aria-label="ikeTerm không tự fetch repo này: remote origin nằm trên một máy khác. Các nút Fetch, Pull và Push vẫn dùng được."><svg viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.2"/><path d="M21.5 16.5A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 10 5.1"/></svg></button></div>
+      <p class="sentence">ikeTerm không tự fetch repo này: remote origin nằm trên một máy khác. Các nút Fetch, Pull và Push vẫn dùng được.</p>
+    </div>
+  </section>
+  <section>
+    <h2>Không liệt kê được worktree: câu nằm dưới tên repo</h2>
+    <div class="frame">
+      <div class="repo">kho-mau</div>
+      <button class="sentence clamp" aria-expanded="false" title="ikeTerm không chạy git ở đây: không kiểm tra được .git/config." onclick="this.classList.toggle('clamp')"><span>ikeTerm không chạy git ở đây: không kiểm tra được .git/config.</span></button>
+    </div>
+  </section>
+  <section>
+    <h2>Panel Thay đổi: ở Changes, thông báo thay cho danh sách và diff; ở Sources và History, thông báo nằm trên cây</h2>
+    <div class="frame" style="padding:0">
+      <div class="seg"><b>Sources</b><b class="on">Changes</b><b>History</b></div>
+      <div class="alert" role="alert"><svg viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>ikeTerm không chạy git ở đây: .git/config trỏ tới một máy khác. Sửa hoặc xóa mục đó.</span></div>
+    </div>
+  </section>
+  <section>
+    <h2>Thanh branch: repo không tự fetch (bỏ qua có chủ ý, không phải lỗi)</h2>
+    <div class="frame" style="display:flex;align-items:center;gap:8px;font-size:12px"><span style="flex:1">main</span><span class="mark" role="img" aria-label="ikeTerm không tự fetch repo này: remote origin nằm trên một máy khác. Các nút Fetch, Pull và Push vẫn dùng được."><svg viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.2"/><path d="M21.5 16.5A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 10 5.1"/></svg></span><span class="num">↓0 ↑0 Sync</span></div>
+  </section>
+  <section>
+    <h2>Agents, cột Chờ xem: không bao giờ ở cột Xong</h2>
+    <div class="frame">
+      <div class="card"><div>claude · kho-mau</div><span class="chip">chưa đọc được thay đổi · 2 commit chưa push</span></div>
+    </div>
+  </section>
+</div>
