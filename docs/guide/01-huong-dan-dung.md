@@ -119,7 +119,7 @@ Xem FRD API, bot và điện thoại.
 
 - Khi máy có hàng rào, mỗi lần chạy agent của host nằm trong đó: agent không đọc được dữ liệu của host và chỉ gọi được các tên miền cho phép. Windows và Ubuntu 24.04 như lúc mới cài chưa rào được lần chạy agent; app báo điều này.
 - Cài đặt › Agent cho bạn tắt hàng rào hoặc thêm tên miền.
-- Bật "Chỉ chạy khi có hàng rào" thì host từ chối mọi lần chạy không có hàng rào, ví dụ trên Windows.
+- Bật "Chỉ chạy khi có hàng rào" thì host từ chối mọi lần chạy không có hàng rào, ví dụ trên Windows. Trên máy chưa rào được, hãy bật công tắc này; trên Ubuntu, khởi động lại xong hãy xem lại, vì giới hạn đã tắt bằng tay sẽ có hiệu lực trở lại.
 
 Xem FRD Host.
 
