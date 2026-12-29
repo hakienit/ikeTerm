@@ -52,7 +52,7 @@ Một Desktop nói chuyện được với nhiều host: host của máy này, v
 ### Lần chạy của agent
 
 - `src-tauri/src/host/runtime/` chạy `claude` CLI, có hoặc không có terminal.
-- Mỗi lần chạy nằm trong hàng rào (sandbox) của Claude Code. Hàng rào chặn đọc và sửa tệp của host, và chỉ cho gọi tên miền được phép.
+- Khi máy có hàng rào (sandbox) của Claude Code, mỗi lần chạy nằm trong đó. Hàng rào chặn đọc và sửa tệp của host, và chỉ cho gọi tên miền được phép.
 - Trên Windows, chỉ quy tắc Read và Edit của Claude Code có hiệu lực; Bash không bị rào. Người dùng có thể bắt host từ chối mọi lần chạy không có hàng rào.
 - `src-tauri/src/host/tasks/`: task, lần chạy, plan, workflow nhiều giai đoạn, cổng duyệt, monitor, webhook, API, bot và trang điện thoại.
 

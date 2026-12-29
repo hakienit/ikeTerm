@@ -117,7 +117,7 @@ Xem FRD API, bot và điện thoại.
 
 ## An toàn của lần chạy
 
-- Mỗi lần chạy agent của host nằm trong hàng rào: agent không đọc được dữ liệu của host và chỉ gọi được các tên miền cho phép.
+- Khi máy có hàng rào, mỗi lần chạy agent của host nằm trong đó: agent không đọc được dữ liệu của host và chỉ gọi được các tên miền cho phép. Windows và Ubuntu 24.04 như lúc mới cài chưa rào được lần chạy agent; app báo điều này.
 - Cài đặt › Agent cho bạn tắt hàng rào hoặc thêm tên miền.
 - Bật "Chỉ chạy khi có hàng rào" thì host từ chối mọi lần chạy không có hàng rào, ví dụ trên Windows.
 
