@@ -136,6 +136,40 @@ fn write_host_uid(dir: &Path, id: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, dir.join(UID_FILE))
 }
 
+/// The lock on `host.lock`, the proof that one process acts for a folder. Dropping it releases it by name: a program that another
+/// thread is starting has the file open too until it runs, and a lock that is only closed stays taken for that long.
+pub(super) struct HostLock(std::fs::File);
+
+impl HostLock {
+    /// `WouldBlock`: another holds it.
+    pub(super) fn take(dir: &Path) -> Result<HostLock, std::fs::TryLockError> {
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("host.lock")).map_err(std::fs::TryLockError::Error)?;
+        file.try_lock()?;
+        Ok(HostLock(file))
+    }
+}
+
+impl Drop for HostLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Tests: a second handle on the `host.lock` that the code under test has open, which is what a program that is being started has
+/// until it runs.
+#[cfg(all(test, unix))]
+pub(super) fn second_handle(dir: &Path) -> std::fs::File {
+    use std::os::{fd::FromRawFd, unix::fs::MetadataExt};
+    let lock = std::fs::metadata(dir.join("host.lock")).unwrap();
+    (3..65_536)
+        // SAFETY: looked at and copied, never closed here
+        .map(|fd| std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) }))
+        .find(|f| f.metadata().is_ok_and(|m| (m.dev(), m.ino()) == (lock.dev(), lock.ino())))
+        .expect("the lock file is open")
+        .try_clone()
+        .unwrap()
+}
+
 /// A host that is running in this process.
 pub struct HostRuntime {
     server: Arc<Server>,
@@ -172,12 +206,11 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let dir = opts.dir.clone();
     std::fs::create_dir_all(&dir)?;
     // The lock is the proof that no other host is alive here; what an earlier one left behind is stale.
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("host.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => {}
+    let lock = match HostLock::take(&dir) {
+        Ok(lock) => lock,
         Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::AlreadyRunning),
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-    }
+    };
     let _ = std::fs::remove_file(host_info_path(&dir));
     let pid = std::process::id();
     // before the first log line, and without the database: the id is a file of its own
@@ -446,5 +479,23 @@ mod tests {
         assert!(!d.join(UID_TMP).exists());
         assert_eq!(load_host_uid(&d).unwrap(), (id, false));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_host_leaves_the_lock_free_while_its_file_is_still_open_elsewhere() {
+        let d = folder("released");
+        let first = start(HostOptions::new(&d)).unwrap();
+        let held = second_handle(&d);
+        first.stop();
+        first.wait();
+        let next = start(HostOptions::new(&d));
+        assert!(next.is_ok(), "the next host starts");
+        if let Ok(next) = next {
+            next.stop();
+            next.wait();
+        }
+        drop(held);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

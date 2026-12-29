@@ -11,6 +11,7 @@
 //! stop; 19 stopped, but some runs could not be ended.
 use super::audit::Keeper;
 use super::client::{ClientError, HostClient};
+use super::lifecycle::HostLock;
 use super::store::{db_path, OpenRefused, Store};
 use crate::host_proto::auth::{host_info_path, HostInfo};
 use crate::host_proto::*;
@@ -107,19 +108,15 @@ fn run_timed(dir: &Path, entry: Entry, total: Duration, connect: Duration, poll:
         }
     }
     // 3: the lock is the only proof that no host runs here. It is made only now, after the two checks above.
-    let lock = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("host.lock")) {
-        Ok(f) => f,
-        Err(_) => return fail(err, 1, write_failed_line()),
-    };
-    match lock.try_lock() {
-        Ok(()) => offline(dir, entry, out, err),
+    match HostLock::take(dir) {
+        Ok(_lock) => offline(dir, entry, out, err),
         Err(std::fs::TryLockError::WouldBlock) => with_host(dir, total, connect, poll, out, err),
         Err(std::fs::TryLockError::Error(_)) => fail(err, 1, write_failed_line()),
     }
 }
 
-/// 4: no host runs and this process holds the lock: the state is written into the store, then the lock is let go (it is held until `lock` drops,
-/// after this returns).
+/// 4: no host runs and this process holds the lock: the state is written into the store, then the lock is let go (the caller holds it
+/// until this returns).
 fn offline(dir: &Path, entry: Entry, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     match stop_offline(dir) {
         Ok(_) => {

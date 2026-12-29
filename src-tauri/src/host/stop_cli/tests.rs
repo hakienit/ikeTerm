@@ -612,3 +612,32 @@ fn the_apps_default_folder_is_the_one_its_host_listens_on() {
     assert_eq!(transport::pipe_name(&win), transport::pipe_name(&PathBuf::from(profile).join(".iketerm")), "the folder the app gives its host");
     assert_ne!(transport::pipe_name(&win), transport::pipe_name(Path::new(r"\\?\C:\Users\Ada\.iketerm")), "a canonical Windows path is another pipe");
 }
+
+/// Output that takes a second handle on `host.lock` when the command writes, which it does while it holds the lock.
+#[cfg(unix)]
+struct Holding<'a>(&'a Path, Option<std::fs::File>);
+
+#[cfg(unix)]
+impl std::io::Write for Holding<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.1.is_none() {
+            self.1 = Some(super::super::lifecycle::second_handle(self.0));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_leaves_the_lock_free_while_its_file_is_still_open_elsewhere() {
+    let d = made("released");
+    let mut out = Holding(&d, None);
+    assert_eq!(run_with(&d, Entry::App, &mut out, &mut Vec::new()), 0);
+    assert!(out.1.is_some(), "a second handle was taken");
+    assert_eq!(go(&d, Entry::App, 20_000).0, 0, "the next call finds no host");
+    let _ = std::fs::remove_dir_all(&d);
+}
