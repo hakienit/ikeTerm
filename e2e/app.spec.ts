@@ -643,7 +643,7 @@ test("Agents, Quy trình: a workflow of an extension runs within the permissions
   } as any);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   // only an extension's workflow on the host: the Framework is still handed over, next to it
   await expect.poll(async () => (await callsTo(page, "framework_import")).length).toBe(1);
   const dialog = page.getByRole("dialog");
@@ -695,7 +695,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(settings).toHaveCount(0);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("cổng duyệt không chặn được tác tử");
   // only fenced runs (IKE-227): the host now refuses them, and the run dialog says so
   await page.keyboard.press("Escape");
@@ -728,7 +728,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
     readExtra: [],
   });
   await page.keyboard.press("Escape");
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("Host sẽ từ chối lần chạy này");
 });
 
@@ -1125,7 +1125,7 @@ test("Settings > Agent: the host's Desktops are listed, a waiting one is accepte
   await setFake(page, { desktop: { state: "waiting", keys: [] } } as any);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   await expect(page.getByRole("dialog").getByTestId("desktop-unaccepted")).toContainText("bấm Nhận cho khóa");
 });
 
@@ -1179,7 +1179,7 @@ test("Agents, Quy trình: two hosts, runs keyed by host, a remote run started in
   await expect(view.getByTestId("run-wr-1")).toContainText("Xong");
 
   // a remote host with no workflow is offered the Framework, once; nothing runs until it has it
-  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await view.getByRole("button", { name: "Chạy trên host" }).click();
   const dialog = page.getByRole("dialog");
   await pick(dialog.getByRole("combobox", { name: "Chạy ở" }), "Build box");
   await expect(dialog.getByTestId("host-needs-framework")).toBeVisible();
@@ -7907,6 +7907,7 @@ test("Settings › Integrations › MCP lists servers by source and status witho
         "sentry: https://mcp.sentry.dev/mcp?token=SECRET123 (HTTP) - ✔ Connected",
         "db: node db.js --password SECRET456 - ✘ Failed to connect",
         "plugin:context7:context7: npx -y @upstash/context7-mcp - ✔ Connected",
+        "repo-db: npx -y repo-db-mcp - ⏸ Pending approval",
       ].join("\n"),
     },
   } as any);
@@ -7922,6 +7923,7 @@ test("Settings › Integrations › MCP lists servers by source and status witho
   await expect(row("sentry")).toContainText("Của bạn");
   await expect(row("db")).toContainText("Không kết nối được");
   await expect(row("claude.ai Slack")).toContainText("Cần đăng nhập");
+  await expect(row("repo-db")).toContainText("Chờ bạn duyệt");
   await expect(row("plugin:context7")).toContainText("Từ plugin");
   // a target can carry a token: it is never shown
   await expect(page.locator("main, body").first()).not.toContainText("SECRET");
@@ -10333,7 +10335,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(view.getByText("2 lần chạy")).toBeVisible();
   // the Framework is handed over once, and the host now has the workflows
   await expect.poll(async () => (await callsTo(page, "framework_import")).length).toBe(1);
-  await expect(view.getByRole("button", { name: "Chạy quy trình" })).toBeEnabled();
+  await expect(view.getByRole("button", { name: "Chạy trên host" })).toBeEnabled();
   // each row says how its run ran and how far it got, before any run is opened (a list has no stages)
   await expect(view.getByTestId("run-wr-1").getByTestId("run-row-how")).toHaveText("Cho sửa tệp · haiku · Giai đoạn 1/3");
   await expect(view.getByTestId("run-wr-0").getByTestId("run-row-how")).toHaveCount(0);
@@ -10365,7 +10367,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await video.getByRole("button", { name: "Đã xong" }).click();
   expect((await callsTo(page, "wfrun_stage_done")).at(-1)?.args).toEqual({ id: "wr-1", stage: "video", ok: true, note: "dòng 1\ndòng 2" });
   // starting a run sends the workflow, the words and the folder
-  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await view.getByRole("button", { name: "Chạy trên host" }).click();
   await page.getByRole("textbox", { name: "Việc cần làm" }).fill("Thêm bộ lọc");
   await page.getByRole("button", { name: "Chạy", exact: true }).click();
   const sent = (await callsTo(page, "wfrun_start")).at(-1)?.args.start;
@@ -10378,7 +10380,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   expect(sent.model).toBeUndefined();
   expect(sent.effort).toBeUndefined();
   // the commands level: a bad line stops the run, a good list goes as patterns; the choice is the default the next time
-  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await view.getByRole("button", { name: "Chạy trên host" }).click();
   await page.getByRole("textbox", { name: "Việc cần làm" }).fill("Sửa lỗi");
   const go = page.getByRole("button", { name: "Chạy", exact: true });
   await page.getByRole("radio", { name: /Cho chạy lệnh/ }).click();
@@ -10401,7 +10403,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(view.getByTestId("run-how")).toContainText("Cho chạy lệnh · 2 lệnh · 40 lượt · 900 giây · model mặc định · effort low");
   await view.getByTestId("run-how").getByText("Cho chạy lệnh").click();
   await expect(view.getByTestId("run-how")).toContainText("Bash(npm test)");
-  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await view.getByRole("button", { name: "Chạy trên host" }).click();
   await expect(page.getByRole("radio", { name: /Cho chạy lệnh/ })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("textbox", { name: "Lệnh được chạy" })).toHaveValue("Bash(git status)\nBash(npm test)");
 });
@@ -10876,7 +10878,7 @@ test('Agents, Quy trình: "Host rảnh nhất" picks the connected host with the
   } as any);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   const dialog = page.getByRole("dialog");
   // the view tries every host when it opens; the pick itself connects none
   const tried = async () => (await callsTo(page, "host_connect")).filter((c) => c.args.hostId === "h4").length;
@@ -10971,7 +10973,7 @@ test('Agents, Quy trình: "Host rảnh nhất" takes a host where a start waits 
   } as any);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   const dialog = page.getByRole("dialog");
   await pick(dialog.getByRole("combobox", { name: "Chạy ở" }), "Host rảnh nhất");
   await dialog.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");

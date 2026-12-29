@@ -32,6 +32,7 @@ import {
   voidWhy,
   type CheckForm,
   type CheckRow,
+  noFenceWords,
 } from "@/lib/checks";
 import { moveStage } from "@/lib/framework";
 import { hostArgs } from "@/lib/hostMonitors";
@@ -640,7 +641,7 @@ function FenceWarning({ hostId, canRun, os }: { hostId: string; canRun: boolean;
     <Alert variant="warning">
       <ShieldOff />
       <AlertDescription className="text-xs">
-        {tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}
+        {tr(noFenceWords(hostId))}
         {help && ` ${tr(help)}`}
       </AlertDescription>
     </Alert>

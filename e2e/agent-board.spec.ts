@@ -567,8 +567,8 @@ test("a status the pass could not read to the end says Danh sách chưa đủ an
 });
 
 const MARKS = [
-  ["an agent that is paused", toAgent(AG.paused), "Tạm dừng"],
-  ["an agent that is terminated", toAgent(AG.terminated), "Chấm dứt"],
+  ["an agent that is paused", toAgent(AG.paused), "Đang tạm dừng"],
+  ["an agent that is terminated", toAgent(AG.terminated), "Đã chấm dứt"],
   ["an agent the host no longer holds", { assignee: "Cũ", assigneeTarget: { kind: "agent", id: "ghost-role" } }, "không còn trên host"],
   ["a use whose workflow is gone", { assignee: "Cách dùng cũ", assigneeTarget: { kind: "use", id: ID.use3 } }, "quy trình đã mất"],
   ["a typed value the host cannot read", { assignee: "Tên đã lưu", assigneeTarget: { kind: "agent", id: AG.mystery } }, "không đọc được"],
@@ -598,7 +598,7 @@ test("a card says its agent is paused, gone or unreadable in text, and says noth
   // an available agent, an Đội, a use that exists, a person's text and no assignee: the card is as it was
   for (const id of ["ok1", "ok2", "ok3", "ok4", "ok5"]) {
     const text = await flat(cardEl(page, `wi-${id}`));
-    expect(text, id).not.toMatch(/Tạm dừng|Chấm dứt|không còn trên host|quy trình đã mất|không đọc được|chưa Sẵn sàng/);
+    expect(text, id).not.toMatch(/Đang tạm dừng|Đã chấm dứt|không còn trên host|quy trình đã mất|không đọc được|chưa Sẵn sàng/);
     expect(text, id).not.toContain(" · Sẵn sàng");
   }
   // the mark adds no read: the card's own answer carries it
@@ -1263,7 +1263,7 @@ test("assigning, moving and marking start nothing, in Chờ xếp, Đang làm an
   await expect(boardTab(page)).toBeVisible({ timeout: 15_000 });
   const from = await mark(page);
   // a mark on each card, a move out of Chờ xếp, a give from the board
-  await expect(cardEl(page, "wi-2")).toContainText("Tạm dừng", { timeout: 15_000 });
+  await expect(cardEl(page, "wi-2")).toContainText("Đang tạm dừng", { timeout: 15_000 });
   await toggle(VIEW(page), "Cột Chờ xếp").click();
   await moveToTodo(page);
   await question(page, "VIEC-1").getByRole("button", { name: "Chuyển", exact: true }).click();

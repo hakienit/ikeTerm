@@ -140,7 +140,7 @@ const use = (id: string, over: Partial<WorkflowUse>): WorkflowUse => ({
     ["a-available"],
     "only an available agent can be taken",
   );
-  eq(o.agent.find((x) => x.id === "a-paused")!.sub, "Tạm dừng · chưa Sẵn sàng", "a disabled agent says its state and that it is not ready");
+  eq(o.agent.find((x) => x.id === "a-paused")!.sub, "Đang tạm dừng · chưa Sẵn sàng", "a disabled agent says its state and that it is not ready");
   eq(o.agent.find((x) => x.id === "a-weird")!.enabled, false, "an unknown state is disabled");
   eq(
     o.agent.find((x) => x.id === "bare"),
@@ -151,7 +151,7 @@ const use = (id: string, over: Partial<WorkflowUse>): WorkflowUse => ({
   eq(o.agent.find((x) => x.id === "a-available")!.label, "Role available", "named by the host's Role");
   eq(
     o.team,
-    [{ id: "tm-1", label: "Đội A", sub: "Trưởng nhóm: Role paused (Tạm dừng)", enabled: true }],
+    [{ id: "tm-1", label: "Đội A", sub: "Trưởng nhóm: Role paused (Đang tạm dừng)", enabled: true }],
     "an Đội is always enabled, with its lead's name and state under it",
   );
   eq(
@@ -177,10 +177,10 @@ const use = (id: string, over: Partial<WorkflowUse>): WorkflowUse => ({
   eq(w({ kind: "agent", id: "a", state: "available" }), { kind: "Agent", note: "Sẵn sàng" }, "an available agent");
   eq(
     w({ kind: "agent", id: "a", state: "paused" }),
-    { kind: "Agent", note: "chưa Sẵn sàng: Tạm dừng" },
+    { kind: "Agent", note: "chưa Sẵn sàng: Đang tạm dừng" },
     "an agent that is not available is shown as not available",
   );
-  eq(w({ kind: "agent", id: "a", state: "terminated" })!.note, "chưa Sẵn sàng: Chấm dứt", "an ended agent");
+  eq(w({ kind: "agent", id: "a", state: "terminated" })!.note, "chưa Sẵn sàng: Đã chấm dứt", "an ended agent");
   eq(w({ kind: "agent", id: "a", missing: true }), { kind: "Agent", note: "không còn trên host" }, "an agent that is gone");
   eq(w({ kind: "agent", id: "a" }), { kind: "Agent", note: "không đọc được" }, "an agent with no state");
   eq(w({ kind: "team", id: "t" }), { kind: "Đội", note: null }, "an Đội that reads");

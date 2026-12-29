@@ -305,9 +305,9 @@ export function stateWord(s: string, say: Say = plain): string {
     case "available":
       return say("Sẵn sàng");
     case "paused":
-      return say("Tạm dừng");
+      return say("Đang tạm dừng");
     case "terminated":
-      return say("Chấm dứt");
+      return say("Đã chấm dứt");
     default:
       return say("không đọc được");
   }

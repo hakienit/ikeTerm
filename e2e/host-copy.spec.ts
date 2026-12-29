@@ -369,7 +369,7 @@ test("13.6: the hand-over to this machine's host names what stays here", async (
 test("13.6: a remote host is told why nothing, or not all, of the Framework reached it", async ({ page }) => {
   await start(page, { hostWorkflows: true, framework: mixed("wf-3"), hosts: [H1] });
   const view = await runs(page);
-  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await view.getByRole("button", { name: "Chạy trên host" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Chạy ở" }).click();
   await page.getByRole("option", { name: "build-01" }).click();
@@ -382,7 +382,7 @@ test("13.6: a remote host is told why nothing, or not all, of the Framework reac
 test("13.6: a remote host that takes no stage checks is told which workflows it did not get", async ({ page }) => {
   await start(page, { hostWorkflows: true, framework: mixed("wf-2"), hosts: [H1] });
   const view = await runs(page);
-  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await view.getByRole("button", { name: "Chạy trên host" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Chạy ở" }).click();
   await page.getByRole("option", { name: "build-01" }).click();

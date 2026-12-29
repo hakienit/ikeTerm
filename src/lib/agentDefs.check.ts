@@ -188,7 +188,7 @@ for (const p of NOTE_PATHS)
 // ---- the five states and the unknown word ----
 eq(
   ["draft", "configured", "available", "paused", "terminated"].map((s) => stateWord(s)),
-  ["Nháp", "Đã cấu hình", "Sẵn sàng", "Tạm dừng", "Chấm dứt"],
+  ["Nháp", "Đã cấu hình", "Sẵn sàng", "Đang tạm dừng", "Đã chấm dứt"],
   "the five states",
 );
 eq(stateWord("retired"), "không đọc được", "an unknown state word");

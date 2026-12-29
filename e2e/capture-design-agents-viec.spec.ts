@@ -398,9 +398,9 @@ test("agents.viec.assignee", async ({ page }) => {
   await page.getByRole("menuitem", { name: t("Mở chi tiết") }).click();
   const detail = page.getByTestId("viec-detail");
   await expect(detail).toBeVisible({ timeout: 15000 });
-  await expect(detail).toContainText(t("Tạm dừng"));
+  await expect(detail).toContainText(t("Đang tạm dừng"));
   await rest(page);
-  await saveFrame(page, "agents.viec.assignee", { T26: detail.getByText(t("Tạm dừng")).first() });
+  await saveFrame(page, "agents.viec.assignee", { T26: detail.getByText(t("Đang tạm dừng")).first() });
 });
 
 test("agents.viec.picker.fallback", async ({ page }) => {
@@ -594,7 +594,7 @@ test("agents.viec.mark", async ({ page }) => {
   ];
   await open(page, { cards, hostRules: true }, true, boardHost({ viec: { hostRules: true, cards } }));
   const c = page.locator('[data-testid="viec-card"][data-id="wi-1"]');
-  await expect(c.getByTestId("viec-card-mark")).toContainText(t("Tạm dừng"), { timeout: 15000 });
+  await expect(c.getByTestId("viec-card-mark")).toContainText(t("Đang tạm dừng"), { timeout: 15000 });
   await rest(page);
   await saveFrame(page, "agents.viec.mark", { T39: c });
 });
@@ -606,7 +606,7 @@ test("agents.viec.give.roles", async ({ page }) => {
   await page.getByTestId("viec-give").click();
   const d = v15(page);
   await expect(d).toContainText(t("Lượt giao này không có Role, nên không chạy dưới giới hạn của agent."), { timeout: 15000 });
-  await expect(d.getByTestId("viec-give-roles")).toContainText(t("Tạm dừng"), { timeout: 15000 });
+  await expect(d.getByTestId("viec-give-roles")).toContainText(t("Đang tạm dừng"), { timeout: 15000 });
   await rest(page);
   await saveFrame(page, "agents.viec.give.roles", { T36: d });
 });

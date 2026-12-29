@@ -108,7 +108,7 @@ test("the warning above a run form carries the same recovery", async ({ page }) 
   } as Fake);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
-  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByTestId("desktop-unaccepted")).toBeVisible();
   const recover = dialog.getByTestId("desktop-recover");

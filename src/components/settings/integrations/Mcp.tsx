@@ -18,7 +18,7 @@ const STATUS: Record<McpServer["status"], [string, "busy" | "waiting" | "destruc
   ok: ["Đã kết nối", "busy"],
   auth: ["Cần đăng nhập", "waiting"],
   failed: ["Không kết nối được", "destructive"],
-  pending: ["Chờ duyệt", "secondary"],
+  pending: ["Chờ bạn duyệt", "secondary"],
   unknown: ["Không rõ", "secondary"],
 };
 const SOURCE: Record<McpServer["source"], string> = {

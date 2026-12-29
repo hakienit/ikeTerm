@@ -20,6 +20,7 @@ import { showSwitch, tokensReadable } from "@/lib/secretStore";
 import { useSecretStore, type SecretStore } from "@/lib/useSecretStore";
 import { LOCAL_HOST } from "@/lib/workflows";
 import type { RemoteHost } from "@/lib/remoteHosts";
+import type { HostStatus } from "@/types";
 
 /** How a host fences the runs it starts (IKE-202). `null` from `sandbox_get`: a host before it, which fences none. No `onlyFenced`: a host
  * before IKE-227, which cannot refuse a run. */
@@ -78,8 +79,25 @@ const args = (hostId: string) => (hostId === LOCAL_HOST ? {} : { hostId });
 const LOAD_BWRAP_PROFILE =
   "sudo apt install apparmor-profiles && sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict";
 
+/** Whether this machine's host runs checks, as the app holds it from the host's caps. False until read, and for a remote host, whose caps the
+ * page does not hold. Read only where a sentence depends on it (`wanted`). */
+function useChecksRun(hostId: string, wanted: boolean): boolean {
+  const [runs, setRuns] = useState(false);
+  const ask = wanted && hostId === LOCAL_HOST;
+  useEffect(() => {
+    if (!ask) return;
+    let live = true;
+    invoke<HostStatus>("host_status").then(
+      (s) => live && setRuns(s.checksRun === true),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [ask]);
+  return ask && runs;
+}
+
 /** Why the runs of a host are not fenced, or null when they are. */
-export function unfenced(s: SandboxState | null): string | null {
+export function unfenced(s: SandboxState | null, checksRun = false): string | null {
   if (!s) return tr("Host này chưa có sandbox. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.");
   if (s.off) return tr("Sandbox đang tắt trong Cài đặt › Agent.");
   switch (s.missing) {
@@ -96,9 +114,10 @@ export function unfenced(s: SandboxState | null): string | null {
     case "socat":
       return tr("Máy này thiếu socat. Cài bằng: sudo apt install socat");
     case "userns":
-      return tr(
-        "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, và nếu có profile bwrap-userns-restrict thì gỡ nó: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. Host dò lại sau một phút.",
-      );
+      // "checks are fenced" only where the host runs them: not under WSL, on an unsupported processor, or on an older host
+      return checksRun
+        ? tr("Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.")
+        : tr("Lần chạy agent chưa có hàng rào: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.");
     default:
       return tr("Hệ điều hành này không có sandbox cho Claude Code.");
   }
@@ -112,17 +131,16 @@ const outcome = (s: SandboxState | null) =>
 
 /** Above a "start a run" form: says so when the chosen host runs its agents unfenced. Nothing while it reads, or when the host cannot be asked. */
 export function SandboxWarning({ hostId }: { hostId: string }) {
-  const [why, setWhy] = useState<{ text: string; s: SandboxState | null } | null>(null);
+  const [answer, setAnswer] = useState<{ s: SandboxState | null } | null>(null);
+  const checksRun = useChecksRun(hostId, answer?.s?.missing === "userns");
+  const why = answer && unfenced(answer.s, checksRun);
   const [notMe, setNotMe] = useState<DesktopStatus | null>(null);
   useEffect(() => {
     let live = true;
-    setWhy(null);
+    setAnswer(null);
     setNotMe(null);
     invoke<SandboxState | null>("sandbox_get", args(hostId)).then(
-      (s) => {
-        const text = unfenced(s);
-        if (live) setWhy(text ? { text, s } : null);
-      },
+      (s) => live && setAnswer({ s }),
       () => {},
     );
     invoke<DesktopStatus>("desktop_status", args(hostId)).then(
@@ -135,9 +153,9 @@ export function SandboxWarning({ hostId }: { hostId: string }) {
     <>
       {why && (
         <Alert variant="warning" data-testid="sandbox-warning">
-          <AlertTitle>{why.s?.onlyFenced ? tr("Host sẽ từ chối lần chạy này") : tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
+          <AlertTitle>{answer!.s?.onlyFenced ? tr("Host sẽ từ chối lần chạy này") : tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
           <AlertDescription className="text-xs">
-            {why.text} {outcome(why.s)}
+            {why} {outcome(answer!.s)}
           </AlertDescription>
         </Alert>
       )}
@@ -226,6 +244,7 @@ export function SandboxCard() {
   const [hosts, setHosts] = useState<RemoteHost[]>([]);
   const [hostId, setHostId] = useState(LOCAL_HOST);
   const [state, setState] = useState<SandboxState | null | undefined>(undefined);
+  const checksRun = useChecksRun(hostId, state?.missing === "userns");
   const [text, setText] = useState("");
   const [envText, setEnvText] = useState("");
   const [readText, setReadText] = useState("");
@@ -334,7 +353,7 @@ export function SandboxCard() {
     ),
   ];
   const readLines = folderLines(readText);
-  const why = state === undefined ? null : unfenced(state);
+  const why = state === undefined ? null : unfenced(state, checksRun);
   const fence = homeFence(!!why, state?.missing);
   return (
     <Card title={tr("Sandbox và Desktop")}>

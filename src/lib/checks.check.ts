@@ -7,6 +7,7 @@ import {
   checkSuggestions,
   arrived,
   networkLine,
+  noFenceWords,
   runsNone,
   fenceHelp,
   noRunWords,
@@ -151,6 +152,9 @@ eq(
   [true, false, false, false],
   "only a Linux host runs none for good",
 );
+const [mine, theirs] = ["local", "h1"].map(noFenceWords);
+eq([mine.slice(0, 7), theirs.slice(0, 8), mine.slice(7) === theirs.slice(8)], ["Máy này", "Host này", true], "the warning names the machine");
+for (const key of [mine, theirs]) tr(key);
 // AC63: the last line of the approval question
 eq(
   [

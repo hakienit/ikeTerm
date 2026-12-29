@@ -22,7 +22,7 @@ import { LeaveBacklogDialog, type LeaveAnswer } from "@/components/agents/LeaveB
 import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
-import { visible } from "@/lib/transcript";
+import { visible, failureWords } from "@/lib/transcript";
 import { toast } from "@/lib/toast";
 import { useAskWhenClear } from "@/lib/useAskWhenClear";
 import { itemBlock, itemClose, itemMove, itemUnmet, openLink, useViecBoard, useViecCaps, type ViecPrefs } from "@/lib/useViec";
@@ -208,7 +208,7 @@ function ViecCard({
           <>
             {word(STATE_WORD, n.state)}
             {n.execution && ` · ${tr("Lần {n}", { n: n.execution.attempt })} ${word(STATE_WORD, n.execution.observed)}`}
-            {n.execution?.failure && <span className="line-clamp-2 text-state-error"> {n.execution.failure}</span>}
+            {n.execution?.failure && <span className="line-clamp-2 text-state-error"> {failureWords(tr, n.execution.failure)}</span>}
           </>
         )}
       </span>

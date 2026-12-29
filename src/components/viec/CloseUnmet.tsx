@@ -116,7 +116,7 @@ function RunRequired({ task, item, off, busy, onRan }: { task: string; item: str
       )}
       {!canFence && (
         // above the buttons in both layouts: the narrow footer is stacked in reverse
-        <NoFence id={warning} className="order-last sm:order-first" />
+        <NoFence hostId={LOCAL_HOST} id={warning} className="order-last sm:order-first" />
       )}
       <Button
         type="button"

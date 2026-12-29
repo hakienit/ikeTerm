@@ -212,6 +212,12 @@ export const fenceHelp = (os: unknown, off: boolean): string | null =>
       ? "Trên Linux, bubblewrap có thể chưa được cài hoặc đang bị AppArmor chặn. Cách mở: Cài đặt › Agent, mục Sandbox."
       : null;
 
+/** The warning that a host cannot fence a check. "Máy này" is this machine only. */
+export const noFenceWords = (hostId: string): string =>
+  hostId === LOCAL_HOST
+    ? "Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn."
+    : "Host này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.";
+
 /** A Linux host that runs no check (WSL among them): nothing runs there, so neither the warning of an unfenced run nor the line of a fence is true. */
 export const runsNone = (canRun: boolean, os: unknown): boolean => !canRun && os === "linux";
 

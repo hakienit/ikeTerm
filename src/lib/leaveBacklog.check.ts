@@ -112,7 +112,7 @@ const target = (assigneeTarget?: AssigneeNow) => ({ assigneeTarget });
     yes(leaveWords(item(A), r, plain).giveOff !== null, `Chuyển và giao… is off for a ${r} rule, with its reason as text`);
   eq(leaveWords(item(A), "none", plain).giveOff, null, "only none leaves it on");
   yes(
-    /chưa Sẵn sàng: Tạm dừng/.test(leaveWords(item({ kind: "agent", id: "dev", state: "paused" }), "none", plain).giveOff ?? ""),
+    /chưa Sẵn sàng: Đang tạm dừng/.test(leaveWords(item({ kind: "agent", id: "dev", state: "paused" }), "none", plain).giveOff ?? ""),
     "a paused agent: off, with the host's word",
   );
   yes((leaveWords(item({ kind: "team", id: "t", missing: true }), "none", plain).giveOff ?? "") !== "", "an Đội that is gone: off");

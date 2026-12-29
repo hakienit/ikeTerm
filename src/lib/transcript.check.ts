@@ -6,6 +6,7 @@ import { translate } from "./translate.ts";
 import {
   BAD_RECORD,
   endWord,
+  failureWords,
   fillPage,
   firstLine,
   gapWord,
@@ -352,4 +353,14 @@ eq(keepSent(readFileSync("src/lib/useTranscript.ts", "utf8")), false, "keep goes
 for (const m of code(readFileSync("src/components/settings/RecordKeepRow.tsx", "utf8")).matchAll(/\bwriteKeep\s*\(([^)]*)\)/g))
   eq(/^\s*hostId\s*,\s*(true|false)\s*$/.test(m[1]), true, `writeKeep(${m[1]})`);
 
+// IKE-476: only the exact sentence of the host is said in ikeTerm's words, and no other text goes through `tr`
+const LOST = "Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.";
+eq(
+  ["claude: the sign-in has ended", "claude: the sign-in has ended.", "Claude: the sign-in has ended", "exit 1 | tee"].map((f) =>
+    failureWords((k) => `tr(${k})`, f),
+  ),
+  [`tr(${LOST})`, "claude: the sign-in has ended.", "Claude: the sign-in has ended", "exit 1 | tee"],
+  "the lost sign-in",
+);
+if (!(LOST in en)) throw new Error("no English for the lost sign-in");
 console.log("transcript.check ok");

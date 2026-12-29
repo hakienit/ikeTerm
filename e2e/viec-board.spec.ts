@@ -393,6 +393,24 @@ test("a card shows its cost and its newest Lượt giao", async ({ page }) => {
   await expect(cardEl(page, "wi-c").getByTestId("viec-newest")).toContainText("Chưa có Lượt giao");
 });
 
+test("IKE-476: a run that lost its sign-in says so in ikeTerm's words, any other failure as it came", async ({ page }) => {
+  const newest = (failure: string) => ({
+    task: "tk-1",
+    state: "failed",
+    createdAt: T0,
+    execution: { id: "ex-1", attempt: 1, observed: "exited", outcome: "failed", runPhase: null, failure, startedAt: T0, endedAt: T0 },
+    run: null,
+  });
+  const cards = [
+    card("wi-a", "doing", {}, { newest: newest("claude: the sign-in has ended"), linked: 1 }),
+    card("wi-b", "doing", {}, { newest: newest("exit 1 | tee"), linked: 1 }),
+  ];
+  await openViec(page, { viec: { cards } });
+  await expect(cardEl(page, "wi-a")).toContainText("Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.");
+  await expect(cardEl(page, "wi-a")).not.toContainText("the sign-in has ended");
+  await expect(cardEl(page, "wi-b")).toContainText("exit 1 | tee");
+});
+
 test("a card shows a pull request link only when it has one", async ({ page }) => {
   await openViec(page, {
     viec: {

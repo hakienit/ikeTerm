@@ -1,3 +1,4 @@
+import { failureWords } from "@/lib/transcript";
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -331,7 +332,7 @@ export function HostTasksView({
                           })}
                         </span>
                       )}
-                      {e.failure && <span className="text-state-error">{e.failure}</span>}
+                      {e.failure && <span className="text-state-error">{failureWords(tr, e.failure)}</span>}
                       {e.result && <span className="whitespace-pre-wrap">{e.result}</span>}
                     </Card>
                   ))}

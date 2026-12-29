@@ -123,6 +123,26 @@ Xem FRD API, bot và điện thoại.
 
 Xem FRD Host.
 
+### Rào lần chạy agent trên Ubuntu 24.04 trở lên
+
+Khi máy có `bubblewrap` và profile AppArmor của nó, lệnh kiểm tra chạy trong hàng rào. Lần chạy agent thì chưa: AppArmor chặn user namespace lồng mà sandbox của Claude Code cần. Cách duy nhất đã biết là tắt giới hạn đó cho cả máy:
+
+```
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict   # chỉ khi profile này đang được nạp
+```
+
+**Cái giá:** mọi chương trình của mọi người dùng trên máy đều tạo được user namespace với đủ quyền bên trong nó, nên nhân hệ điều hành dễ bị tấn công hơn. Đó là lý do Ubuntu đặt giới hạn này, và ikeTerm không khuyên tắt nó. Sau hai lệnh này, lệnh kiểm tra vẫn chạy trong hàng rào.
+
+Hai thay đổi trên giữ tới lần khởi động lại máy. Hoàn tác sớm hơn:
+
+```
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict   # chỉ khi bạn đã gỡ nó
+```
+
+Sau khi hoàn tác, lệnh kiểm tra cần profile này để chạy trong hàng rào.
+
 ## Extension và tích hợp
 
 - Cài đặt › Tích hợp có các tab Tracker, Plugin, Marketplace và MCP.

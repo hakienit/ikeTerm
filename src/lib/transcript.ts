@@ -164,6 +164,10 @@ export function stateWord(tr: Tr, state: string): string {
   }
 }
 
+/** The `failure` of a run as the page says it: the one sentence the host words itself for a lost sign-in is ikeTerm's, any other stays as it came. */
+export const failureWords = (tr: Tr, failure: string): string =>
+  failure === "claude: the sign-in has ended" ? tr("Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.") : failure;
+
 export function reasonWord(tr: Tr, reason?: string): string {
   switch (reason) {
     case "not_headless":

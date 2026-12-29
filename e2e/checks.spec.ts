@@ -407,6 +407,40 @@ test("AC1, AC2: a remote host has its own list, with no suggestion, and is saved
     .toEqual([{ hostId: "h1", args: { repo: "/data/app", checks: [check("test", "make test")], prepare: null, canFence: true } }]);
 });
 
+test("a remote host that cannot fence is called a host, on the card", async ({ page }) => {
+  const checkLists = { local: holds(), h1: { ...holds([], false), main: "/data/app" } };
+  const card = await openCard(page, { hosts: [H1], checkLists });
+  await page.getByRole("combobox", { name: "Máy", exact: true }).click();
+  await page.getByRole("option", { name: "build-01" }).click();
+  const path = card.getByRole("textbox", { name: "Đường dẫn repo trên host", exact: true });
+  await path.fill("/srv/app");
+  await path.press("Enter");
+  await expect(card).toContainText("Host này không rào được lệnh kiểm tra");
+  await expect(card).not.toContainText("Máy này không rào");
+});
+
+const RUNS_UNFENCED = "Lần chạy agent chưa có hàng rào: AppArmor của máy chặn user namespace lồng";
+const CHECKS_FENCED = "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: AppArmor của máy chặn user namespace lồng";
+
+for (const [what, list, said] of [
+  ["runs checks", holds(), CHECKS_FENCED],
+  // WSL, an unsupported processor, an older host
+  ["runs none", { ...holds(), results: undefined }, RUNS_UNFENCED],
+] as const)
+  test(`Q7: a host without nested user namespaces that ${what} says of its fence only what is so`, async ({ page }) => {
+    const card = await openCard(page, { hosts: [H1], checkLists: { local: list }, sandbox: { missing: "userns" } });
+    await expect(card).toBeVisible();
+    const settings = page.getByRole("region", { name: "Cài đặt" });
+    await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+    const why = settings.getByTestId("sandbox-unfenced");
+    await expect(why).toContainText(said);
+    // a remote host's caps are not held by the page: the shorter sentence, whatever this machine's host does
+    await settings.getByRole("combobox", { name: "Máy", exact: true }).click();
+    await page.getByRole("option", { name: "build-01" }).click();
+    await expect(why).toContainText(RUNS_UNFENCED);
+    await expect(why).not.toContainText("Kiểm tra đã có hàng rào");
+  });
+
 const LEAVES = [
   { how: "clearing the search", leave: (page: Page) => page.getByRole("searchbox", { name: "Tìm cài đặt" }).fill("") },
   { how: "opening a search result", leave: (page: Page) => page.getByRole("button", { name: /Kiểm tra viên/ }).click() },

@@ -185,10 +185,10 @@ const view = boardGroups({ defs, unreadable: [{ role: "bad", version: 3 }], host
   );
   const word = (s: string) => stateText(s, plain);
   eq(word("available"), { word: "Sẵn sàng", reason: null }, "available: no reason");
-  eq(word("paused"), { word: "Tạm dừng", reason: "Tạm dừng" }, "paused: the word is the reason Giao Việc… is off");
+  eq(word("paused"), { word: "Đang tạm dừng", reason: "Đang tạm dừng" }, "paused: the word is the reason Giao Việc… is off");
   eq(word("draft").reason, "Nháp", "draft");
   eq(word("configured").reason, "Đã cấu hình", "configured");
-  eq(word("terminated").reason, "Chấm dứt", "terminated");
+  eq(word("terminated").reason, "Đã chấm dứt", "terminated");
   eq(word("weird"), { word: "không đọc được", reason: "không đọc được" }, "a word this Desktop does not know reads unreadable and is off");
   eq(word("unreadable").reason, "không đọc được", "unreadable");
   eq(
@@ -341,8 +341,8 @@ const use = (id: string, over: Partial<WorkflowUse> = {}): WorkflowUse =>
 // ---- AC275: a card mark for each answer ----
 {
   const mark = (now: AssigneeNow | undefined, assignee: string | null = "Dev của host") => cardMark({ assignee, assigneeTarget: now }, plain);
-  eq(mark({ kind: "agent", id: "dev", state: "paused" }), "Dev của host · chưa Sẵn sàng: Tạm dừng", "a paused agent gives a line");
-  eq(mark({ kind: "agent", id: "dev", state: "terminated" }), "Dev của host · chưa Sẵn sàng: Chấm dứt", "an ended agent");
+  eq(mark({ kind: "agent", id: "dev", state: "paused" }), "Dev của host · chưa Sẵn sàng: Đang tạm dừng", "a paused agent gives a line");
+  eq(mark({ kind: "agent", id: "dev", state: "terminated" }), "Dev của host · chưa Sẵn sàng: Đã chấm dứt", "an ended agent");
   eq(mark({ kind: "agent", id: "dev", missing: true }), "Dev của host · không còn trên host", "an agent that is gone");
   eq(mark({ kind: "use", id: "u", workflowMissing: true }, "Quy trình A"), "Quy trình A · quy trình đã mất", "a use without its workflow");
   eq(mark({ kind: "team", id: "t", unreadable: true }), "Dev của host · không đọc được", "a pair answered unreadable");
@@ -428,7 +428,7 @@ const use = (id: string, over: Partial<WorkflowUse> = {}): WorkflowUse =>
   eq(workflowRoles({ stages: "x" }), [], "stages that are not a list");
   eq(workflowRoles({ stages: [{ steps: "x", fixLoop: 3 }] }), [], "steps that are not a list");
   eq(roleWord("ghost", defs, plain), "chưa có định nghĩa", "a Role with no definition");
-  eq(roleWord("qa", defs, plain), "chưa Sẵn sàng: Tạm dừng", "a Role that is not available");
+  eq(roleWord("qa", defs, plain), "chưa Sẵn sàng: Đang tạm dừng", "a Role that is not available");
   eq(roleWord("dev", defs, plain), "Sẵn sàng", "an available Role");
   eq(roleWord("odd", defs, plain), "chưa Sẵn sàng: không đọc được", "a state this Desktop does not know");
   eq(targetRoles({ kind: "agent", id: "dev" }, teams), ["dev"], "an agent's own Role");

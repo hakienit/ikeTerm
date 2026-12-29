@@ -430,7 +430,7 @@ If a refusal of M3 or a canary of M8 is open, L-ON does not go in; 10.3 says wha
 - `checks.ts`, `noRunWords("linux")`: from L-ON on most Linux hosts run checks, so it names the machine: "Kiểm tra có hàng rào chưa chạy được trên máy Linux này ở bản này." / "Fenced checks do not run on this Linux machine in this version yet." It is right for an older host too. AC54, 10.7 and the sentence table of 15.3 in the spec change with it.
 - `ChecksCard.tsx`, the warning that the machine cannot fence: with `os` `linux` one more sentence, "Trên Linux, bubblewrap có thể chưa được cài hoặc đang bị AppArmor chặn. Cách mở: Cài đặt › Agent, mục Sandbox." A pure function in `checks.ts` by `os`, with its check. It stands on the card and in the question.
 - `phone_ops.rs`, reason `bubblewrap`: "máy thiếu bubblewrap hoặc AppArmor chặn nó".
-- The sentence for `userns` stays until Q7 is answered.
+- The sentence for `userns` changes with the answer to Q7 (2026-12-29). Where the host runs no checks, it leaves out that checks are fenced.
 
 **L-D, the words for 10.2** (the EM writes them in; "What it does not protect"):
 
@@ -467,7 +467,7 @@ Proposed words, if (a):
 - **14.1**, instead of its first paragraph: *A host that runs no checks does not hold "Xong" for them. That is Linux under WSL, and Linux on a processor other than x86_64 and arm64; until R4b it was every Linux host. `check.unmet` answers the empty list, and `item.close` closes as it did before checks. The host still lists `item.close_unmet`, and no `item.closed_unmet` row is written. Why: no check can run there, so a phone could never close such a Việc, and the Desktop would have to override every time. It has no end date: for WSL it ends when a check's fence has been measured there. A `bwrap` that is missing or blocked does not make such a host: its checks run "Không rào" and hold "Xong". This empty answer is not a pass for a stage (13.5): a workflow with checks in a stage is refused there, `checks_not_run`, at its start, at its resume and in the stage.*
 - **AC45**, its P14 line: *On a host that runs no checks (Linux under WSL, or on a processor other than x86_64 and arm64; 14.1) "Xong" is not refused for checks, for as long as the host runs none; `check.unmet` answers `[]` and the close goes through, with no `item.closed_unmet` row.* AC47's line stays as it is.
 
-**Q7. Open: the sentence for runs (`userns`) says the opposite.** Today it tells the owner to turn the system's limit off and to unload the `bwrap` profile (IKE-230). An owner who loaded the profile for checks reads it next, since runs are still not fenced.
+**Q7. Answered by the PM, 2026-12-29: (a). The sentence for runs (`userns`) says the opposite.** Today it tells the owner to turn the system's limit off and to unload the `bwrap` profile (IKE-230). An owner who loaded the profile for checks reads it next, since runs are still not fenced.
 
 - **(a) Say what is so, and offer no command (recommended):** "Kiểm tra đã có hàng rào. Lần chạy tác tử thì chưa: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần." The way we know turns the limit off for the whole machine, so it moves to the documentation, with its price. It changes a text of the PM's.
 - (b) Keep today's sentence, with its price added.

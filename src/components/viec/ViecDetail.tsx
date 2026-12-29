@@ -1,6 +1,7 @@
 // The detail page of one Việc: its fields, its chain (Lượt giao, lần chạy, Plans, gates, lần chạy quy trình, pull requests), the audit trail, and the
 // timeline (docs/v1-4-desktop-board-spec.md 3.4, 13.3). Every text from the host is a JSX text child, never markup or a link; an address opens only
 // through `openLink`. Nothing here moves a status: it reads, links, unlinks and opens the review.
+import { failureWords } from "@/lib/transcript";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -503,7 +504,7 @@ export function ViecDetail({
                           <RecordButton what={tr("Lần {n}", { n: r.attempt })} id={r.id} onOpen={(el) => openRecord(r.task, el, r.id)} />
                         )}
                       </span>
-                      {r.failure && <span className="break-words text-state-error">{r.failure}</span>}
+                      {r.failure && <span className="break-words text-state-error">{failureWords(tr, r.failure)}</span>}
                     </div>
                   );
                 })}

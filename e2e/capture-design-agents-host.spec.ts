@@ -240,7 +240,7 @@ test("agents.host.least-busy", async ({ page }) => {
   );
   await page
     .getByTestId("workflow-runs")
-    .getByRole("button", { name: t("Chạy quy trình") })
+    .getByRole("button", { name: t("Chạy trên host") })
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: t("Chạy ở") }).click();

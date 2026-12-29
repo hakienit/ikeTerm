@@ -171,7 +171,7 @@ test("remote.runs.retrying", async ({ page }) => {
 
 test("remote.run.framework", async ({ page }) => {
   const view = await workflows(page, true);
-  await view.getByRole("button", { name: t("Chạy quy trình") }).click();
+  await view.getByRole("button", { name: t("Chạy trên host") }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: t("Chạy ở") }).click();
   await page.getByRole("option", { name: "Build box" }).click();

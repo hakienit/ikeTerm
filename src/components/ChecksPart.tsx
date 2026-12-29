@@ -42,6 +42,7 @@ import {
   visibleCommand,
   voidWhy,
   type RowState,
+  noFenceWords,
 } from "@/lib/checks";
 import { tr, useLang } from "@/lib/i18n";
 import { visible } from "@/lib/transcript";
@@ -79,12 +80,12 @@ function useNow(fast: boolean, readAt: number) {
 }
 
 /** Said by a button that runs checks on a host that cannot fence them: before the press, not only on the result. */
-export function NoFence({ id, className }: { id: string; className?: string }) {
+export function NoFence({ hostId, id, className }: { hostId: string; id: string; className?: string }) {
   return (
     <Alert variant="warning" className={className}>
       <ShieldOff aria-hidden="true" />
       <AlertDescription id={id} className="text-xs">
-        {tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}
+        {tr(noFenceWords(hostId))}
       </AlertDescription>
     </Alert>
   );
@@ -265,7 +266,7 @@ export function ChecksPart({
             )}
           </>
         )}
-        {rows && unfenced && <NoFence id={unfenced} />}
+        {rows && unfenced && <NoFence hostId={hostId} id={unfenced} />}
         {rows && (
           <ul className="grid gap-2">
             {r.prepare && r.prepare.state !== "passed" && row("prepare", tr("Lệnh chuẩn bị"), r.prepare, true, PREPARE_MINUTES, [""])}

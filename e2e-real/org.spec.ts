@@ -259,7 +259,13 @@ describe("ikeTerm Đội, departments, uses and the Agent Board on a real host",
         })),
       }));
     });
-  const stateWord: Record<string, string> = { available: "Sẵn sàng", paused: "Tạm dừng", draft: "Nháp", configured: "Đã cấu hình", terminated: "Chấm dứt" };
+  const stateWord: Record<string, string> = {
+    available: "Sẵn sàng",
+    paused: "Đang tạm dừng",
+    draft: "Nháp",
+    configured: "Đã cấu hình",
+    terminated: "Đã chấm dứt",
+  };
   const OK_RUN = JSON.stringify([
     { event: "started", runtime_session: "s-org" },
     { event: "finished", outcome: "succeeded", result: JSON.stringify({ summary: "fine", findings: [], trace: {} }) },
@@ -360,13 +366,13 @@ describe("ikeTerm Đội, departments, uses and the Agent Board on a real host",
     const item = await giveViec(browser, repo, "Marked once", { kind: "agent", id: "a1" });
     await openViec();
     const card = await cardOf(item.id);
-    expect(await textOf(browser, card), "no mark while the agent is available").to.not.include("Tạm dừng");
+    expect(await textOf(browser, card), "no mark while the agent is available").to.not.include("Đang tạm dừng");
     await pause("a1");
     await openViec();
     await cardOf(item.id);
     const text = await textOf(browser, card);
-    expect(text, "the mark: name, a dot, the word").to.include("Agent a1 · chưa Sẵn sàng: Tạm dừng");
-    expect(text.split("Agent a1 · chưa Sẵn sàng: Tạm dừng").length - 1, "once").to.equal(1);
+    expect(text, "the mark: name, a dot, the word").to.include("Agent a1 · chưa Sẵn sàng: Đang tạm dừng");
+    expect(text.split("Agent a1 · chưa Sẵn sàng: Đang tạm dừng").length - 1, "once").to.equal(1);
   });
 
   // AC98 (b). The fake runtime is a thread of the host: that the agent's process is gone is not shown here.

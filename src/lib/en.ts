@@ -2780,8 +2780,10 @@ export const en: Record<string, string> = {
   "Máy này thiếu bubblewrap, hoặc hệ thống không cho nó chạy. Nếu chưa có, cài bằng: sudo apt install bubblewrap socat. Nếu đã có, trên Ubuntu 24.04 thường là do AppArmor chưa nạp profile bwrap-userns-restrict; nạp bằng: {command}. Ubuntu 26.04 đã có sẵn profile này. Profile này đủ cho kiểm tra; lần chạy của tác tử có thể cần thêm bước nữa. Host dò lại sau một phút.":
     "This machine has no bubblewrap, or the system does not let it start. If it is not installed, run: sudo apt install bubblewrap socat. If it is, on Ubuntu 24.04 the usual cause is that AppArmor has not loaded the bwrap-userns-restrict profile; load it with: {command}. Ubuntu 26.04 already has this profile. This profile is enough for checks; an agent run may need one more step. The host looks again after a minute.",
   "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",
-  "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, và nếu có profile bwrap-userns-restrict thì gỡ nó: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. Host dò lại sau một phút.":
-    "This machine cannot make the nested user namespace the sandbox needs, usually because of AppArmor (Ubuntu 24.04 and later). Allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 and, if the bwrap-userns-restrict profile is loaded, unload it: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. The host looks again within a minute.",
+  "Lần chạy agent chưa có hàng rào: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.":
+    "Agent runs are not fenced yet: this machine's AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
+  "Kiểm tra đã có hàng rào. Lần chạy agent thì chưa: AppArmor của máy chặn user namespace lồng mà sandbox của Claude Code cần.":
+    "Checks are fenced. Agent runs are not yet: this machine's AppArmor blocks the nested user namespace that Claude Code's sandbox needs.",
   "Hệ điều hành này không có sandbox cho Claude Code.": "This operating system has no sandbox for Claude Code.",
   "Tác tử chạy không bị giới hạn": "Agents run unfenced",
   "Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.":
@@ -3481,8 +3483,11 @@ export const en: Record<string, string> = {
   "Cách đánh giá": "How it is judged",
   Nháp: "Draft",
   "Đã cấu hình": "Configured",
-  "Tạm dừng": "Paused",
-  "Chấm dứt": "Ended",
+  "Tạm dừng": "Pause",
+  "Chấm dứt": "End",
+  "Đang tạm dừng": "Paused",
+  "Đã chấm dứt": "Ended",
+  "Chờ bạn duyệt": "Needs your approval",
   "không đọc được": "cannot be read",
   "Cho Sẵn sàng": "Make Ready",
   "không cho phép gì": "allows nothing",
@@ -3885,6 +3890,9 @@ export const en: Record<string, string> = {
   "Danh sách lệnh như typecheck, lint, test, build mà bạn duyệt cho repo này, theo thứ tự chạy.":
     "Commands such as typecheck, lint, test and build that you approve for this repo, in the order they run.",
   "Nhập đường dẫn repo trên host này, hoặc chọn repo đã có danh sách.": "Type the path of a repo on this host, or pick a repo that has a list.",
+  "Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.": "Claude's sign-in has ended. Sign in again, then run again.",
+  "Host này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.":
+    "This host cannot fence check commands: the code in the folder runs with your full rights.",
   "Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.":
     "This machine cannot fence check commands: the code in the folder runs with your full rights.",
   "Chưa lưu": "Not saved",

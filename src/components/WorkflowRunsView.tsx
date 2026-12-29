@@ -338,7 +338,7 @@ export function WorkflowRunsView({
           onClick={() => setStarting(true)}
         >
           <Plus />
-          {tr("Chạy quy trình")}
+          {tr("Chạy trên host")}
         </Button>
       </div>
       {w.hosts

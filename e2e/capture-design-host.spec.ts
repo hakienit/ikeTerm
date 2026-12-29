@@ -43,7 +43,7 @@ async function runDialog(page: Page) {
     .click();
   await page
     .getByTestId("workflow-runs")
-    .getByRole("button", { name: t("Chạy quy trình") })
+    .getByRole("button", { name: t("Chạy trên host") })
     .click();
   return page.getByRole("dialog");
 }

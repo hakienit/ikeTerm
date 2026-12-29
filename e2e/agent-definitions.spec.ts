@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { callsTo, installTauri, setFake, type Fake } from "./mock";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 import type { Role } from "../src/lib/framework";
+import { translate } from "../src/lib/translate";
 
 // V2-6 (IKE-346), docs/v2-agent-definitions-spec.md 21.5 and 22.5: the Role editor edits the agent definition of the host's Role, against the mock of
 // the host (`agentDefs`, `hostRoles` in e2e/mock.ts). Written from the criteria and the contract of 22.5, not from the screen's code. Each test name starts
@@ -1182,4 +1183,31 @@ test("Cho Sẵn sàng stops when the host's Role changes between the click and O
   await expect(s.getByRole("alert")).toBeVisible();
   await expect(s).toContainText("Khác host");
   await noSends(page);
+});
+
+test("in English the buttons say Pause and End, and only the states say Paused and Ended", async ({ page }) => {
+  const w = (s: string) => translate("en", s);
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(page, { agentDefs: { agents: [available("po"), paused("qa"), record("tester", { state: "terminated" })] } });
+  await page.getByRole("button", { name: w("Cài đặt") }).click();
+  await page
+    .getByRole("navigation", { name: w("Mục cài đặt") })
+    .getByRole("button", { name: "Framework" })
+    .click();
+  await page
+    .getByRole("group", { name: w("Phần của Framework") })
+    .getByRole("button", { name: /^Role/ })
+    .click();
+  const pick = async (name: string) => {
+    await page
+      .getByRole("list", { name: w("Danh sách") })
+      .getByRole("button", { name: new RegExp(`^${name}`) })
+      .click();
+    return page.getByRole("region", { name, exact: true }).getByRole("region", { name: w(L.region), exact: true });
+  };
+  const po = await pick("Product Owner");
+  await expect(btn(po, "Pause")).toBeVisible({ timeout: 4000 });
+  await expect(btn(po, "End")).toBeVisible();
+  await expect((await pick("QA / QC Engineer")).getByText("Paused", { exact: true })).toBeVisible();
+  await expect((await pick("Live Tester")).getByText("Ended", { exact: true })).toBeVisible();
 });

@@ -83,8 +83,8 @@ export const STATE_WORD = {
   draft: "Nháp",
   configured: "Đã cấu hình",
   available: "Sẵn sàng",
-  paused: "Tạm dừng",
-  terminated: "Chấm dứt",
+  paused: "Đang tạm dừng",
+  terminated: "Đã chấm dứt",
   unreadable: "không đọc được",
 };
 export const HOST_ROLES = Object.values(AG).map((id) => hostRole(id));

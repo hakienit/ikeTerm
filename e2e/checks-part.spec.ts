@@ -1298,3 +1298,22 @@ test("IKE-471: a short dialog is as tall as its content, whatever the engine mak
   // in the middle
   expect(Math.abs(box.off)).toBeLessThanOrEqual(1);
 });
+
+test("a Task of a remote host that cannot fence calls it a host, before the press", async ({ page }) => {
+  await boot(page, {
+    hosts: [{ id: "h1", name: "build-01", destination: "me@build-01" }],
+    hostTasks: [],
+    remote: { h1: { workflows: [], runs: [], gates: [], tasks: [task] } },
+    executions: { "h1/tk-1": [exec] },
+    checkLists: { local: { results: {} }, h1: { canFence: false, lists: [], results: { [FOLDER]: mixed() } } },
+  });
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  await page.getByRole("combobox", { name: "Host" }).click();
+  await page.getByRole("option", { name: "build-01" }).click();
+  await page.getByTestId("host-tasks").getByTestId("task-tk-1").click();
+  const part = partIn(page.getByTestId("task-detail"));
+  const there = NO_FENCE.replace("Máy này", "Host này");
+  await expect(part.getByRole("alert").filter({ hasText: there })).toHaveCount(1);
+  await expect(part).not.toContainText(NO_FENCE);
+  await expect(runAll(part)).toHaveAccessibleDescription(there);
+});
