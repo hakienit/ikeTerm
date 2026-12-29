@@ -26,6 +26,8 @@ use crate::lang::tr;
 pub const ALLOWED: &[&str] = &[
     "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates", "core.ignorecase", "core.precomposeunicode", "core.symlinks",
     "core.hookspath", "user.name", "user.email", "user.username", "extensions.worktreeconfig", "extensions.refstorage", "extensions.objectformat",
+    // the host's git runs no filter; no other key of git-lfs is taken
+    "lfs.repositoryformatversion",
 ];
 
 /// The paths a CI system runs (a folder ends in `/`, `*` is any name without a folder). A push that changes one is approved at the Desktop
@@ -66,6 +68,10 @@ fn allowed(key: &str) -> bool {
         return true;
     }
     let sub = |s: &str| key.strip_prefix(s).and_then(|r| r.rsplit_once('.'));
+    // what git-lfs writes after it signed in to a server: read by git-lfs only, which the host's git never starts
+    if let Some((server, k)) = sub("lfs.") {
+        return !server.is_empty() && matches!(k, "access" | "locksverify");
+    }
     if let Some((_, k)) = sub("branch.") {
         return k != "pushremote";
     }
@@ -308,6 +314,17 @@ pub(crate) fn can_start(file: &Path) -> bool {
 /// `follow`: a link is followed; else a link is not read.
 pub fn read_regular(p: &Path, max: u64, follow: bool) -> Option<Vec<u8>> {
     use std::io::Read;
+    let (f, m) = open_regular(p, follow)?;
+    if m.len() > max {
+        return None;
+    }
+    let mut buf = Vec::new();
+    f.take(max).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// A plain file opened to read, and what it is; see `read_regular`.
+pub fn open_regular(p: &Path, follow: bool) -> Option<(std::fs::File, std::fs::Metadata)> {
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -323,12 +340,7 @@ pub fn read_regular(p: &Path, max: u64, follow: bool) -> Option<Vec<u8>> {
     }
     let f = o.open(p).ok()?;
     let m = f.metadata().ok()?;
-    if !m.is_file() || m.len() > max {
-        return None;
-    }
-    let mut buf = Vec::new();
-    f.take(max).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    m.is_file().then_some((f, m))
 }
 
 /// A small file read whole, or none when it is not there; an error when it is there but is not a plain small file. `follow`: a link is read
@@ -875,8 +887,32 @@ pub fn open(data: &Path, folder: &str) -> Result<Opened, String> {
     })
 }
 
+/// The bytes of an index and its time.
+pub type SavedIndex = (Vec<u8>, std::time::SystemTime);
+
+fn index_at(at: &Path) -> Option<SavedIndex> {
+    use std::io::Read;
+    let (f, m) = open_regular(at, false)?;
+    let mut bytes = Vec::new();
+    f.take(INDEX_CAP as u64 + 1).read_to_end(&mut bytes).ok()?;
+    Some((bytes, m.modified().ok()?)).filter(|(b, _)| b.len() <= INDEX_CAP)
+}
+
+/// `pairs` as git reads config from its environment.
+fn config_env<'a>(pairs: impl IntoIterator<Item = (String, &'a str)>) -> Vec<(String, String)> {
+    let mut env: Vec<_> = pairs.into_iter().enumerate().flat_map(|(i, (k, v))| [(format!("GIT_CONFIG_KEY_{i}"), k), (format!("GIT_CONFIG_VALUE_{i}"), v.to_owned())]).collect();
+    env.push(("GIT_CONFIG_COUNT".to_owned(), (env.len() / 2).to_string()));
+    env
+}
+
 fn ok_of(shown: &str, out: ExecOutput) -> Result<String, String> {
+    ok_within(shown, out, crate::fetch::MAX_OUTPUT)
+}
+
+/// What a command said, when it said all of it: an answer at the limit it was read with is refused.
+pub fn ok_within(shown: &str, out: ExecOutput, limit: usize) -> Result<String, String> {
     match out.code {
+        Some(0) if out.stdout.len() >= limit => Err(tr(format!("{shown} in ra quá dài để đọc đủ"), format!("{shown} printed too much to be read whole"))),
         Some(0) => Ok(out.stdout),
         None => Err(tr(format!("{shown} chạy quá giờ nên đã dừng"), format!("{shown} ran over its time and was stopped"))),
         Some(_) => Err(redact(Some(out.stderr.trim()).filter(|e| !e.is_empty()).unwrap_or(&tr(format!("{shown} lỗi"), format!("{shown} failed"))))),
@@ -946,7 +982,7 @@ impl Git {
         if list.stdout.len() >= INDEX_CAP {
             return Ok(None);
         }
-        ok_of("git ls-files", list).map(Some)
+        ok_within("git ls-files", list, INDEX_CAP).map(Some)
     }
 
     /// The repository that `<sub>/.git` stands for: where the entry leads, its `commondir`, its config's pointers and its object folders.
@@ -1026,8 +1062,12 @@ impl Git {
     }
 
     fn run_in(&self, cwd: &Path, program: &str, args: &[&str], stdin: Option<&str>, secs: u64) -> Result<ExecOutput, String> {
+        self.run_env(cwd, program, args, stdin, secs, &[])
+    }
+
+    fn run_env(&self, cwd: &Path, program: &str, args: &[&str], stdin: Option<&str>, secs: u64, env: &[(String, String)]) -> Result<ExecOutput, String> {
         let mut cmd = self.command(program)?;
-        cmd.current_dir(cwd).args(args);
+        cmd.current_dir(cwd).args(args).envs(env.iter().map(|(k, v)| (k, v)));
         #[cfg(test)]
         let secs = slow_cap(&self.top).map_or(secs, |c| c.min(secs));
         run_capped(cmd, stdin.map(str::to_owned), Duration::from_secs(secs))
@@ -1040,7 +1080,7 @@ impl Git {
         // no replace refs: what the gate shows is what the objects are, and what is pushed
         all.extend(["-c", "protocol.ssh.allow=always", "-c", "push.recurseSubmodules=no", "-c", "commit.gpgSign=false", "--no-optional-locks", "--no-replace-objects"]);
         // never into a nested repo: its own config (a clean filter) would run. `dirty`, not `all`: a moved nested repo is still listed
-        all.extend(["-c", "diff.ignoreSubmodules=dirty", "-c", "submodule.recurse=false"]);
+        all.extend(["-c", "diff.ignoreSubmodules=dirty", "-c", "log.showRoot=true", "-c", "submodule.recurse=false"]);
         // the host needs neither a submodule's log nor automatic maintenance, whatever the user's git config says
         all.extend(["-c", "diff.submodule=short", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]);
         if !self.own_ssh() {
@@ -1055,7 +1095,46 @@ impl Git {
         all.extend(crate::git::ignore_dirty(args));
         #[cfg(test)]
         crate::git::HANDED.lock().unwrap_or_else(|e| e.into_inner()).push((dir.into(), all.iter().map(|a| a.to_string()).collect()));
-        self.run_in(&self.hooks, "git", &all, stdin, secs)
+        let off = self.filters_off(dir)?;
+        self.run_env(&self.hooks, "git", &all, stdin, secs, &off)
+    }
+
+    /// Variables that switch off each filter driver of the config git would use in `dir`, of any scope: the host's git runs no filter.
+    /// By the environment, as the name of a driver may hold any character. An older git does not read them: refused where there is one.
+    fn filters_off(&self, dir: &str) -> Result<Vec<(String, String)>, String> {
+        let probe = config_env([("iketerm.probe".to_owned(), "")]);
+        let out = self.run_env(&self.hooks, "git", &["-C", dir, "config", "--list", "--name-only", "-z"], None, READ_SECS, &probe)?;
+        let keys = ok_of("git config", out)?;
+        let names: std::collections::BTreeSet<&str> = keys.split('\0').filter_map(|k| Some(k.strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
+        if !names.is_empty() && !keys.split('\0').any(|k| k == "iketerm.probe") {
+            return Err(tr("Git trên máy này quá cũ: ikeTerm cần git 2.31 trở lên cho repo có filter", "This git is too old: ikeTerm needs git 2.31 or newer for a repo with a filter"));
+        }
+        Ok(config_env(names.iter().flat_map(|n| [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")].map(|(k, v)| (format!("filter.{n}.{k}"), v)))))
+    }
+
+    /// The index as it is now, and its time, for `put_index_back`: a plain file of at most `INDEX_CAP`, and no link is followed.
+    pub fn saved_index(&self) -> Result<SavedIndex, String> {
+        index_at(&self.gitdir.join("index")).ok_or_else(|| tr("Không đọc được index của git", "git's index cannot be read"))
+    }
+
+    /// Writes `before` back under git's own lock, so never beside a git that writes the index, and only while the index is still
+    /// `left`, as the host's own command left it: what another git staged since is kept. What the owner stages just before or after the host's own
+    /// `add` takes git's lock may still be unstaged; the files stay. Its time too: from it git tells which files
+    /// to read again.
+    pub fn put_index_back(&self, (bytes, time): &SavedIndex, left: &SavedIndex) -> Result<(), String> {
+        use std::io::Write;
+        let (at, lock) = (self.gitdir.join("index"), self.gitdir.join("index.lock"));
+        let said = |e: String| tr(format!("Không bỏ được file khỏi index, chúng vẫn đang staged: {e}"), format!("The files could not be unstaged and stay staged: {e}"));
+        let mut file = std::fs::File::create_new(&lock).map_err(|e| said(e.to_string()))?;
+        let written = match index_at(&at) {
+            Some((now, _)) if now == left.0 => file.write_all(bytes).and_then(|_| file.set_modified(*time)).map_err(|e| e.to_string()),
+            _ => Err(tr("index đã đổi trong lúc đó", "the index has changed meanwhile")),
+        };
+        drop(file);
+        written.and_then(|_| std::fs::rename(&lock, &at).map_err(|e| e.to_string())).map_err(|e| {
+            let _ = std::fs::remove_file(&lock);
+            said(e)
+        })
     }
 
     /// `git -C dir args…`: its stdout without the trailing whitespace, or git's words, redacted.
@@ -1218,10 +1297,16 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_ran_over_its_time_is_said_in_words() {
+        let out = ExecOutput { code: None, stdout: String::new(), stderr: String::new() };
+        assert!(ok_within("git diff", out, usize::MAX).unwrap_err().contains("git diff "));
+    }
+
+    #[test]
     fn the_allowlist_takes_what_real_repos_set_and_nothing_that_runs_a_program_or_moves_the_push() {
         for k in [
             "core.hookspath", "extensions.refstorage", "extensions.objectformat", "user.username", "blame.ignorerevsfile", "branch.main.remote",
-            "branch.fix/a.vscode-merge-base", "branch.x.base", "remote.origin.url", "remote.upstream.url", "remote.my_fork-2.fetch",
+            "branch.fix/a.vscode-merge-base", "branch.x.base", "lfs.repositoryformatversion", "lfs.https://h.invalid/r.git/info/lfs.access", "lfs.https://h.invalid/r.git/info/lfs.locksverify", "remote.origin.url", "remote.upstream.url", "remote.my_fork-2.fetch",
             "remote.origin.gh-resolved", "remote.origin.glab-resolved-head", "remote.origin.glab-resolved-base",
         ] {
             assert!(allowed(k), "{k}");
@@ -1231,7 +1316,7 @@ mod tests {
             "remote.origin.uploadpack", "remote.origin.proxy", "remote.origin.vcs", "remote.origin.promisor", "remote.origin.partialclonefilter",
             "remote.origin.mirror", "remote.origin.push", "branch.main.pushremote", "extensions.partialclone", "url.https://x/.insteadof",
             "credential.helper", "filter.lfs.clean", "include.path", "includeif.gitdir:/x.path", "core.sshcommand", "core.worktree", "core.fsmonitor",
-            "remote.pushdefault", "branch.autosetupmerge",
+            "remote.pushdefault", "branch.autosetupmerge", "lfs.url", "lfs.storage", "lfs.access", "lfs..access", "lfs.locksverify", "lfs.https://h.invalid/r.url",
         ] {
             assert!(!allowed(k), "{k}");
         }

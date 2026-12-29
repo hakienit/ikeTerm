@@ -74,7 +74,7 @@ fn git_as(path: &str, args: &[&str], who: Who) -> Result<String, String> {
 /// ponytail: also turns off git's built-in fsmonitor, so `git status` is slower on very large repos.
 const SAFE: [&str; 6] = ["-c", "core.fsmonitor=false", "-c", "diff.submodule=short", "-c", "log.showSignature=false"];
 
-/// `args` with `--ignore-submodules=dirty` right after `status` or `diff`: a submodule is compared by its commit only (a moved one is still
+/// `args` with `--ignore-submodules=dirty` right after `status`, `diff` or `diff-files`: a submodule is compared by its commit only (a moved one is still
 /// listed), and no git is run inside it.
 pub(crate) fn ignore_dirty<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let mut all = args.to_vec();
@@ -84,7 +84,7 @@ pub(crate) fn ignore_dirty<'a>(args: &[&'a str]) -> Vec<&'a str> {
             "-c" | "-C" => i += 2,
             _ if arg.starts_with('-') => i += 1,
             _ => {
-                if matches!(arg, "status" | "diff") {
+                if matches!(arg, "status" | "diff" | "diff-files") {
                     all.insert(i + 1, "--ignore-submodules=dirty");
                 }
                 break;

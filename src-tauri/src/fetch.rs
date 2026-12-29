@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::lang::tr;
 
 /// A fetch that prints more than this is cut off; monitors read lists, not dumps.
-const MAX_OUTPUT: usize = 4 << 20;
+pub(crate) const MAX_OUTPUT: usize = 4 << 20;
 
 #[derive(Serialize)]
 pub struct ExecOutput {

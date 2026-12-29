@@ -40,17 +40,102 @@ fn blocked(g: &Git, top: &str, branch: &Option<String>) -> Option<String> {
     busy.then(|| tr("Đang merge hoặc rebase dở", "A merge or rebase is in progress"))
 }
 
+/// Most bytes hashed to tell that files under a filter are as git holds them; a file past it stays changed. It bounds the time one
+/// read of a folder with large such files takes.
+const SAME_BYTES: u64 = 2 << 30;
+
+/// The size and sha256 a Git LFS pointer names; `None` for anything but its three lines.
+fn pointer(blob: &str) -> Option<(u64, &str)> {
+    let (oid, size) = blob.strip_prefix("version https://git-lfs.github.com/spec/v1\noid sha256:")?.split_once("\nsize ")?;
+    let n: u64 = size.strip_suffix('\n')?.parse().ok()?;
+    (oid.len() == 64 && oid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && size == format!("{n}\n")).then_some((n, oid))
+}
+
+/// `git status`, without the files that read as changed only because no filter runs: under a filter, changed in the working tree
+/// alone and not in mode, held by the index as a Git LFS pointer, and of its size and sha256 on disk. Also their paths. The list of
+/// a review, its stamp, its block and what a commit adds all start from this.
+fn status(g: &Git, top: &str) -> Result<(String, HashSet<String>), String> {
+    let out = g.run(top, &["status", "--porcelain=v1", "-uall", "-z"], None, READ_SECS)?;
+    // a list cut at the limit is most often a folder that should be ignored
+    if out.stdout.len() >= crate::fetch::MAX_OUTPUT {
+        return Err(tr(
+            "Quá nhiều file thay đổi cho một PR; thêm thư mục không cần vào .gitignore rồi xem lại",
+            "Too many changed files for one pull request; add the folders that should not be in it to .gitignore, then review again",
+        ));
+    }
+    let all = hardened::ok_within("git status", out, usize::MAX)?.trim_end().to_owned();
+    let mut same = HashSet::new();
+    // only a change of the working tree alone is ever taken out: a staged one is a change whatever the disk holds
+    let alone: HashSet<&str> = all.split('\0').filter_map(|e| e.strip_prefix(" M ")).collect();
+    if alone.is_empty() {
+        return Ok((all, same));
+    }
+    // `:<mode> <mode> <blob of the index> <zeros> M`, then the path
+    let raw = g.git(top, &["diff-files", "--raw", "--no-renames", "--no-abbrev", "-z"], READ_SECS)?;
+    let mut blobs = BTreeMap::new();
+    let mut parts = raw.split('\0');
+    while let (Some(meta), Some(path)) = (parts.next(), parts.next()) {
+        if let [old, new, blob, _, "M"] = meta.split(' ').collect::<Vec<_>>()[..]
+            && old.trim_start_matches(':') == new
+            && new.starts_with("100")
+            && alone.contains(path)
+        {
+            blobs.insert(path, blob);
+        }
+    }
+    let under = with_filter(g, top, &blobs.keys().copied().collect::<Vec<_>>())?;
+    // sizes first, so that only what may be a pointer is read
+    let ids: String = under.iter().map(|p| format!("{}\n", blobs[p])).collect();
+    let sizes = if under.is_empty() { String::new() } else { g.git_with(top, &["cat-file", "--batch-check"], &ids, READ_SECS)? };
+    let small: Vec<(&str, &str, usize)> = under.iter().zip(sizes.lines()).filter_map(|(p, line)| Some((*p, blobs[p], line.rsplit_once(' ')?.1.parse().ok().filter(|n| *n <= 200)?))).collect();
+    let ids: String = small.iter().map(|(_, id, _)| format!("{id}\n")).collect();
+    let out = if small.is_empty() { String::new() } else { g.run(top, &["cat-file", "--batch"], Some(&ids), READ_SECS)?.stdout };
+    let (mut rest, mut left) = (out.as_str(), SAME_BYTES);
+    for (path, id, size) in small {
+        // answered in the order asked, each a head line, `size` bytes and a line end; the next head is looked for only past them, so
+        // what a blob holds is never read as one
+        let Some(body) = rest.strip_prefix(&format!("{id} blob {size}\n")) else { break };
+        let (Some(blob), Some(next)) = (body.get(..size), body.get(size + 1..)) else { break };
+        // a blob that is not text does not keep its length here, so where the next answer starts is not known
+        if blob.contains('\u{fffd}') {
+            break;
+        }
+        rest = next;
+        let Some((bytes, oid)) = pointer(blob) else { continue };
+        // no link followed; the size first, and the bytes are hashed only when it is the same
+        let Some((file, meta)) = hardened::open_regular(&Path::new(top).join(path), false) else { continue };
+        if meta.len() != bytes || bytes > left {
+            continue;
+        }
+        left -= bytes;
+        let mut hash = Sha256::new();
+        if std::io::copy(&mut std::io::Read::take(file, bytes + 1), &mut hash).is_ok_and(|n| n == bytes) && format!("{:x}", hash.finalize()) == oid {
+            same.insert(path.to_owned());
+        }
+    }
+    let kept: Vec<&str> = all.split('\0').filter(|e| !e.strip_prefix(" M ").is_some_and(|p| same.contains(p))).collect();
+    Ok((kept.join("\0"), same))
+}
+
 /// With hooks off, Git LFS uploads nothing, and a filter changes what is committed: a change with a path that has a `filter` attribute (from
 /// any `.gitattributes`, a new one in the change too, or `info/attributes`) is pushed from Changes.
 fn filtered(g: &Git, top: &str, paths: &[&str]) -> Result<Option<String>, String> {
+    Ok((!with_filter(g, top, paths)?.is_empty()).then(|| tr("Thay đổi này có file dùng filter của git (như Git LFS): push tay từ Changes", "This change has files with a git filter (such as Git LFS): push it from Changes")))
+}
+
+/// Those of `paths` with a `filter` attribute.
+fn with_filter<'a>(g: &Git, top: &str, paths: &[&'a str]) -> Result<Vec<&'a str>, String> {
     if paths.is_empty() {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let list: String = paths.iter().map(|p| format!("{p}\0")).collect();
     let out = g.git_with(top, &["check-attr", "-z", "--stdin", "filter"], &list, READ_SECS)?;
-    let parts: Vec<&str> = out.split('\0').collect();
-    let any = parts.chunks(3).filter(|c| c.len() == 3).any(|c| !matches!(c[2], "unspecified" | "unset"));
-    Ok(any.then(|| tr("Thay đổi này có file dùng filter của git (như Git LFS): push tay từ Changes", "This change has files with a git filter (such as Git LFS): push it from Changes")))
+    let parts: Vec<&str> = out.split_terminator('\0').collect();
+    // three fields a path, in the order asked
+    if parts.len() != 3 * paths.len() {
+        return Err(tr("git check-attr không trả lời đủ cho từng file", "git check-attr did not answer for every file"));
+    }
+    Ok(paths.iter().zip(parts.chunks(3)).filter(|(_, c)| !matches!(c[2], "unspecified" | "unset")).map(|(p, _)| *p).collect())
 }
 
 /// The forge of origin from its fetch and push addresses, which must have the same host: `github.com` is GitHub and `gitlab.com` GitLab;
@@ -163,7 +248,7 @@ fn read_with(g: &Git, path: &str, base: Option<&str>) -> Result<(ReviewOk, Cover
     let mut r = ReviewOk { blocked: blocked(g, &cwd, &branch), forge: forge(g, &cwd).ok().map(|(f, _)| f.to_owned()), ..Default::default() };
     // the address the push goes to, as the user must see it before saying yes
     r.remote = origin_urls(g, &cwd).ok().map(|(_, push)| hardened::redact(&push));
-    let status = git(&cwd, &["status", "--porcelain=v1", "-uall", "-z"])?;
+    let (status, same) = self::status(g, &cwd)?;
     let many = parse_changes(&status).len();
     if many > PATHS_MAX {
         r.blocked = Some(tr(
@@ -205,6 +290,9 @@ fn read_with(g: &Git, path: &str, base: Option<&str>) -> Result<(ReviewOk, Cover
         // the working tree against where the branch left its base: commits and work not committed, as the pull request will hold it
         let mut files: BTreeMap<String, ReviewFile> = BTreeMap::new();
         for (st, p) in name_status(&git(&cwd, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-status", "-z", &mb])?) {
+            if same.contains(&p) && !committed.contains(&p) {
+                continue;
+            }
             let file = ReviewFile { committed: committed.contains(&p), uncommitted: uncommitted.contains(p.as_str()), path: p.clone(), status: st, added: None, removed: None };
             files.insert(p, file);
         }
@@ -237,6 +325,28 @@ fn hash_files(g: &Git, top: &str, paths: &[String]) -> Result<String, String> {
     g.git_with(top, &["hash-object", "--no-filters", "--stdin-paths"], &list, READ_SECS)
 }
 
+/// In place of a patch, for a file `mb` holds as a Git LFS pointer and the folder holds as its content: no filter runs, so a patch
+/// would set the pointer's lines against the file's bytes.
+fn lfs_words(g: &Git, top: &str, mb: &str, file: &str) -> Option<String> {
+    let held = g.git(top, &["cat-file", "blob", &format!("{mb}:{file}")], READ_SECS).ok()?;
+    // git's answer comes without its last line end
+    let held = format!("{held}\n");
+    let (before, _) = pointer(&held)?;
+    // no longer under a filter: what the folder holds is what a commit would take, and the patch shows it
+    if with_filter(g, top, &[file]).ok()?.is_empty() {
+        return None;
+    }
+    let at = Path::new(top).join(file);
+    let now = std::fs::symlink_metadata(&at).ok().filter(std::fs::Metadata::is_file)?.len();
+    if hardened::read_regular(&at, 200, false).is_some_and(|b| std::str::from_utf8(&b).is_ok_and(|t| pointer(t).is_some())) {
+        return None;
+    }
+    Some(tr(
+        format!("File Git LFS, không hiện nội dung ở đây. Trước: {before} byte. Trong thư mục: {now} byte."),
+        format!("A Git LFS file, its content is not shown here. Before: {before} bytes. In the folder: {now} bytes."),
+    ))
+}
+
 /// One file's patch: the working tree against where the branch left `base`; an untracked file against nothing. Cut when too long.
 pub fn file_diff(data: &Path, path: &str, base: &str, file: &str) -> Result<String, String> {
     let g = ready(data, path)?;
@@ -258,7 +368,14 @@ pub fn file_diff(data: &Path, path: &str, base: &str, file: &str) -> Result<Stri
         out.stdout
     } else {
         let mb = g.git(path, &["merge-base", "HEAD", base], READ_SECS)?;
-        g.git(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", &mb, "--", file], READ_SECS)?
+        match lfs_words(&g, path, &mb, file) {
+            Some(words) => words,
+            // shown, and cut below: a long patch is not refused as an answer that decides something is
+            None => {
+                let out = g.run(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", &mb, "--", file], None, READ_SECS)?;
+                hardened::ok_within("git diff", out, usize::MAX)?.trim_end().to_owned()
+            }
+        }
     };
     Ok(match text.char_indices().nth(MAX_DIFF_BYTES) {
         Some((i, _)) => tr(format!("{}\n… cắt bớt, diff quá dài", &text[..i]), format!("{}\n… truncated, the diff is too long", &text[..i])),
@@ -268,7 +385,13 @@ pub fn file_diff(data: &Path, path: &str, base: &str, file: &str) -> Result<Stri
 
 /// sha256 hex of what a push gate's approval binds of its text.
 pub fn text_hash(title: &str, body: &str, branch: &str) -> String {
-    format!("{:x}", Sha256::digest(format!("{title}\0{body}\0{branch}").as_bytes()))
+    // the number goes up when what a gate may hold changes: a gate held with another one has its words made anew at the host's start
+    format!("{:x}", Sha256::digest(format!("2\0{title}\0{body}\0{branch}").as_bytes()))
+}
+
+/// The title of a gate that takes none of a run's words.
+pub fn no_words_title() -> String {
+    crate::lang::tr("Thay đổi từ một lần chạy ikeTerm", "Changes from an ikeTerm run")
 }
 
 /// A branch name for work done on the base's own branch: `iketerm/` and the title's words, then the end of `fallback` (the run's id).
@@ -514,6 +637,8 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
     }
     let top = r.cwd.as_str();
     let git = |args: &[&str], secs: u64| g.git(top, args, secs);
+    // the commit the base is at as the folder is read, not its name, which a tag of the same name would take over
+    let base = git(&["rev-parse", "-q", "--verify", &format!("refs/remotes/{}^{{commit}}", ask.base)], READ_SECS)?;
     let clean = r.files.iter().all(|f| !f.uncommitted);
     // the folder as approved, or the host's own commit of what was listed, made on the approved head, with nothing after it
     let same = r.stamp == ask.stamp && ask.head.is_none_or(|h| h == r.head);
@@ -541,7 +666,7 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
     }
     let (forge, repo) = forge(&g, top)?;
     let url = push_url(&g, top, ask.remote)?;
-    // what follows runs the folder's filters (`checkout`, `status`, `add`): the config is read again right before each
+    // the host's git runs no filter (`Git::run`); the config is read again right before each command that writes, and the push
     g.recheck()?;
     if r.on_base {
         git(&["checkout", "-q", "-b", &branch], 30)?;
@@ -552,7 +677,7 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
         if r.on_base {
             g.recheck()?;
         }
-        let paths = status_paths(&git(&["status", "--porcelain=v1", "-uall", "-z"], READ_SECS)?);
+        let paths = status_paths(&status(&g, top)?.0);
         let index = g.index_listing()?.ok_or_else(changed)?;
         let list = add_list(&paths, &hardened::listed_submodules(&index).map_err(|_| changed())?);
         g.recheck()?;
@@ -561,10 +686,23 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
         if list.is_empty() {
             return Err(nothing().into());
         }
+        let before = g.saved_index()?;
         g.git_with(top, &["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], &list, 60)?;
+        let left = g.saved_index()?;
         // the host commits only what is staged
-        if git(&["diff", "--cached", "--name-only"], READ_SECS)?.is_empty() {
+        let staged = git(&["diff", "--cached", "--name-only", "--no-renames", "-z"], READ_SECS)?;
+        if staged.is_empty() {
             return Err(nothing().into());
+        }
+        // asked of the index itself: no path under a filter is committed
+        let refused = filtered(&g, top, &staged.split('\0').filter(|p| !p.is_empty()).collect::<Vec<_>>());
+        if !matches!(refused, Ok(None)) {
+            let why = refused.map_or_else(|e| e, Option::unwrap_or_default);
+            return Err(match g.put_index_back(&before, &left) {
+                Ok(()) => why,
+                Err(kept) => format!("{why}\n{kept}"),
+            }
+            .into());
         }
         git(&["commit", "--no-verify", "-q", "-m", title], 120)?;
         let new = git(&["rev-parse", "HEAD"], READ_SECS)?;
@@ -589,6 +727,12 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
         Some(sha) if sha == target => {}
         Some(_) => return Err(tr(format!("Nhánh {branch} đã có trên origin: push tay từ Changes"), format!("The branch {branch} is already on origin: push it by hand from Changes")).into()),
         None => {
+            // every path each commit that would be sent changes itself: for a merge (`-c`) what neither side holds, so that the files a
+            // merge of the base brings along are not counted
+            let sent = git(&["log", "-c", "--no-renames", "--no-show-signature", "--name-only", "--format=", "-z", &format!("{base}..{target}")], READ_SECS)?;
+            if filtered(&g, top, &sent.split('\0').map(|p| p.trim_start_matches('\n')).filter(|p| !p.is_empty()).collect::<Vec<_>>())?.is_some() {
+                return Err(tr("Không push: commit có file dùng filter của git (như Git LFS): push tay từ Changes", "Not pushed: the commits hold files under a git filter (such as Git LFS): push it by hand from Changes").into());
+            }
             g.recheck()?;
             let lease = format!("--force-with-lease={refname}:");
             let spec = format!("{target}:{refname}");
