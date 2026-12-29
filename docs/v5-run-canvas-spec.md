@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). Nothing is built. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. The design (commands, types, store steps) comes after V4-5 and is not in this file.
+Status: written 2026-12-27 (analyst). Nothing is built. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1 (Đổi 2026-12-29); the design of the later steps is not in this file yet.
 
 ## Decided already, not asked again
 
@@ -31,9 +31,9 @@ Plan row V5: "The run drawn from real events; node input, output, duration; comp
 
 Read in code and docs:
 
-- A stage has steps, `arrangement` (sequence or parallel), `mode` (auto or manual), `fixLoop`, `gate`, `push`; `Stage` and `Workflow` refuse unknown fields (`src-tauri/src/host_proto/workflow.rs:60-121`).
+- A stage has steps, `arrangement` (sequence or parallel), `mode` (auto or manual), `fixLoop`, `gate`, `push` and (V4-5) `checks`; `Stage` and `Workflow` refuse unknown fields (`src-tauri/src/host_proto/workflow.rs:60-121`). (Đổi 2026-12-29: `checks`, and `checks` and `checkFixes` of a stage of a run in the next line, were missing.)
 - The engine runs one idempotent pass over a run, one Task for each step and each round, the fixer as step `.fix`; "Nothing is retried" (`host/tasks/engine.rs:1-20`).
-- A run carries stages with `round`, `manual`, steps (`task`, `state`, `note`) and `loopTasks` for earlier rounds (`host_proto/workflow.rs:356-395`); a Task carries `RunLink {run, stage, step, round}` (`host_proto/task.rs:334`).
+- A run carries stages with `round`, `manual`, steps (`task`, `state`, `note`), (V4-5) `checks` and `checkFixes`, and `loopTasks` for earlier rounds (`host_proto/workflow.rs:356-395`); a Task carries `RunLink {run, stage, step, round}` (`host_proto/task.rs:334`).
 - Step states: pending, running, succeeded, failed, skipped, cancelled, defects_left, with the Vietnamese words "Chưa tới", "Đang chạy", "Xong", "Hỏng", "Đã bỏ qua", "Đã hủy", "Còn lỗi chặn" (`WorkflowRunsView.tsx:66-74`); a gate or a manual stage reads "Chờ bạn" (`:225`).
 - **The event line of a run holds ids and states only:** `task`, `run`, `state`, `stage`, `step`, `at`, plus the envelope's `ts`, `corr` and `cause` (`engine.rs:1428-1438`). Kinds seen: `wfrun.started`, `.step`, `.round`, `.gate`, `.resumed`, `.cancelled`, `.deleted`, `.pruned`, `.skills_missing`. A push carries the run without stages and trace (`:1441`).
 - **Text is private and is not in events.** `Task.prompt` is "kept in the database only, never in the event log" (`host_proto/task.rs:115`); `Execution.result` is at most 16 KiB, "in `task.get` only; never in the log, a list or a push" (`:393`). An Execution has `started_at`, `ended_at`, `attempt`, `cost_usd`, `turns`, `outcome`, `failure`.
@@ -103,7 +103,7 @@ A **node** is a step, a fork or join, a fix loop, an approval, a push approval, 
   2. **While the host has not restarted, the starter of the run decides,** as V4 split it (V4 AC34, AC36). A run started by hand, or a step of an approved Plan, is not refused by "Dừng mọi việc tự động", nor by a host that cannot fence. A run started by a rule, an extension, the phone or a bot is. "Chạy tiếp" does not change the starter.
   3. **After a host restart every retry counts as not started by hand.** The kill switch and the host's allow switch then hold for all of them: work that goes on by itself after a restart is new in V5.
 - "Chạy tiếp" by hand starts the node's attempts again from 1: a person decided it.
-- A graph has at most 200 nodes and 400 edges. A node has at most 3 extra attempts, a run at most 10 automatic retries, and a wait is 0 to 600 s (Q4 a).
+- A saved graph has at most 200 nodes and 400 edges (Đổi 2026-12-29: not a stage chain or the run of one, 12.4). A node has at most 3 extra attempts, a run at most 10 automatic retries, and a wait is 0 to 600 s (Q4 a).
 - The canvas reads on open, on a pushed event and on "Làm mới", never on a timer (V4 AC27).
 - Node input and output are shown to the Desktop only. The phone page, the bot and the local API never get them.
 - A run on a remote host is read through the same commands; compare is within one host.
@@ -117,12 +117,12 @@ A **node** is a step, a fork or join, a fix loop, an approval, a push approval, 
 | V5-1 | a | The graph record, validation, and the conversion of a stage chain (host) | M | D7, D-V05-4, **V4-5** (the check node) |
 | V5-2 | a | The engine runs every stage chain as a graph, no behaviour change | L, **high risk** | V5-1, **V4-5 and the fixes of V4-7** |
 | V5-3 | a | Node id in events; the host's read of a node's facts and text | M | V5-2 |
-| V5-4 | a | QA round of V5a | S | V5-1 to V5-3 |
+| V5-4 | a | QA round of V5a | S | V5-1 to V5-3, except AC3, AC6 and AC68 (part B, checked in V5-9; Đổi 2026-12-29) |
 | V5-5 | b | The canvas of a run (Desktop) | M to L | V5-3 |
 | V5-6 | b | Stage condition (host, editor, canvas) | M | V5-2, V5-5, **Q8** |
 | V5-7 | b | Retry policy (host, editor, canvas) | L, **high risk** | **Q8**, V5-6 (same engine and editor files), V3-4 (queue, built) |
 | V5-8 | b | Compare two runs | M | V5-5 |
-| V5-9 | b | QA round of V5b | S | V5-5 to V5-8 |
+| V5-9 | b | QA round of V5b | S | V5-5 to V5-8, and AC3, AC6 and AC68 of V5-1 (part B is built right before V5-6; Đổi 2026-12-29) |
 
 The node editor comes after V5 (Q1 a).
 
@@ -130,11 +130,11 @@ The node editor comes after V5 (Q1 a).
 
 ### V5-1: the graph record and the conversion
 
-- **AC1.** A stage chain converts to a graph as in the proposal: per stage, its steps (a sequence as a chain, parallel as fork and join), a loop node when `fixLoop` is set, an approval node when `gate` is not empty, a push approval node when `push` is on, a wait node when `mode` is manual; the last node of stage k has one edge to the first node of stage k+1. With V4-5, a stage that requires checks has a check node after its steps (and loop) and before its approval. Check: a Rust test over a table of workflows (each arrangement with and without each of the four options) against the expected nodes and edges.
+- **AC1.** A stage chain converts to a graph as in the proposal: per stage, its steps (a sequence as a chain, parallel as fork and join), a loop node when `fixLoop` is set, an approval node when `gate` is not empty and `push` is off, a push approval node when `push` is on, a wait node when `mode` is manual; the last node of stage k has one edge to the first node of stage k+1. With `gate` and `push` both on there is one node, the push approval, named by the gate's text (not an approval and then a push approval). In a manual stage the wait node stands in the place of the steps, and a fix loop there gives no node. With V4-5, a stage that requires checks has a check node after its steps (and loop) and before its approval or push approval. (Đổi 2026-12-29: the three sentences after the list say what the code of V5-1 does, 12.3.) Check: a Rust test over a table of workflows (each arrangement with and without each of the four options) against the expected nodes and edges.
 - **AC2.** The graph made at a start is the run's snapshot. Editing or deleting the workflow afterwards changes nothing in a running or finished run. Check: a Rust test.
 - **AC3.** A graph workflow is a record of its own. `workflow.list`, `workflow.get` and `workflow.export` return exactly what they return today and never a graph workflow; graphs have their own list under a new cap. A client without that cap never sees one. Check: a protocol test with an old client's types, with one stage chain and one graph stored.
-- **AC4.** Saving a graph is refused for: a cycle outside a loop node, a node with no path from the start, no end reachable, an edge to a node that does not exist, an unknown kind or field, more than 200 nodes or 400 edges (the sentence names the limit). Check: a Rust test, a table.
-- **AC5.** No node holds a command, a URL or a secret: its fields are a role, a task text (as a step has today), a check name, a condition, a policy. A field outside that set is refused. Check: a Rust test with an unknown field and with a `command` and a `url` field.
+- **AC4.** Saving a graph is refused for: a cycle outside a loop node, a node with no path from the start, no end reachable, an edge to a node that does not exist, an unknown kind or field, more than 200 nodes or 400 edges (the sentence names the limit). The limit is for a saved graph only: a stage chain, and the run of one, has none (Đổi 2026-12-29, 12.4). Check: a Rust test, a table.
+- **AC5.** No node has a field for a command, a URL or a secret (the task text is free text, as in a step today): its fields are a role, a task text (as a step has today), check names, the label of an approval, the rounds of a loop, the steps of a wait, and (from V5-6 and V5-7) a condition and a policy, besides `id`, `kind` and `stage` (Đổi 2026-12-29: the label, the rounds and the steps of a wait are in a stage today, 12.2). A field outside that set is refused. Check: a Rust test with an unknown field and with a `command` and a `url` field.
 - **AC6.** An older host binary on a store that has graphs refuses to open it. Check: a Rust test, a host that knows one store step fewer.
 - **AC67.** The upgrade voids no approval: a monitor rule and a column rule approved for a stage chain before V5 still hold after it, with the same stored hash. Check: a Rust test with a hash recorded before the change.
 - **AC68.** A workflow is one thing under one id, a stage chain or a graph, never both. A name or an id that a graph has is refused to a stage chain and the reverse, both count in the one limit of workflows, and a host whose only own workflow is a graph does not take the Desktop's Framework again. Check: a Rust test for each.
@@ -166,7 +166,7 @@ Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, 
 - **AC20.** A node opens a panel with: state and its reason (for "Đã bỏ qua": earlier failure, gate rejected, host restarted or condition), start, end, duration, each attempt, cost, turns, the input and the output. Input and output are plain text: no link, no markup, and a control character the filter of AC66 left in is visible as its code. Check: Playwright with a tag and an address in the output.
 - **AC21.** Input and output of a node are read when its panel opens, for that node only. Check: Playwright; the mocked host counts the reads.
 - **AC22.** Zoom, pan, select a node and open and close its panel work with the keyboard alone. Check: Playwright.
-- **AC23.** With a run of 200 nodes, Tab reaches the 200th node, and its panel shows its state word. Check: Playwright.
+- **AC23.** With a run of 200 nodes, Tab reaches the 200th node, and its panel shows its state word. The promise ends at 200: the run of a stage chain can have more nodes and is drawn (Đổi 2026-12-29, 12.4). Check: Playwright.
 - **AC24.** The canvas adds no command of its own: "Chạy tiếp", "Hủy lần chạy", "Duyệt", "Từ chối", "Đã xong" and "Không xong" are the same commands with the same confirmations as in "Danh sách", and no other command is sent from "Sơ đồ". Check: Playwright; the mocked host records the commands.
 - **AC25.** It shows loading, empty, error and "host not ready". With a host that does not know node events: "Host này chưa vẽ được sơ đồ của lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." and "Danh sách" still works. Check: Playwright.
 - **AC26.** Every new text is English when the app is in English, reusing `src/lib/en.ts` entries where they exist. Check: Playwright.
@@ -177,7 +177,7 @@ Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, 
 
 ### V5-6: a stage condition
 
-- **AC29.** A stage (a node, in a graph) can have a condition; none is as today. A stage where AC35 allows none shows no field for it and says why: "Chặng có duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc thì luôn chạy." The condition is set in the stage editor of Cài đặt (Q1 a) and reaches the host as Q8 decides. Before the first condition or policy of a workflow is saved, the editor says "Quy trình này sẽ không hiện trên bản ikeTerm cũ, và quy tắc đã duyệt cho nó phải duyệt lại." and asks to confirm. Check: Playwright.
+- **AC29.** A stage (a node, in a graph) can have a condition; none is as today. A stage where AC35 allows none shows no field for it and says why: "Giai đoạn có duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc thì luôn chạy." (Đổi 2026-12-29: "giai đoạn" since IKE-451.) The condition is set in the stage editor of Cài đặt (Q1 a) and reaches the host as Q8 decides. Before the first condition or policy of a workflow is saved, the editor says "Quy trình này sẽ không hiện trên bản ikeTerm cũ, và quy tắc đã duyệt cho nó phải duyệt lại." and asks to confirm. Check: Playwright.
 - **AC30.** A condition reads only facts the host knows: the state of a named earlier node, the number of findings of a severity from a named earlier node, the state of a named check. It never reads an agent's text (Q2 a). The number and the severity of findings are the agent's own report, as in the fix loop today; the screen calls them so. Check: a Rust test per fact.
 - **AC31.** It is evaluated once, when the node's incoming edges have ended. The result and the numbers and state words it read are stored with the node and shown in its panel. Check: a Rust test.
 - **AC32.** A false condition ends the node `skipped` with the reason "điều kiện không đúng", and the next node starts. A failure earlier still skips what follows, as today. Check: a Rust test, a table.
@@ -341,13 +341,13 @@ Not asked, and listed in section 5 so the PM can overrule: the split into V5a an
 
 ## 11. Design review (architect, 2026-12-27)
 
-Read from the code of that day; nothing was run.
+Read from the code of that day; nothing was run. What V4-5 changed since is marked "Đổi 2026-12-29".
 
 ### 11.1 The order
 
-1. **V4 to its end:** V4-2 (R4, R4b, R5, R6, R7), V4-3, V4-4, V4-5, V4-6, V4-7. Built today: V4-1, the content stamp and the fence's text, both unused; the proxy and the runner are empty files. V4-3's screen is being built. `Stage` has no field for checks yet.
-2. **Q8** is settled in V4-5, which needs it first.
-3. **V5-1**, then **V5-2**. V4-5 fixes the check node and changes the same files as V5-2 (`host/tasks/engine.rs`, `host_proto/workflow.rs`, the store steps), so they never go side by side. The recording of AC8 is made after the fixes of V4-7 and committed before V5-2 changes a line.
+1. **V4 to its end.** Đổi 2026-12-29: V4-1 to V4-6 are on `main` (V4-5 at `44a0bb39`). Left are checks on Linux and V4-7, the QA round with the PM. `Stage` has `checks` (names of a check list), and the engine runs them.
+2. **Q8.** Đổi 2026-12-29: built in V4-5 as `workflow.put` (cap `workflow.put`) and the button "Lưu lên host". A workflow whose stages have checks is sent only to a host that lists `workflow.checks`.
+3. **V5-1**, then **V5-2**. Đổi 2026-12-29: V4-5 fixed the check node (12.3). V5-2 changes the files V4-5 changed (`host/tasks/engine.rs`, `engine/stage_checks.rs`, the store steps), so a fix of V4-7 there and V5-2 never go side by side. The recording of AC8 is made after the fixes of V4-7 and committed before V5-2 changes a line.
 4. **V5-3**, **V5-4** (QA of V5a), **V5-5**, **V5-6**, **V5-7**, **V5-8**, **V5-9**. V5-8 needs only V5-5, so it can go before V5-7.
 
 The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the new engine. If V5-2 is late, V5-3 and V5-5 can be built on today's engine; the EM decides that then.
@@ -359,8 +359,9 @@ The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the n
 - **"Lịch sử" (AC59) needs no new command:** `events.page` takes a start of the kind (`wfrun.`) and a word to search (the run's id). It is read when the panel opens it.
 - **The level of AC14 is a proven Desktop.** The host decides the role from the key a connection proved, never from the name it says (`host/roles.rs`).
 - **A remote host** answers `task.get` and `wfrun.get` to this Desktop through the same forwards, once the key is accepted there. The read of V5-3 goes the same way, and AC66 is done by the host that holds the text.
-- **What an approval is bound to.** One function (`start_read`) hashes the workflow, its roles and the limits of their definitions, for a monitor rule and a column rule alike, at the approval, at the look and at the start; a hash that cannot be made equals no approval. It finds the workflow in the table of stage chains only. So V5 must make it find a graph too, and leave the hash of a stage chain byte for byte (AC65, AC67).
-- **Resume** reads `{ workflow, roles, agents }` from the run's snapshot, and the figures of `host/evals.rs` read the same keys. Both keep them. A stage chain's snapshot does not change: the graph is made from it, at the start and again at a resume, so AC9 needs no second path. A graph record's snapshot adds its condition and policy. An older host cannot resume it, and does not open the store (AC6).
+- **What an approval is bound to.** One function (`start_read`) hashes the workflow, its roles and the limits of their definitions, for a monitor rule and a column rule alike, at the approval, at the look and at the start; a hash that cannot be made equals no approval. It finds the workflow in the table of stage chains only. So V5 must make it find a graph too, and leave the hash of a stage chain byte for byte (AC65, AC67). Đổi 2026-12-29: the names of a stage's checks are in the workflow, so they are in the hash; the commands behind them are bound by the check list's own approval, not by this one.
+- **Resume** reads `{ workflow, roles, agents }` from the run's snapshot, and the figures of `host/evals.rs` read the same keys. Both keep them. A stage chain's snapshot does not change: the graph is made from it, at the start and again at a resume, so AC9 needs no second path. A graph record's snapshot adds its condition and policy. An older host cannot resume it, and does not open the store (AC6). Đổi 2026-12-29: what a stage asked of its checks is not in the snapshot; it is `wf_run_stages.checks` (store step 43), by stage.
+- **What a stage does after its steps** (Đổi 2026-12-29, `finish_stage`): the fix loop, then the checks, then **one** gate: the push approval when `push` is on, named by the text of `gate`; else the approval when `gate` is not blank. A stage never has both. A check that ends "Không đạt" or "Quá giờ" goes to a check fixer (step `.checkfix`), which spends the rounds of the fix loop and after which only the checks are asked again.
 - **The words** "Còn lỗi chặn" (`WorkflowRunsView.tsx`, `HostTasksView.tsx`) and "Mất liên lạc" are the app's. The Việc page says "Còn lỗi" for the same state; the canvas uses "Còn lỗi chặn". "Danh sách", "Sơ đồ", "So sánh với…" and "Lần {n}" have English already.
 
 ### 11.3 Decisions of this review
@@ -392,3 +393,249 @@ The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the n
 ### 11.5 The three systems
 
 Two things of V5-7 differ by system. Windows never can fence, so there AC45 is an everyday case: a retry of a run started by hand works until the host restarts, and after that, or for a run not started by hand, only with the allow switch on. The end of an old process (AC70) is confirmed by the process on macOS and Linux and by the job object on Windows; AC70 has a test on each. Rust tests run on the three in CI.
+
+## 12. V5-1: the design (architect, 2026-12-29)
+
+Read from `main` at `44a0bb39`; nothing was run. It covers AC1 to AC6, AC67 and AC68, and the contract of AC65, which V5-6 builds. No V5 code before V4 is done.
+
+### 12.1 Two parts
+
+| Part | What | Who needs it |
+| ---- | ---- | ------------ |
+| **A. The conversion** | the types, `graph_of`, `stages_of`, `validate_graph`; pure code, no store, no command | V5-2, V5-3, V5-5 |
+| **B. The record** | store step 44, one name and id space with stage chains, `graph.list` under the cap `graphs` | V5-6 only: nothing writes a graph before it |
+
+Part A comes first. Part B can be built any time between A and V5-6. **The EM decides when; the architect recommends right before V5-6.** V5a then raises no store floor, one step can hold the table and what V5-6 stores (AC31), and security reads the write together with its first caller. The price: AC3, AC6 and AC68 leave V5a and its QA round (V5-4) and are checked in V5b. The other option, B right after A, keeps every criterion of V5-1 in one ticket and costs one more one-way step. The criteria do not change either way.
+
+EM, 2026-12-29: part B is built right before V5-6; AC3, AC6 and AC68 are checked in V5b's QA round.
+
+### 12.2 The types (`host_proto/graph.rs`, new)
+
+```rust
+/// Most nodes and edges of a graph that is SAVED. The conversion of a stage chain has no limit of its own (12.4).
+pub const GRAPH_NODES_MAX: usize = 200;
+pub const GRAPH_EDGES_MAX: usize = 400;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Graph {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub stages: Vec<GraphStage>,
+    /// The first one is the start.
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GraphStage { pub id: String, pub name: String }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GraphEdge { pub from: String, pub to: String }
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NodeKind { Agent, Fork, Join, Loop, Wait, Check, Approval, Push }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GraphNode {
+    pub id: String,
+    pub kind: NodeKind,
+    /// The id of its stage.
+    pub stage: String,
+    /// `agent`: the Role of the step. `loop`: the Role of the fixer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// `agent` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// `loop` only: the most rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    /// `approval`, and `push` when the stage has a text for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `check` only: the names of a stage's checks, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+    /// `wait` only: the steps a person does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<WorkflowStep>,
+}
+```
+
+- **One flat struct, not an enum with a variant for each kind.** With serde an internally tagged enum lets a unit variant (`fork`, `join`) take any extra field, `command` too, in spite of `deny_unknown_fields`. In the flat struct an unknown field never parses, and a known field on the wrong kind is refused by the shape rule of 12.4.
+- **AC5 read exactly.** The words a node may hold are a role, a task text, check names, the label of an approval and the number of rounds; the rest is `id`, `kind` and `stage`. The label, the rounds and the steps of a wait are in a stage today, so AC5's list has to name them (12.10).
+- **No `condition` and no `retry`.** The record is JSON, so neither needs a column later. V5-6 and V5-7 each store something of their own in any case (the result of AC31, the row of AC71), so leaving the two fields out costs no step that is not needed anyway. Until then both are unknown fields and are refused.
+- `builtin` is not in a graph: a graph is always the owner's own.
+- **The page's type has no task text.** The graph of a run that V5-3 answers with leaves out `task` and `steps[].task`, in the host: they would go past the filter of AC66, and the text of a node comes only from the read of one node. `type GraphNode = { id: string; kind: "agent" | "fork" | "join" | "loop" | "wait" | "check" | "approval" | "push"; stage: string; role?: string; max?: number; label?: string; checks?: string[]; steps?: { id: string; role: string }[] }`.
+
+### 12.3 The conversion (`host/graph.rs`, new)
+
+`pub fn graph_of(w: &Workflow) -> Graph`. It cannot fail and has no limit. `s` is a stage's id. The rows of one stage are applied from top to bottom; "last" is the last node made so far, and the first node made is the stage's entry.
+
+| Option of the stage | Nodes | Edges |
+| ------------------- | ----- | ----- |
+| `auto`, `sequence`, steps a, b, c | `s:a`, `s:b`, `s:c` (`agent`) | a to b, b to c |
+| `auto`, `parallel`, steps a, b (one step too) | `s:.fork`, `s:a`, `s:b`, `s:.join` | fork to each step, then each step to join |
+| `auto` with `fixLoop` | `s:.fix` (`loop`, `role` = the fixer, `max`) | last to `s:.fix`; then `s:.fix` back to the entry |
+| `manual` | `s:.wait` with the steps in it. `arrangement` and `fixLoop` give nothing: the engine reads neither in a manual stage | none |
+| `checks` not empty | `s:.checks` with the names | last to `s:.checks` |
+| `push` on | `s:.push`, `label` = the text of `gate` without the blanks around it, no key when it is blank | last to `s:.push` |
+| `push` off, `gate` not blank | `s:.gate` (`approval`) with the label | last to `s:.gate` |
+| not the last stage | none | last to the entry of the next stage |
+
+- **A stage with no steps** gives no node, whatever its other options: the last node before it has its edge to the entry of the next stage that has one. `validate_workflow` refuses such a stage, but `graph_of` runs before it and on what a store holds, and a panic ends the host. So `graph_of` takes no entry by an index or an `unwrap`.
+- **The order is the engine's today:** steps, fix loop, checks, then one gate. `gate` with `push` gives one node, the push approval. It is not an approval followed by a push approval, as AC1 and the proposal can be read (12.10).
+- **The back edge** is the edge from a `loop` node to the entry of its own stage. The other edge out of it goes on. Not taken: a list of the nodes inside the loop, a second way to say what the stage already says.
+- **Ids.** The node of a Lượt giao of a run is `<stage>:<step>` of its `RunLink`, the fixer `.fix` included. Two cases are not: `.checkfix` belongs to `s:.checks`, and a step of a manual stage to `s:.wait`. `plain_id` allows neither `:` nor `.`, so no two ids meet. They come from ids only, never from a position or a name, so two conversions agree, and a stage that is renamed or moved keeps its nodes. **They freeze when V5-3 puts them in events** (AC11, AC54). No path is made from them.
+- **Order of the lists:** nodes and edges stand in the order the table makes them, stage by stage. The same workflow gives the same bytes.
+- **Not drawn, and still the engine's:** the most parallel steps of a run, the check fixer and its share of the loop's rounds, and a gate a Grant asks after a step's result (`stage_ready`). V5-2 keeps the three (AC7). None is in the workflow's text as a node.
+- **AC2:** the snapshot of a run stays `{workflow, roles[, agents]}`. The graph of a run is `graph_of` of that workflow, at its start, at a resume and for a run from before V5. No graph is stored for it.
+
+### 12.4 What a graph must be (`host/graph.rs`)
+
+`pub fn stages_of(g: &Graph) -> Result<Workflow, String>` is the way back: each `GraphStage` with its nodes gives a `Stage` (the agents or the steps of the wait, `Parallel` when it has a fork, the loop, the checks, the gate, the push). It refuses a stage that has no node and a stage id that is there twice, each with its sentence, and never panics on a graph that was not validated.
+
+`pub fn validate_graph(g: &Graph, role_exists: &dyn Fn(&str) -> bool) -> Result<(), String>`, in this order, each with a sentence of its own in the style of `validate_workflow`:
+
+1. at most `GRAPH_NODES_MAX` nodes and `GRAPH_EDGES_MAX` edges, at least one node; the sentence names the limit and the number there is;
+2. a node id used once; an edge used once; both ends of an edge exist;
+3. every node is reached from the first one. Rules 3 to 5 leave out the back edges: an edge from a `loop` node to an earlier node of its own stage. A last stage that ends in its fix loop has no other edge out, and is sound;
+4. an end, a node with no edge out of it, is reached;
+5. there is no cycle;
+6. **the shape:** `graph_of(&stages_of(g)?) == *g`. It refuses a field on the wrong kind, a second gate, an id that is not the one of 12.3 and any graph that is not a stage chain;
+7. `validate_workflow(&stages_of(g)?, role_exists)`: ids, names, tasks, rounds, check names, labels and the byte limit are the rules there are, not a second set.
+
+- **Why refuse a sound graph of another shape:** nothing in V5 could run it, show it in "Danh sách" or answer it to an old client (section 5, AC62). The node editor after V5 takes rule 6 away, and needs no new record. The sentence: "this host takes a graph in the shape of stages only".
+- **Not taken: storing the stages with a condition and a policy beside them, and no nodes.** It is smaller and says the same in V5. But AC4 and AC5 are rules about nodes and edges, and the node editor would need a second kind of record.
+- **The limit is for a saved graph only.** A stage chain may have 30 stages of 20 steps, which gives up to 750 nodes and 1,349 edges. It converts and runs as before (AC7). So the canvas can be asked to draw more than 200 nodes; AC23 promises the keyboard up to 200.
+- **One frame.** By rule 7 the stage form is at most 256 KiB, and 200 nodes and 400 edges add under 200 KiB of ids, so a graph fits the frame of 1 MiB.
+- **What the way back loses:** `builtin`, the blanks around a gate's text, and the `arrangement` and `fixLoop` of a manual stage. The engine uses none of them. V5-6 says so when it moves a chain that has one.
+
+### 12.5 The store: step 44 (part B)
+
+```sql
+CREATE TABLE wf_graphs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  json TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
+INSERT INTO store_floor VALUES (44, 44);
+```
+
+- **44 is the next free number today.** Another step that ships first takes it, and this one moves up.
+- **An older host** (43 steps or fewer) refuses to open the store, with the sentence there is, and leaves it as it was (AC6). The floor rises on the step, not on the first graph: a store with no graph is refused too. The rule above `MIGRATIONS` asks for it, since the refusals of 12.6 read the table, and an older host would give a graph's name to a chain, delete a Role a graph uses and take the Framework again. It is one-way: back up `~/.iketerm-dev` first, and the release note says it, as for step 43.
+- **Two tables.** Every reader of stage chains (`workflow.list`, `.get`, `.export`, the phone, the local API, uses, rules, a start) stays as it is, so none can hand a graph to a client that cannot read it. The cost is that every writer looks at both. The other option, one table with a column for the kind, lets the database hold id and name, and makes each of those readers filter: one that forgets sends a graph to an old Desktop, or fails the whole list, since `wf_workflows()` parses every row. A forgotten writer is stopped by the store (12.6), a forgotten reader by nothing.
+- **`host/store/graphs.rs` (new):** `graphs(&self) -> Result<Vec<Graph>, String>` in the order they came, one row that cannot be read fails it, as for chains; `graph_add(&self, g: &Graph) -> Result<(), String>`, an insert and never a replace.
+
+### 12.6 One thing under one id and name (AC68)
+
+- **`Tasks::workflows_held(&self) -> Result<Vec<Workflow>, ErrorBody>`** in `tasks/workflows.rs`: the chains, then the graphs by `stages_of`. It takes the place of `store.wf_workflows()` in `role_delete_by`, `workflow_write`, `workflow_import`, `extension_install`, `extension_remove` and `framework_import`. The rules there then hold for both kinds with no second copy: a Role in use stays, a name is taken (compared by `name_key`), one limit of 200, and a graph is a workflow of the owner's own. `workflow_list` and `reaction_run` keep the chains only.
+- **An id a graph has** is refused by `workflow_write` before anything else is compared: `exists`, "Trên host, quy trình này là một sơ đồ. ikeTerm này không ghi đè được." / "On the host this workflow is a graph. This ikeTerm cannot write over it." An old Desktop shows the host's words after "Lưu lên host".
+- **`Tasks::graph_save(&self, g: &Graph) -> Result<Graph, ErrorBody>`**, under `library`: `not_owned(Some(&g.id), None)`, as every write of a workflow asks, `validate_graph` (`invalid_args`), an id a chain or a graph has (`exists`), a name that is taken (`exists`, the sentence there is), the limit (`invalid_args`). It adds and never replaces, so it takes no required check away and needs no audit row. No command calls it before V5-6; it is `pub`, as `workflow_save` is.
+- **The store holds it too.** In the same transaction as each insert, `wf_apply_recorded`, `ext_apply` and `graph_add` ask the other table for the id and for the name by `name_key`, by one function: `fn apart(c: &Connection, other: &'static str, id: &str, name: &str) -> Result<(), String>`. A writer that forgets `workflows_held` fails whole and writes nothing. Not taken: SQL triggers, which compare names in ASCII case only and can never be edited once shipped.
+
+### 12.7 The cap and the command
+
+| Name | Value |
+| ---- | ----- |
+| Cap | `CAP_GRAPHS = "graphs"`, listed by every host that has part B, beside `CAP_WORKFLOW_PUT` |
+| Command | `graph.list`, `Command::GraphList(Empty)` |
+| Answer | `WorkflowListOk { workflows: Vec<WorkflowSummary> }`, each by `summary(&stages_of(g))`: no node, no task text |
+| Level | `Need::Desktop`. `workflow.list` is `Need::Read`; there is no reader of this one that is not the Desktop, so it starts closed |
+| Errors | `forbidden` by the gate; `internal` when the store or one row cannot be read |
+
+- **A list and nothing else.** AC3 asks for a list. A `graph.save` on the wire now would have no caller, would be read by security for nothing, and would be thrown away: the write of V5-6 carries the Roles, the copy the owner was shown and the stage chain it replaces, as `workflow.put` does. V5-6 brings `graph.get`, `graph.put` and `graph.delete` under a second cap, `graph.put`, as `workflow.put` came beside `workflows`.
+- No forward in `pty_host.rs`, no Tauri command, no page: nothing in the Desktop asks before V5-6.
+- **An id of a graph anywhere else** is an id the host does not know: `workflow.get`, `workflow.export`, `workflow.delete`, `wfrun.start`, the approval of a rule and the save of a use answer as for a missing workflow. A rule that names one has no content, and no content equals no approval, so nothing starts.
+
+### 12.8 What an approval covers (AC65, AC67)
+
+| Record | The text that is hashed (SHA-256) |
+| ------ | --------------------------------- |
+| Stage chain, **unchanged** | `{"workflow": <Workflow>, "roles": [by id][, "agents": {…}]}` |
+| Graph, built in V5-6 | `{"graph": <Graph>, "roles": [by id][, "agents": {…}]}` |
+
+- One key names the kind of the record: one text has `workflow`, the other `graph`, so the texts differ and the two hashes are never the same, also for the same stages. `serde_json` writes the keys sorted, so the kind is not the first key and the table does not show their order. In `<Graph>` is every node and edge with every field, so a condition or a policy that comes, goes or changes voids the approval. The Roles are those of `stages_of(g)`.
+- `content_of` is not touched in V5-1. In V5-6 the record becomes an argument of it and of `start_read`, which stays the one hasher.
+- Moving a chain to a graph voids the rules approved for it: AC29's question says so before the save.
+- **The proof of AC67 is recorded first.** The literal that is there (`BEFORE_V2_1`) covers one manual stage and no option. A second literal comes from `main` **before any V5 code**, over a workflow with every option: both arrangements, a manual stage, a fix loop, a gate, a push, checks, `builtin`, Vietnamese text and an emoji in a name. A third is recorded with it, over a workflow with a Role whose agent definition is in force, so the text with `agents` is held too.
+
+### 12.9 Tasks
+
+| Task | Owner | Size, tier | Files | Covers | After |
+| ---- | ----- | ---------- | ----- | ------ | ----- |
+| **G0** The two recorded hashes (12.8) | rust | S, mechanical | `host/tasks/agent_defs_tests.rs` | AC67, first half | now; test only, so it may land before V4 ends |
+| **G1** Part A | rust | M, standard | `host_proto/graph.rs` (new), `host_proto/mod.rs`, `host/graph.rs` (new), `host/mod.rs`, `host/tasks/engine_tests.rs` (one test) | AC1, AC2, AC4, AC5 | G0, V4-7 |
+| **G2** Part B | rust | M, **critical** | `host/store.rs` (step 44, `mod graphs`, two calls of `apart`), `host/store/graphs.rs` (new), `host/tasks/workflows.rs`, `host/tasks.rs` (`mod graphs_tests`), `host/tasks/graphs_tests.rs` (new), `host/tasks/workflow_uses_tests.rs` (one test), `host_proto/msg.rs`, `host/roles.rs`, `host/server.rs`, `host/tests.rs` | AC3, AC6, AC67, AC68 | G1; before V5-6 (12.1) |
+| **SR** | security | | read only: the list of 12.11 | | G1, G2 |
+| **CR** | code review | | read only | all | G1, G2 |
+| **E** | EM | S | `HANDOFF.md`, `docs/frd/`, the wording of 12.10 with the analyst | | G2 |
+
+Paths are under `src-tauri/src/`. No file is in two tasks. There is no frontend and no `e2e/` task.
+
+- **G1 in two commits:** (1) the types and `graph_of` with the table of AC1; (2) `stages_of` and `validate_graph` with the tables of AC4 and AC5.
+- **G2 in three commits:** (1) step 44, `store/graphs.rs` and `apart`; (2) `workflows_held`, `graph_save` and the refusals; (3) the cap and `graph.list`. A host is not released between (1) and (2).
+- **Beside other work:** G0 with anything. G1 with any frontend, docs or QA task, and with the draft of the canvas (V5-5) in `docs/ui-sandbox/`, since the types above are final; among Rust work only in a worktree of its own. G2 with nothing that touches the store, `server.rs`, `msg.rs` or `workflows.rs`.
+- A test on a store with fewer than 44 steps cannot write a workflow through `wf_apply`: `apart` finds no table. No test in `store.rs` or `stop_cli/tests.rs` does so today; the new one of AC67 writes the workflow and the Roles by SQL, as the test of step 33 does.
+- The names of the workflow uses may stand only in the files that `USE_FILES` lists (`host/tasks/agent_defs_tests.rs`), so the test of a use that names a graph is in `workflow_uses_tests.rs`.
+
+| Criterion | Test (one or more, named as a sentence) | File |
+| --------- | --------------------------------------- | ---- |
+| AC1 | a table: each arrangement and `manual`, with and without each of fix loop, checks, gate, push and gate with push, against the nodes and edges written out by hand; two stages joined; two conversions give the same bytes; a renamed and a moved stage keep their node ids; a stage with no steps, first, in the middle, last and alone, with every option on, gives no node and no panic | `host/graph.rs` |
+| AC2 | a run is started, the workflow is changed, then deleted: `graph_of` of the run's snapshot is the one made at the start, while it runs and after it ended | `host/tasks/engine_tests.rs` |
+| AC3 | a host on a store with one chain and one graph: `workflow.list` gives the bytes it gave without the graph and reads with the old types, `.get` and `.export` of the graph's id answer `not_found`, `graph.list` has the graph only; the exact list of caps has one more | `host/tests.rs` |
+| AC3 (level) | `graph.list` is in the tables of the Desktop's commands: a hook, a token and an unproven Desktop are refused | `host/roles.rs`, `host/tests.rs` |
+| AC4 | a table, a row for each refusal of 12.4 with its sentence; `stages_of` alone refuses a stage with no node and a stage id used twice; 200 nodes pass and 201 do not; 400 edges are not refused for their number and 401 are; a chain of 600 steps still converts; **for every row of AC1's table `validate_graph(&graph_of(w))` passes** (a last stage that ends in its fix loop too) **and `stages_of` gives `w` back**, but for what 12.4 lists | `host/graph.rs` |
+| AC5 | `command`, `url`, `condition` and an unknown kind do not parse, on every kind of node; a known field on the wrong kind is refused | `host/graph.rs` |
+| AC6 | step 44 on a store of 43 steps keeps what is there; a host of 43 steps then refuses it and leaves it as it was | `host/store/graphs.rs` |
+| AC67 | the two literals of G0 | `host/tasks/agent_defs_tests.rs` |
+| AC67 | on a store of 43 steps a monitor rule and a column rule are approved; opened with step 44, both read approved with the same stored hash and may start | `host/tasks/graphs_tests.rs` |
+| AC68 | one for each: an id and a name (another case, an emoji's joiner) refused both ways by save, put, import and extension; the 200th; the Framework; a Role a graph uses; an id an extension owns is refused to `graph_save`; `apart` refuses a write that skipped `workflows_held`; a rule, a start and a use that name a graph are refused | `host/tasks/graphs_tests.rs`; the use in `host/tasks/workflow_uses_tests.rs` |
+
+AC65 has its test in V5-6, in `host/tasks/agent_defs_tests.rs`.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <graph|agent_defs|engine|store|workflow|roles|host::tests>` for the task's modules; clippy with `--all-targets`; clippy for `iketerm-host`. CI runs the three systems; nothing here differs by system.
+
+### 12.10 Wording the analyst should settle
+
+Settled 2026-12-29: AC1, AC4 (with section 5 and AC23), AC5, AC29 and section 2 are corrected, each marked "Đổi 2026-12-29".
+
+### 12.11 What security reads, and the risks
+
+**`security-reviewer` read this design on 2026-12-29: GO.** Its points are in 12.2 to 12.4, 12.6, 12.8, 12.9 and AC5. Its conditions for later steps:
+
+- **V5-3:** the graph of a run leaves the host without `task` and `steps[].task` (12.2).
+- **V5-6, extensions:** a stage chain that came with an extension is never moved to a graph, since `ext_apply` deletes stage chains only.
+- **V5-6, `graph.delete`:** it removes a row this host cannot read too, with an audit row, as `workflow.delete` does. One such row fails `workflows_held`, and with it `extension_remove`.
+
+It must still look at the code:
+
+1. **G1:** the save refuses `command`, `url` and any unknown field on every kind, and a known field on the wrong kind (12.2, rule 6).
+2. **G2:** no way for a graph to take the id or the name of a stage chain a rule was approved for, or the reverse, also by an import or an extension; the floor; the level of `graph.list`; a rule that names a graph starts nothing.
+3. **12.8:** the hash of a chain is byte for byte the same, and the text of a graph, before V5-6 builds it.
+
+| Risk | Control |
+| ---- | ------- |
+| The conversion says another order than the engine runs | the table is read from `finish_stage`; V5-2 runs the engine's own tests on it (AC7, AC8) |
+| Node ids change after they are in events | they come from ids only; frozen by V5-3 |
+| A writer added later forgets graphs | `apart` in the store fails it whole |
+| Step 44 is one-way | part B right before V5-6, if the EM agrees (12.1); a backup and a release note |
+| `graph_save` has no caller until V5-6 | the same; its tests hold it meanwhile |
+
+**Out of scope of V5-1:** the engine (V5-2); node ids in events (V5-3); a condition, a policy, writing, reading, deleting and starting a graph, moving a chain to a graph, the audit row of a check that goes away with a graph, the hash of 12.8, and the places that must then find a graph by its id: `start_read` and its callers, the uses (`host/store/workflow_uses.rs`), the column rules, and the Desktop's one offer of its Framework to a host whose `workflow.list` is empty (all V5-6).
+
+### 12.12 For the PM
+
+Nothing blocks V5-1. One question belongs to V5-6 and AC23, and can wait until then.
+
+**P1. Quy trình rất lớn (hơn 200 nút, tức trên khoảng 8 giai đoạn mà giai đoạn nào cũng đầy 20 bước) có thêm được điều kiện và thử lại không?**
+
+- (a) Không. Quy trình đó vẫn lưu và chạy như hôm nay; lúc thêm điều kiện hoặc thử lại, trình sửa nói giới hạn là 200 nút. **Khuyến nghị:** giữ giới hạn đã chọn, và sơ đồ chỉ phải mượt tới 200 nút.
+- (b) Có. Nâng giới hạn lên 750 nút và 1.349 cạnh cho bằng quy trình lớn nhất hôm nay; sơ đồ phải đo và chạy được ở cỡ đó, thêm việc ở V5-5.
