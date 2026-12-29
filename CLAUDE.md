@@ -83,7 +83,7 @@ The EM consults the advisor before a design, before a commit and before closing 
 | Change | Check |
 | ------ | ----- |
 | TypeScript | `npx tsc --noEmit`, then the one `.check.ts` of the lib you touched: `node --experimental-strip-types src/lib/<name>.check.ts` |
-| One UI flow | `npx playwright test e2e/<file> -g "<name>" --workers=1` |
+| One UI flow | `E2E_PORT=<free port> npx playwright test e2e/<file> -g "<name>" --workers=1` (without `E2E_PORT` it takes any server on 1420, maybe that of another checkout) |
 | Rust | `scripts/rust-test.sh --lib <name>`; `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` |
 | Host binary | `cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --lib --bin iketerm-host -- -D warnings` |
 | Format | `npx prettier --check <files>` read through `rtk proxy` (plain `rtk` hides the warning); `npm run lint` |
