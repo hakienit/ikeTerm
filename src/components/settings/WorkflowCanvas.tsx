@@ -19,6 +19,7 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { StageEditor, type CheckField } from "@/components/settings/StageEditor";
 import { moveStage, withChecks, type FrameworkWorkflow, type Role, type Stage } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
+import { READABLE } from "@/lib/runGraph";
 import { layoutStages, reorderByY, stageHeight } from "@/lib/workflowLayout";
 import { cn } from "@/lib/utils";
 
@@ -32,9 +33,6 @@ type CapData = { label: string; tone: "start" | "pm" | "end" };
 const roleName = (roles: Role[], id: string) => roles.find((r) => r.id === id)?.name ?? "?";
 
 /** One stage as a node: its name, how it runs, its steps with their roles, the fix loop and the gate. */
-/** The smallest zoom the diagram opens at: its node text stays readable; the rest is reached by scrolling. */
-const READABLE = 0.75;
-
 function StageNode({ data }: NodeProps<Node<StageData>>) {
   const { stage: s, index, roles, selected } = data;
   return (

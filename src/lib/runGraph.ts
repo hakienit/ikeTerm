@@ -5,6 +5,7 @@
  */
 
 import type { Tr } from "./automaticStop.ts";
+import { duration } from "./checks.ts";
 
 // The page's mirror of 14.2 (`host_proto/run_nodes.rs`). A node's task texts are not in the answer: `wfrun.node_text` reads one node's.
 export type NodeKind = "agent" | "fork" | "join" | "loop" | "wait" | "check" | "approval" | "push";
@@ -314,4 +315,69 @@ export function nodeName(tr: Tr, node: RunNode, roles: Readonly<Record<string, s
     default:
       return node.id;
   }
+}
+
+/** The smallest zoom a canvas opens at, this one and the designer's: the text of a node stays readable. */
+export const READABLE = 0.75;
+
+export type View = { x: number; y: number; zoom: number };
+
+/** `at`, moved only as far as it takes for the box `b` to be whole in a canvas of `width` by `height`; `at` itself when it already is. */
+export function inView(b: Box, at: View, width: number, height: number): View {
+  const { zoom } = at;
+  let { x, y } = at;
+  if (b.x * zoom + x < 8 || (b.x + b.w) * zoom + x > width - 8) x = width / 2 - (b.x + b.w / 2) * zoom;
+  if (b.y * zoom + y < 8 || (b.y + b.h) * zoom + y > height - 8) y = height / 3 - b.y * zoom;
+  return x === at.x && y === at.y ? at : { x, y, zoom };
+}
+
+/** Where the canvas of `width` by `height` opens: the top of the drawing, unless the node `id` is out of sight there. */
+export function firstView(l: RunLayout, id: string | undefined, width: number, height: number): View {
+  const zoom = Math.max(READABLE, Math.min(1, (width - 16) / l.w));
+  const top = { x: (width - l.w * zoom) / 2, y: 8, zoom };
+  const b = l.nodes.find((n) => n.id === id);
+  return b ? inView(b, top, width, height) : top;
+}
+
+const ENDED = ["succeeded", "failed", "cancelled", "defects_left"];
+
+/** The line under a node's state: what there is to say beside its name. */
+export function nodeMeta(tr: Tr, node: RunNode, roles: Readonly<Record<string, string>>): string {
+  const last = node.tries?.at(-1);
+  return [
+    node.kind === "loop" && node.role && (own(roles, node.role) ?? node.role),
+    node.kind === "loop" && !!node.round && !!node.max && tr("Vòng {n}/{max}", { n: node.round, max: node.max }),
+    node.kind === "check" && node.checks?.join(", "),
+    // the newest lần chạy's own count: `attempts` adds up every fix round, and a new round starts again at 1
+    node.kind === "agent" && !!last && last.attempt > 1 && tr("Lần {n}/{m}", { n: last.attempt, m: node.max ?? last.attempt }),
+    last?.outcome === "lost" && node.state !== "succeeded" && outcomeWord(tr, "lost"),
+    ENDED.includes(node.state) && last?.ms !== undefined && duration(tr, last.ms),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What the panel says of a node as a whole. `left`: older lần chạy the host did not send; then nothing is added up and no start is claimed. */
+export function nodeFacts(node: RunNode): { left: number; startedAt?: string; endedAt?: string; ms?: number; costUsd?: number; turns?: number } {
+  const tries = node.tries ?? [];
+  const left = Math.max(0, node.attempts - tries.length);
+  const last = tries.at(-1);
+  const sum = (of: (t: NodeTry) => number | undefined) => {
+    const all = tries.map(of).filter((v) => v !== undefined);
+    return !left && all.length ? all.reduce((a, b) => a + b, 0) : undefined;
+  };
+  return {
+    left,
+    startedAt: left ? undefined : tries[0]?.startedAt,
+    endedAt: last?.endedAt,
+    ms: last?.ms,
+    costUsd: sum((t) => t.costUsd),
+    turns: sum((t) => t.turns),
+  };
+}
+
+/** Changes when the node has something new to read: another lần chạy, or the end of one. */
+export function textStamp(node: RunNode): string {
+  const last = node.tries?.at(-1);
+  return [node.state, node.attempts, last?.execution, last?.outcome].join("/");
 }

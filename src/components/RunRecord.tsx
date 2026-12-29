@@ -260,8 +260,8 @@ function body(entry: TranscriptEntry, result: TranscriptEntry | undefined, going
   }
 }
 
-/** The text that was kept: its start, what was left out, its end. */
-function Kept({ entry }: { entry: TranscriptEntry }) {
+/** The text that was kept: its start, what was left out, its end. The panel of a node shows a cut text this way too. */
+export function Kept({ entry }: { entry: Pick<TranscriptEntry, "text" | "left" | "tail"> }) {
   return (
     <>
       {entry.text}

@@ -246,6 +246,8 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
         setRunsBy((m) => applyHostRunEvent(m, hostId, ev));
         if (ev.run && picked.current?.hostId === hostId && picked.current.id === ev.run.id) loadDetail(picked.current);
       }
+      // a gate of the run shown changes a node of its diagram, and no `wfrun.*` may follow (14.4)
+      if (ev.kind.startsWith("gate.") && picked.current?.hostId === hostId && picked.current.id === ev.gate?.run) loadDetail(picked.current);
       // a push gate changing (made, refreshed, decided, pushed) shows at once; the read that follows settles the rest
       if (ev.kind.startsWith("gate.") && ev.gate?.push) putGate(hostId, ev.gate);
       if (ev.kind.startsWith("gate.") || ev.kind.startsWith("wfrun.")) loadGates(hostId);

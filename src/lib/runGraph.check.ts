@@ -16,6 +16,11 @@ import {
   type RunNode,
   type RunNodes,
   type RunNodeText,
+  firstView,
+  inView,
+  nodeFacts,
+  nodeMeta,
+  textStamp,
 } from "./runGraph.ts";
 
 const ok = (value: boolean, what: string) => {
@@ -362,5 +367,51 @@ eq(
   ],
   "the examples read",
 );
+
+// the first view: the top, unless the node to show is out of sight; never smaller than readable
+const tall = layoutGraph(
+  { nodes: ["p", "q", "r", "s", "t", "u", "v", "w"].map((id) => n(id)), edges: "pqrstuv".split("").map((from, i) => ({ from, to: "qrstuvw"[i] })) },
+  [{ id: "a", name: "A" }],
+);
+eq(firstView(tall, "p", 600, 400).y, 8, "the first node: the top");
+const low = firstView(tall, "w", 600, 400);
+const last = tall.nodes.find((b) => b.id === "w")!;
+ok(low.y < 0 && (last.y + last.h) * low.zoom + low.y <= 400, "a node far down is brought into view");
+eq(firstView(tall, "p", 100, 400).zoom, 0.75, "not below readable");
+eq(firstView(tall, "p", 2000, 400).zoom, 1, "not above its size");
+
+// a node Tab lands on: all of it, not a sliver
+const seen = { x: 0, y: 0, zoom: 1 };
+const box = { x: 100, y: 100, w: 200, h: 60 };
+ok(inView(box, seen, 600, 400) === seen, "whole already: nothing moves");
+eq(inView({ ...box, y: 370 }, seen, 600, 400), { x: 0, y: 400 / 3 - 370, zoom: 1 }, "cut at the bottom: brought up");
+eq(inView({ ...box, y: -20 }, seen, 600, 400).y, 400 / 3 + 20, "cut at the top: brought down");
+eq(inView({ ...box, x: 500 }, seen, 600, 400), { x: 300 - 600, y: 0, zoom: 1 }, "cut at the side: to the middle");
+
+// the line under a node
+const said = (node: Partial<RunNode>) => nodeMeta((k, p) => `${k}${p ? JSON.stringify(p) : ""}`, { ...n("x"), ...node }, { fix: "Sửa lỗi" });
+const tried = (outcome: "succeeded" | "lost", ms?: number, attempt = 1, round = 0) => ({ execution: "e", round, attempt, outcome, startedAt: "", ms });
+eq(said({ state: "succeeded", attempts: 1, tries: [tried("succeeded", 41000)] }), '{n} giây{"n":41}', "one attempt: its duration only");
+eq(said({ state: "running", attempts: 2, tries: [tried("lost"), tried("succeeded", 41000, 2)] }), 'Lần {n}/{m}{"n":2,"m":2}', "no duration until it ended");
+eq(said({ state: "failed", attempts: 2, max: 3, tries: [tried("lost", undefined, 2)] }), 'Lần {n}/{m}{"n":2,"m":3} · Mất liên lạc', "lost is said");
+eq(said({ state: "running", attempts: 2, tries: [tried("succeeded"), tried("succeeded", undefined, 1, 1)] }), "", "a new fix round counts from 1");
+eq(said({ kind: "loop", role: "fix", round: 1, max: 3 }), 'Sửa lỗi · Vòng {n}/{max}{"n":1,"max":3}', "a loop: its fixer and round");
+eq(said({ kind: "check", checks: ["test", "lint"] }), "test, lint", "a check: its names");
+eq(said({}), "", "nothing to add");
+
+// the panel's facts: added up over the lần chạy sent, and not when some were left out
+const twice = {
+  ...n("x"),
+  attempts: 2,
+  tries: [
+    { execution: "a", round: 0, attempt: 1, outcome: "failed" as const, startedAt: "s1", endedAt: "e1", ms: 1, costUsd: 0.25, turns: 3 },
+    { execution: "b", round: 0, attempt: 2, outcome: "running" as const, startedAt: "s2" },
+  ],
+};
+eq(nodeFacts(twice), { left: 0, startedAt: "s1", costUsd: 0.25, turns: 3 }, "first start, the last has no end yet, totals");
+eq(nodeFacts({ ...twice, attempts: 3 }), { left: 1 }, "one left out: no start, no total");
+eq(nodeFacts(n("x")), { left: 0 }, "no lần chạy");
+ok(textStamp(twice) !== textStamp({ ...twice, state: "succeeded" }), "a new state: read again");
+ok(textStamp(twice) === textStamp({ ...twice }), "nothing new: not");
 
 console.log("runGraph: ok");

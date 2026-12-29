@@ -371,6 +371,18 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Dòng Đã hủy; dòng bị công tắc dừng dưới nó (cả trên hàng dòng và trong trang chi tiết)
 - Test e2e: `a run with the stop's reason code shows Đã hủy and, under it, bị công tắc dừng; a run without the code shows nothing extra`
 
+**W9. Sơ đồ của một lần chạy**
+
+- Khi: Agents › Quy trình, chọn một lần chạy, nút "Sơ đồ"
+- Kết quả: Lần chạy vẽ thành sơ đồ: mỗi bước là một nút có tên, trạng thái, số lần và thời lượng; giai đoạn là khung quanh các nút. Phóng to, thu nhỏ, dời bằng chuột hay phím; Tab đi qua từng nút. Cửa sổ hẹp thì các bước song song xếp dọc. Host cũ thì nói chưa vẽ được và "Danh sách" vẫn dùng được.
+- Test e2e: `AC17: a run is shown as a list or as a diagram, the list first`; `AC18: each node has its name, its state word, its attempts and its duration`; `AC23: Tab reaches the 200th node and brings it into view`; `AC25: a host that cannot draw a run says so, and the list still works`
+
+**W10. Khung của một nút**
+
+- Khi: Trong sơ đồ: bấm một nút, hoặc Enter; Escape đóng
+- Kết quả: Khung nút cho biết trạng thái và lý do, giờ, từng lần chạy, chi phí, lượt, đầu vào, đầu ra, lỗi, ghi chú và lịch sử. Chữ chỉ đọc khi mở khung, hiện đúng như chữ thuần; "Xem toàn bộ" mới đọc cả prompt. Duyệt, Từ chối, Đã xong và xem push là đúng các nút của "Danh sách"; phía trên nút duyệt và push là các kiểm tra của giai đoạn cùng cảnh báo của chúng. Cửa sổ rộng thì khung đứng cạnh sơ đồ, hẹp hơn thì đứng dưới, hẹp nữa thì thay chỗ sơ đồ.
+- Test e2e: `AC20: the panel of an agent says its state, its times, each lần chạy and its text as plain text`; `AC21: text is read when a panel opens, for its node, the whole prompt when pressed, and nothing is kept`; `AC24: Duyệt and Từ chối in the panel are the list's own command`; `AC59: the history of a node, in the order of the log, read once for the run and then what came since`; `AC60: the panel of a check: name, command, state, exit code, duration and kept output`; `AC24: beside the buttons of ${kind === "push" ? "a push" : "an approval"} the panel shows the stage's checks and their warnings`
+
 ### FR-T. Việc: ticket và Bảng việc
 
 **T1. Danh sách hoặc Bảng**

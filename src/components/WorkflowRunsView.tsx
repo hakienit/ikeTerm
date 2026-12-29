@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Extension, ExtPermissions } from "@/lib/extensions";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, LoaderCircle, Plus } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PushGateDialog } from "@/components/PushGateDialog";
 import { PickSelect } from "@/components/PickSelect";
+import { RunCanvas } from "@/components/RunCanvas";
+import { Segmented } from "@/components/ui/segmented";
 import { SandboxWarning } from "@/components/SandboxGuard";
 import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
 import { stoppedBySwitch, stoppedCount, words as stopWords } from "@/lib/automaticStop";
@@ -91,6 +93,9 @@ const runLook = (state: string) => stateLook(state, RUN_LABEL, RUN_TONE);
 
 const when = (iso: string) => new Date(iso).toLocaleString();
 
+/** "Đang chạy" turns: running and done share a colour, and this tells them apart without it. */
+const spin = (running: boolean) => running && <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" />;
+
 /** The bar of a run: one cell per stage, coloured by how that stage ended. */
 function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
   const cur = currentStage(run);
@@ -136,6 +141,7 @@ export function WorkflowRunsView({
   const records = useHasRecords(recordHost, w.hosts.find((h) => h.id === recordHost)?.state.state === "connected", epoch);
   // what it was opened with stays: a fix loop gives a step a new Task under an open dialog
   const [record, setRecord] = useState<RecordAt | null>(null);
+  const [view, setView] = useState<"list" | "graph">("list");
   /** The stage box the record was opened from: the focus stays in it when the button is gone at the close. */
   const recordStage = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -184,13 +190,67 @@ export function WorkflowRunsView({
   };
   const waits = run ? waitingFor(run, w.gatesOf(run.hostId)) : [];
 
-  const stage = (s: RunStage, n: number) => {
+  /** What a person does at a stage. The list puts it under the stage, the diagram in the panel of the node: one way to answer, in both. */
+  const stageActions = (s: RunStage) => {
     const gate = waits.find((x) => x.kind === "gate" && x.stage === s.id);
     const manual = waits.some((x) => x.kind === "stage_done" && x.stage === s.id);
     // a push gate is read and approved in its dialog, never from the inline buttons; a settled one (done, rejected) stays in view
     const pushGate = run && w.gatesOf(run.hostId).find((g) => g.kind === "stage" && g.run === run.id && g.stage === s.id && g.push);
     const pushState = pushGate ? pushStatus(pushGate) : null;
     const pushWaits = waits.some((x) => x.kind === "push" && x.stage === s.id);
+    return {
+      waiting: !!(gate || manual || pushWaits),
+      gateId: gate?.kind === "gate" ? gate.gate : undefined,
+      pushId: pushGate?.id,
+      gate: gate?.kind === "gate" && (
+        <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
+          <span>
+            {tr("Giai đoạn này cần bạn duyệt trước khi đi tiếp:")} {gate.label && <b>{gate.label}</b>}
+            <CheckFixNote fix={w.gatesOf(run!.hostId).find((g) => g.id === gate.gate)?.checkFix} />
+          </span>
+          <span className="ml-auto flex gap-1.5">
+            <Button size="xs" variant="outline" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, false)}>
+              {tr("Từ chối")}
+            </Button>
+            <Button size="xs" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, true)}>
+              {tr("Duyệt")}
+            </Button>
+          </span>
+        </div>
+      ),
+      push: pushGate && pushState && (
+        <div
+          data-testid="push-gate-footer"
+          className={cn(
+            "flex items-center gap-2 rounded-b-lg border-t px-2.5 py-2 text-xs",
+            pushWaits ? "border-state-waiting/35 bg-state-waiting/8" : "border-border",
+          )}
+        >
+          <span className={cn(pushState === "failed" && "text-state-error")} data-testid="push-gate-status">
+            {tr(PUSH_FOOT[pushState])}
+            {pushGate.push?.ci && pushWaits && ` · ${tr("có file CI")}`}
+          </span>
+          {w.gatesStale(run!.hostId) && (
+            <span className="text-state-waiting" data-testid="push-gate-stale">
+              {tr("Chưa đọc được gate mới nhất; đây là lần đọc trước.")}
+            </span>
+          )}
+          <Button
+            size="xs"
+            variant={pushState === "pending" ? "default" : "outline"}
+            className="ml-auto"
+            onClick={() => setPushing({ hostId: run!.hostId, id: pushGate.id })}
+          >
+            {pushState === "pending" || pushState === "blocked" ? tr("Xem và duyệt push") : tr("Xem push")}
+          </Button>
+        </div>
+      ),
+      manual: manual && run && <ManualFooter onDone={(ok, note) => void w.stageDone(run, s.id, ok, note)} />,
+    };
+  };
+
+  const stage = (s: RunStage, n: number) => {
+    const at = stageActions(s);
     // the Tasks of a fix loop that no step row opens (IKE-389); the host sends no state for them, so their dot claims none
     const loop = records ? loopRows(s) : { now: [], before: [] };
     const loopRow = (r: LoopRow) => {
@@ -211,10 +271,7 @@ export function WorkflowRunsView({
         data-testid={`run-stage-${s.id}`}
         data-stage
         tabIndex={-1}
-        className={cn(
-          "mt-2.5 rounded-lg border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-          (gate || manual || pushWaits) && "border-state-waiting/55",
-        )}
+        className={cn("mt-2.5 rounded-lg border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/50", at.waiting && "border-state-waiting/55")}
       >
         <div className="flex items-center gap-2 px-2.5 py-2 text-sm">
           <span className="grid size-[18px] place-items-center rounded-full border text-(length:--text-2xs) text-muted-foreground">{n}</span>
@@ -222,8 +279,9 @@ export function WorkflowRunsView({
           <span className="ml-auto flex items-center gap-1.5">
             {s.manual && <Badge variant="outline">{tr("Bước tay")}</Badge>}
             {s.round > 0 && <Badge variant="outline">{tr("Vòng sửa {count}", { count: s.round })}</Badge>}
-            <Badge variant={gate || manual || pushWaits ? "waiting" : stepLook(s.state).tone}>
-              {gate || manual || pushWaits ? tr("Chờ bạn") : tr(stepLook(s.state).label)}
+            <Badge variant={at.waiting ? "waiting" : stepLook(s.state).tone}>
+              {spin(!at.waiting && s.state === "running")}
+              {at.waiting ? tr("Chờ bạn") : tr(stepLook(s.state).label)}
             </Badge>
           </span>
         </div>
@@ -273,50 +331,9 @@ export function WorkflowRunsView({
             off={w.hosts.find((h) => h.id === run.hostId)?.state.state !== "connected"}
           />
         )}
-        {gate?.kind === "gate" && (
-          <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
-            <span>
-              {tr("Giai đoạn này cần bạn duyệt trước khi đi tiếp:")} {gate.label && <b>{gate.label}</b>}
-              <CheckFixNote fix={w.gatesOf(run!.hostId).find((g) => g.id === gate.gate)?.checkFix} />
-            </span>
-            <span className="ml-auto flex gap-1.5">
-              <Button size="xs" variant="outline" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, false)}>
-                {tr("Từ chối")}
-              </Button>
-              <Button size="xs" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, true)}>
-                {tr("Duyệt")}
-              </Button>
-            </span>
-          </div>
-        )}
-        {pushGate && pushState && (
-          <div
-            data-testid="push-gate-footer"
-            className={cn(
-              "flex items-center gap-2 rounded-b-lg border-t px-2.5 py-2 text-xs",
-              pushWaits ? "border-state-waiting/35 bg-state-waiting/8" : "border-border",
-            )}
-          >
-            <span className={cn(pushState === "failed" && "text-state-error")} data-testid="push-gate-status">
-              {tr(PUSH_FOOT[pushState])}
-              {pushGate.push?.ci && pushWaits && ` · ${tr("có file CI")}`}
-            </span>
-            {w.gatesStale(run!.hostId) && (
-              <span className="text-state-waiting" data-testid="push-gate-stale">
-                {tr("Chưa đọc được gate mới nhất; đây là lần đọc trước.")}
-              </span>
-            )}
-            <Button
-              size="xs"
-              variant={pushState === "pending" ? "default" : "outline"}
-              className="ml-auto"
-              onClick={() => setPushing({ hostId: run!.hostId, id: pushGate.id })}
-            >
-              {pushState === "pending" || pushState === "blocked" ? tr("Xem và duyệt push") : tr("Xem push")}
-            </Button>
-          </div>
-        )}
-        {manual && run && <ManualFooter onDone={(ok, note) => void w.stageDone(run, s.id, ok, note)} />}
+        {at.gate}
+        {at.push}
+        {at.manual}
       </div>
     );
   };
@@ -379,6 +396,7 @@ export function WorkflowRunsView({
                     <span className={cn("size-2 shrink-0 rounded-full", DOT[waiting ? "waiting" : runLook(r.state).tone])} />
                     <span className="truncate font-semibold">{r.name}</span>
                     <Badge variant={waiting ? "waiting" : runLook(r.state).tone} className="ml-auto shrink-0">
+                      {spin(!waiting && r.state === "running")}
                       {waiting ? tr("Chờ bạn") : tr(runLook(r.state).label)}
                     </Badge>
                   </span>
@@ -438,6 +456,15 @@ export function WorkflowRunsView({
                       </p>
                     )}
                   </div>
+                  <Segmented
+                    label={tr("Cách xem lần chạy")}
+                    value={view}
+                    onChange={setView}
+                    options={[
+                      ["list", tr("Danh sách")],
+                      ["graph", tr("Sơ đồ")],
+                    ]}
+                  />
                   {run.state === "running" && (
                     <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => void w.cancel(run)}>
                       {tr("Hủy lần chạy")}
@@ -496,7 +523,26 @@ export function WorkflowRunsView({
                   )}
                 </div>
                 {run.trace.report && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{run.trace.report}</p>}
-                {run.stages.map((s, i) => stage(s, i + 1))}
+                {view === "list" ? (
+                  run.stages.map((s, i) => stage(s, i + 1))
+                ) : (
+                  <div className="mt-2.5">
+                    <RunCanvas
+                      key={runKey(run.hostId, run.id)}
+                      hostId={run.hostId}
+                      run={run}
+                      off={w.hosts.find((h) => h.id === run.hostId)?.state.state !== "connected"}
+                      actions={(node) => {
+                        const s = run.stages.find((x) => x.id === node.stage);
+                        const at = s && stageActions(s);
+                        // a node answers for its own gate only: a stage can have had another
+                        if (node.kind === "approval") return node.gate && node.gate.id === at?.gateId ? at.gate : null;
+                        if (node.kind === "push") return node.gate && node.gate.id === at?.pushId ? at.push : null;
+                        return node.kind === "wait" ? at?.manual : null;
+                      }}
+                    />
+                  </div>
+                )}
               </>
             )}
           </div>

@@ -6,7 +6,7 @@ import { ChevronRight, ShieldOff, TriangleAlert } from "lucide-react";
 import { LOOK, Output } from "@/components/ChecksPart";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { gateOfError, keptOutput, notes, STATE_WORD, visibleCommand } from "@/lib/checks";
+import { duration, gateOfError, keptOutput, notes, STATE_WORD, visibleCommand } from "@/lib/checks";
 import { hostArgs } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
 import type { Gate } from "@/lib/tasks";
@@ -28,22 +28,23 @@ export function CheckFixNote({ fix }: { fix: Gate["checkFix"] }) {
 }
 
 /** `off`: the host is not ready, and nothing is sent to it. A stage without checks draws nothing. */
-export function StageChecks({ hostId, checks, off }: { hostId: string; checks?: StageCheck[]; off: boolean }) {
+/** `full`: the panel of the check node of a run shows each row open, with the times of its run (AC60). */
+export function StageChecks({ hostId, checks, off, full = false }: { hostId: string; checks?: StageCheck[]; off: boolean; full?: boolean }) {
   if (!checks?.length) return null;
   return (
     <div className="grid min-w-0 gap-1.5 border-t px-2.5 py-1.5">
       <p className={muted}>{tr("Kiểm tra")}</p>
       <ul aria-label={tr("Kiểm tra")} className="grid min-w-0 gap-2">
         {checks.map((c) => (
-          <Row key={c.name} hostId={hostId} check={c} off={off} />
+          <Row key={c.name} hostId={hostId} check={c} off={off} full={full} />
         ))}
       </ul>
     </div>
   );
 }
 
-function Row({ hostId, check: c, off }: { hostId: string; check: StageCheck; off: boolean }) {
-  const [open, setOpen] = useState(false);
+function Row({ hostId, check: c, off, full }: { hostId: string; check: StageCheck; off: boolean; full: boolean }) {
+  const [open, setOpen] = useState(full);
   // a state this page does not know reads as on a result (`rowState`)
   const state = Object.hasOwn(STATE_WORD, c.state) ? c.state : "refused";
   const look = LOOK[state];
@@ -74,13 +75,13 @@ function Row({ hostId, check: c, off }: { hostId: string; check: StageCheck; off
         </p>
       ))}
       {c.id && (
-        <details className="group min-w-0" onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <details open={full} className="group min-w-0" onToggle={(e) => setOpen(e.currentTarget.open)}>
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-md text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
             <ChevronRight aria-hidden="true" className="size-3 group-open:rotate-90" />
             {tr("Lệnh và đầu ra")}
           </summary>
           {/* asked again when the run of the check or its word changes */}
-          {open && <Kept key={`${c.id}/${c.state}`} hostId={hostId} id={c.id} off={off} />}
+          {open && <Kept key={`${c.id}/${c.state}`} hostId={hostId} id={c.id} off={off} times={full} />}
         </details>
       )}
     </li>
@@ -89,7 +90,7 @@ function Row({ hostId, check: c, off }: { hostId: string; check: StageCheck; off
 
 type Got = { run: CheckRun | null } | { error: string } | { down: true };
 
-function Kept({ hostId, id, off }: { hostId: string; id: string; off: boolean }) {
+function Kept({ hostId, id, off, times }: { hostId: string; id: string; off: boolean; times: boolean }) {
   const [got, setGot] = useState<Got | null>(null);
   const [tries, setTries] = useState(0);
   // the end of a run is what says why
@@ -153,6 +154,12 @@ function Kept({ hostId, id, off }: { hostId: string; id: string; off: boolean })
     return (
       <>
         <code className="font-mono text-xs break-all">{visibleCommand(run.command)}</code>
+        {times && run.startedAt && (
+          <p className={muted}>
+            {tr("Bắt đầu")}: {new Date(run.startedAt).toLocaleString()}
+            {run.endedAt && ` · ${tr("Thời lượng")}: ${duration(tr, Date.parse(run.endedAt) - Date.parse(run.startedAt))}`}
+          </p>
+        )}
         {/* the changed files stand on the row already, and a row asked by id is never "Cũ", the one note that needs the results */}
         {notes(tr, { ...run, flagged: undefined }, {} as CheckResults).map((n) => (
           <p key={n.text} className={muted}>

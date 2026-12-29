@@ -31,7 +31,10 @@ export type Fake = {
   /** What `remote_host_probe` answers, by destination; a host not named here connects. */
   probes?: Record<string, Record<string, unknown>>;
   /** What each remote host holds, by host id (the `hostId` the page sends): its workflows, runs and pending gates. */
-  remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[] }>;
+  remote?: Record<
+    string,
+    { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[]; nodes?: Record<string, unknown>; texts?: Record<string, Record<string, unknown>> }
+  >;
   /** The Tasks of this machine's host (`task_list`); a remote host's are in `remote[id].tasks`. `task_get` answers with `executions[taskId]`. */
   hostTasks?: any[];
   review?: any;
@@ -283,7 +286,11 @@ export type Fake = {
   ruleListDelayMs?: number;
   /** The runs the host holds, with their stages (`wfrun_list` leaves the stages out, like the host). */
   wfRuns?: any[];
+  /** The graph of a run (V5-3, `wfrun.nodes`), by run id. None for a run: a host that cannot draw one. */
+  wfNodes?: Record<string, unknown>;
   /** What `gate_list` returns. */
+  /** What `host_wfrun_node_text` answers with, by run id and node id (14.2). `whole` is the prompt it gives when asked for all of it. */
+  wfTexts?: Record<string, Record<string, unknown>>;
   wfGates?: any[];
   /** Makes `gate_list` fail with this message (the host cannot be read), until it is cleared. */
   gateListError?: string;
@@ -3155,6 +3162,24 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           return { task, executions: state.executions?.[`${a.hostId ?? "local"}/${a.id}`] ?? [] };
         },
         wfrun_get: (a) => clone((runsOf(a) ?? []).find((r: any) => r.id === a.id)),
+        // V5-3, not on the host yet: the answer of 14.2
+        // as 14.2: an unknown node is refused, `whole` answers the input only, `secrets_unread` carries no text
+        host_wfrun_node_text: (a) => {
+          const graph = (a.hostId ? state.remote?.[a.hostId]?.nodes : state.wfNodes)?.[a.id];
+          if (!(runsOf(a) ?? []).some((r: any) => r.id === a.id)) throw err("not_found", `no run ${a.id}`);
+          if (!graph) throw err("host_too_old", "this host cannot draw a run");
+          if (!graph.nodes.some((n: any) => n.id === a.node)) throw err("not_found", `no node ${a.node} in run ${a.id}`);
+          const { whole, ...answer } = ((a.hostId ? state.remote?.[a.hostId]?.texts : state.wfTexts)?.[a.id]?.[a.node] ?? { state: "ok" }) as any;
+          if (answer.state !== "ok") return { state: answer.state };
+          const { execution, round, attempt } = answer;
+          return clone(a.whole ? { state: "ok", execution, round, attempt, input: whole } : answer);
+        },
+        host_wfrun_nodes: (a) => {
+          const graph = (a.hostId ? state.remote?.[a.hostId]?.nodes : state.wfNodes)?.[a.id];
+          if (!(runsOf(a) ?? []).some((r: any) => r.id === a.id)) throw err("not_found", `no run ${a.id}`);
+          if (!graph) throw err("host_too_old", "this host cannot draw a run");
+          return clone(graph);
+        },
         wfrun_start: (a) => {
           if (state.wfrunError && !state.wfrunLost) throw state.wfrunError;
           // V1-5: a start that carries a Việc id is checked as the host does (when `viec.hostRules`), makes a root Lượt giao of its own and links it
