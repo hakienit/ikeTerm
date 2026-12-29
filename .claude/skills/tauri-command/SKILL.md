@@ -17,7 +17,7 @@ description: Add or change a Tauri command or host operation in src-tauri/ with 
 ## Run
 
 ```
-cargo test --manifest-path src-tauri/Cargo.toml --lib <test name>
+scripts/rust-test.sh --lib <test name>
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 

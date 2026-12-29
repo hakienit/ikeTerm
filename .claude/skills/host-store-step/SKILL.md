@@ -17,7 +17,7 @@ The store applies the numbered steps it is missing in order, all in one transact
 ## Run
 
 ```
-cargo test --manifest-path src-tauri/Cargo.toml --lib <migration test name>
+scripts/rust-test.sh --lib <migration test name>
 cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --lib --bin iketerm-host -- -D warnings
 ```
 
