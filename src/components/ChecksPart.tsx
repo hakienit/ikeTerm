@@ -1,6 +1,6 @@
 // "Kiểm tra" on a Việc and on a Task (V4-3, AC25 to AC29). Every text from the host is a JSX text child: a command and an output are never markup
 // or a link. A button that is off keeps its focus (`aria-disabled`), and one button per row turns from "Chạy lại" into "Dừng".
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref, useId } from "react";
 import {
   Ban,
   ChevronRight,
@@ -45,7 +45,7 @@ import {
 } from "@/lib/checks";
 import { tr, useLang } from "@/lib/i18n";
 import { visible } from "@/lib/transcript";
-import { useChecks, type ChecksSource } from "@/lib/useChecks";
+import { type ChecksSource, useCanFence, useChecks } from "@/lib/useChecks";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 import type { CheckResults, CheckRun } from "@/types";
@@ -78,6 +78,18 @@ function useNow(fast: boolean, readAt: number) {
   return Math.max(now, readAt);
 }
 
+/** Said by a button that runs checks on a host that cannot fence them: before the press, not only on the result. */
+export function NoFence({ id, className }: { id: string; className?: string }) {
+  return (
+    <Alert variant="warning" className={className}>
+      <ShieldOff aria-hidden="true" />
+      <AlertDescription id={id} className="text-xs">
+        {tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 export function ChecksPart({
   hostId,
   source,
@@ -101,6 +113,11 @@ export function ChecksPart({
   const before = useRef<CheckResults | null>(null);
   const [said, setSaid] = useState("");
   const refresh = useRef<HTMLButtonElement>(null);
+  // a list approved while the host fenced stays approved when the fence is gone: its checks then run unfenced
+  const canFence = useCanFence(hostId, r?.list?.repo ?? null, c.readAt);
+  const warning = useId();
+  // not under a list that cannot be run at all
+  const unfenced = canFence === false && !!r && !runLocked(r) ? warning : undefined;
   // m3: a row that leaves with the focus in it (the preparing command once it passed) hands it to "Làm mới". Read before the row is removed.
   const leaving = useCallback((row: HTMLLIElement) => {
     return () => {
@@ -181,6 +198,7 @@ export function ChecksPart({
             variant="outline"
             className={cn("ml-auto", OFF)}
             aria-label={`${word} ${name}`}
+            aria-describedby={going ? undefined : unfenced}
             aria-disabled={dim}
             onClick={() => {
               if (dim) return;
@@ -247,6 +265,7 @@ export function ChecksPart({
             )}
           </>
         )}
+        {rows && unfenced && <NoFence id={unfenced} />}
         {rows && (
           <ul className="grid gap-2">
             {r.prepare && r.prepare.state !== "passed" && row("prepare", tr("Lệnh chuẩn bị"), r.prepare, true, PREPARE_MINUTES, [""])}
@@ -283,7 +302,14 @@ export function ChecksPart({
         {reread && (
           <span className="ml-auto flex flex-wrap gap-1.5">
             {rows && (
-              <Button size="xs" variant="outline" className={OFF} aria-disabled={locked || open} onClick={() => !(locked || open) && c.run()}>
+              <Button
+                size="xs"
+                variant="outline"
+                className={OFF}
+                aria-describedby={unfenced}
+                aria-disabled={locked || open}
+                onClick={() => !(locked || open) && c.run()}
+              >
                 <Play data-icon="inline-start" />
                 {tr("Chạy kiểm tra")}
               </Button>

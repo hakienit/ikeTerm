@@ -1096,8 +1096,12 @@ for (const [f, pins] of Object.entries(MOUNTS)) eq(scan(read(f), f, "mount", pin
 // V4 14.2: closing never starts a check. The dialog starts one in one place, the click of its own button
 const dialog = code(read(CLOSE_UNMET));
 eq([dialog.match(/\.run\b/g)?.length, /onClick=\{\(\) => void c\.run\(required\)/.test(dialog)], [1, true], "CloseUnmet starts checks only from its button");
-// ChecksPart.tsx also exports the part that starts checks: the dialog takes its table of looks and nothing else
-eq(dialog.match(/^import [^;]*ChecksPart[^;]*;/gm), ['import { LOOK } from "@/components/ChecksPart";'], "CloseUnmet takes only LOOK from ChecksPart");
+// ChecksPart.tsx also exports the part that starts checks: the dialog takes its table of looks and the warning, which starts nothing
+eq(
+  dialog.match(/^import [^;]*ChecksPart[^;]*;/gm),
+  ['import { LOOK, NoFence } from "@/components/ChecksPart";'],
+  "CloseUnmet takes only LOOK and NoFence from ChecksPart",
+);
 const agentsFiles = walk("src/components/agents/");
 yes(
   agentsFiles.some((f) => f.endsWith("/FlowLines.tsx")),

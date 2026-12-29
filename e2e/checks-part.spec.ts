@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t } from "./design-frame";
-import { callsTo, emit, installTauri, pushChecks, refuseCalls, type Fake } from "./mock";
+import { callsTo, emit, installTauri, pushChecks, refuseCalls, setFake, type Fake } from "./mock";
 
 // V4-3 / IKE-428: "Kiểm tra" on the Việc page and the Task view (docs/v4-quality-gates-spec.md AC25 to AC29, section 4, 10.7;
 // states and words: docs/ui-sandbox/2026-12-26-checks-on-the-viec.html). Written from the spec before the part exists.
@@ -1198,4 +1198,103 @@ test("AC54: a remote Linux host is told by its refusal, whatever this machine is
   const part = partIn(page.getByTestId("task-detail"));
   await expect(part).toContainText(LINUX);
   await expect(part).not.toContainText(OLD_HOST);
+});
+
+// IKE-470: a list approved while the host fenced still reads approved when the fence is gone
+for (const [what, canFence, fault, said, list] of [
+  ["cannot fence", false, undefined, true, "approved"],
+  ["fences", true, undefined, false, "approved"],
+  ["cannot say whether it fences", false, { local: { host_check_list: { error: "internal" } } }, false, "approved"],
+  ["cannot fence and whose list must be approved again", false, undefined, false, "void"],
+] as const)
+  test(`IKE-470: a host that ${what}: what Chạy and Chạy kiểm tra say before the press`, async ({ page }) => {
+    const answer = { ...mixed(), list: { ...mixed().list, state: list, ...(list === "void" ? { void: "changed" } : {}) } };
+    const checkLists = { local: { canFence, lists: [], results: { [FOLDER]: answer } } };
+    const part = await openViec(page, world(answer, { checkLists, hostFault: fault }));
+    await expect.poll(async () => (await callsTo(page, "host_check_list")).length).toBeGreaterThan(0);
+    await expect(part.getByRole("alert").filter({ hasText: NO_FENCE })).toHaveCount(said ? 1 : 0);
+    for (const run of [runAll(part), first(rowOf(part, "build")), again(rowOf(part, "test"))]) {
+      await expect(run).toBeVisible();
+      if (said) await expect(run).toHaveAccessibleDescription(NO_FENCE);
+      else await expect(run).not.toHaveAttribute("aria-describedby");
+    }
+  });
+
+const SLOW = { local: { host_check_list: { delayMs: 3000 } } };
+const asked = (page: Page) => expect.poll(async () => (await callsTo(page, "host_check_list")).length).toBeGreaterThan(0);
+
+test("IKE-470: a host that never answers about the fence holds nothing back", async ({ page }) => {
+  const answer = results([
+    ["test", row("test", "running")],
+    ["build", null, false],
+  ]);
+  const part = await openViec(page, world(answer, { hostFault: { local: { host_check_list: { never: true } } } }));
+  await asked(page);
+  await expect(part.getByRole("listitem")).toHaveCount(2);
+  await expect(part.getByText("Đang kiểm tra", { exact: true })).toBeVisible();
+  for (const b of [runAll(part), first(rowOf(part, "build")), stop(rowOf(part, "test"))]) {
+    await expect(b).toBeVisible();
+    await expect(b).not.toHaveAttribute("aria-describedby");
+  }
+  await expect(part).not.toContainText(NO_FENCE);
+});
+
+test("IKE-470: reads faster than the answer do not hide it, a new read keeps the last one, and the focus asks again", async ({ page }) => {
+  const list = (canFence: boolean) => ({ local: { canFence, lists: [], results: { [FOLDER]: mixed() } } });
+  const part = await openViec(page, world(mixed(), { checkLists: list(false), hostFault: SLOW }));
+  await asked(page);
+  const warned = part.getByRole("alert").filter({ hasText: NO_FENCE });
+  // every 2 s against an answer that takes 3 s
+  for (let i = 0; i < 3; i++) {
+    await refresh(part).click();
+    await page.clock.runFor(2000);
+  }
+  // at once: the newest question is still out, and the clock of the page runs on by itself
+  await expect(warned).toHaveCount(1, { timeout: 500 });
+  await setFake(page, { checkLists: list(true) } as unknown as Fake);
+  await refresh(part).click();
+  await expect(warned).toHaveCount(1);
+  await page.clock.runFor(4000);
+  await expect(warned).toHaveCount(0);
+  await expect(runAll(part)).not.toHaveAttribute("aria-describedby");
+  await setFake(page, { checkLists: list(false) } as unknown as Fake);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.clock.runFor(4000);
+  await expect(warned).toHaveCount(1);
+});
+
+test("IKE-470: the sandbox switched off in Settings is asked about again on the way back", async ({ page }) => {
+  const list = (canFence: boolean) => ({ local: { canFence, lists: [], results: { [FOLDER]: mixed() } } });
+  const part = await openTask(page, world(mixed(), { checkLists: list(true) }));
+  await asked(page);
+  await expect(runAll(part)).toBeVisible();
+  await expect(part).not.toContainText(NO_FENCE);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  await setFake(page, { checkLists: list(false) } as unknown as Fake);
+  await settings.getByRole("switch", { name: "Sandbox" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Tắt", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "sandbox_set")).length).toBe(1);
+  await settings.getByRole("button", { name: "Quay lại" }).click();
+  await expect(runAll(part)).toHaveAccessibleDescription(NO_FENCE);
+});
+
+// IKE-471: WebKitGTK stretched a box with both edges set and `height: fit-content`. The shared dialog must not hang on that keyword.
+test("IKE-471: a short dialog is as tall as its content, whatever the engine makes of its height keyword", async ({ page }) => {
+  await boot(page, world(mixed(), { viec: unmetViec(UNMET) }));
+  await pressDone(page);
+  const box = await question(page).evaluate(async (el: HTMLElement) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+    const { top, bottom } = el.getBoundingClientRect();
+    const own = el.offsetHeight;
+    // an engine that reads the keyword as `auto`
+    el.style.height = "auto";
+    const asAuto = el.offsetHeight;
+    el.style.height = "max-content";
+    return { own, asAuto, content: el.offsetHeight, top, off: (top + bottom) / 2 - innerHeight / 2 };
+  });
+  expect([box.asAuto, box.content]).toEqual([box.own, box.own]);
+  // in the middle
+  expect(Math.abs(box.off)).toBeLessThanOrEqual(1);
 });

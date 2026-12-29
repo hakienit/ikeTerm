@@ -4,9 +4,8 @@
 // runs the required checks of the approved list, no other (the button on the Việc runs the whole list). A host with no fence is said so above it,
 // so it is offered only once the host has said which it is.
 import { useEffect, useId, useRef } from "react";
-import { Play, ShieldOff } from "lucide-react";
-import { LOOK } from "@/components/ChecksPart";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Play } from "lucide-react";
+import { LOOK, NoFence } from "@/components/ChecksPart";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -117,12 +116,7 @@ function RunRequired({ task, item, off, busy, onRan }: { task: string; item: str
       )}
       {!canFence && (
         // above the buttons in both layouts: the narrow footer is stacked in reverse
-        <Alert variant="warning" className="order-last sm:order-first">
-          <ShieldOff aria-hidden="true" />
-          <AlertDescription id={warning} className="text-xs">
-            {tr("Máy này không rào được lệnh kiểm tra: mã trong thư mục sẽ chạy với toàn quyền của bạn.")}
-          </AlertDescription>
-        </Alert>
+        <NoFence id={warning} className="order-last sm:order-first" />
       )}
       <Button
         type="button"

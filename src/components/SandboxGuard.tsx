@@ -13,6 +13,7 @@ import { SecretStoreRow } from "@/components/settings/SecretStoreRow";
 import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
 import { words as stopWords } from "@/lib/automaticStop";
 import { short, unaccepted, type DesktopStatus } from "@/lib/desktopStatus";
+import { SANDBOX_SAVED } from "@/lib/checks";
 import { tr } from "@/lib/i18n";
 import { folderLines, homeFence, sameFolders } from "@/lib/readFence";
 import { showSwitch, tokensReadable } from "@/lib/secretStore";
@@ -296,6 +297,7 @@ export function SandboxCard() {
     setError(null);
     try {
       const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced, envExtra, readExtra });
+      window.dispatchEvent(new Event(SANDBOX_SAVED));
       setState(s);
       setText(s.domains.join("\n"));
       setEnvText((s.envExtra ?? []).join("\n"));

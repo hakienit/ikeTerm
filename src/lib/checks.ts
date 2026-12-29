@@ -174,6 +174,8 @@ export const voidWhy = (reason: CheckList["void"]): string | null => (reason && 
 
 /** The window event that opens Settings where the check list is (AC28). */
 export const OPEN_CHECK_SETTINGS = "iketerm:check-settings";
+/** The window event after Settings saved a host's sandbox: whether it fences the checks may have changed. */
+export const SANDBOX_SAVED = "iketerm:sandbox-saved";
 
 export type ChecksGate = "old" | "down" | "go";
 

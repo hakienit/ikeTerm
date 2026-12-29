@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { checksGate, fillChecks, fillResults, gateOfError, isCheckEvent, isRunEnd, reader, withRuns, type ChecksGate } from "@/lib/checks";
+import { checksGate, fillChecks, fillResults, gateOfError, isCheckEvent, isRunEnd, reader, SANDBOX_SAVED, withRuns, type ChecksGate } from "@/lib/checks";
 import { hostArgs } from "@/lib/hostMonitors";
 import type { Task, TaskEvent } from "@/lib/tasks";
 import { asHostError } from "@/lib/viec";
@@ -13,17 +13,30 @@ import type { CheckEvent, CheckResults, CheckRun, HostStatus } from "@/types";
 /** A Task view knows its folder; a Việc knows the Lượt giao whose folder it is. null: a Việc with none. */
 export type ChecksSource = { folder: string } | { task: string } | null;
 
-/** Whether the host fences the checks of the repo; null until it has said. Asked again each time `readAt` moves, so a failed read is not the last. */
+/** Whether the host fences the checks of the repo; null until it has said. Asked again each time `readAt` moves, so a failed read is not the last, and
+ * when the window gets the focus or a sandbox is saved in Settings. The last answer stands until a newer one comes. */
 export function useCanFence(hostId: string, repo: string | null, readAt: number): boolean | null {
   const [canFence, setCanFence] = useState<boolean | null>(null);
+  // the questions are numbered: an answer counts unless a later one's is in, so reads faster than the host do not starve it
+  const asked = useRef(0);
+  const answered = useRef(0);
   useEffect(() => {
     if (!repo) return;
-    let live = true;
-    invoke("host_check_list", { ...hostArgs(hostId), args: { repo } }).then(
-      (a) => live && setCanFence(fillChecks(a).canFence),
-      () => {},
-    );
-    return () => void (live = false);
+    const ask = () => {
+      const n = ++asked.current;
+      invoke("host_check_list", { ...hostArgs(hostId), args: { repo } }).then(
+        (a) => {
+          if (n < answered.current) return;
+          answered.current = n;
+          setCanFence(fillChecks(a).canFence);
+        },
+        () => {},
+      );
+    };
+    ask();
+    const again = ["focus", SANDBOX_SAVED];
+    again.forEach((e) => window.addEventListener(e, ask));
+    return () => again.forEach((e) => window.removeEventListener(e, ask));
   }, [hostId, repo, readAt]);
   return canFence;
 }
