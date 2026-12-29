@@ -96,6 +96,20 @@ impl Tasks {
         }
     }
 
+    /// The title and the body a gate is made with: through the filter of the run record, and only then cut. With no filter nothing the
+    /// run or its steps said goes in. It can wait on the key store, so not for the engine's pass.
+    fn gate_words(&self, root: &Task, run: &str, body: &str) -> (String, String) {
+        let filter = self.records_run().and_then(|mut r| r.filter(&self.registry.secrets()));
+        match (filter, self.wfrun_get(run)) {
+            (Some(filter), Ok(run)) => {
+                // from the run and its task's words: the task's own title is already cut
+                let what = if run.ticket.is_empty() { root.prompt.trim() } else { run.ticket.as_str() };
+                (one_line(&filter.tail(&format!("{}: {what}", run.name), 0)), cut_text(&filter.tail(body, 0), review::BODY_MAX))
+            }
+            _ => (review::no_words_title(), String::new()),
+        }
+    }
+
     /// Builds the push gate of a stage on a thread of its own, then asks for a pass over the run. Once for a (run, stage) at a time.
     pub(super) fn push_build_later(&self, root: &Task, run: &str, stage: &str, label: &str, body: String) {
         let key = (run.to_string(), stage.to_string());
@@ -108,7 +122,7 @@ impl Tasks {
         };
         let (root, label) = (root.clone(), label.to_string());
         let spawned = std::thread::Builder::new().name("push-gate".into()).spawn(move || {
-            let title = one_line(&root.title);
+            let (title, body) = me.gate_words(&root, &key.0, &body);
             let read = || review::push_payload(me.store.dir(), &root.cwd, &PushText { title: &title, body: &body, branch: None, fallback: &key.0 });
             let mut p = read();
             let going = me.wfrun_get(&key.0).is_ok_and(|r| r.state == crate::host_proto::RunState::Running);
@@ -452,7 +466,7 @@ impl Tasks {
 /// Whether a push gate's push is done: its commit is on origin, nothing is going and nothing failed. The host's only test of it: the address
 /// is not (it may not clean, and then the gate holds none, yet the pull request is made). The engine ends the stage on it and a retry
 /// answers such a gate as it is, never making a second pull request.
-pub(super) fn push_done_now(p: &PushGate) -> bool {
+pub(in crate::host) fn push_done_now(p: &PushGate) -> bool {
     p.pushed.is_some() && !p.pushing && p.error.is_none()
 }
 
@@ -465,11 +479,11 @@ fn one_line(text: &str) -> String {
     cut_text(text.lines().next().unwrap_or("").trim(), review::TITLE_MAX)
 }
 
-/// The default body of a push gate: what the stage's steps said, else the Task's words, at most 16 KiB.
+/// The default body of a push gate: what the stage's steps said, else the Task's words. Cut by `gate_words`, after its filter.
 pub(super) fn body_of(summaries: &[String], prompt: &str) -> String {
     let said: Vec<&str> = summaries.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
     let joined = said.join("\n\n");
-    cut_text(if said.is_empty() { prompt } else { &joined }, review::BODY_MAX)
+    if said.is_empty() { prompt.to_string() } else { joined }
 }
 
 #[cfg(test)]

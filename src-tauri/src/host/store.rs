@@ -2,6 +2,8 @@
 //! `<data dir>/host.db`, the source of truth for them. Only the host opens it (one host per data dir: `host.lock`).
 //!
 //! The event log stays the audit trail; the caller writes the database first, then the log.
+use crate::git::review;
+use crate::host::tasks::push::push_done_now;
 use crate::host::time::now_iso;
 use crate::host::workflow::{CHECK_FIXER, FIXER};
 use crate::host_proto::*;
@@ -2150,20 +2152,38 @@ impl Store {
 
     /// When the host starts: a push that was going when the host stopped is over. Its gate says so, and the Desktop can retry it.
     pub fn gates_push_interrupted(&self) -> Result<usize, String> {
-        let rows: Vec<(String, String)> = {
+        let rows: Vec<(String, String, String)> = {
             let c = self.conn.lock().unwrap();
-            let mut st = c.prepare("SELECT id, push FROM gates WHERE push IS NOT NULL").map_err(db_err)?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+            let mut st = c.prepare("SELECT id, state, push FROM gates WHERE push IS NOT NULL").map_err(db_err)?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db_err)?;
             rows.collect::<Result<_, _>>().map_err(db_err)?
         };
         let mut n = 0;
-        for (id, j) in rows {
+        for (id, state, j) in rows {
             let Ok(mut p) = serde_json::from_str::<PushGate>(&j) else { continue };
+            // words an older host put in a gate go (see `text_hash`), unless its push is done: that one says what was sent
+            let old = !(state == "approved" && push_done_now(&p)) && p.text_hash != review::text_hash(&p.title, &p.body, &p.branch);
+            if !old && !p.pushing {
+                continue;
+            }
+            if old {
+                (p.title, p.body) = (review::no_words_title(), String::new());
+                if p.pushed.is_none() {
+                    // a commit made for the push holds the old words in its message: with `committed` empty, a retry finds the folder changed
+                    // and asks again, with that commit listed
+                    p.committed = None;
+                    if p.new_branch {
+                        p.branch = review::branch_for(&p.title, &id);
+                    }
+                }
+                p.text_hash = review::text_hash(&p.title, &p.body, &p.branch);
+                p.rev = p.rev.saturating_add(1);
+            }
             if p.pushing {
                 p.pushing = false;
                 p.error = Some(crate::lang::tr("Host đã dừng giữa lúc push; thử lại", "The host stopped during the push; retry"));
-                n += usize::from(self.gate_push_set(&id, &p)?);
             }
+            n += usize::from(self.gate_push_set(&id, &p)?);
         }
         Ok(n)
     }

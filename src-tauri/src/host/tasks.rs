@@ -43,7 +43,7 @@ mod places;
 #[cfg(test)]
 mod places_tests;
 mod transcripts;
-mod push;
+pub(in crate::host) mod push;
 mod reactions;
 mod review;
 mod subtask;

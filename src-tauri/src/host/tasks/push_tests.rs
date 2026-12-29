@@ -12,12 +12,21 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn rig(repo: &Repo) -> (Arc<Tasks>, Arc<EventLog>) {
+    rig_knowing(repo, Some(&[]))
+}
+
+/// `values`: what the filter of the run records knows; `None`: there is no filter.
+fn rig_knowing(repo: &Repo, values: Option<&[&str]>) -> (Arc<Tasks>, Arc<EventLog>) {
     let d = &repo.data;
     let log = EventLog::open(&d.join("events"), 1).unwrap();
     let t = Tasks::new(Store::open(d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     // these are not tests of the fence: the phone may approve here whatever this machine can fence
     crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(d);
     t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() }).unwrap();
+    if let Some(values) = values {
+        let values: Vec<String> = values.iter().map(|v| (*v).to_owned()).collect();
+        t.records_knows(move || Ok(values.iter().cloned().collect::<crate::host::known::Values>()));
+    }
     (t, log)
 }
 
@@ -448,10 +457,11 @@ fn a_blocked_push_gate_clears_when_checked_again_and_its_push_runs_no_hook() {
 }
 
 #[test]
-fn the_default_body_is_what_the_steps_said_else_the_tasks_words_cut_to_16_kib() {
+fn the_default_body_is_what_the_steps_said_else_the_tasks_words() {
     assert_eq!(body_of(&["One".into(), " ".into(), "Two".into()], "words"), "One\n\nTwo");
     assert_eq!(body_of(&[], "words"), "words");
-    assert!(body_of(&["x".repeat(20_000)], "").len() <= 16 * 1024);
+    // not cut here: the gate is cut after the filter
+    assert_eq!(body_of(&["x".repeat(20_000)], "").len(), 20_000);
 }
 
 fn fs_write(dir: &Path, name: &str, text: &str) {
@@ -1031,4 +1041,133 @@ fn a_run_ended_while_its_push_gate_is_built_gets_no_gate() {
     wait_for("the build to end", || t.push.building.lock().unwrap().is_empty());
     assert!(t.store.gate_stage_get(&r.id, "s1").unwrap().is_none());
     assert!(unknown);
+}
+
+/// A value no real service made, put together at run time.
+fn made_up() -> String {
+    ["zq", "made", "up", "value", "71c4e9"].join("-")
+}
+
+/// A run with no ticket, so that its title holds the words of `task`, of one push stage with a step for each of `summaries`.
+fn begin_saying(t: &Tasks, repo: &Repo, task: &str, summaries: &[&str]) -> WorkflowRun {
+    let mut s = stage("s1", "", true);
+    s.steps = summaries.iter().enumerate().map(|(i, x)| WorkflowStep { id: format!("a{i}"), role: "dev".into(), task: said(x) }).collect();
+    t.workflow_save(&Workflow { id: "wf-push".into(), name: "Ship".into(), description: String::new(), stages: vec![s], builtin: None }).unwrap();
+    let a = WfRunStart { workflow: "wf-push".into(), task: task.into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() };
+    t.wfrun_start(&a, CLIENT_DESKTOP).unwrap()
+}
+
+/// The push part of a gate, as the store holds it.
+fn stored(t: &Tasks, id: &str) -> String {
+    t.store.conn_for_tests().query_row("SELECT push FROM gates WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_value_the_filter_knows_is_in_no_part_of_a_push_gate_or_of_what_is_made_from_it() {
+    let (repo, value) = (Repo::new("gate-text"), made_up());
+    repo.stub_gh();
+    let (t, _log) = rig_knowing(&repo, Some(&[&value]));
+    fs_write(repo.path(), "c.txt", "new\n");
+    let r = begin_saying(&t, &repo, &format!("Ship with {value}"), &[&format!("did it with {value}")]);
+    let g = the_gate(&t, &r);
+    let p = g.push.clone().unwrap();
+    assert!(p.title.contains("***") && p.body == "did it with ***", "title and body of the gate as made");
+    assert!(!stored(&t, &g.id).contains(&value), "gates.push");
+    // what a phone is answered with for a gate that waits
+    let answered = serde_json::to_string(&t.gate_list(&GateList { task: None, state: Some(GateState::Pending), limit: Some(20) }).unwrap()).unwrap();
+    assert!(answered.contains(&g.id) && !answered.contains(&value), "the gates of the page answer");
+    t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap();
+    ended(&t, &r.id);
+    let asked = [repo.gh_calls(), std::fs::read_to_string(repo.root.join("body")).unwrap(), out(&repo.bare, &["log", "--all", "--format=%B%d"])].join("\n");
+    assert!(asked.contains("pr create") && !asked.contains(&value), "the pull request asked for, or a commit");
+}
+
+#[test]
+fn a_value_that_lies_across_a_cut_leaves_no_part_of_itself_in_a_push_gate() {
+    let (repo, value) = (Repo::new("gate-cut"), made_up());
+    let (t, _log) = rig_knowing(&repo, Some(&[&value]));
+    fs_write(repo.path(), "c.txt", "new\n");
+    // the body is cut at 16 KiB and the title at 200 bytes: the value lies across each
+    let (a, c) = ("a".repeat(7800), format!("{}{value}", "c".repeat(760)));
+    let task = format!("{}{value}", "t".repeat(175));
+    let r = begin_saying(&t, &repo, &task, &[&a, &a, &c]);
+    let g = the_gate(&t, &r);
+    let held = stored(&t, &g.id);
+    assert!(!held.contains("zq-made"), "gates.push");
+    let p = g.push.unwrap();
+    assert!(p.body.len() <= 16 * 1024 && p.title.len() <= 200, "{} {}", p.body.len(), p.title.len());
+}
+
+#[test]
+fn with_no_filter_a_push_gate_holds_a_fixed_title_and_no_body() {
+    let repo = Repo::new("gate-unfiltered");
+    let (t, _log) = rig_knowing(&repo, None);
+    fs_write(repo.path(), "c.txt", "new\n");
+    let r = begin_saying(&t, &repo, "Ship it", &["did it"]);
+    let p = the_gate(&t, &r).push.unwrap();
+    assert!(["Thay đổi từ một lần chạy ikeTerm", "Changes from an ikeTerm run"].contains(&p.title.as_str()), "{}", p.title);
+    assert_eq!((p.body.as_str(), p.text_hash == crate::git::review::text_hash(&p.title, "", &p.branch)), ("", true));
+}
+
+#[test]
+fn a_push_gate_left_from_before_gives_up_its_text_when_the_host_starts() {
+    let (repo, value) = (Repo::new("gate-old"), made_up());
+    let (t, _log) = rig(&repo);
+    fs_write(repo.path(), "c.txt", "new\n");
+    let r = begin_saying(&t, &repo, "Ship it", &["did it"]);
+    let g = the_gate(&t, &r);
+    // as an older host left it: approved, its push failed, its words as they were said
+    let mut old = g.push.clone().unwrap();
+    (old.title, old.body, old.branch) = (format!("Ship: {value}"), value.clone(), format!("ship-{value}"));
+    old.error = Some("the network is away".into());
+    assert!(t.store.gate_push_set(&g.id, &old).unwrap());
+    t.store.conn_for_tests().execute("UPDATE gates SET state = 'approved' WHERE id = ?1", [&g.id]).unwrap();
+    t.reconcile();
+    let p = push_of(&t, &g.id);
+    assert!(!stored(&t, &g.id).contains(&value), "gates.push");
+    assert!(p.body.is_empty() && p.error.as_deref() == Some("the network is away") && p.rev == old.rev + 1, "what else the gate holds stays");
+    assert_eq!(p.text_hash, crate::git::review::text_hash(&p.title, &p.body, &p.branch));
+    // a rejected one too
+    assert!(t.store.gate_push_set(&g.id, &old).unwrap());
+    t.store.conn_for_tests().execute("UPDATE gates SET state = 'rejected' WHERE id = ?1", [&g.id]).unwrap();
+    t.reconcile();
+    assert!(!stored(&t, &g.id).contains(&value), "gates.push of a rejected gate");
+    // one whose push is done keeps what was sent, also when no address of it could be kept
+    t.store.conn_for_tests().execute("UPDATE gates SET state = 'approved' WHERE id = ?1", [&g.id]).unwrap();
+    let mut done = old.clone();
+    (done.error, done.pushed, done.url) = (None, Some("0".repeat(40)), None);
+    assert!(t.store.gate_push_set(&g.id, &done).unwrap());
+    t.reconcile();
+    assert!(push_of(&t, &g.id).body == value, "a gate that is done was changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_commit_an_older_host_made_and_did_not_push_is_shown_again_before_it_goes() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("gate-old-commit");
+    repo.stub_gh();
+    let (t, _log) = rig(&repo);
+    let hook = repo.bare.join("hooks/pre-receive");
+    fs_write(&repo.bare.join("hooks"), "pre-receive", "#!/bin/sh\nexit 1\n");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs_write(repo.path(), "c.txt", "new\n");
+    let r = begin_saying(&t, &repo, "Ship it", &["did it"]);
+    let g = the_gate(&t, &r);
+    t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap();
+    wait_for("the push to fail", || push_of(&t, &g.id).error.is_some());
+    let mut old = push_of(&t, &g.id);
+    assert!(old.committed.is_some() && old.pushed.is_none(), "committed, and not pushed");
+    // as an older host held it
+    (old.title, old.text_hash) = ("Ship: Ship it".into(), "older".into());
+    assert!(t.store.gate_push_set(&g.id, &old).unwrap());
+    t.store.gates_push_interrupted().unwrap();
+    assert_eq!(push_of(&t, &g.id).committed, None);
+    std::fs::remove_file(&hook).unwrap();
+    t.gate_push_retry(&g.id, CLIENT_DESKTOP).unwrap();
+    wait_for("the gate to open again", || t.store.gate_get(&g.id).unwrap().unwrap().state == GateState::Pending);
+    let p = push_of(&t, &g.id);
+    assert!(p.commits.iter().any(|c| c.subject == "Ship: Ship it"), "{:?}", p.commits);
+    assert!(repo.on_origin(&old.branch).is_none() && repo.on_origin(&p.branch).is_none(), "nothing went");
 }
