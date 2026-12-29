@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30); the design of the later steps is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30). Section 15 is the design of V5-8 (2026-12-30), with three open questions for the PM (15.6); the design of the later steps is not in this file yet.
 
 ## Decided already, not asked again
 
@@ -293,7 +293,7 @@ The analyst's open points were answered from the code (section 11). What is left
 | Q6 | (a) the kinds of the plan, with condition and retry |
 | Q7 | (a) a "Sơ đồ" mode beside "Danh sách" |
 
-**Open:** none. Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
+**Open:** the three questions of V5-8 (15.6, 2026-12-30). Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
 
 The questions stay as they were asked, with the options that were not taken. Each says which criteria it changes; the recommendations are the analyst's, and in Q8 the architect's.
 
@@ -1198,7 +1198,7 @@ Checks: `scripts/rust-test.sh --lib monitor` for N0; `scripts/rust-test.sh --lib
 | The prompt of a step is long (up to 128 KiB) | read only on "Xem toàn bộ", and alone in its answer |
 | An instruction that has the host's mark in it shifts where the part begins | what is shown is still filtered, and "Xem toàn bộ" shows all |
 
-**Out of scope:** the look of the canvas (V5-5 and its draft); the text of an earlier attempt or round (the panel says which one it shows; the others are in their Task, as today); a condition's result and "Chờ thử lại", which V5-6 and V5-7 send as words of `why` and `state` (`retry` has its name in 14.2 already); comparing two runs (V5-8), which can use `wfrun.nodes` as it is.
+**Out of scope:** the look of the canvas (V5-5 and its draft); the text of an earlier attempt or round (the panel says which one it shows; the others are in their Task, as today); a condition's result and "Chờ thử lại", which V5-6 and V5-7 send as words of `why` and `state` (`retry` has its name in 14.2 already); comparing two runs (V5-8), which uses `wfrun.nodes` as it is, beside a small read of its own (section 15).
 
 ### 14.10 Wording settled with this section (2026-12-29)
 
@@ -1211,3 +1211,158 @@ Checks: `scripts/rust-test.sh --lib monitor` for N0; `scripts/rust-test.sh --lib
 ### 14.11 For the PM
 
 No question is open. Asked and answered on 2026-12-29: "Đầu vào" of an agent shows the task it was given, and the button "Xem toàn bộ" shows the whole prompt (14.3, AC20).
+
+## 15. V5-8: the design (architect, 2026-12-30)
+
+Read from `main` and from the code of V5-3 and V5-5 as it is written; nothing was run. It covers AC53 to AC57. **Nobody builds before the questions of 15.6 are answered;** what follows is written for the recommended answers, and 15.6 says what another answer changes.
+
+**In short:** one table on the page of a run, made from two reads of `wfrun.nodes` as it is. One small new read gives the two facts that `wfrun.nodes` does not have. No store step, no change to the engine or to the canvas.
+
+### 15.1 What the page asks
+
+| Shown | Read |
+| ----- | ---- |
+| The runs to choose from | `wfrun_list { workflow, limit: 200 }` on the run's own host, as it is; the page drops the run itself and those that are running. The list the page has already holds the newest 50 of all workflows, so it is not enough |
+| End state, duration, branch and commit of both runs | `detail` of the run, and `wfrun_get` of the other; it has the names of its stages too |
+| Every node's state, attempts, time, cost and turns | `host_wfrun_nodes`, once for each run, by the hook of V5-5 (`useRunNodes`) |
+| Findings by severity, and whether the workflow was changed | **`wfrun.compare`, new** |
+
+**Why `wfrun.nodes` is not enough.** Findings stand in the answers of the agents, and the query behind `wfrun.nodes` names no answer on purpose (14.8). And two runs with the same nodes can have had another task text or another instruction of a Role, which is not in it either (12.11).
+
+Options weighed for the two facts:
+
+- **A read of its own for the pair (taken).** It is asked for once, when the owner has picked a run. The host compares the two snapshots itself, so neither they nor a hash of them leave it.
+- **Two more fields in `wfrun.nodes`.** No new command, but it is read on every push of a run, and each time it would read all answers.
+- **The page works it out.** Not possible without the texts.
+
+| | `wfrun.compare` |
+| - | - |
+| Cap | `CAP_WFRUN_COMPARE = "wfrun.compare"` |
+| Command, arguments | `Command::WfRunCompare(RunPair)`, `{ "id": run, "with": run }` |
+| Answer | `RunCompareOk`: `{ "changed": true, "findings": { "blocker": 0, "high": 1, "medium": 2, "low": 0 }, "withFindings": { "blocker": 2, "high": 1, "medium": 0, "low": 3 } }` |
+| Level, served | `Need::Desktop`; `item_off` |
+| Errors of the host | `not_found` "no run {id}", for either; `invalid_args` when the two are runs of two workflows; `internal` when a snapshot does not parse, with the sentence of 14.2; `forbidden` |
+| Tauri command | `host_wfrun_compare(host_id?, id, with)`; `no_host`, and `host_too_old` with no frame sent |
+
+```rust
+pub struct RunPair { pub id: String, pub with: String }
+pub struct RunCompareOk { pub changed: bool, pub findings: EvalFindings, pub with_findings: EvalFindings }
+```
+
+```ts
+export type Findings = { blocker: number; high: number; medium: number; low: number };
+export type RunCompare = { changed: boolean; findings: Findings; withFindings: Findings };
+```
+
+- **`changed`** is false when both snapshots have the same workflow, the same Roles (in any order) and the same agent definitions (version and limits). Only the Roles the workflow names count (`roles_used`, the fixers too): a snapshot may hold others, and an edit of those is no change of this run. They are compared as values and not as bytes, so an update of ikeTerm alone is no change. What a skill's file says is not in a snapshot and is not seen here.
+- **Findings** are counted as the "Đánh giá" page counts them (`evals::add_findings` over the answers of the lần chạy that succeeded, 50 at a time), so the two pages never disagree.
+
+### 15.2 Matching
+
+By node id (AC54), in one pure function `pairNodes(a, b)`:
+
+- The rows stand in the order of the run on the page; a node only the other run has comes after the node it follows there.
+- A stage that was renamed or moved keeps its ids, so its nodes still match. A step that was replaced by one with another id gives two rows, each with "Chỉ có ở lần chạy này" on its side.
+- The same id with another Role is one row, and each side shows the name of its own Role. A stage changed to a manual one has other nodes (`.wait` instead of its steps), so its rows do not match.
+- `changed` puts "Quy trình đã sửa giữa hai lần chạy" above the table, also when every node matches.
+
+### 15.3 What is compared
+
+| | Shown | Rule |
+| - | ----- | ---- |
+| Node | state | the word of 14.2 |
+| | attempts | `attempts`: all rounds. A lost one is named |
+| | duration | the time of **all** its attempts added up, as cost and turns are: with the last one only, a node that failed twice before it went through would look as quick as one that did not. The panel of the canvas shows the last attempt, and each one below it |
+| | cost, turns | `nodeFacts`, as the panel |
+| Run | end state, branch, commit | from the run |
+| | duration | from its start to its end; the waits for the owner are in it, and the page says so |
+| | cost | the sum of its nodes; "ít nhất" before it when an attempt gave no cost or was left out of the answer |
+| | findings by severity | `wfrun.compare` |
+
+A value nobody knows reads "Không rõ" and never 0. A node that has no lần chạy (a gate, a fork, a manual step, a check with no fixer) shows a dash for time, cost and turns.
+
+**Not compared:** the texts of a node, the task and the settings the runs were started with (model, limits), the times of single checks, the history. No colour says which run is better.
+
+**Texts.** The table has none. Each column has "Mở lần chạy này", which goes to that run; there a text is read as today, one node at a time, on demand and through the filter (14.3). V5-8 adds no path for a text.
+
+**One host.** Both runs are of the host of the run on the page: the list is asked of that host, and `wfrun.compare` takes two ids of its own store. A remote host does the same for its own runs.
+
+**When.** "So sánh với…" stands on a run that has ended: the numbers of one that is running move, and `wfrun.compare` is asked once. All of it comes from the store, so it works when the event log is gone (AC57).
+
+### 15.4 States of the page
+
+| Case | The page |
+| ---- | -------- |
+| No other run has ended | "Chưa có lần chạy nào khác của quy trình này đã kết thúc." |
+| A read is under way | "Đang đọc…" |
+| The host has no `wfrun.nodes` | the sentence of AC25; no table |
+| It has `wfrun.nodes` but no `wfrun.compare` | the table and the runs' other numbers; in the place of the findings: "Host này chưa đếm được lỗi và chưa biết quy trình có bị sửa hay không. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." |
+| `wfrun.compare` fails | the table stays, the error stands beside the findings, with "Thử lại" |
+| The other run was deleted meanwhile | its error, and the choice opens again |
+| The host is not ready | "Host chưa sẵn sàng." |
+
+### 15.5 Tasks
+
+| Task | Owner | Size, tier | Files | Covers | After |
+| ---- | ----- | ---------- | ----- | ------ | ----- |
+| **C1** The read | rust | S, standard | `host_proto/run_nodes.rs`, `host_proto/msg.rs`, `host_proto/tests.rs`, `host/tasks/run_nodes.rs`, `host/tasks/engine_tests/node_tests.rs`, `host/roles.rs`, `host/server.rs`, `host/tests.rs`, `pty_host.rs`, `lib.rs` | AC53 (findings), AC54 (`changed`), AC55 | the questions, N1 |
+| **C2** The page | frontend | M, standard | `docs/ui-sandbox/` (the draft first, with its line in the README), `src/lib/runCompare.ts` and `src/lib/runCompare.check.ts` (new), `package.json`, `src/components/RunCompare.tsx` (new), `src/components/WorkflowRunsView.tsx` (the button and the place), `src/lib/en.ts` | AC53 to AC57 | the questions, V5-5 on `main` |
+| **C3** The page's tests | qa | S, standard | `e2e/run-compare.spec.ts` (new), `e2e/mock.ts` | AC53 to AC57 | with C2, from 15.1 |
+| **SR** | security | | read only: the level, that the answer holds numbers and one yes or no and no error quotes a text, the forward to a remote host | | C1 |
+| **CR** | code review | | read only | all | C1, C2 |
+| **E** | EM | S | `HANDOFF.md`, `docs/frd/`, the design frames | | C2 |
+
+C1 and C2 go side by side. C1 changes files that V5-6 and V5-7 change too, so it lands before they start or after they end. `RunCanvas.tsx`, `RunNodePanel.tsx`, `useRunNodes.ts`, `runGraph.ts` and `host/run_nodes.rs` do not change.
+
+`src/lib/runCompare.ts` is pure and has two functions: `pairNodes(a: RunNodes, b: RunNodes): { id: string; a?: RunNode; b?: RunNode }[]`, and `runTotals(n: RunNodes): { costUsd?: number; atLeast: boolean }`. The time of a node's attempts is added up there too.
+
+| Criterion | Test (named as a sentence) | File |
+| --------- | --- | ---- |
+| AC53 | the findings of a run with a fix round are counted by severity over all its rounds, and equal those of `eval.stats` | `node_tests.rs` |
+| AC53 | the owner picks a run and sees both sides of every node and of the runs, and no text of a node | `e2e/run-compare.spec.ts` |
+| AC54 | the same workflow gives `changed` false, also with the Roles in another order and with a Role in one snapshot that the workflow does not name; another task text, another instruction of a Role and another limit each give true | `node_tests.rs` |
+| AC54 | the order of the rows, a node on one side only, a renamed stage, another Role under the same id | `src/lib/runCompare.check.ts`; the two sentences in `e2e/run-compare.spec.ts` |
+| AC55 | from the button to the table only reads are sent: `wfrun_list`, `wfrun_get`, `host_wfrun_nodes`, `host_wfrun_compare`, beside what the page reads anyway | `e2e/run-compare.spec.ts` |
+| AC55 | `wfrun.compare` is the Desktop's; a hook, a token and an unproven Desktop are refused; two runs of two workflows are refused; the canary of a task, a prompt and an answer is not in its answer | `host/roles.rs`, `host/tests.rs`, `node_tests.rs` |
+| AC56 | with two hosts that both have runs of the workflow, the list holds those of the run's host only, and none that is running | `e2e/run-compare.spec.ts` |
+| AC57 | the numbers equal the fixture, with a lost attempt, one without a cost and an answer that was cut: "Không rõ" and "ít nhất" stand where they should | `src/lib/runCompare.check.ts`, `e2e/run-compare.spec.ts` |
+| AC57 | the answer is the same after the log is pruned | `node_tests.rs` |
+| 15.4 | each case of the table | `e2e/run-compare.spec.ts`; the cap in `pty_host.rs` |
+
+Checks: `scripts/rust-test.sh --lib <node_tests|roles|host_proto|host::tests|pty_host>`, clippy with `--all-targets` and for `iketerm-host`; `npx tsc --noEmit` and the one check of C2; `npx playwright test e2e/run-compare.spec.ts --workers=1`.
+
+| Risk | Control |
+| ---- | ------- |
+| A long run has thousands of answers of up to 16 KiB | read off the connection's thread, 50 at a time, the store let go between them, once for a pair. Not measured; C1 prints the time for the largest run of 14.2 |
+| Two totals for the time of one node, here and in its panel | the column says that it is the time of all attempts |
+
+**Wording to correct with the answers:** AC53, that the run the page shows has ended too, and that a node's duration is that of all its attempts.
+
+### 15.6 For the PM: three questions before anybody builds
+
+**1. Hai lần chạy hiện cạnh nhau thế nào?**
+
+- (a) Một bảng: mỗi nút một dòng, mỗi lần chạy một cột số liệu. **Khuyến nghị:** nhìn một dòng là thấy khác nhau ở đâu, vừa cả cửa sổ hẹp.
+- (b) Hai sơ đồ đặt cạnh nhau. Dễ nhận ra hình dạng, nhưng mỗi sơ đồ chỉ còn nửa chỗ, phải tự dò từng cặp nút và vẫn cần thêm chỗ cho số liệu. Nhiều việc hơn ở màn hình; host không đổi.
+
+**2. Số lỗi theo mức của một lần chạy đếm thế nào?**
+
+- (a) Mọi lỗi các agent đã nêu, qua tất cả các vòng sửa. **Khuyến nghị:** giống cách trang "Đánh giá" đếm nên hai nơi không lệch nhau. Một lỗi chưa sửa xong mà vòng sau nêu lại thì tính thêm lần nữa.
+- (b) Chỉ lỗi còn lại ở vòng cuối. Cho biết lần chạy kết thúc sạch đến đâu, nhưng không thấy đã phải sửa bao nhiêu, và khác số ở "Đánh giá".
+- (c) Hiện cả hai số. Đủ nhất, bảng thêm một dòng và host thêm một ít việc.
+
+**3. Khi so sánh có xem được chữ (đầu vào, đầu ra) của nút không?** *Trước đây đã chọn thay bạn là không so chữ (Q3); hỏi lại để bạn xác nhận.*
+
+- (a) Không. Bấm "Mở lần chạy này" rồi xem chữ của nút trong sơ đồ như hiện nay. **Khuyến nghị:** ít việc nhất, không đưa văn bản riêng tư lên thêm một màn hình.
+- (b) Bấm một nút trong bảng thì mở khung của nút đó, của một lần chạy, ngay dưới bảng. Dùng lại khung đang có, vẫn chỉ đọc khi bấm và qua cùng bộ lọc. Thêm một ít việc.
+- (c) Chữ của cả hai lần chạy đặt cạnh nhau. Tiện khi tìm nguyên nhân, nhiều việc nhất; vẫn không tô chỗ khác nhau.
+
+**What another answer than (a) changes in this section:**
+
+| Answer | Changes |
+| ------ | ------- |
+| 1 b | C2 becomes L: two canvases with their numbers, and the matching shown between them. C1 stays |
+| 2 b | C1 counts the newest round of each step only, and leaves the fixers out; the test against `eval.stats` goes, and one with two rounds takes its place |
+| 2 c | both counts in the answer of `wfrun.compare`, and both tests |
+| 3 b | Q3 of section 10, the last rule of AC53 and "Texts" in 15.3 are written anew; C2 mounts `RunNodePanel` under the table with no buttons to decide; security reads C2 too. No new host read |
+| 3 c | as 3 b, with a panel for each side |
