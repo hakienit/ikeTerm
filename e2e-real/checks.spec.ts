@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { execFileSync } from "child_process";
+import { randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { createServer, type Server } from "net";
 import { homedir } from "os";
@@ -471,5 +472,125 @@ describe("ikeTerm checks in the real app", function () {
     const unpushed = await untilFlow("the run with a push to fail", push.id, (r) => r.state === "failed");
     expect(unpushed.stages[0].checks.map((c: any) => [c.name, c.state])).to.deep.equal([["red", "failed"]]);
     expect(await stageGates(push)).to.deep.equal([]);
+  });
+
+  // the diagram of a run (docs/v5-run-canvas-spec.md): the same runs, drawn from what the host answers
+  const node = (id: string) => `//*[@data-testid="run-node-${id}"]`;
+  const panel = '//*[@data-testid="run-node-panel"]';
+  const toDiagram = () => click(browser, `${labelled("Cách xem lần chạy")}//button[normalize-space(.)="Sơ đồ"]`);
+  const nodesOf = (id: string) => invoke(browser, "host_wfrun_nodes", { id });
+  const statesOf = async (id: string) => Object.fromEntries((await nodesOf(id)).nodes.map((n: any) => [n.id, n.state]));
+  const WORDS: Record<string, string> = { succeeded: "Xong", waiting: "Chờ bạn", pending: "Chưa tới" };
+  /** Every node the host reports is drawn with the word of its state, and no other node is. */
+  const drawn = async (states: Record<string, string>) => {
+    for (const [id, state] of Object.entries(states)) await shows(node(id), WORDS[state]);
+    const cards = await browser.execute(() => document.querySelectorAll('[data-testid^="run-node-"]:not([data-testid="run-node-panel"])').length);
+    expect(cards, "nodes drawn").to.equal(Object.keys(states).length);
+  };
+
+  it("a run's diagram follows the host, Duyệt in a node's panel lets the run go on, and a new host draws the same (run canvas AC17-AC19, AC24)", async function () {
+    await open();
+    const repo = repoWith("diagram", { first: "echo ok\n" });
+    await approve(repo, [check("first")]);
+    await useVietnamese(browser);
+    const run = await startFlow(repo, {
+      "flow-diagram": [
+        stage("one", ["first"], {
+          arrangement: "parallel",
+          steps: ["a", "b"].map((id) => ({ id, role: "dev", task: STEP })),
+          gate: "Đi tiếp?",
+        }),
+        stage("two", []),
+      ],
+    });
+    await showRun(run.id);
+    await toDiagram();
+    // gone if the page is loaded again
+    await browser.execute(() => ((window as any).__samePage = true));
+
+    await until("the gate of stage one", 90000, async () => (await stageGates(run)).some((g) => g.state === "pending"));
+    const done = ["one:.fork", "one:a", "one:b", "one:.join", "one:.checks"];
+    const atGate = {
+      ...Object.fromEntries(done.map((id) => [id, "succeeded"])),
+      "one:.gate": "waiting",
+      "two:step-two": "pending",
+    };
+    expect(await statesOf(run.id)).to.deep.equal(atGate);
+    await drawn(atGate);
+
+    await click(browser, node("one:.gate"));
+    await click(browser, `${panel}//button[normalize-space(.)="Duyệt"]`);
+    await untilFlow("the run to be done", run.id, (r) => r.state === "done");
+    await click(browser, `${panel}//button[@aria-label="Đóng khung nút" or normalize-space(.)="Về sơ đồ"]`);
+    const atEnd = Object.fromEntries(Object.keys(atGate).map((id) => [id, "succeeded"]));
+    expect(await statesOf(run.id)).to.deep.equal(atEnd);
+    await drawn(atEnd);
+    expect(await browser.execute(() => (window as any).__samePage), "the page was not loaded again").to.equal(true);
+
+    // app and host both new: nothing of the first drawing is left to read
+    const before = await nodesOf(run.id);
+    const oldHost = hostInfo()!.pid;
+    await closeApp(browser);
+    browser = null;
+    await stopHost();
+    await open();
+    await useVietnamese(browser);
+    await until("a new host", 60000, async () => hostInfo()!.pid !== oldHost);
+    expect(await until("the new host to answer", 60000, () => nodesOf(run.id))).to.deep.equal(before);
+    await showRun(run.id);
+    await toDiagram();
+    await drawn(atEnd);
+  });
+
+  it("the panel of an agent's node shows its input and output, without a value the host keeps as a secret (run canvas AC20, AC66)", async function () {
+    await open();
+    await useVietnamese(browser);
+    const repo = tempRepo("diagram-text");
+    // both made here and alike; the host is told to keep the first only
+    const [kept, plain] = [randomBytes(24).toString("hex"), randomBytes(24).toString("hex")];
+    const said = `mark-before ${kept} mark-after, mark-plain ${plain}`;
+    const task = JSON.stringify([
+      { event: "started", runtime_session: "s-text" },
+      { event: "finished", outcome: "succeeded", result: JSON.stringify({ summary: said, findings: [], trace: {} }) },
+    ]);
+    const run = await startFlow(repo, { "flow-text": [stage("one", [], { steps: [{ id: "a", role: "dev", task }] })] });
+    await untilFlow("the run to be done", run.id, (r) => r.state === "done");
+    // the webhook secret of a monitor that is off: a value the host's filter knows by name
+    const monitor = await invoke(browser, "host_monitor_save", {
+      monitor: {
+        name: "Feed",
+        repo,
+        on: false,
+        everySec: 3600,
+        kind: "custom",
+        tool: "shell",
+        requests: [{ argv: ["node", "-e", ""] }],
+        workflow: "flow-text",
+        prompt: "{{events}}",
+        webhook: "github",
+      },
+    });
+    try {
+      await invoke(browser, "host_monitor_webhook_secret", { id: monitor.id, value: kept });
+      await showRun(run.id);
+      await toDiagram();
+      await click(browser, node("one:a"));
+      const block = (name: string) => `${panel}//*[@role="group" and @aria-label="${name}"]`;
+      // the host may wait for the key store before it answers
+      await until("the text of the node, or why there is none", 150000, async () => /mark-before|chưa đọc được kho khóa/.test(await textOf(browser, panel)));
+      if ((await textOf(browser, panel)).includes("chưa đọc được kho khóa")) {
+        console.log("      the host's key store does not read here: no node text to look at");
+        this.skip();
+      }
+      for (const name of ["Đầu vào", "Đầu ra"]) {
+        const text = await textOf(browser, block(name));
+        // the words around the value and the one the host does not keep are there
+        for (const word of ["mark-before", "mark-after", plain]) expect(text.includes(word), `${name} shows ${word}`).to.equal(true);
+        expect(text.includes(kept), `${name} holds the kept value`).to.equal(false);
+      }
+    } finally {
+      // a failed cleanup must not hide the test's own error
+      await invoke(browser, "host_monitor_delete", { id: monitor.id }).catch(console.log);
+    }
   });
 });
