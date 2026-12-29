@@ -179,6 +179,8 @@ function Reader({
             variant="outline"
             data-testid="run-record-new"
             onClick={() => {
+              // the reader is at the end from now: the scroll event is a frame later, and an entry can come first
+              atEnd.current = true;
               if (box) toEnd(box);
               setNewer(false);
             }}

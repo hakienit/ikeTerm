@@ -655,6 +655,16 @@ const many = (from: number, count: number) => Array.from({ length: count }, (_, 
 const scrollBox = (page: Page) =>
   dlg(page).evaluate((el) => ({ top: el.scrollTop, rest: el.scrollHeight - el.scrollTop - el.clientHeight, over: el.scrollHeight > el.clientHeight }));
 
+// the page hears of a scroll at its next frame: what comes next must come after that
+const toTop = (page: Page) =>
+  dlg(page).evaluate(
+    (el) =>
+      new Promise((done) => {
+        el.addEventListener("scroll", done, { once: true });
+        el.scrollTo({ top: 0 });
+      }),
+  );
+
 test("AC215: the first read moves nothing; a new entry comes into view only for a reader at the end, else a button goes there", async ({ page }) => {
   await boot(page, world({ e1: record("going", many(1, 60), { page: 25 }) }), { clock: true });
   await openRecord(page);
@@ -678,18 +688,32 @@ test("AC215: the first read moves nothing; a new entry comes into view only for 
   await expect.poll(async () => (await scrollBox(page)).rest).toBeLessThanOrEqual(1);
   await expect(newer(page)).toHaveCount(0);
 
-  // scrolling to the end takes the button away too
-  // the page hears of a scroll at its next frame: the entry must come after that
-  await dlg(page).evaluate(
-    (el) =>
-      new Promise((done) => {
-        el.addEventListener("scroll", done, { once: true });
-        el.scrollTo({ top: 0 });
-      }),
-  );
+  // an entry that comes in the same frame as the press: the page has not heard of its own scroll yet
+  await toTop(page);
   await say(page, "e1", said(63, "mới ba"));
   await tick(page);
-  await expect(rows(page)).toHaveCount(63);
+  await expect(newer(page)).toBeVisible();
+  await hide(page, true);
+  // the press, the entry and the read it comes with (a page shown again reads at once), all in one task
+  await page.evaluate(
+    (e) => {
+      (window as any).__fake.state.records.local.runs.e1.entries.push(e);
+      document.querySelector<HTMLElement>('[data-testid="run-record-new"]')!.click();
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+    said(64, "mới bốn"),
+  );
+  await expect(rows(page)).toHaveCount(64);
+  await expect.poll(async () => (await scrollBox(page)).rest).toBeLessThanOrEqual(1);
+  await expect(newer(page)).toHaveCount(0);
+
+  // scrolling to the end takes the button away too
+  await toTop(page);
+  await say(page, "e1", said(65, "mới năm"));
+  await tick(page);
+  await expect(rows(page)).toHaveCount(65);
   expect((await scrollBox(page)).top).toBe(0);
   await expect(newer(page)).toBeVisible();
   await dlg(page).evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
