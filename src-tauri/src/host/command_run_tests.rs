@@ -1158,9 +1158,10 @@ mod windows_started {
             assert!(done.left.is_none());
             done.ended
         };
-        // the limit leaves a shell that starts cold the time to print
-        assert_eq!(ended(unfenced(&t, &argv, Duration::from_secs(20), &AtomicBool::new(false))), Ended::TimedOut);
+        // `up` is there once both numbers are printed. A machine that did not get so far within the first limit gets a longer one.
         let up = t.0.join("work/up");
+        let limited = [20, 90].into_iter().map(|s| unfenced(&t, &argv, Duration::from_secs(s), &AtomicBool::new(false))).find(|_| up.exists());
+        assert_eq!(ended(limited.expect("the shell started within its limit")), Ended::TimedOut);
         fs::remove_file(&up).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let press = stop.clone();
