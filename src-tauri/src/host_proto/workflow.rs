@@ -435,6 +435,21 @@ pub struct ConditionResult {
     pub missing: bool,
 }
 
+impl ConditionResult {
+    /// Every word a result may hold (the tables of 16.6).
+    pub const WORDS: [&str; 18] = [
+        "ran", "passed_over", "passed", "failed", "timeout", "content", "never", "approval", "unreadable", "command", "unmeasured", "refused", "stopped", "lost", "waiting", "running",
+        "no_answer", "unfit",
+    ];
+
+    /// What the store takes: a count or a known word, and a fact that was not there never passes a stage over.
+    pub fn sound(&self) -> bool {
+        self.count.is_some() != self.word.is_some()
+            && self.word.as_deref().is_none_or(|w| Self::WORDS.contains(&w))
+            && (!self.missing || (self.holds && self.word.is_some()))
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStage {

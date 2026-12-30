@@ -235,6 +235,8 @@ type ListRead = (Option<String>, Option<CheckRow>, Option<CheckRow>);
 /// The checks that do not count as "Đạt" now, and what the answer was made from (14.1).
 pub(in crate::host) struct Unmet {
     pub unmet: Vec<CheckUnmet>,
+    /// For each of `unmet`, in its order: its state, and in the place of `stale` why it is so. For a stage's condition (16.6).
+    pub causes: Vec<String>,
     /// The list the names come from.
     pub list: Option<ListNamed>,
     basis: Basis,
@@ -325,7 +327,8 @@ impl Tasks {
                     }
                 }
             };
-            return Ok(Unmet { unmet, list, basis });
+            let causes = unmet.iter().map(|u: &CheckUnmet| u.state.clone()).collect();
+            return Ok(Unmet { unmet, causes, list, basis });
         };
         // a second decision waits for the first and then takes its own measurement: a decision is always fresh (10.5)
         let turn = self.check_work.turns.lock().unwrap().entry(folder.clone()).or_default().clone();
@@ -338,36 +341,43 @@ impl Tasks {
         let void = list.is_none_or(|l| void_of(l, sandbox::fences(&state)).is_some());
         let gone = !Path::new(&folder).is_dir();
         let ctx = Ctx { state: &state, body: body.as_ref(), void, approved: list.and_then(|l| l.approved_hash.as_deref()), folder: &folder, gone, content: OnceCell::new(), rows: &basis.rows };
+        // each one with its state, and with the cause of a `stale`
+        let is = |name: &str, state: &str| (unmet_of(name, state), state.to_string());
+        let stale = |name: &str, cause: &str| (unmet_of(name, "stale"), cause.to_string());
         let verdict = |name: &str| {
             let row = basis.rows.iter().find(|r| r.name == name);
             if by_other {
-                return Some(unmet_of(name, if row.is_some() { "stale" } else { "never" }));
+                return Some(is(name, if row.is_some() { "stale" } else { "never" }));
             }
             if void {
-                return Some(unmet_of(name, "stale"));
+                return Some(stale(name, "approval"));
             }
-            let Some(row) = row else { return Some(unmet_of(name, "never")) };
+            let Some(row) = row else { return Some(is(name, "never")) };
             match self.stale_of(row, &ctx) {
                 // the folder is gone: its last results stand for "Xong", since there is no content to look at; never for a stage
-                Some("unmeasured") if gone && names.is_none() => (row.state != "passed").then(|| unmet_of(name, &row.state)),
-                Some(_) => Some(unmet_of(name, "stale")),
-                None => (row.state != "passed").then(|| unmet_of(name, &row.state)),
+                Some("unmeasured") if gone && names.is_none() => (row.state != "passed").then(|| is(name, &row.state)),
+                // the command, or a run, changed the files: they are others, as for any change
+                Some("self" | "run") => Some(stale(name, "content")),
+                Some(why) => Some(stale(name, why)),
+                // a time out is of the command that ran: once the list has another, it says nothing about that one
+                None if row.state == "timeout" && ctx.body.is_none_or(|b| step(b, row).is_none()) => Some((unmet_of(name, "timeout"), "command".to_string())),
+                None => (row.state != "passed").then(|| is(name, &row.state)),
             }
         };
-        let unmet = match (list, &body, names) {
-            (None, _, Some(names)) => names.iter().map(|n| unmet_of(n, "never")).collect(),
-            (None, _, None) => vec![],
-            (Some(_), None, Some(names)) => names.iter().map(|n| unmet_of(n, "stale")).collect(),
-            (Some(_), None, None) => vec![unmet_of("", "stale")],
+        let (unmet, causes): (Vec<CheckUnmet>, Vec<String>) = match (list, &body, names) {
+            (None, _, Some(names)) => names.iter().map(|n| is(n, "never")).unzip(),
+            (None, _, None) => Default::default(),
+            (Some(_), None, Some(names)) => names.iter().map(|n| stale(n, "unreadable")).unzip(),
+            (Some(_), None, None) => std::iter::once(stale("", "unreadable")).unzip(),
             (Some(_), Some(b), Some(names)) => {
                 let listed = b.checks.iter().filter(|c| names.contains(&c.name)).filter_map(|c| verdict(&c.name));
-                let unlisted = names.iter().filter(|n| !b.checks.iter().any(|c| &c.name == *n)).map(|n| unmet_of(n, "never"));
-                listed.chain(unlisted).collect()
+                let unlisted = names.iter().filter(|n| !b.checks.iter().any(|c| &c.name == *n)).map(|n| is(n, "never"));
+                listed.chain(unlisted).unzip()
             }
-            (Some(_), Some(b), None) => b.checks.iter().filter(|c| c.required).filter_map(|c| verdict(&c.name)).collect(),
+            (Some(_), Some(b), None) => b.checks.iter().filter(|c| c.required).filter_map(|c| verdict(&c.name)).unzip(),
         };
         let list = list.map(|l| named(l, "unreadable"));
-        Ok(Unmet { unmet, list, basis })
+        Ok(Unmet { unmet, causes, list, basis })
     }
 
     /// Whether the lists and rows `u` was made from are the ones there now. Reads the store only.

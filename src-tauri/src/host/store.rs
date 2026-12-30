@@ -1911,15 +1911,22 @@ impl Store {
 
     /// What the condition of a stage came to, written once and only while the run goes and the stage has not started. A condition that does
     /// not hold passes the stage over in the same transaction: the stage and its steps skipped. `false`: nothing was written.
-    #[cfg_attr(not(test), allow(dead_code))] // the engine's condition pass calls it
     pub(in crate::host) fn wfstage_condition(&self, run: &str, stage: &str, r: &ConditionResult) -> Result<bool, String> {
         const NOTE: &str = "the condition is not true";
+        if !r.sound() {
+            return Err("not a result of a condition".into());
+        }
         let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        // a text that cannot be read is no condition to whoever reads the run (16.3), so it is judged again and written over
+        let kept = tx.query_row("SELECT condition FROM wf_run_stages WHERE run_id = ?1 AND stage = ?2", params![run, stage], |r| Ok(cell_text(r, 0).flatten())).optional().map_err(db_err)?;
+        if kept.flatten().is_some_and(|t| serde_json::from_str::<ConditionResult>(&t).is_ok()) {
+            return Ok(false);
+        }
         let wrote = tx
             .execute(
-                "UPDATE wf_run_stages SET condition = ?3 WHERE run_id = ?1 AND stage = ?2 AND state = 'pending' AND condition IS NULL
+                "UPDATE wf_run_stages SET condition = ?3 WHERE run_id = ?1 AND stage = ?2 AND state = 'pending'
                      AND EXISTS (SELECT 1 FROM wf_runs WHERE id = ?1 AND state = 'running')",
                 params![run, stage, json],
             )

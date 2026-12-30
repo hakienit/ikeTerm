@@ -247,8 +247,14 @@ impl Tasks {
         self.store.stage_checks_put(run, stage, was, &now)
     }
 
-    /// Asks or answers off the pass: it measures the folder. One job for a stage at a time.
+    /// Asks or answers off the pass: it measures the folder.
     fn stage_checks_later(&self, run: &str, stage: &str) {
+        self.off_pass(run, stage, Tasks::stage_checks_job);
+    }
+
+    /// `work` on a thread of its own, one job for a stage at a time; `Ok(true)`: it wrote something, and the run has a pass. A stage has
+    /// checks or a condition, never both.
+    pub(super) fn off_pass(&self, run: &str, stage: &str, work: fn(&Tasks, &str, &str) -> Result<bool, String>) {
         let key = (run.to_string(), stage.to_string());
         let Some(me) = self.me.upgrade() else { return };
         if !self.check_work.stages.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
@@ -257,7 +263,7 @@ impl Tasks {
         let asking = self.host.asking();
         let job = key.clone();
         let started = std::thread::Builder::new().name("stage-checks".into()).spawn(move || {
-            let did = me.stage_checks_job(&job.0, &job.1);
+            let did = work(&me, &job.0, &job.1);
             // out of the set before the kick: the pass it starts may ask for the next job
             me.check_work.stages.lock().unwrap_or_else(|e| e.into_inner()).remove(&job);
             match did {

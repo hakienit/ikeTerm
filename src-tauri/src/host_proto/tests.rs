@@ -2236,6 +2236,9 @@ fn the_reads_of_a_run_as_nodes_have_the_wire_shape_of_the_spec() {
         {"id": "b:.wait", "kind": "wait", "stage": "b", "steps": [{"id": "m", "role": "dev"}], "checks": ["lint"], "state": "waiting", "attempts": 0},
         {"id": "b:.push", "kind": "push", "stage": "b", "label": "Push", "state": "succeeded", "attempts": 0,
             "gate": {"id": "gt-1", "askedAt": "a", "decidedAt": "d", "by": "desktop"}}]}));
+    same::<RunNodesOk>(serde_json::json!({"run": "wr-1", "roles": {}, "nodes": [], "edges": [], "conditions": [
+        {"stage": "b", "condition": {"fact": "stage", "stage": "a", "is": "ran"}},
+        {"stage": "c", "condition": {"fact": "check", "check": "lint", "is": "not_passed"}, "result": {"holds": true, "word": "never", "missing": true}}]}));
     same::<RunNodeGet>(serde_json::json!({"id": "wr-1", "node": "b:ui"}));
     same::<RunPair>(serde_json::json!({"id": "wr-1", "with": "wr-2"}));
     let found = |n: u32| serde_json::json!({"blocker": 0, "high": n, "medium": 0, "low": 0});

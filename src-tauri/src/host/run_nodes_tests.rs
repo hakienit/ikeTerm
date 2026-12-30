@@ -247,7 +247,7 @@ fn a_run_too_large_for_a_frame_keeps_the_newest_attempt_of_every_node_and_says_c
         turns: None,
     };
     f.tasks = ["a", "b"].map(|s| TaskFacts { id: s.into(), stage: "s".into(), step: s.into(), round: 0, tries: (1..=300).map(|i| one(s, i)).collect() }).into();
-    let whole = RunNodesOk { run: "wr".into(), roles: Default::default(), nodes: views(&g, &f), edges: g.edges.clone(), cut: false };
+    let whole = RunNodesOk { run: "wr".into(), roles: Default::default(), nodes: views(&g, &f), edges: g.edges.clone(), cut: false, conditions: vec![] };
     assert_eq!(fit(whole.clone(), ANSWER_MAX), whole);
     let got = fit(whole, 20_000);
     assert!(got.cut && serde_json::to_string(&got).unwrap().len() <= 20_000);

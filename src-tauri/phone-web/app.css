@@ -222,6 +222,8 @@ button.reject {
 }
 /* the host runs its agents unfenced (IKE-228): above what waits, as the app's warning alert */
 .warn {
+  /* one line for each stage that was passed over */
+  white-space: pre-line;
   margin: 10px 0 0;
   padding: 8px 10px;
   border: 1px solid color-mix(in oklch, var(--state-waiting) 45%, transparent);

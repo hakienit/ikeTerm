@@ -23,6 +23,18 @@ pub struct RunNodesOk {
     /// Older attempts were left out to fit one frame.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cut: bool,
+    /// One for each stage of the run that has a condition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<RunCondition>,
+}
+
+/// What a stage's run has of its condition (16.4). `result` not there: not judged yet.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RunCondition {
+    pub stage: String,
+    pub condition: super::Condition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<super::ConditionResult>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

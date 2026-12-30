@@ -88,7 +88,13 @@ impl Tasks {
         let nodes = views(&graph, &facts);
         let named: HashSet<&str> = nodes.iter().flat_map(|n| n.role.iter().chain(n.steps.iter().map(|s| &s.role))).map(String::as_str).collect();
         let roles: BTreeMap<String, String> = kept.roles.into_iter().filter(|r| named.contains(r.id.as_str())).map(|r| (r.id, r.name)).collect();
-        Ok(fit(RunNodesOk { run: id.into(), roles, nodes, edges: graph.edges, cut: false }, ANSWER_MAX))
+        let conditions = kept
+            .workflow
+            .stages
+            .iter()
+            .filter_map(|s| Some(RunCondition { stage: s.id.clone(), condition: s.condition.clone()?, result: facts.stages.iter().find(|x| x.id == s.id).and_then(|x| x.condition.clone()) }))
+            .collect();
+        Ok(fit(RunNodesOk { run: id.into(), roles, nodes, edges: graph.edges, cut: false, conditions }, ANSWER_MAX))
     }
 
     /// Two runs of one workflow (15.1): what `wfrun.nodes` of each does not say. No text of either leaves: only whether they were built

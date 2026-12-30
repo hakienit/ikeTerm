@@ -3758,3 +3758,36 @@ fn a_cancel_is_not_lost_when_the_row_was_about_to_go_back_in_line() {
     assert_eq!(row(&r, &id).state, "stopped");
     assert!(ran(&r).is_empty());
 }
+
+/// For a stage's condition (16.6): what `check.unmet` calls `stale` is told apart by its cause, and `check.unmet` says what it said.
+#[test]
+fn a_stale_result_keeps_its_cause_beside_the_word_the_wire_has() {
+    let r = rig("causes");
+    approve(&r, vec![check("test", "npm test")], None);
+    let named = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let got = r.t.checks_unmet(&r.repo, None, Some(&names)).unwrap();
+        assert_eq!(got.causes.len(), got.unmet.len());
+        got.unmet.into_iter().map(|u| u.state).zip(got.causes).collect::<Vec<_>>()
+    };
+    let pair = |state: &str, cause: &str| (state.to_string(), cause.to_string());
+    assert_eq!(named(&["test", "other"]), [pair("never", "never"), pair("never", "never")]);
+    press(&r);
+    assert_eq!(r.t.checks_pass(), None);
+    assert_eq!(named(&["test"]), []);
+    std::fs::write(Path::new(&r.repo).join("a.txt"), "changed\n").unwrap();
+    assert_eq!(named(&["test"]), [pair("stale", "content")]);
+    sql(&r, "UPDATE check_runs SET changed = 'self'");
+    assert_eq!(named(&["test"]), [pair("stale", "content")]);
+    // a time out stands for the command that ran, and for no other
+    sql(&r, "UPDATE check_runs SET state = 'timeout', changed = NULL");
+    assert_eq!(named(&["test"]), [pair("timeout", "timeout")]);
+    sql(&r, "UPDATE check_runs SET command = 'npm run other'");
+    assert_eq!(named(&["test"]), [pair("timeout", "command")]);
+    sql(&r, "UPDATE check_runs SET state = 'passed'");
+    assert_eq!(named(&["test"]), [pair("stale", "command")]);
+    sql(&r, "UPDATE check_lists SET fence_void = 'x'");
+    assert_eq!(named(&["test"]), [pair("stale", "approval")]);
+    sql(&r, "UPDATE check_lists SET fence_void = NULL, body = 'not a list'");
+    assert_eq!(named(&["test"]), [pair("stale", "unreadable")]);
+}

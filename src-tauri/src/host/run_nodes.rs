@@ -286,6 +286,8 @@ pub fn views(graph: &Graph, facts: &Facts) -> Vec<RunNode> {
             let stage = facts.stages.iter().find(|s| s.id == node.stage);
             let (state, why) = match stage {
                 None => ("pending", None),
+                // by what the run stored, not by the note: every node of it is there for that one reason
+                Some(stage) if stage.passed_over => ("skipped", Some("condition")),
                 Some(stage) if is_end(node) => {
                     let ends: Vec<&GraphNode> = graph.nodes.iter().filter(|n| n.stage == stage.id && is_end(n)).collect();
                     let at = ends.iter().position(|n| n.id == node.id);

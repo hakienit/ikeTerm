@@ -870,6 +870,10 @@ impl Tasks {
                         if let Some(c) = &g.check_fix {
                             v["checkFix"] = json!(c);
                         }
+                        // the stages a condition passed over since the approval before (AC69)
+                        if !g.passed_over.is_empty() {
+                            v["passedOver"] = json!(g.passed_over);
+                        }
                         // all of what a push gate sends, as the Desktop shows it: the page writes it as text
                         if let Some(p) = &g.push {
                             v["push"] = json!(p);
@@ -1263,6 +1267,10 @@ mod tests {
         let got = shown();
         assert_eq!(got["checkFix"], json!({ "deciding": true }));
         assert!(!got.to_string().contains("check-canary"), "{got}");
+        assert!(got.get("passedOver").is_none());
+        // AC69: a stage before the gate's that a condition passed over is named
+        t.store.conn_for_tests().execute_batch(r#"INSERT INTO wf_run_stages (run_id, stage, ord, name, state, round, manual, condition) SELECT run_id, 's0', -1, 'Soát', 'skipped', 0, 0, '{"holds":false,"word":"ran"}' FROM wf_run_stages"#).unwrap();
+        assert_eq!(shown()["passedOver"], json!(["Soát"]));
     }
 
     /// IKE-273: the overview holds all of a push gate, and the phone's approval is bound to what it showed; a push that changes CI files is

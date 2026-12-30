@@ -37,6 +37,7 @@ pub(super) use crate::host::workflow::FIXER;
 use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
 
+mod conditions;
 mod stage_checks;
 
 pub(super) const TASK_MAX: usize = 16 * 1024;
@@ -185,7 +186,7 @@ enum Ready {
 }
 
 /// The ids of the nodes of `w`'s graph that may start now that the rows of the run say what they do. Done is: every node of a stage
-/// that succeeded; in stage `si`, the one in hand, a step that succeeded and the fork and the join around steps in parallel.
+/// that succeeded or was passed over; in stage `si`, the one in hand, a step that succeeded and the fork and the join around steps in parallel.
 /// Asked only while a step of the stage is pending; a `full` stage, one with as many steps going as the run allows, may start none.
 fn may_start(w: &Workflow, stages: &[RunStage], si: usize, full: bool) -> Vec<String> {
     if full || !stages[si].steps.iter().any(|p| p.state == StepState::Pending) {
@@ -194,6 +195,7 @@ fn may_start(w: &Workflow, stages: &[RunStage], si: usize, full: bool) -> Vec<St
     let done = |n: &GraphNode| {
         stages.iter().find(|s| s.id == n.stage).is_some_and(|s| {
             s.state == StepState::Succeeded
+                || s.passed_over
                 || s.id == stages[si].id
                     && match n.kind {
                         NodeKind::Agent => s.steps.iter().any(|p| p.state == StepState::Succeeded && n.id == format!("{}:{}", s.id, p.id)),
@@ -591,12 +593,19 @@ impl Tasks {
         if s.unkept {
             return Err(bad("this run was started with variables or an account, which the host does not keep: start it again"));
         }
-        let Some(si) = run.stages.iter().position(|st| st.state != StepState::Succeeded) else {
+        let Some(si) = run.stages.iter().position(|st| st.state != StepState::Succeeded && !st.passed_over) else {
             return Err(bad("every stage of this run succeeded"));
         };
         let broken = &run.stages[si];
         if broken.state == StepState::DefectsLeft || matches!(broken.note.as_deref(), Some(GATE_REJECTED | GATE_BEFORE_REJECTED)) {
             return Err(bad("this run ended on a rejected gate or with defects left: there is no failed step to run again. Start it again"));
+        }
+        // a decision further on was given for what was done before it. One is there only when a stage that was passed over can no longer be
+        // read as that, and starting there would put new work under it
+        for later in &run.stages[si + 1..] {
+            if self.store.gate_stage_get(&run.id, &later.id).map_err(from_store)?.is_some_and(|g| g.state != GateState::Pending) {
+                return Err(bad(tr("Lần chạy này không chạy tiếp được: đã có quyết định duyệt ở giai đoạn sau chỗ phải chạy lại. Hãy bắt đầu một lần chạy mới.", "This run cannot go on: a later stage already has a decision. Start a new run.")));
+            }
         }
         #[derive(serde::Deserialize)]
         struct Kept {
@@ -955,7 +964,7 @@ impl Tasks {
         let mut stages = run.stages.clone();
         let mut trace = run.trace.clone();
         for si in 0..stages.len() {
-            if stages[si].state == StepState::Succeeded {
+            if stages[si].state == StepState::Succeeded || stages[si].passed_over {
                 continue;
             }
             match self.stage_pass(&root, &run, &ctx, &mut stages, si, &mut trace) {
@@ -1014,10 +1023,10 @@ impl Tasks {
         }
         let mut broken = stages[si].steps.iter().any(|p| matches!(p.state, StepState::Failed | StepState::Cancelled | StepState::Skipped));
         if !broken {
-            if let Err(flow) = self.enter_stage(root, run, stages, si) {
+            if let Err(flow) = self.enter_stage(root, run, stages, si, def) {
                 return flow;
             }
-            let prev = if si == 0 { "(nothing: this is the first stage)".to_string() } else { self.prev_for(&stages[si - 1], ctx) };
+            let prev = conditions::ran_before(stages, si).map_or_else(|| "(nothing: this is the first stage)".to_string(), |before| self.prev_for(before, ctx));
             let mut going = stages[si].steps.iter().filter(|p| p.state == StepState::Running).count();
             let may = may_start(&ctx.workflow, stages, si, going >= ctx.max_parallel);
             for pi in 0..stages[si].steps.len() {
@@ -1081,9 +1090,10 @@ impl Tasks {
         Flow::Wait
     }
 
-    /// The stage may start when the stage before lets it (its `after_result` gates): then it is `running`. `Err` is where the pass ends instead.
-    fn enter_stage(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize) -> Result<(), Flow> {
-        let ready = if si == 0 { Ready::Yes } else { self.stage_ready(&stages[si - 1]) };
+    /// The stage may start when the last stage that ran lets it (its `after_result` gates), and then its condition, if it has one: it is
+    /// `running`, or passed over. `Err` is where the pass ends instead.
+    fn enter_stage(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize, def: &Stage) -> Result<(), Flow> {
+        let ready = conditions::ran_before(stages, si).map_or(Ready::Yes, |before| self.stage_ready(before));
         match ready {
             Ready::Held => return Err(Flow::Wait),
             Ready::Blocked => {
@@ -1101,6 +1111,10 @@ impl Tasks {
             Ready::Yes => {}
         }
         if stages[si].state == StepState::Pending {
+            // judged once: a stage that runs again keeps what was read (AC37)
+            if let (Some(condition), None) = (&def.condition, &stages[si].condition) {
+                self.condition_pass(root, run, stages, si, condition)?;
+            }
             let sid = stages[si].id.clone();
             self.set_at(root, run, &sid, None, StepState::Running, None);
             stages[si].state = StepState::Running;
@@ -1110,7 +1124,7 @@ impl Tasks {
 
     /// A manual stage runs nothing: it waits for `wfrun.stage_done`, which marks its steps done.
     fn manual_pass(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize, def: &Stage, trace: &mut RunTrace) -> Flow {
-        if let Err(flow) = self.enter_stage(root, run, stages, si) {
+        if let Err(flow) = self.enter_stage(root, run, stages, si, def) {
             return flow;
         }
         if stages[si].steps.iter().all(|p| p.state == StepState::Succeeded) {
