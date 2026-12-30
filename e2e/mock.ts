@@ -3162,7 +3162,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             .map((r: any) => ({
               ...r,
               stages: [],
-              ...(r.stages?.length ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded" || s.passedOver).length, total: r.stages.length } } : {}),
+              ...(r.stages?.length
+                ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded" || s.passedOver).length, total: r.stages.length } }
+                : {}),
             })),
         // a Task's pull request (IKE-199): `review` is what the host reads; a create answers with `reviewMade` or fails with `reviewFail`
         host_review_read: (a) => {
