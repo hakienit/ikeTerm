@@ -71,7 +71,7 @@ fn calls_the_builder(line: &str, inside: bool) -> bool {
 fn a_press_is_written_at_these_calls_only() {
     let found = count(&["press(", "press_env(", "Who::Press"]);
     // `guard.rs`: what a page's `auto: false` says. `mod.rs`: the two helpers.
-    let want = [("branches", 10), ("commit", 12), ("guard", 1), ("history", 2), ("mod", 4), ("rebase", 13), ("stash", 3), ("worktrees", 5)];
+    let want = [("branches", 10), ("commit", 14), ("guard", 1), ("history", 2), ("mod", 4), ("rebase", 13), ("stash", 3), ("worktrees", 5)];
     let want: Vec<(String, usize)> = want.into_iter().map(|(f, n)| (format!("git/{f}.rs"), n)).collect();
     assert_eq!(found, want);
     assert!(count(&["press as ", "press_env as "]).is_empty());

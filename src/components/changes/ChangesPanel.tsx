@@ -4,7 +4,7 @@ import { confirmDialog } from "@/components/ConfirmHost";
 import { toast } from "@/lib/toast";
 import { Maximize2, Minimize2, TriangleAlert, X } from "lucide-react";
 import { basename } from "@/lib/worktrees";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
@@ -12,6 +12,8 @@ import { parseDiff, type DiffLine, type ReviewComment } from "@/lib/review";
 import { changeMarks, tokenize, treeRows } from "@/lib/sources";
 import { usePoll } from "@/lib/tracking";
 import { cn } from "@/lib/utils";
+import { useGitRefresh } from "@/lib/useGitRefresh";
+import { RefreshFolder } from "@/components/RefreshFolder";
 import type { Branches, Change, Worktree } from "@/types";
 
 /** How an open file shows: its text, its diff, or (while it conflicts) the three-column merge. */
@@ -28,6 +30,7 @@ import { CommitView, HistoryList } from "@/components/changes/History";
  * each as Source (the whole file, change marks in the gutter) or Diff. Click a diff line to comment, then send all comments to Claude as one prompt. */
 export function ChangesPanel(props: Props) {
   const c = useChangesPanel(props);
+  const refresh = useGitRefresh();
   const { changes, file, full, handle, mode, onClose, path, setFull, setMode, shownCommit, width } = c;
   // Said in every mode, so a tree with no marks never reads as unchanged; only Changes has its list and diff replaced by it.
   const refused = mode === "changes" && c.readError !== null;
@@ -109,7 +112,12 @@ export function ChangesPanel(props: Props) {
                 data-testid="changes-refused"
               >
                 <TriangleAlert />
-                <AlertDescription className="[overflow-wrap:anywhere]">{c.readError}</AlertDescription>
+                <AlertDescription className="[overflow-wrap:anywhere]">{(props.late && refresh.folders[c.path!]?.error) || c.readError}</AlertDescription>
+                {(props.late || refresh.folders[c.path!]?.running) && (
+                  <AlertAction>
+                    <RefreshFolder path={c.path!} />
+                  </AlertAction>
+                )}
               </Alert>
             )}
             {mode === "sources" ? <SourcesTree c={c} /> : mode === "history" ? <HistoryList c={c} /> : !refused && <ChangesList c={c} />}
@@ -226,6 +234,11 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
   const [running, setRunning] = useState<string | null>(null);
   // Bumped after a git action, so the list reloads at once instead of on the next 3 s tick.
   const [reload, setReload] = useState(0);
+  // a refresh by hand of this folder worked, here or in the sidebar: list, branches, open file and tree are read again
+  const { done } = useGitRefresh();
+  useEffect(() => {
+    if (done?.path === path) setReload((n) => n + 1);
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   const { width, handle } = usePanelWidth("iketerm.changesWidth", "right", 720, 300, 1800);
   // ponytail: comments key on file + line number of the diff as it was when written. They are not re-anchored if the file changes under them.
   const [comments, setComments] = useState<ReviewComment[]>([]);
@@ -331,7 +344,8 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
   const commit = () =>
     act("commit", "git_commit", { message }, (hash) => {
       setMessage("");
-      toast.success(tr("Đã commit {hash}.", { hash: String(hash) }));
+      // "": the commit was made and its hash could not be read
+      toast.success(hash ? tr("Đã commit {hash}.", { hash: String(hash) }) : tr("Đã commit."));
     });
 
   // Reload the list every 3 s while the panel is open. The open diff reloads with it.

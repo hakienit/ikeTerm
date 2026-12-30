@@ -595,6 +595,7 @@ export const en: Record<string, string> = {
   "Không hoàn tác được.": "This cannot be undone.",
   "Bỏ thay đổi": "Discard changes",
   "Đã commit {hash}.": "Committed {hash}.",
+  "Đã commit.": "Committed.",
   "Nội dung commit": "Commit message",
   "Chưa stage file nào": "No file is staged",
   "Commit {count} file": "Commit {count} file|Commit {count} files",
@@ -4059,4 +4060,5 @@ export const en: Record<string, string> = {
   "Mất liên lạc: host khởi động lại khi lần chạy còn đang đi.": "Lost: the host restarted while the run was going.",
   "Không hiện được chữ của nút này: chưa đọc được kho khóa để lọc.": "The text of this node cannot be shown: the key store could not be read to filter it.",
   'Nếu vẫn vậy, xem "Nơi lưu token" trong Cài đặt › Agent.': 'If it stays so, see "Token storage" in Settings › Agent.',
+  "Làm mới {name}": "Refresh {name}",
 };

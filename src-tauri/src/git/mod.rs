@@ -23,6 +23,7 @@ pub mod hardened;
 pub(crate) mod lfs;
 #[cfg(feature = "gui")]
 mod history;
+pub(crate) mod limit;
 #[cfg(feature = "gui")]
 mod rebase;
 pub mod review;
@@ -52,6 +53,12 @@ pub use rebase::*;
 pub use stash::*;
 #[cfg(feature = "gui")]
 pub use worktrees::*;
+
+/// Runs `work` off the runtime's workers: a command that may wait long for git, or for a remote, holds none of them while it does.
+#[cfg(feature = "gui")]
+pub(crate) async fn off_workers<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
+}
 
 /// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.
 fn git(path: &str, args: &[&str]) -> Result<String, String> {
@@ -143,9 +150,9 @@ pub(crate) fn pinned<'a>(pin: &'a [String], args: &[&'a str]) -> Vec<&'a str> {
 /// sentence, and not the caller's own about a name or a base.
 #[cfg(feature = "gui")]
 fn answers(path: &str, args: &[&str], who: Who) -> Result<bool, String> {
-    let mut cmd = guard::at(std::path::Path::new(path), args, who)?;
-    let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
-    match out.status.code() {
+    let dir = std::path::Path::new(path);
+    let out = limit::output(guard::at(dir, args, who)?, dir, args, who)?;
+    match out.code {
         Some(0) => Ok(true),
         // git's own ways of saying no. With words it may still be one (a warning about the config), or a git that does not work: a Mac
         // whose command line tools are broken answers 1 too, and fails this plain question as well
@@ -176,9 +183,9 @@ fn git_bytes_as(path: &str, args: &[&str], env: &[(&str, &str)], who: Who) -> Re
 }
 
 /// The command `guard::at` built for `args` in `dir`, run: its stdout, or why there is none.
-fn run(mut cmd: Command, dir: &std::path::Path, args: &[&str], who: Who) -> Result<Vec<u8>, String> {
-    let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
-    if !out.status.success() {
+fn run(cmd: Command, dir: &std::path::Path, args: &[&str], who: Who) -> Result<Vec<u8>, String> {
+    let out = limit::output(cmd, dir, args, who)?;
+    if out.code != Some(0) {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         // a partial clone that may not fetch by itself: git's words would not say why
         if who == Who::Auto

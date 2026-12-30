@@ -101,33 +101,35 @@ pub(super) fn add_worktree(repo: &str, root: &Path, name: &str, branch: &str) ->
 /// Returns the ref to start from: `origin/<base>`, or `base` itself when origin has no such branch or `base` is not a
 /// local branch (a commit, a tag). Offline, the last fetched `origin/<base>` is used.
 /// `base` may name the local branch or `origin/<branch>`.
-pub(super) fn latest_base(repo: &str, base: &str, who: Who) -> String {
+pub(super) fn latest_base(repo: &str, base: &str, who: Who) -> Result<String, String> {
     let run = |dir: &str, args: &[&str]| git_as(dir, args, who);
-    let has = |r: &str| run(repo, &["show-ref", "--verify", "--quiet", r]).is_ok();
+    // an error is not "there is no such ref": a new worktree would start from the wrong place
+    let has = |r: &str| answers(repo, &["show-ref", "--verify", "--quiet", r], who);
     let name = base.strip_prefix("origin/").unwrap_or(base);
     // a plain name only
     if name.starts_with('-') {
-        return base.to_owned();
+        return Ok(base.to_owned());
     }
-    let local = has(&format!("refs/heads/{name}"));
+    let local = has(&format!("refs/heads/{name}"))?;
     if name == base && !local {
-        return base.to_owned();
+        return Ok(base.to_owned());
     }
     let _ = run(repo, &["fetch", "-q", "--", "origin", name]);
     let remote = format!("origin/{name}");
-    if !has(&format!("refs/remotes/{remote}")) {
-        return base.to_owned();
+    if !has(&format!("refs/remotes/{remote}"))? {
+        return Ok(base.to_owned());
     }
     // ff-only: a local branch with its own commits, or a checkout whose edits would be overwritten, stays as it is.
     if local {
-        match run(repo, &["worktree", "list", "--porcelain"]).ok().and_then(|l| parse_worktrees(&l).into_iter().find(|w| w.branch.as_deref() == Some(name))) {
+        let list = run(repo, &["worktree", "list", "--porcelain"])?;
+        match parse_worktrees(&list).into_iter().find(|w| w.branch.as_deref() == Some(name)) {
             // what nobody pressed may leave the branch behind
-            Some(w) if who == Who::Auto => drop(timed_fast_forward(&w.path, &remote).map(|merge| merge.map(|mut merge| merge.output()))),
+            Some(w) if who == Who::Auto => drop(timed_fast_forward(&w.path, &remote).map(|merge| merge.map(|merge| limit::output(merge, Path::new(&w.path), &["merge"], who)))),
             Some(w) => drop(run(&w.path, &["merge", "--ff-only", "-q", &remote])),
             None => drop(run(repo, &["fetch", "-q", ".", &format!("refs/remotes/{remote}:refs/heads/{name}")])),
         }
     }
-    remote
+    Ok(remote)
 }
 
 /// The fast-forward a timer does of the checkout `dir` to `target`, to be run. It runs no LFS filter, so it is left out (`None`)
@@ -163,12 +165,16 @@ pub(crate) fn timed_fast_forward(dir: &str, target: &str) -> Result<Option<Comma
 }
 
 /// Keeps each repo's primary branch at origin's tip: fetch, then fast-forward only. One repo after another. A timer's call.
-#[tauri::command(async)]
-pub fn branch_sync(items: Vec<(String, String)>) -> Result<(), String> {
-    for (repo, branch) in &items {
-        latest_base(repo, branch, Who::Auto);
-    }
-    Ok(())
+#[tauri::command]
+pub async fn branch_sync(items: Vec<(String, String)>) -> Result<(), String> {
+    off_workers(move || {
+        for (repo, branch) in &items {
+            // one repo that cannot be synced now does not hold up the others
+            let _ = latest_base(repo, branch, Who::Auto);
+        }
+        Ok(())
+    })
+    .await
 }
 
 pub(super) fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &str, base: Option<&str>, who: Who) -> Result<Worktree, String> {
@@ -197,7 +203,7 @@ pub(super) fn add_worktree_from(repo: &str, root: &Path, name: &str, branch: &st
     let path = path.to_string_lossy().into_owned();
     let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
     // --no-track: starting from origin/<base> must not make <base> the new branch's upstream.
-    let start = base.map(|b| latest_base(repo, b, who));
+    let start = base.map(|b| latest_base(repo, b, who)).transpose()?;
     let mut args = vec!["worktree", "add", "--no-track", "-b", branch, &path];
     if let Some(s) = &start {
         args.push(s);
@@ -352,10 +358,10 @@ pub fn worktree_list(repo: String) -> Result<Vec<Worktree>, String> {
     list_worktrees(&repo)
 }
 
-#[tauri::command(async)]
-pub fn worktree_add(app: AppHandle, repo: String, name: String, branch: Option<String>, base: Option<String>, auto: bool) -> Result<Worktree, String> {
+#[tauri::command]
+pub async fn worktree_add(app: AppHandle, repo: String, name: String, branch: Option<String>, base: Option<String>, auto: bool) -> Result<Worktree, String> {
     let root = crate::config::worktree_root(&app)?;
-    add_worktree_from(&repo, &root, &name, branch.as_deref().unwrap_or(&name), base.as_deref().filter(|b| !b.is_empty()), Who::of(auto))
+    off_workers(move || add_worktree_from(&repo, &root, &name, branch.as_deref().unwrap_or(&name), base.as_deref().filter(|b| !b.is_empty()), Who::of(auto))).await
 }
 
 /// Renames the branch checked out in worktree `path` from `from` to `to`, only while it is still `from` and has no
@@ -369,13 +375,13 @@ pub(super) fn rename_branch(path: &str, from: &str, to: &str, who: Who) -> Resul
     if current.trim() != from {
         return Err(tr("Branch đã đổi, không đổi tên nữa.", "The branch changed; it is not renamed."));
     }
-    if run(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok() {
+    if answers(path, &["rev-parse", "--verify", "--quiet", "@{u}"], who)? {
         return Err(tr("Branch đã push, không tự đổi tên.", "The branch was pushed; it is not renamed."));
     }
-    let taken = |name: &str| run(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
+    let taken = |name: &str| answers(path, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")], who);
     let mut name = to.to_owned();
     for n in 2.. {
-        if !taken(&name) {
+        if !taken(&name)? {
             break;
         }
         name = format!("{to}-{n}");

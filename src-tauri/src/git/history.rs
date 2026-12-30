@@ -115,6 +115,8 @@ pub fn git_log(path: String, all: bool, query: Option<String>, skip: u32, limit:
             && !list.iter().any(|c| c.hash == full) {
                 list.splice(0..0, git(&path, &["log", "-1", FORMAT, &full]).map(|out| parse_log(&out)).unwrap_or_default());
             }
+    // a log git did not finish is no empty history
+    super::limit::answered(std::path::Path::new(&path))?;
     Ok(list)
 }
 

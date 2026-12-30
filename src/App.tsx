@@ -1639,6 +1639,7 @@ export default function App() {
             <ChangesPanel
               path={changesPath}
               noFetch={worktreeStatus[changesPath ?? ""]?.noFetch}
+              late={worktreeStatus[changesPath ?? ""]?.late}
               repo={active ? active.repo : repo}
               worktrees={worktrees[(active ? active.repo : repo) ?? ""] ?? []}
               target={reviewTarget ? { label: reviewTarget.title } : null}

@@ -446,3 +446,13 @@ fn the_repos_own_check_gets_no_path_entry_that_leads_into_it() {
     assert!(out.ok && out.tail == "/usr/bin:/bin", "{}", out.tail);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[cfg(feature = "gui")]
+#[test]
+fn work_off_the_workers_gives_its_result_and_its_error_and_a_panic_as_an_error() {
+    use tauri::async_runtime::block_on;
+    let here = std::thread::current().id();
+    assert_eq!(block_on(off_workers(move || Ok(std::thread::current().id() != here))), Ok(true));
+    assert_eq!(block_on(off_workers(|| Err::<(), _>("no".to_owned()))), Err("no".to_owned()));
+    assert!(block_on(off_workers(|| -> Result<(), String> { panic!("on purpose") })).is_err());
+}

@@ -108,6 +108,7 @@ pub fn git_stash_diff(path: String, index: u32, file: String) -> Result<String, 
         // the empty tree, so the untracked file shows as all new
         out = diff("4b825dc642cb6eb9a060e54bf8d69288fbee4904", &format!("{at}^3"))?;
     }
+    super::limit::answered(std::path::Path::new(&path))?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 

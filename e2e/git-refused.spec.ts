@@ -716,3 +716,168 @@ test("AC19 in English the page's own words around these sentences are English", 
   await expect(column("Chờ review").getByRole("button", { name: "changes not read · 1 unpushed commit" })).toBeVisible({ timeout: 10_000 });
   expect((await words(page.locator("main"))).split("\n").filter((l) => VIETNAMESE.test(l))).toEqual([]);
 });
+
+// ---- a folder git did not answer for in time: a refresh by hand (`git_refresh`, no time limit)
+
+// a sentence made up for the test
+const LATE = "git did not answer for this folder in time, a sentence made up for the test";
+const late = () => ({ ...unread(LATE), late: true as const });
+const refreshButton = (page: Page, name: string) => page.getByRole("button", { name: `Làm mới ${name}`, exact: true });
+const sidebarRefresh = (page: Page, name: string) => aside(page).getByRole("button", { name: `Làm mới ${name}`, exact: true });
+const refreshes = async (page: Page) => (await callsTo(page, "git_refresh")).map((c) => c.args);
+const LATE_T1 = { worktreeStatus: { "/r/app": CLEAN, "/w/app/t1": late() } };
+
+test("Refresh by hand, a worktree's row: one call while it runs, off and turning, and a window that comes back starts no second one", async ({ page }) => {
+  await boot(page, { ...LATE_T1, hostFault: { local: { git_refresh: { never: true } } } } as never);
+  const button = sidebarRefresh(page, "t1");
+  await expect(button).toBeEnabled({ timeout: 10_000 });
+  await expect(sidebarRefresh(page, "app")).toHaveCount(0);
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(button).toBeDisabled();
+  await expect(button.locator("svg")).toHaveClass(/animate-spin/);
+  // off, and the keyboard is still on it
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await button.click({ force: true });
+  await focus(page);
+  await expect(button).toBeDisabled();
+  expect(await refreshes(page)).toEqual([{ path: "/w/app/t1" }]);
+  await expect(sentence(page, LATE)).toBeVisible();
+});
+
+test("Refresh by hand that runs: the button stays with the sentence though a status read no longer calls the folder late", async ({ page }) => {
+  await boot(page, { ...LATE_T1, hostFault: { local: { git_refresh: { never: true } } } } as never);
+  await sidebarRefresh(page, "t1").click();
+  await setFake(page, { worktreeStatus: { "/r/app": CLEAN, "/w/app/t1": unread(PROGRAM) } });
+  await expect(sentence(page, PROGRAM)).toBeVisible({ timeout: 10_000 });
+  await expect(sidebarRefresh(page, "t1")).toBeDisabled();
+});
+
+test("Refresh by hand that works: the status and the list are read again at once, and the sentence goes", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, LATE_T1, { "iketerm.primarySync": "off" });
+  await expect(sentence(page, LATE)).toBeVisible({ timeout: 10_000 });
+  // no timer runs from here, so no poll: what is read after the press is read because of it
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await setFake(page, { worktreeStatus: { "/r/app": CLEAN, "/w/app/t1": counts(2, 1, 0) } });
+  const lists = (await callsTo(page, "worktree_list")).length;
+  await sidebarRefresh(page, "t1").click();
+  await expect(sentence(page, LATE)).toHaveCount(0);
+  await expect(sidebarRefresh(page, "t1")).toHaveCount(0);
+  await expect(line(page, "t1")).toContainText("±2 ↑1");
+  expect((await callsTo(page, "worktree_list")).length).toBeGreaterThan(lists);
+});
+
+test("Refresh by hand that is refused: the refusal stands in the place of the sentence, until the folder is no longer late", async ({ page }) => {
+  const NO = "a refresh refused, a sentence made up for the test";
+  await boot(page, { ...LATE_T1, gitRejects: { "git_refresh /w/app/t1": NO } });
+  await sidebarRefresh(page, "t1").click();
+  await expect(sentence(page, NO)).toBeVisible();
+  await expect(sentence(page, LATE)).toHaveCount(0);
+  await expect(sidebarRefresh(page, "t1")).toBeEnabled();
+  await setFake(page, { worktreeStatus: { "/r/app": CLEAN, "/w/app/t1": unread(PROGRAM) } });
+  await expect(sentence(page, PROGRAM)).toBeVisible({ timeout: 10_000 });
+  await expect(sentence(page, NO)).toHaveCount(0);
+  await expect(sidebarRefresh(page, "t1")).toHaveCount(0);
+});
+
+test("Refresh by hand of a folder the host is already refreshing: shown as running, no error; pressable again after the window comes back", async ({
+  page,
+}) => {
+  await boot(page, { ...LATE_T1, refreshRunning: true });
+  const button = sidebarRefresh(page, "t1");
+  await button.click();
+  await expect(button).toBeDisabled();
+  await expect(sentence(page, LATE)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await focus(page);
+  await expect(button).toBeEnabled();
+  expect(await refreshes(page)).toHaveLength(1);
+});
+
+test("Refresh by hand, a repo never listed: its own row offers it", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, { worktreeStatus: { "/r/app": late() }, gitRejects: { "worktree_list /r/app": LATE } });
+  const repo = aside(page).getByTestId("repo-refused");
+  await expect(repo).toContainText(LATE, { timeout: 10_000 });
+  await expect(sidebarRefresh(page, "app")).toBeEnabled();
+  // no timer runs from here: neither a poll nor the retry of the list reads anything, only the press
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await setFake(page, { gitRejects: {}, worktreeStatus: { "/r/app": CLEAN, "/w/app/t1": CLEAN } });
+  await sidebarRefresh(page, "app").click();
+  await expect(repo).toHaveCount(0, { timeout: 10_000 });
+  await expect(row(page, "t1")).toBeVisible();
+  expect(await refreshes(page)).toEqual([{ path: "/r/app" }]);
+});
+
+test("A repo taken off the sidebar is no longer asked for its status, though its list was refused", async ({ page }) => {
+  await boot(page, { recent: ["/r/app", "/r/other"], gitRejects: { "worktree_list /r/other": LATE } });
+  const asked = async () => ((await callsTo(page, "worktree_status")).at(-1)?.args.paths ?? []) as string[];
+  await expect.poll(asked).toContain("/r/other");
+  await row(page, "other").hover();
+  await aside(page).getByRole("button", { name: "Tùy chọn repo other" }).click();
+  await page.getByRole("menuitem", { name: "Gỡ khỏi sidebar" }).click();
+  await expect(row(page, "other")).toHaveCount(0);
+  await expect.poll(asked).not.toContain("/r/other");
+});
+
+test("Refresh by hand in Changes: once at the top, shared with the sidebar, and the list and the open file are read again", async ({ page }) => {
+  await page.clock.install();
+  const fake = {
+    ...CHANGED,
+    sources: { "src/a.ts": "new line\n" },
+    worktreeStatus: { "/r/app": late() },
+    gitRejects: { "worktree_changes /r/app": LATE, "file_diff /r/app": LATE },
+  };
+  await boot(page, fake, { "iketerm.primarySync": "off" });
+  await openChanges(page);
+  const top = page.getByTestId("changes-refused");
+  await expect(top).toContainText(LATE, { timeout: 10_000 });
+  await expect(top.getByRole("button", { name: "Làm mới app" })).toBeEnabled();
+  await page.getByRole("button", { name: "Sources" }).click();
+  await page.getByRole("button", { name: "src", exact: true }).click();
+  await page.getByRole("button", { name: "a.ts", exact: true }).click();
+  await expect(page.getByLabel("Source src/a.ts")).toContainText("new line");
+  // the panel's one, the repo's row has none here (it was listed), the primary worktree's row has one
+  await expect(refreshButton(page, "app")).toHaveCount(2);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await setFake(page, { gitRejects: {}, worktreeStatus: { "/r/app": CLEAN }, sources: { "src/a.ts": "read again\n" } });
+  await top.getByRole("button", { name: "Làm mới app" }).click();
+  await expect(top).toHaveCount(0);
+  await expect(page.getByLabel("Source src/a.ts")).toContainText("read again");
+  await expect(refreshButton(page, "app")).toHaveCount(0);
+  expect(await refreshes(page)).toEqual([{ path: "/r/app" }]);
+});
+
+test("Refresh by hand: a press in the sidebar is seen in Changes, and a refusal is said in both", async ({ page }) => {
+  const NO = "a refresh refused, a sentence made up for the test";
+  const fake = {
+    ...CHANGED,
+    worktreeStatus: { "/r/app": late() },
+    gitRejects: { "worktree_changes /r/app": LATE, "git_refresh /r/app": NO },
+    hostFault: { local: { git_refresh: { delayMs: 1500 } } },
+  };
+  await boot(page, fake as never);
+  await openChanges(page);
+  const top = page.getByTestId("changes-refused");
+  await sidebarRefresh(page, "app").click();
+  await expect(top.getByRole("button", { name: "Làm mới app" })).toBeDisabled();
+  await expect(top).toContainText(NO);
+  await expect(top).not.toContainText(LATE);
+  await expect(sentence(page, NO)).toBeVisible();
+  expect(await refreshes(page)).toHaveLength(1);
+});
+
+test("Refresh by hand in English", async ({ page }) => {
+  await boot(page, LATE_T1, { "iketerm.lang": "en" });
+  await expect(aside(page).getByRole("button", { name: "Refresh t1", exact: true })).toBeVisible({ timeout: 10_000 });
+});
+
+test("A refusal that is not about time has no refresh button", async ({ page }) => {
+  await boot(page, { ...CHANGED, worktreeStatus: { "/r/app": unread(PROGRAM) }, gitRejects: { "worktree_changes /r/app": PROGRAM } });
+  await openChanges(page);
+  await expect(page.getByTestId("changes-refused")).toContainText(PROGRAM, { timeout: 10_000 });
+  await expect(sentence(page, PROGRAM)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Làm mới (app|t1)$/ })).toHaveCount(0);
+});

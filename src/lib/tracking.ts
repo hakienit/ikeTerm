@@ -126,12 +126,13 @@ export function usageText(u: TabUsage): string {
 }
 
 /** Changed files and ahead/behind by worktree path. Git calls run one after another in Rust. */
-export function useWorktreeStatus(paths: string[]): Record<string, WorktreeStatus> {
+/** `again`: changed to read at once, not on the next turn. */
+export function useWorktreeStatus(paths: string[], again = 0): Record<string, WorktreeStatus> {
   const [status, setStatus] = useState<Record<string, WorktreeStatus>>({});
   usePoll(
     () => (paths.length === 0 ? null : invoke<Record<string, WorktreeStatus>>("worktree_status", { paths })),
     (next) => setStatus(keepIfSame(next)),
-    [paths.join("\n")],
+    [paths.join("\n"), again],
   );
   return status;
 }

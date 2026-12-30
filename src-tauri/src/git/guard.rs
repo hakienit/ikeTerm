@@ -234,6 +234,11 @@ pub(crate) fn same_worktree(a: &Path, b: &Path) -> Option<bool> {
     Some(a.is_some() && a == b)
 }
 
+/// The git folder the worktrees of the repo of `dir` share, by file reads only.
+pub(crate) fn common_dir(dir: &Path) -> Option<PathBuf> {
+    Some(real(&guard().ok()?.search(&real(dir)).ok()?.common))
+}
+
 /// The main worktree of the repo of `dir` (where its common git folder sits), by file reads only.
 #[cfg(feature = "gui")]
 pub(crate) fn main_worktree(dir: &Path) -> Option<PathBuf> {
@@ -543,7 +548,7 @@ fn reads_others(args: &[&str]) -> bool {
 }
 
 /// The words that write files of the folder.
-const WRITES: [&str; 7] = ["merge", "pull", "checkout", "switch", "reset", "restore", "rebase"];
+pub(super) const WRITES: [&str; 7] = ["merge", "pull", "checkout", "switch", "reset", "restore", "rebase"];
 
 /// In place of a key: something in the repo has the name of a remote.
 const BESIDE: &str = "";
@@ -582,7 +587,7 @@ fn network_address(address: &str) -> bool {
 }
 
 /// Where the command word of `args` is: the first argument after git's own options.
-fn word(args: &[&str]) -> Option<usize> {
+pub(super) fn word(args: &[&str]) -> Option<usize> {
     let mut i = 0;
     while let Some(arg) = args.get(i) {
         match *arg {

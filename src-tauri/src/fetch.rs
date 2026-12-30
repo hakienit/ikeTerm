@@ -68,10 +68,10 @@ fn read_capped(mut from: impl Read + Send + 'static, max: usize) -> (Arc<Mutex<V
 }
 
 /// What was read by `until`: the readers are waited for no longer.
-fn taken((buf, done): (Arc<Mutex<Vec<u8>>>, Receiver<()>), until: Instant) -> String {
+fn taken((buf, done): (Arc<Mutex<Vec<u8>>>, Receiver<()>), until: Instant) -> Vec<u8> {
     let _ = done.recv_timeout(until.saturating_duration_since(Instant::now()));
-    let b = buf.lock().unwrap_or_else(|e| e.into_inner());
-    String::from_utf8_lossy(&b).into_owned()
+    let mut b = buf.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *b)
 }
 
 /// `monitor_exec` with the token itself.
@@ -105,21 +105,43 @@ fn exec_checked(refused: fn(&std::path::Path) -> Option<String>, cwd: Option<Str
     run_capped(cmd, input, Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 300)))
 }
 
-/// Spawns `cmd` with piped output, writes `input` to its stdin, and kills it after `timeout`. On unix it runs in a process group of its
-/// own and the whole group is killed: a child it started (a shell's command, a hook's `gpg` or `ssh`) would keep the pipes open, and the
-/// reads would wait for it. The output is waited for at most 2 s after the command ended, so a child left holding a pipe (on Windows only the
-/// command itself is killed) cannot hold the call either. ponytail: a job object on Windows would take the children too.
+/// Spawns `cmd` with piped output, writes `input` to its stdin, and ends it after `timeout`, with all it started: on unix it runs in
+/// a process group of its own, on Windows in a job. A child of its own would keep the pipes open, and the reads would wait for it. The
+/// output is waited for at most 2 s after the command ended, so a child that left the group and holds a pipe cannot hold the call.
 pub fn run_capped(cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
     run_capped_to(cmd, input, timeout, MAX_OUTPUT)
 }
 
 /// `run_capped` keeping `max` bytes of each output in place of `MAX_OUTPUT`.
-pub(crate) fn run_capped_to(mut cmd: Command, input: Option<String>, timeout: Duration, max: usize) -> Result<ExecOutput, String> {
+pub(crate) fn run_capped_to(cmd: Command, input: Option<String>, timeout: Duration, max: usize) -> Result<ExecOutput, String> {
+    let got = run_captured(cmd, input, timeout, max)?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Ok(ExecOutput { code: got.code, stdout: text(got.stdout), stderr: text(got.stderr) })
+}
+
+/// What a command printed, byte for byte, and how it ended. `late`: its time ran out and it was ended.
+pub(crate) struct Captured {
+    pub code: Option<i32>,
+    pub late: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// What a group over its time has to end by itself before it is killed: git removes its lock files in it.
+/// ponytail: waited whole, on the path of a command that already ran over its time.
+#[cfg(unix)]
+const GRACE: Duration = Duration::from_secs(1);
+
+pub(crate) fn run_captured(mut cmd: Command, input: Option<String>, timeout: Duration, max: usize) -> Result<Captured, String> {
     let program = cmd.get_program().to_string_lossy().into_owned();
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let cannot = |e: std::io::Error| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}"));
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.spawn().map_err(|e| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}")))?;
+    #[cfg(windows)]
+    let (mut child, job) = crate::platform::spawn_in_job(cmd, false).map_err(cannot)?;
+    #[cfg(not(windows))]
+    let mut child = cmd.spawn().map_err(cannot)?;
     let out = read_capped(child.stdout.take().ok_or("no stdout")?, max);
     let err = read_capped(child.stderr.take().ok_or("no stderr")?, max);
     let deadline = Instant::now() + timeout;
@@ -135,25 +157,29 @@ pub(crate) fn run_capped_to(mut cmd: Command, input: Option<String>, timeout: Du
     }
     // looked at again soon, then less often: most commands end in a few ms, and a caller runs many of them one after another
     let mut pause = Duration::from_millis(1);
-    let code = loop {
+    let (code, late) = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status.code();
+            break (status.code(), false);
         }
         if Instant::now() > deadline {
             #[cfg(unix)]
-            // SAFETY: a plain signal to the group this function made; the id is the child's, not yet waited for
+            // SAFETY: plain signals to the group this function made; the id is the child's, not yet waited for
             unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGTERM);
+                std::thread::sleep(GRACE);
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
+            #[cfg(windows)]
+            job.end();
             let _ = child.kill();
             let _ = child.wait();
-            break None;
+            break (None, true);
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_millis(50));
     };
     let until = Instant::now() + Duration::from_secs(2);
-    Ok(ExecOutput { code, stdout: taken(out, until), stderr: taken(err, until) })
+    Ok(Captured { code, late, stdout: taken(out, until), stderr: taken(err, until) })
 }
 
 

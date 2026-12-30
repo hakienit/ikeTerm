@@ -157,6 +157,8 @@ export type Props = {
   onClose: () => void;
   /** Why ikeTerm does not fetch `path` by itself, from its status. */
   noFetch?: string;
+  /** From the status of `path`: git did not answer for it in time, and a refresh by hand is offered. */
+  late?: true;
 };
 
 /** The diff from its first hunk. The header lines before it (`diff --git`, `index`, `---`, `+++`) say nothing the file list does not. */

@@ -3,22 +3,18 @@
 //! command moving the primary's branch (switch, checkout of a branch, rebase, reset to a commit) and tells Claude to do
 //! that work in a new worktree. `primary_sync` fast-forwards a clean primary to its upstream.
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 
 use crate::git::guard::{self, Who};
+use crate::git::limit;
 use crate::lang::tr;
 
 pub const FLAG: &str = "--keep-primary-hook";
 
 /// git's trimmed output. The error is the guard's sentence, or empty when git itself failed.
 fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
-    output(guard::at(dir, args, Who::Auto)?)
-}
-
-fn output(mut cmd: Command) -> Result<String, String> {
-    let out = cmd.output().map_err(|_| String::new())?;
-    if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()) } else { Err(String::new()) }
+    let out = limit::output(guard::at(dir, args, Who::Auto)?, dir, args, Who::Auto)?;
+    if out.code == Some(0) { Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()) } else { Err(String::new()) }
 }
 
 /// Whether `dir` is in the worktree `primary`. Told without git, so that settings that keep git from starting there do not lift the hook;
@@ -201,9 +197,9 @@ pub struct Synced {
 /// Fetches the primary worktree's upstream and fast-forwards to it, only when nothing can be lost: no edits to tracked
 /// files, no commits of its own, no rebase or merge running (`merge --ff-only` refuses the rest).
 /// A timer's call.
-#[tauri::command(async)]
-pub fn primary_sync(path: String) -> Result<Synced, String> {
-    sync(Path::new(&path))
+#[tauri::command]
+pub async fn primary_sync(path: String) -> Result<Synced, String> {
+    crate::git::off_workers(move || sync(Path::new(&path))).await
 }
 
 /// The remote of an upstream `<remote>/<branch>`; `None` when the remote is not a plain name.
@@ -228,7 +224,10 @@ pub(crate) fn sync(dir: &Path) -> Result<Synced, String> {
     }
     // left out where it would need a filter: the branch stays behind, for the owner to pull
     let Some(merge) = crate::git::timed_fast_forward(&dir.to_string_lossy(), "@{u}")? else { return Ok(Synced { branch, pulled: 0 }) };
-    output(merge).map_err(|_| "merge --ff-only failed".to_owned())?;
+    // never ended: over its time it is left running, and the next turn finds the folder busy
+    if limit::output(merge, dir, &["merge"], Who::Auto)?.code != Some(0) {
+        return Err("merge --ff-only failed".to_owned());
+    }
     Ok(Synced { branch, pulled: behind })
 }
 

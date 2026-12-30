@@ -2568,6 +2568,15 @@ test("Sources lists the worktree's files, opens one read-only with change marks,
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(page.viewportSize()!.width);
 });
 
+test("a commit whose hash could not be read is said without one", async ({ page }) => {
+  await boot(page, { changes: [{ path: "src/a.ts", status: "M", staged: true, unstaged: false }], commitHash: "" });
+  await openChanges(page);
+  await page.getByLabel("Nội dung commit").fill("Fix");
+  await page.getByRole("button", { name: /^Commit/ }).click();
+  await expect(page.getByRole("status")).toHaveText("Đã commit.");
+  await expect(page.getByLabel("Nội dung commit")).toHaveValue("");
+});
+
 test("the Changes panel stages, unstages and commits files", async ({ page }) => {
   await boot(page, {
     changes: [

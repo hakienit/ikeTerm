@@ -4,6 +4,7 @@ import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { usePrimarySync, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
 import { primarySyncOn } from "@/lib/workspaceName";
+import { releaseRefreshes, settleRefreshes, useGitRefresh } from "@/lib/useGitRefresh";
 import { basename, primaryOf } from "@/lib/worktrees";
 import type { Worktree } from "@/types";
 
@@ -31,7 +32,10 @@ export function useWorktrees(recent: string[]) {
     }
   }
   useEffect(() => {
-    const reload = () => recent.forEach((r) => void refreshWorktrees(r));
+    const reload = () => {
+      releaseRefreshes();
+      recent.forEach((r) => void refreshWorktrees(r));
+    };
     reload();
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
@@ -55,7 +59,18 @@ export function useWorktrees(recent: string[]) {
     return () => clearInterval(timer);
   }, [failing]);
   // Every worktree the sidebar lists, so counts show before a repo is selected. Rust runs the git calls one by one.
-  const worktreeStatus = useWorktreeStatus(Object.values(worktrees).flatMap((list) => list.map((w) => w.path)));
+  // and a repo that was not listed: its own row offers a refresh by hand when git was late for it
+  const { done, folders } = useGitRefresh();
+  const worktreeStatus = useWorktreeStatus(
+    [...new Set([...Object.values(worktrees).flatMap((list) => list.map((w) => w.path)), ...failing.split("\n").filter(Boolean)])],
+    done?.n,
+  );
+  // also after a refresh answers: the status may have moved on while it ran, and what it said would come back with the next lateness
+  useEffect(() => settleRefreshes(worktreeStatus), [worktreeStatus, folders]);
+  // a refresh by hand worked: the lists that hold that folder are asked again
+  useEffect(() => {
+    if (done) recent.filter((r) => r === done.path || worktrees[r]?.some((w) => w.path === done.path)).forEach((r) => void refreshWorktrees(r));
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   usePrimarySync(
     Object.entries(worktrees).flatMap(([r, list]) => {
       const b = primaryOf(r, list)?.branch;

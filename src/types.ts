@@ -275,6 +275,8 @@ export type WorktreeStatus = {
   behind: number | null;
   /** Why git does not read this folder: a full sentence in the app's language. Absent when it does. */
   refused?: string;
+  /** `refused` says git did not answer in time, and a refresh by hand (`git_refresh`) would wait for it. */
+  late?: true;
   /** Why ikeTerm does not fetch here by itself: a full sentence. Absent when it does. */
   noFetch?: string;
 };

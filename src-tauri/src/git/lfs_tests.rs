@@ -316,7 +316,7 @@ fn a_timed_fast_forward_stays_behind_where_a_filter_would_matter() {
         if dropped {
             fs::write(primary.join(".gitattributes"), "").unwrap();
         }
-        crate::git::branch_sync(vec![(primary.to_str().unwrap().to_owned(), "main".into())]).unwrap();
+        tauri::async_runtime::block_on(crate::git::branch_sync(vec![(primary.to_str().unwrap().to_owned(), "main".into())])).unwrap();
         assert_eq!(head(&primary) == new, moves, "{name}: the timer of the branches");
         git(&primary, &["reset", "-q", "--hard", was.trim()]).unwrap();
         if dropped {

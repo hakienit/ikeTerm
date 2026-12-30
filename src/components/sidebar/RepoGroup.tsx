@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/context-menu";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useGitRefresh } from "@/lib/useGitRefresh";
+import { RefreshFolder } from "@/components/RefreshFolder";
 import { needsYou, type AgentInfo, type PastSession, type Tab, type Worktree, type WorktreeStatus } from "@/types";
 import { countsText, tabDir, primaryOf, worktreeColor, sizeText } from "@/lib/worktrees";
 import { TabRow, byPriority } from "@/components/sidebar/TabRow";
@@ -219,7 +221,7 @@ export function RepoGroup({
           </div>
         )}
       </div>
-      {listError && <GitSentence text={listError} testid="repo-refused" />}
+      {listError && <GitSentence text={listError} testid="repo-refused" refresh={path ? { path, late: worktreeStatus[path]?.late } : undefined} />}
       {collapsed
         ? null
         : path === null || worktrees.length === 0
@@ -324,7 +326,12 @@ export function RepoGroup({
                   </div>
                 </WorktreeMenu>
                 {worktreeStatus[w.path]?.refused && (
-                  <GitSentence text={worktreeStatus[w.path].refused!} more={worktreeStatus[w.path].noFetch} testid="worktree-refused" />
+                  <GitSentence
+                    text={worktreeStatus[w.path].refused!}
+                    more={worktreeStatus[w.path].noFetch}
+                    testid="worktree-refused"
+                    refresh={{ path: w.path, late: worktreeStatus[w.path].late }}
+                  />
                 )}
                 {noFetchOpen === w.path && worktreeStatus[w.path]?.noFetch && !worktreeStatus[w.path].refused && (
                   <p className={cn(UNDER_ROW, "text-xs text-muted-foreground [overflow-wrap:anywhere]")}>{worktreeStatus[w.path].noFetch}</p>
@@ -439,24 +446,36 @@ const skipWords = (s: WorktreeStatus) => [s.refused, s.noFetch].filter(Boolean).
 const UNDER_ROW = "-mt-1 mb-1 ml-4 py-1 pr-3 pl-9.5 @max-[15rem]:pl-7";
 
 /** A sentence of git's side, as it came: two lines until pressed; a screen reader and `title` always have all of it. */
-function GitSentence({ text, more, testid }: { text: string; more?: string; testid: string }) {
+function GitSentence({ text, more, testid, refresh }: { text: string; more?: string; testid: string; refresh?: { path: string; late?: true } }) {
   const [all, setAll] = useState(false);
-  return (
+  const { folders } = useGitRefresh();
+  const held = refresh && folders[refresh.path];
+  // a refresh by hand that was refused says why in the place of the sentence
+  const said = (refresh?.late && held?.error) || text;
+  const sentence = (
     <Button
       type="button"
       variant="ghost"
       size="sm"
       data-testid={testid}
       className={cn(UNDER_ROW, "h-auto justify-start text-left text-xs font-normal whitespace-normal text-muted-foreground")}
-      title={text}
+      title={said}
       aria-expanded={all}
       onClick={() => setAll((v) => !v)}
     >
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        <span className={cn(!all && "line-clamp-2")}>{text}</span>
+        <span className={cn(!all && "line-clamp-2")}>{said}</span>
         {all && more && <span className="mt-1 block">{more}</span>}
       </span>
     </Button>
+  );
+  // our own run keeps its button, whatever a status read says of the folder meanwhile
+  if (!refresh || !(refresh.late || held?.running)) return sentence;
+  return (
+    <div className="flex items-center gap-1 pr-1.5 [&>:first-child]:flex-1">
+      {sentence}
+      <RefreshFolder path={refresh.path} />
+    </div>
   );
 }
 

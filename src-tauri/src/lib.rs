@@ -494,6 +494,7 @@ pub fn run() {
             git::worktree_apply,
             git::worktree_status,
             git::worktree_changes,
+            git::git_refresh,
             git::file_diff,
             git::file_read,
             git::worktree_files,

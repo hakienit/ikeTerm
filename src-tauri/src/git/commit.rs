@@ -76,12 +76,14 @@ pub(super) fn commit(path: &str, message: &str) -> Result<String, String> {
         return Err(tr("Cần nội dung commit.", "A commit message is needed."));
     }
     press(path, &["commit", "-q", "-m", message])?;
-    git(path, &["rev-parse", "--short", "HEAD"])
+    // the commit is made: a hash that cannot be read is no failure of it
+    Ok(press(path, &["rev-parse", "--short", "HEAD"]).unwrap_or_default())
 }
 
 /// Pushes the current branch. A branch with no upstream goes to `origin` under its own name and tracks it.
 pub(super) fn push(path: &str) -> Result<(), String> {
-    let has_upstream = git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok();
+    // asked as a part of the press: on "no upstream" the push goes to another place, so that must be git's own answer
+    let has_upstream = answers(path, &["rev-parse", "--verify", "--quiet", "@{u}"], Who::Press)?;
     let args: &[&str] = if has_upstream { &["push", "-q"] } else { &["push", "-q", "-u", "origin", "HEAD"] };
     press(path, args).map(|_| ())
 }

@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::guard::Who;
+use tauri::async_runtime::block_on;
 use super::*;
 
 fn run(dir: &Path, args: &[&str]) {
@@ -878,14 +879,14 @@ fn timed_commands_hand_git_the_empty_hooks_folder_and_pressed_ones_do_not() {
     let (synced, branches, fetched, pressed) = (clone("synced"), clone("branches"), clone("fetched"), clone("pressed"));
     run(&up, &["commit", "-q", "--allow-empty", "-m", "b"]);
     crate::primary::sync(Path::new(&synced)).unwrap();
-    branch_sync(vec![(branches.clone(), "main".into())]).unwrap();
+    block_on(branch_sync(vec![(branches.clone(), "main".into())])).unwrap();
     fetch(&fetched, Who::Auto).unwrap();
     fetch(&pressed, Who::Press).unwrap();
     for _ in 0..2 {
-        git_fetch(pressed.clone(), false).unwrap();
+        block_on(git_fetch(pressed.clone(), false)).unwrap();
     }
     let timer = clone("timer");
-    git_fetch(timer.clone(), true).unwrap();
+    block_on(git_fetch(timer.clone(), true)).unwrap();
     assert!(handed(&format!("{name}{}timer", std::path::MAIN_SEPARATOR)).iter().all(|c| c.contains(&hooks)));
     for (repo, wanted) in [("synced", "fetch --no-recurse-submodules -q -- origin"), ("branches", "fetch --no-recurse-submodules -q -- origin main"), ("fetched", "fetch --no-recurse-submodules -q --prune")] {
         let calls = handed(&format!("{name}{}{repo}", std::path::MAIN_SEPARATOR));
@@ -906,7 +907,7 @@ fn timed_commands_hand_git_the_empty_hooks_folder_and_pressed_ones_do_not() {
     }
     // a base that is not a plain name is fetched by no command
     let before = handed(&name).len();
-    assert_eq!(latest_base(&synced, "origin/-x", Who::Press), "origin/-x");
+    assert_eq!(latest_base(&synced, "origin/-x", Who::Press).unwrap(), "origin/-x");
     assert!(handed(&name)[before..].iter().all(|c| !c.contains(" fetch ")));
     rename_branch(&pressed, "main", "renamed", Who::Press).unwrap_err();
     run(Path::new(&pressed), &["switch", "-q", "-c", "mine"]);
@@ -988,7 +989,7 @@ fn a_repo_with_a_setting_of_its_own_is_told_with_its_sentence_and_the_others_are
     super::guard::local_remotes(&base);
     let (good, held) = (clone("good"), clone("held"));
     run(&up, &["commit", "-q", "--allow-empty", "-m", "b"]);
-    git_fetch(held.clone(), true).unwrap();
+    block_on(git_fetch(held.clone(), true)).unwrap();
     run(Path::new(&held), &["commit", "-q", "--allow-empty", "-m", "mine"]);
     // values that name no program: nothing here may run them
     run(Path::new(&held), &["config", "filter.x.clean", "hidden-value"]);
@@ -1010,15 +1011,15 @@ fn a_repo_with_a_setting_of_its_own_is_told_with_its_sentence_and_the_others_are
     run(Path::new(&good), &["config", "core.sshcommand", "hidden-value"]);
     let head = || git(&good, &["rev-parse", "HEAD", "origin/main"]).unwrap();
     let was = head();
-    let why = git_fetch(good.clone(), true).unwrap_err();
+    let why = block_on(git_fetch(good.clone(), true)).unwrap_err();
     assert!(why.contains("core.sshcommand") && !why.contains("hidden-value"), "{why}");
     assert_eq!(crate::primary::sync(Path::new(&good)).unwrap_err(), why);
-    branch_sync(vec![(good.clone(), "main".into())]).unwrap();
+    block_on(branch_sync(vec![(good.clone(), "main".into())])).unwrap();
     assert_eq!(head(), was, "no timer fetched or moved anything");
     let st = &worktree_status(vec![good.clone()])[&good];
     assert_eq!((st.changed, st.refused.as_ref(), st.no_fetch.as_deref()), (Some(0), None, Some(why.as_str())));
     assert_eq!(serde_json::to_value(st).unwrap()["noFetch"], why.as_str());
-    git_fetch(good.clone(), false).unwrap();
+    block_on(git_fetch(good.clone(), false)).unwrap();
     assert_ne!(head(), was, "the button fetches");
 
     // an include git itself cannot expand: its reason is said, not that the folder is no repo

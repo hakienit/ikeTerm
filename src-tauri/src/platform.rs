@@ -149,6 +149,112 @@ impl Awake {
     }
 }
 
+/// A Windows job object: a process put in one, and all it starts, end together.
+#[cfg(windows)]
+pub(crate) struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+// SAFETY: a job handle may be used from any thread.
+#[cfg(windows)]
+unsafe impl Send for Job {}
+#[cfg(windows)]
+unsafe impl Sync for Job {}
+
+#[cfg(windows)]
+impl Job {
+    /// Whether no process of the job is left.
+    pub(crate) fn empty(&self) -> bool {
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: a plain call on the job held by this value, with a struct of this function and its own size.
+        unsafe {
+            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+            let size = std::mem::size_of_val(&info) as u32;
+            QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation, std::ptr::from_mut(&mut info).cast(), size, std::ptr::null_mut()) != 0 && info.ActiveProcesses == 0
+        }
+    }
+
+    /// Ends every process of the job.
+    pub(crate) fn end(&self) {
+        // SAFETY: the job held by this value.
+        unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1) };
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the job held by this value, closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// Starts `cmd` suspended, puts it in a job of its own and only then lets it run, so that nothing it starts is outside. With
+/// `ends_with_job`, dropping the job ends what is left in it.
+#[cfg(windows)]
+pub(crate) fn spawn_in_job(mut cmd: std::process::Command, ends_with_job: bool) -> std::io::Result<(std::process::Child, Job)> {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::JobObjects::*;
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+    cmd.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    // SAFETY: plain calls on a struct of this function and on a handle checked here.
+    let job = unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = Job(job);
+        if ends_with_job {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        job
+    };
+    let mut child = cmd.spawn()?;
+    // SAFETY: both handles are held here.
+    let joined = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as _) } != 0;
+    if !joined || !resume(child.id()) {
+        let e = std::io::Error::other("the command could not be put in its job");
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    Ok((child, job))
+}
+
+/// Lets the one thread of a process created suspended run. Rust's standard library gives no handle to it, so it is found in the thread list.
+#[cfg(windows)]
+fn resume(process: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    let mut resumed = false;
+    // SAFETY: plain calls on a struct of this function; each handle is checked and closed once.
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if all == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(all, &mut entry);
+        while more != 0 {
+            if entry.th32OwnerProcessID == process {
+                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                if !thread.is_null() {
+                    resumed |= ResumeThread(thread) != u32::MAX;
+                    CloseHandle(thread);
+                }
+            }
+            more = Thread32Next(all, &mut entry);
+        }
+        CloseHandle(all);
+    }
+    resumed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

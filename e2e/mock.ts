@@ -168,7 +168,11 @@ export type Fake = {
   worktrees?: { path: string; branch: string | null; isMain: boolean }[];
   /** pty pid -> session info, the shape of `agent_status`. */
   agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null; lastActivity?: number }>;
-  worktreeStatus?: Record<string, { changed: number | null; ahead: number | null; behind: number | null; refused?: string; noFetch?: string }>;
+  worktreeStatus?: Record<string, { changed: number | null; ahead: number | null; behind: number | null; refused?: string; late?: true; noFetch?: string }>;
+  /** What `git_commit` answers, `abc1234` when absent; `""`: committed, and the hash could not be read. */
+  commitHash?: string;
+  /** `git_refresh` answers `false`: one is already running for the folder, so none starts. */
+  refreshRunning?: boolean;
   /** Files that go through a filter of git, by path, with the sentence: no diff that reads the file (all but the staged one) and no blame. */
   filtered?: Record<string, string>;
   /** What a git command rejects with, by `"<command> <path or repo>"` (IKE-399); delete the entry and the next call answers. */
@@ -2144,7 +2148,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         },
         git_commit: () => {
           state.changes = state.changes.filter((c: any) => !c.staged);
-          return "abc1234";
+          return state.commitHash ?? "abc1234";
         },
         branch_sync: () => null,
         git_remote_branches: () => {
@@ -2209,6 +2213,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         git_tag_create: (a) => ((state.tags = [...(state.tags ?? []), { name: a.name, hash: a.hash, subject: a.message ?? "" }]), null),
         git_tag_push: () => null,
         git_tag_delete: (a) => ((state.tags = state.tags.filter((t: any) => t.name !== a.name)), null),
+        git_refresh: (a) => (gitReject("git_refresh", a.path), state.refreshRunning ? false : null),
         git_blame: (a) => {
           gitReject("git_blame", a.path);
           if (state.filtered?.[a.file]) throw state.filtered[a.file];

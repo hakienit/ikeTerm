@@ -601,6 +601,9 @@ fn listed(ps: Command, wait: Duration) -> Option<Vec<Process>> {
     Some(out.stdout.lines().filter_map(of).collect())
 }
 
+#[cfg(windows)]
+use crate::platform::Job;
+
 /// Windows: a job object for each check. The command is created suspended, joins the job and only then runs, so nothing it starts is
 /// outside; closing the job ends what is left.
 #[cfg(windows)]
@@ -610,69 +613,10 @@ struct Running {
 }
 
 #[cfg(windows)]
-struct Job(windows_sys::Win32::Foundation::HANDLE);
-
-// SAFETY: a job handle may be used from any thread.
-#[cfg(windows)]
-unsafe impl Send for Job {}
-#[cfg(windows)]
-unsafe impl Sync for Job {}
-
-#[cfg(windows)]
-impl Job {
-    /// Whether no process of the job is left.
-    fn empty(&self) -> bool {
-        use windows_sys::Win32::System::JobObjects::*;
-        // SAFETY: a plain call on the job held by this value, with a struct of this function and its own size.
-        unsafe {
-            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
-            let size = std::mem::size_of_val(&info) as u32;
-            QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation, std::ptr::from_mut(&mut info).cast(), size, std::ptr::null_mut()) != 0 && info.ActiveProcesses == 0
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for Job {
-    fn drop(&mut self) {
-        // SAFETY: the job held by this value, closed once; closing it ends what is left in it.
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-    }
-}
-
-#[cfg(windows)]
 impl Running {
-    fn start(mut cmd: Command, _fenced: bool, _filter: Option<&[u8]>) -> std::io::Result<Running> {
-        use std::os::windows::io::AsRawHandle;
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::JobObjects::*;
-        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
-        cmd.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
-        // SAFETY: plain calls on a struct of this function and on a handle checked here.
-        let job = unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            let job = Job(job);
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Arc::new(job)
-        };
-        let child = cmd.spawn()?;
-        let mut running = Running { child, job };
-        // SAFETY: both handles are held by `running`.
-        let joined = unsafe { AssignProcessToJobObject(running.job.0, running.child.as_raw_handle() as _) } != 0;
-        if !joined || !resume(running.child.id()) {
-            let e = std::io::Error::other("the command could not be put in its job");
-            let _ = running.child.kill();
-            let _ = running.child.wait();
-            return Err(e);
-        }
-        Ok(running)
+    fn start(cmd: Command, _fenced: bool, _filter: Option<&[u8]>) -> std::io::Result<Running> {
+        let (child, job) = crate::platform::spawn_in_job(cmd, true)?;
+        Ok(Running { child, job: Arc::new(job) })
     }
 
     fn no_mark(&mut self) -> bool {
@@ -692,44 +636,12 @@ impl Running {
     }
 
     fn kill(&mut self) {
-        // SAFETY: the job held by this value.
-        unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job.0, 1) };
+        self.job.end();
     }
 
     fn old(&mut self, note: Option<PathBuf>, absent: &[PathBuf]) -> Old {
         Old { at: note, absent: absent.to_vec(), job: self.job.clone() }
     }
-}
-
-/// Lets the one thread of a process created suspended run. Rust's standard library gives no handle to it, so it is found in the thread list.
-#[cfg(windows)]
-fn resume(process: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
-    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
-    let mut resumed = false;
-    // SAFETY: plain calls on a struct of this function; each handle is checked and closed once.
-    unsafe {
-        let all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if all == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let mut entry: THREADENTRY32 = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-        let mut more = Thread32First(all, &mut entry);
-        while more != 0 {
-            if entry.th32OwnerProcessID == process {
-                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                if !thread.is_null() {
-                    resumed |= ResumeThread(thread) != u32::MAX;
-                    CloseHandle(thread);
-                }
-            }
-            more = Thread32Next(all, &mut entry);
-        }
-        CloseHandle(all);
-    }
-    resumed
 }
 
 /// The notes of the checks that run: what a host that starts again needs to end what a host that died left (12.4).

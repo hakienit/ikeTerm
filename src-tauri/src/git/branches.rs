@@ -41,7 +41,7 @@ pub(super) fn branches(path: &str) -> Result<Branches, String> {
     // "<ahead>\t<behind>": the left side of HEAD...@{u} is what only HEAD has.
     let counts = upstream.as_ref().and_then(|_| git(path, &["--no-optional-locks", "rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok());
     let mut n = counts.as_deref().unwrap_or("").split_whitespace().map(|x| x.parse::<u32>().ok());
-    Ok(Branches {
+    let found = Branches {
         current: git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| !b.is_empty()),
         local: local.lines().map(str::to_owned).collect(),
         merging: git(path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok(),
@@ -51,7 +51,10 @@ pub(super) fn branches(path: &str) -> Result<Branches, String> {
         ahead: n.next().flatten(),
         behind: n.next().flatten(),
         upstream,
-    })
+    };
+    // after the last read: one that did not answer is no "there is none"
+    super::limit::answered(std::path::Path::new(path))?;
+    Ok(found)
 }
 
 /// Only a branch git lists, so a name cannot be read as an option.
@@ -97,9 +100,9 @@ pub fn git_merge_abort(path: String) -> Result<(), String> {
 }
 
 /// Updates the remote branches. Changes nothing in the worktree. `auto` is a timer's call, not a button's.
-#[tauri::command(async)]
-pub fn git_fetch(path: String, auto: bool) -> Result<(), String> {
-    fetch(&path, Who::of(auto))
+#[tauri::command]
+pub async fn git_fetch(path: String, auto: bool) -> Result<(), String> {
+    off_workers(move || fetch(&path, Who::of(auto))).await
 }
 
 pub(super) fn fetch(path: &str, who: Who) -> Result<(), String> {

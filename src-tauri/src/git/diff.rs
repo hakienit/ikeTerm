@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::guard::{self, Who};
-use super::{hardened, lfs};
+use super::{hardened, lfs, limit};
 
 use crate::lang::tr;
 
@@ -27,6 +27,9 @@ pub struct WorktreeStatus {
     /// Why ikeTerm does not read this folder by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// `refused` says git did not answer in time, which a refresh by hand (`git_refresh`) may end.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub late: bool,
     /// Why timed fetches skip this repo.
     #[serde(rename = "noFetch", skip_serializing_if = "Option::is_none")]
     pub no_fetch: Option<String>,
@@ -123,17 +126,18 @@ pub(super) fn diff_untracked(path: &str, flag: &str, file: &str) -> Result<Strin
 }
 
 pub(super) fn diff_untracked_bytes(path: &str, flag: &str, file: &str, who: Who) -> Result<Vec<u8>, String> {
-    differences(guard::at(Path::new(path), &no_index(flag, file), who)?)
+    let (dir, args) = (Path::new(path), no_index(flag, file));
+    differences(guard::at(dir, &args, who)?, dir, &args, who)
 }
 
 fn no_index<'a>(flag: &'a str, file: &'a str) -> [&'a str; 6] {
     ["diff", "--no-index", flag, "--", "/dev/null", file]
 }
 
-fn differences(mut cmd: Command) -> Result<Vec<u8>, String> {
+fn differences(cmd: Command, dir: &Path, args: &[&str], who: Who) -> Result<Vec<u8>, String> {
     // `--no-index` exits 1 when the files differ, so git() would call that a failure.
-    let out = cmd.output().map_err(|e| guard::broken(&e.to_string()))?;
-    if out.status.code().is_none_or(|c| c > 1) {
+    let out = limit::output(cmd, dir, args, who)?;
+    if out.code.is_none_or(|c| c > 1) {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
     Ok(out.stdout)
@@ -403,7 +407,12 @@ fn status_of(path: &str) -> Option<WorktreeStatus> {
     let dir = Path::new(path);
     let (command, no_fetch) = guard::poll(dir, &args);
     let mut status = match command {
-        Ok(cmd) => parse_status(&settled(path, &String::from_utf8_lossy(&run(cmd, dir, &args, Who::Auto).ok()?))),
+        Ok(cmd) => match run(cmd, dir, &args, Who::Auto) {
+            Ok(out) => parse_status(&settled(path, &String::from_utf8_lossy(&out))),
+            // git did not answer in time: the row stays and says so
+            Err(why) if limit::late_in(dir) => WorktreeStatus { refused: Some(why), late: true, ..Default::default() },
+            Err(_) => return None,
+        },
         Err(no) if no.refused => {
             let counts = git(path, &["--no-optional-locks", "rev-list", "--left-right", "--count", "HEAD...@{u}"]).ok();
             let mut counts = counts.iter().flat_map(|c| c.split_whitespace()).map(|n| n.parse().ok());
@@ -437,6 +446,22 @@ pub fn worktree_status(paths: Vec<String>) -> HashMap<String, WorktreeStatus> {
 #[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn worktree_changes(path: String) -> Result<Vec<Change>, String> {
     listed(&path, "-uall")
+}
+
+/// The refresh a person asks for: the row and the changes of `path`, read with no time limit (`limit.rs`).
+/// `true` when it has read the folder, `false` at once while another refresh of it is running. Off the runtime's workers: nothing
+/// says when it ends.
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn git_refresh(path: String) -> Result<bool, String> {
+    off_workers(move || {
+        let read = limit::by_hand(Path::new(&path), || {
+            let _ = status_of(&path);
+            listed(&path, "-uall")
+        });
+        read.map_or(Ok(false), |read| read.map(|_| true))
+    })
+    .await
 }
 
 /// Tracked and untracked files of the worktree, relative to it. Ignored files are left out.
