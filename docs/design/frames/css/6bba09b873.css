@@ -453,6 +453,7 @@
   .size-\[22px\] { width: 22px; height: 22px; }
   .size-full { width: 100%; height: 100%; }
   .size-px { width: 1px; height: 1px; }
+  .h-0 { height: 0px; }
   .h-1 { height: var(--spacing); }
   .h-1\.5 { height: calc(var(--spacing) * 1.5); }
   .h-2 { height: calc(var(--spacing) * 2); }
@@ -490,6 +491,7 @@
   .max-h-24 { max-height: calc(var(--spacing) * 24); }
   .max-h-28 { max-height: calc(var(--spacing) * 28); }
   .max-h-32 { max-height: calc(var(--spacing) * 32); }
+  .max-h-36 { max-height: calc(var(--spacing) * 36); }
   .max-h-40 { max-height: calc(var(--spacing) * 40); }
   .max-h-48 { max-height: calc(var(--spacing) * 48); }
   .max-h-56 { max-height: calc(var(--spacing) * 56); }
@@ -498,9 +500,11 @@
   .max-h-72 { max-height: calc(var(--spacing) * 72); }
   .max-h-80 { max-height: calc(var(--spacing) * 80); }
   .max-h-96 { max-height: calc(var(--spacing) * 96); }
+  .max-h-\[40rem\] { max-height: 40rem; }
   .max-h-\[45\%\] { max-height: 45%; }
   .max-h-\[52vh\] { max-height: 52vh; }
   .max-h-\[55vh\] { max-height: 55vh; }
+  .max-h-\[70vh\] { max-height: 70vh; }
   .max-h-\[80vh\] { max-height: 80vh; }
   .max-h-\[88\%\] { max-height: 88%; }
   .max-h-\[90vh\] { max-height: 90vh; }
@@ -596,6 +600,7 @@
   .min-w-44 { min-width: calc(var(--spacing) * 44); }
   .min-w-48 { min-width: calc(var(--spacing) * 48); }
   .min-w-52 { min-width: calc(var(--spacing) * 52); }
+  .min-w-56 { min-width: calc(var(--spacing) * 56); }
   .min-w-60 { min-width: calc(var(--spacing) * 60); }
   .min-w-\[18px\] { min-width: 18px; }
   .min-w-\[96px\] { min-width: 96px; }
@@ -610,6 +615,7 @@
   .shrink-\[9999\] { flex-shrink: 9999; }
   .grow { flex-grow: 1; }
   .basis-32 { flex-basis: calc(var(--spacing) * 32); }
+  .basis-40 { flex-basis: calc(var(--spacing) * 40); }
   .basis-48 { flex-basis: calc(var(--spacing) * 48); }
   .basis-60 { flex-basis: calc(var(--spacing) * 60); }
   .basis-96 { flex-basis: calc(var(--spacing) * 96); }
@@ -678,6 +684,7 @@
   .grid-cols-\[minmax\(0\,1\.15fr\)_minmax\(0\,1fr\)\] { grid-template-columns: minmax(0px, 1.15fr) minmax(0px, 1fr); }
   .grid-cols-\[minmax\(0\,1fr\)\] { grid-template-columns: minmax(0px, 1fr); }
   .grid-cols-\[minmax\(0\,1fr\)_17rem\] { grid-template-columns: minmax(0px, 1fr) 17rem; }
+  .grid-cols-\[minmax\(0\,1fr\)_22rem\] { grid-template-columns: minmax(0px, 1fr) 22rem; }
   .grid-cols-\[minmax\(6rem\,9rem\)_minmax\(5rem\,8rem\)_minmax\(4rem\,12rem\)_1fr_auto\] { grid-template-columns: minmax(6rem, 9rem) minmax(5rem, 8rem) minmax(4rem, 12rem) 1fr auto; }
   .grid-cols-\[minmax\(14rem\,19rem\)_1fr\] { grid-template-columns: minmax(14rem, 19rem) 1fr; }
   .grid-cols-\[minmax\(230px\,330px\)_1fr\] { grid-template-columns: minmax(230px, 330px) 1fr; }
@@ -742,6 +749,7 @@
   .justify-self-center { justify-self: center; }
   .justify-self-end { justify-self: flex-end; }
   .justify-self-start { justify-self: flex-start; }
+  .justify-self-stretch { justify-self: stretch; }
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .overflow-auto { overflow: auto; }
   .overflow-hidden { overflow: hidden; }
@@ -2212,6 +2220,10 @@
   .\@max-2xl\:block { display: block; }
   .\@max-2xl\:hidden { display: none; }
 }
+  @container (width < 32rem) {
+  .\@max-lg\:block { display: block; }
+  .\@max-lg\:h-auto { height: auto; }
+}
   @container (width < 20rem) {
   .\@max-\[20rem\]\:hidden { display: none; }
 }
@@ -2257,6 +2269,11 @@
   :is(.\@md\/field-group\:\*\:w-auto > *) { width: auto; }
   .\@md\/field-group\:has-\[\>\[data-slot\=field-content\]\]\:items-start:has(> [data-slot="field-content"]) { align-items: flex-start; }
   :is(.\@md\/field-group\:\*\:data-\[slot\=field-label\]\:flex-auto > *)[data-slot="field-label"] { flex: 1 1 auto; }
+}
+  @container (width >= 32rem) {
+  .\@lg\:sticky { position: sticky; }
+  .\@lg\:top-0 { top: 0px; }
+  .\@lg\:z-10 { z-index: 10; }
 }
   @container (width >= 36rem) {
   .\@xl\:grid-cols-\[minmax\(230px\,330px\)_minmax\(0\,1fr\)\] { grid-template-columns: minmax(230px, 330px) minmax(0px, 1fr); }
@@ -2489,7 +2506,10 @@
   .\[\&\:not\(\:has\(\[data-setting-row\]\)\)\]\:hidden:not(:has([data-setting-row])) { display: none; }
   .\[\&\:not\(\:has\(\[data-setting-row\]\)\)_\[data-empty\]\]\:block:not(:has([data-setting-row])) [data-empty] { display: block; }
   .\[\&\>\*\]\:h-full > * { height: 100%; }
+  .\[\&\>\*\]\:flex-wrap > * { flex-wrap: wrap; }
+  .\[\&\>\*\]\:border-t-0 > * { border-top-style: var(--tw-border-style); border-top-width: 0px; }
   .\[\&\>\.sr-only\]\:w-auto > .sr-only { width: auto; }
+  .\[\&\>\:first-child\]\:flex-1 > :first-child { flex: 1 1 0%; }
   .has-\[\>\[data-slot\=field-content\]\]\:\[\&\>\[role\=checkbox\]\,\[role\=radio\]\]\:mt-px:has(> [data-slot="field-content"]) > [role="checkbox"], .has-\[\>\[data-slot\=field-content\]\]\:\[\&\>\[role\=checkbox\]\,\[role\=radio\]\]\:mt-px:has(> [data-slot="field-content"]) [role="radio"] { margin-top: 1px; }
   @container field-group (width >= 28rem) {
   .\@md\/field-group\:has-\[\>\[data-slot\=field-content\]\]\:\[\&\>\[role\=checkbox\]\,\[role\=radio\]\]\:mt-px:has(> [data-slot="field-content"]) > [role="checkbox"], .\@md\/field-group\:has-\[\>\[data-slot\=field-content\]\]\:\[\&\>\[role\=checkbox\]\,\[role\=radio\]\]\:mt-px:has(> [data-slot="field-content"]) [role="radio"] { margin-top: 1px; }
@@ -2732,6 +2752,13 @@ svg.lucide { flex-shrink: 0; }
   *, ::before, ::after, ::backdrop { --tw-border-spacing-x: 0; --tw-border-spacing-y: 0; --tw-translate-x: 0; --tw-translate-y: 0; --tw-translate-z: 0; --tw-rotate-x: initial; --tw-rotate-y: initial; --tw-rotate-z: initial; --tw-skew-x: initial; --tw-skew-y: initial; --tw-space-y-reverse: 0; --tw-divide-y-reverse: 0; --tw-border-style: solid; --tw-leading: initial; --tw-font-weight: initial; --tw-tracking: initial; --tw-ordinal: initial; --tw-slashed-zero: initial; --tw-numeric-figure: initial; --tw-numeric-spacing: initial; --tw-numeric-fraction: initial; --tw-shadow: 0 0 #0000; --tw-shadow-color: initial; --tw-shadow-alpha: 100%; --tw-inset-shadow: 0 0 #0000; --tw-inset-shadow-color: initial; --tw-inset-shadow-alpha: 100%; --tw-ring-color: initial; --tw-ring-shadow: 0 0 #0000; --tw-inset-ring-color: initial; --tw-inset-ring-shadow: 0 0 #0000; --tw-ring-inset: initial; --tw-ring-offset-width: 0px; --tw-ring-offset-color: #fff; --tw-ring-offset-shadow: 0 0 #0000; --tw-outline-style: solid; --tw-blur: initial; --tw-brightness: initial; --tw-contrast: initial; --tw-grayscale: initial; --tw-hue-rotate: initial; --tw-invert: initial; --tw-opacity: initial; --tw-saturate: initial; --tw-sepia: initial; --tw-drop-shadow: initial; --tw-drop-shadow-color: initial; --tw-drop-shadow-alpha: 100%; --tw-drop-shadow-size: initial; --tw-backdrop-blur: initial; --tw-backdrop-brightness: initial; --tw-backdrop-contrast: initial; --tw-backdrop-grayscale: initial; --tw-backdrop-hue-rotate: initial; --tw-backdrop-invert: initial; --tw-backdrop-opacity: initial; --tw-backdrop-saturate: initial; --tw-backdrop-sepia: initial; --tw-duration: initial; --tw-ease: initial; --tw-content: ""; --tw-animation-delay: 0s; --tw-animation-direction: normal; --tw-animation-duration: initial; --tw-animation-fill-mode: none; --tw-animation-iteration-count: 1; --tw-enter-blur: 0; --tw-enter-opacity: 1; --tw-enter-rotate: 0; --tw-enter-scale: 1; --tw-enter-translate-x: 0; --tw-enter-translate-y: 0; --tw-exit-blur: 0; --tw-exit-opacity: 1; --tw-exit-rotate: 0; --tw-exit-scale: 1; --tw-exit-translate-x: 0; --tw-exit-translate-y: 0; --scroll-fade-t: 0px; --scroll-fade-b: 0px; --scroll-fade-s: 0px; --scroll-fade-e: 0px; --scroll-fade-mask: initial; --shimmer-image: initial; --shimmer-text-fill: initial; }
 }
 }
+.with-scroll-bars-hidden { overflow: hidden !important; padding-right: 0px !important; }
+body[data-scroll-locked] { overscroll-behavior: contain; padding-left: 0px; padding-top: 0px; padding-right: 0px; margin-left: 0px; margin-top: 0px; overflow: hidden !important; position: relative !important; margin-right: 0px !important; }
+.right-scroll-bar-position { right: 0px !important; }
+.width-before-scroll-bar { margin-right: 0px !important; }
+.right-scroll-bar-position .right-scroll-bar-position { right: 0px !important; }
+.width-before-scroll-bar .width-before-scroll-bar { margin-right: 0px !important; }
+body[data-scroll-locked] { --removed-body-scroll-bar-size: 0px; }
 [data-radix-scroll-area-viewport] { scrollbar-width: none; }
 [data-radix-scroll-area-viewport]::-webkit-scrollbar { display: none; }
 .xterm-dom-renderer-owner-2 .xterm-rows span { display: inline-block; height: 100%; vertical-align: top; }
