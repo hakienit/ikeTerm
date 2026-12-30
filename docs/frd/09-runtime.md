@@ -109,6 +109,7 @@ Ngoài phạm vi:
 - Giai đoạn thủ công (`manual`): host không chạy gì, chờ Desktop bấm `wfrun.stage_done` (xong hay không xong).
 - Cổng giai đoạn: host tạo Gate loại `stage` khi giai đoạn có nhãn, chờ Desktop `gate.decide`.
 - Lệnh `wfrun.get`, `wfrun.list`, `wfrun.cancel`, `wfrun.stage_done` và `wfrun.resume` (hai lệnh sau chỉ Desktop).
+- Bước agent có chính sách `retry` (quy trình dạng đồ thị, chỉ trên macOS) mà hỏng thì không hỏng ngay: bước giữ `running`, nút đọc "Chờ thử lại", hết giờ chờ và khi host đã xác nhận mọi thứ lần trước mở ra đã dừng thì chạy lại thành một lần chạy mới của chính Task đó. Chi tiết, các lần từ chối và giới hạn ở FR-H23 của FRD Host. Sau khi host khởi động lại, bước đang chờ chưa tự đi tiếp: lần chạy hỏng và bạn bấm "Chạy tiếp" (FR-RT14).
 - AC:
   - Lần chạy tuân theo Grant và cổng: `the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that_waits`.
   - Fixer nhận blocker và high, sửa, giai đoạn chạy lại: `blocker_and_high_findings_go_to_the_fixer_and_the_steps_run_again_in_the_next_round`.
@@ -183,6 +184,7 @@ Ngoài phạm vi:
 - Các giai đoạn đã `succeeded` giữ nguyên, kết quả vẫn là đầu vào của giai đoạn sau.
 - Từ giai đoạn đầu tiên chưa xong, mọi bước chưa `succeeded` chạy lại. Bước đã có Task được thêm một Execution mới của chính Task đó: phiên mới, cùng prompt. Fixer của vòng đang dở cũng vậy.
 - Task của bước bị hủy cùng lần chạy được mở lại.
+- Bước có chính sách tự thử lại (FR-H23): lần chạy bị hủy hay dừng khi bước đang chờ thử lại thì bước đọc là "Hỏng" và hàng chờ bị xóa; host khởi động lại giữa lúc chờ cũng kết thúc lần chạy như "the host restarted". Chạy tiếp cho bước đó số lần thử mới (`extra`) nhưng không trả lại 10 lần tự thử lại của cả lần chạy, và số "Lần n/m" hiện ra đi tiếp chứ không về 1.
 - Bước chạy như lần chạy đã ghi: workflow và role lúc bắt đầu, quyền, giới hạn, model, effort, runtime, số bước cùng lúc, agent của repo. Extension của workflow được kiểm lại theo hiện tại; extension đã gỡ hay đổi thì từ chối.
 - Cổng giai đoạn mà host đóng khi lần chạy dừng được hỏi lại. Cổng người dùng đã duyệt giữ nguyên; riêng giai đoạn có kiểm tra mà chưa xong thì cổng đã duyệt được hỏi lại sau khi kiểm tra chạy lại, trừ cổng đẩy code đang đẩy hoặc đã đẩy.
 - Từ chối, kèm lý do:
@@ -195,6 +197,7 @@ Ngoài phạm vi:
   - Lần chạy hỏng chạy tiếp từ bước hỏng, cùng Task với Execution thứ hai, chỉ từ Desktop và chỉ một lần: `a_failed_run_goes_on_from_its_failed_step_as_a_new_execution_of_the_same_task_and_only_from_the_desktop`.
   - Lần chạy mất do host khởi động lại hay bị hủy chạy tiếp được, Task bị hủy mở lại: `a_run_lost_to_a_restart_or_cancelled_goes_on_and_its_cancelled_step_is_the_users_work_again`.
   - Cổng host đã đóng được hỏi lại, lời từ chối của người dùng giữ nguyên: `a_run_that_goes_on_asks_again_the_gate_the_host_closed_and_the_users_no_stands`.
+  - Bước đang chờ thử lại khi host khởi động lại: lần chạy hỏng, chạy tiếp được: `a_wait_that_a_new_host_finds_ends_the_run_and_it_can_be_run_again`.
   - Fixer hỏng chạy lại: `a_fixer_that_failed_runs_again_when_the_run_goes_on`.
   - Từ chối lần chạy có biến hay account, lần chạy cũ, và lần chạy còn blocker: `a_run_cannot_go_on_with_what_the_host_never_kept_or_with_defects_left`.
 
