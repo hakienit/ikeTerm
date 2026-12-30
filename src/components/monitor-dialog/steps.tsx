@@ -18,6 +18,7 @@ import { EFFORTS, MODELS } from "@/components/RunSettingsFields";
 import { cn } from "@/lib/utils";
 import type { MonitorDialogState } from "@/components/monitor-dialog/MonitorDialog";
 import { KINDS, BATCH, Select, Choice, Label, KindIconGlyph } from "@/components/monitor-dialog/common";
+import { readable, unreadable } from "@/lib/framework";
 
 /** Step 1: the project the monitor belongs to. */
 export function ProjectStep({ c }: { c: MonitorDialogState }) {
@@ -206,10 +207,21 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
       </div>
       <div className="grid gap-1.5">
         <Label>{tr("Quy trình")}</Label>
-        <Select value={run.workflow || null} label={tr("Quy trình")} options={hostFlows.map((w) => [w.id, w.name])} onChange={(v) => setRun({ workflow: v })} />
+        <Select
+          value={run.workflow || null}
+          label={tr("Quy trình")}
+          options={readable(hostFlows).map((w) => [w.id, w.name])}
+          onChange={(v) => setRun({ workflow: v })}
+        />
         <p className="text-xs text-muted-foreground">
           {tr("Model và effort chọn lúc bạn duyệt đề xuất; chỉ khi tự chạy không cần duyệt thì chọn ở bước này.")}
         </p>
+        {hostFlows.some((w) => w.id === run.workflow && unreadable(w)) && (
+          <p className="text-xs text-state-waiting">{tr("Phiên bản này chưa đọc được quy trình này: chọn một quy trình khác.")}</p>
+        )}
+        {hostFlows.length > 0 && readable(hostFlows).length === 0 && !hostFlows.some((w) => w.id === run.workflow) && (
+          <p className="text-xs text-state-waiting">{tr("Phiên bản này chưa đọc được quy trình nào của host này.")}</p>
+        )}
         {hostFlows.length === 0 && (
           <p className="text-xs text-state-waiting">{tr("Host này chưa có quy trình nào. Quay lại bước Project để chạy monitor trong app.")}</p>
         )}

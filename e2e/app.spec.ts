@@ -5197,7 +5197,10 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   await boot(page, {
     hostWorkflows: true,
     jira: { host: "acme.atlassian.net", flavor: "cloud", email: "a@b.c" },
-    wfWorkflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }],
+    wfWorkflows: [
+      { id: "wf-broken", name: "Quy trình mới hơn", description: "", stages: 0, steps: 0, builtin: false },
+      { id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false },
+    ],
     hostMonitorTest: [{ id: "A", state: "open", title: "Alpha" }],
   } as any);
   await page.getByRole("button", { name: "Monitor", exact: true }).click();
@@ -5222,6 +5225,7 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   // a host proposes a workflow of its own, not a tab
   await expect(dialog.getByRole("button", { name: "Tiếp" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Chọn…" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Quy trình mới hơn" })).toHaveCount(0);
   await page.getByRole("menuitemradio", { name: "Fix" }).click();
   await dialog.getByRole("checkbox", { name: "Tự chạy không cần duyệt" }).click();
   // the rule's model (IKE-232); its effort stays the role's
@@ -10912,6 +10916,28 @@ test('Agents, Quy trình: "Host rảnh nhất" picks the connected host with the
   expect(await tried()).toBe(before);
 });
 
+test('Agents, Quy trình: "Host rảnh nhất" passes over a host that lists the workflow with no stage', async ({ page }) => {
+  const wf = { id: "wf-a", name: "Build", description: "", stages: 1, steps: 1, builtin: false };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [wf],
+    wfRuns: [],
+    hosts: [
+      { id: "h1", name: "Build box", destination: "me@build.example" },
+      { id: "h2", name: "Spare box", destination: "me@spare.example" },
+    ],
+    remote: { h1: { workflows: [{ ...wf, stages: 0, steps: 0 }], runs: [], gates: [] }, h2: { workflows: [wf], runs: [], gates: [] } },
+    loads: { local: { headless: 3 }, h1: { headless: 0 }, h2: { headless: 1 } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy trên host" }).click();
+  const dialog = page.getByRole("dialog");
+  await pick(dialog.getByRole("combobox", { name: "Chạy ở" }), "Host rảnh nhất");
+  await dialog.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");
+  await expect(dialog.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Spare box, 1 lần chạy headless đang chạy.");
+});
+
 test("Agents, Task: a new Task goes to the least busy host when the user picks it, and the view follows it there (IKE-243)", async ({ page }) => {
   await boot(page, {
     hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
@@ -11149,6 +11175,39 @@ test("Agents, Task: requests from the API wait in a queue, a Task is approved at
   expect(run.id).toBe("req-2");
   expect(run.run).toMatchObject({ workflow: "wf-ship", task: "Ship the login fix", cwd: "/elsewhere" });
   await expect(queue).toHaveCount(0);
+});
+
+test("a request for a workflow with no stage is shown with the reason and cannot be run", async ({ page }) => {
+  const req = (id: string, kind: string, body: object) => ({
+    id,
+    tokenId: "tok-1",
+    tokenName: "CI bot",
+    kind,
+    body,
+    state: "pending",
+    createdAt: "2026-12-06T10:00:00Z",
+  });
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 0, steps: 0, builtin: false }],
+    wfRuns: [],
+    api: {
+      tokens: [],
+      requests: [req("req-2", "run", { workflow: "wf-ship", task: "Ship login fix", ticket: "IKE-9", cwd: "/elsewhere" })],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  await page
+    .getByTestId("api-queue")
+    .getByTestId("api-request-req-2")
+    .getByRole("button", { name: /^Duyệt/ })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("fixed-workflow")).toHaveText("Ship");
+  await expect(dialog).toContainText("chưa đọc được quy trình này nên không chạy được");
+  await dialog.getByLabel("Việc", { exact: false }).first().waitFor();
+  await expect(dialog.locator("[data-slot=dialog-footer] button").last()).toBeDisabled();
 });
 
 test("Agents, Task: a remote host's monitor proposal waits in the same queue, names its host and is decided on that host", async ({ page }) => {

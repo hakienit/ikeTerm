@@ -36,6 +36,7 @@ import { tr } from "@/lib/i18n";
 import { asHostError } from "@/lib/viec";
 import { settingsErrors } from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
+import { flowOptions, readable, unreadable } from "@/lib/framework";
 
 type Step = "approve" | "delete" | null;
 
@@ -102,6 +103,8 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
   const why = approveWhy(rule, dirty, tr) ?? (api.keysReady ? null : tr("Đang đọc cấu hình cột cũ…"));
   const ready = api.rules !== null;
   const flows = api.flows;
+  // a saved rule may name a workflow this version cannot read: it stays in sight, off, and is neither saved nor approved
+  const cannot = !!flows?.some((w) => w.id === form.workflow && unreadable(w));
   const stateLine = rule?.state === "void" ? voidSentence(rule.void, tr) : null;
 
   async function act(f: () => Promise<unknown>, after?: () => void) {
@@ -206,10 +209,14 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
                 disabled={busy}
                 placeholder={flows === null ? tr("Đang đọc…") : tr("Chọn quy trình")}
                 options={[
-                  ...(flows ?? []).map((w) => [w.id, w.name] as const),
+                  ...flowOptions(flows ?? [], form.workflow, tr("Chưa đọc được")),
                   ...(flows?.some((w) => w.id === form.workflow) || !form.workflow ? [] : [[form.workflow, form.workflow] as const]),
                 ]}
               />
+              {cannot && <span className="text-state-waiting">{tr("Phiên bản này chưa đọc được quy trình này: chọn một quy trình khác.")}</span>}
+              {!cannot && !!flows?.length && readable(flows).length === 0 && (
+                <span className="text-state-waiting">{tr("Phiên bản này chưa đọc được quy trình nào của host này.")}</span>
+              )}
               {flows !== null && flows.length === 0 && <span className="text-state-waiting">{tr("Host này chưa có quy trình nào.")}</span>}
               {api.flowsError && <span className="text-state-error">{tr("Chưa đọc được danh sách quy trình của host.")}</span>}
             </div>
@@ -341,11 +348,16 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
                   >
                     {tr("Tắt")}
                   </Button>
-                  <Button variant="outline" disabled={busy || off || problems.length > 0 || !dirty} data-testid="viec-rule-save" onClick={() => void save()}>
+                  <Button
+                    variant="outline"
+                    disabled={busy || off || problems.length > 0 || !dirty || cannot}
+                    data-testid="viec-rule-save"
+                    onClick={() => void save()}
+                  >
                     {tr("Lưu")}
                   </Button>
                   <Button
-                    disabled={busy || off || why !== null}
+                    disabled={busy || off || why !== null || cannot}
                     title={why ?? undefined}
                     data-testid="viec-rule-approve"
                     onClick={() => (setSeenHash(rule?.approvalHash ?? null), setStep("approve"))}

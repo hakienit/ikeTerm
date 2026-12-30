@@ -985,6 +985,19 @@ const HOST_B = { hostWorkflows: true, hostItemStart: true, wfWorkflows: [WF, WF_
 const WF_NONE = { id: "none", name: "Quy trình tên none", description: "", stages: 1, steps: 1, builtin: false };
 
 test.describe("route B: a workflow run (F2)", () => {
+  test("a workflow the host lists with no stage is not offered", async ({ page }) => {
+    const BROKEN = { id: "wf-broken", name: "Quy trình mới hơn", description: "", stages: 0, steps: 0, builtin: false };
+    await openGive(page, {
+      cards: [viec(21, "todo")],
+      fake: { ...HOST_B, wfWorkflows: [BROKEN, WF] },
+      seed: { "iketerm.viecGive": JSON.stringify({ [REPO]: "wf-broken" }) },
+    });
+    const d = await openFromMenu(page, "VIEC-21");
+    await expect(d.getByTestId("viec-give-route-wf-feature")).toBeVisible();
+    await expect(d.getByTestId("viec-give-route-wf-broken")).toHaveCount(0);
+    await expect(d.getByTestId("viec-give-route-none")).toBeChecked();
+  });
+
   test("the give dialog offers the host's workflows", async ({ page }) => {
     test.setTimeout(60_000);
     await openGive(page, {

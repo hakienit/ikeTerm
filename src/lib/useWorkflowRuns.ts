@@ -313,6 +313,19 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     error: error ?? (stayed && leftHere(tr, stayed, fw, workflowsBy[stayed.hostId])),
     select,
     cancel: (run: HostRun) => act(run.hostId, "wfrun_cancel", { id: run.id }),
+    /** Deletes a workflow of one host, offered only for one that cannot be read, and only after the user confirmed it. */
+    removeWorkflow: async (hostId: string, id: string) => {
+      setError(null);
+      try {
+        await call(hostId, "workflow_delete", { id });
+        // every list of this host is read again, here and in the dialogs that are open
+        window.dispatchEvent(new CustomEvent(WORKFLOWS_CHANGED, { detail: hostId }));
+        return true;
+      } catch (e) {
+        setError(String(e));
+        return false;
+      }
+    },
     /** A run that failed or was cancelled goes on from its failed step (IKE-233): only after the user confirmed it. */
     resume: (run: HostRun) => act(run.hostId, "wfrun_resume", { id: run.id }),
     /** What "run again from the start" fills the Run dialog with: the run's workflow, ticket and settings, and its task and folder (its root Task). */

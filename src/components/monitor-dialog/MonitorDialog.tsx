@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { KINDS, eventChoices, JQL_PRESETS, STEPS, NO_EVENTS, type Props } from "@/components/monitor-dialog/common";
 import { ProjectStep, KindStep, ToolStep, TargetStep, TestStep } from "@/components/monitor-dialog/steps";
 import { ParamsStep } from "@/components/monitor-dialog/ParamsStep";
+import { unreadable } from "@/lib/framework";
 
 /** Six steps: project, kind, tool, params, target and delivery, dry run. Editing opens on the params. */
 export function MonitorDialog(props: Props) {
@@ -164,11 +165,11 @@ export function useMonitorDialog({
   // a host runs it: that host's workflows; one on another machine has its own logins, which its test run checks
   const hostId = m.host?.hostId ?? null;
   const away = hostId !== null && hostId !== LOCAL_HOST;
-  const [hostFlows, setHostFlows] = useState<{ id: string; name: string }[]>([]);
+  const [hostFlows, setHostFlows] = useState<{ id: string; name: string; stages?: number }[]>([]);
   useEffect(() => {
     setHostFlows([]);
     if (hostId === null) return;
-    invoke<{ id: string; name: string }[]>("workflow_list", hostArgs(hostId)).then(setHostFlows, () => setHostFlows([]));
+    invoke<{ id: string; name: string; stages?: number }[]>("workflow_list", hostArgs(hostId)).then(setHostFlows, () => setHostFlows([]));
   }, [hostId]);
   const ready = away ? { ...readyHere, gitlab: true, github: true } : readyHere;
   const set = (patch: Partial<Monitor>) => setM((x) => ({ ...x, ...patch }));
@@ -227,7 +228,14 @@ export function useMonitorDialog({
   }
 
   const name = m.name.trim() || `${tr(KIND_META[m.kind].label)} · ${tr(TOOL_NAME[m.tool])}`;
-  const canNext = [!!m.repo.trim(), picked.kind, picked.tool && ready[m.tool], paramsOk(), m.host ? !!m.host.workflow : !!m.target, !!run?.items][step];
+  const canNext = [
+    !!m.repo.trim(),
+    picked.kind,
+    picked.tool && ready[m.tool],
+    paramsOk(),
+    m.host ? !!m.host.workflow && !hostFlows.some((w) => w.id === m.host!.workflow && unreadable(w)) : !!m.target,
+    !!run?.items,
+  ][step];
   function paramsOk() {
     if (m.tool === "jira") return !!m.params.jql?.trim();
     if (m.kind === "cron") return (m.params.cron ?? "").trim().split(/\s+/).length === 5;

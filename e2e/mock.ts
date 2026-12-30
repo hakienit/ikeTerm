@@ -3117,6 +3117,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           if (state.wfListError) throw state.wfListError;
           return list;
         },
+        workflow_delete: async (a) => {
+          if (state.wfDeleteError) throw state.wfDeleteError;
+          const list = a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? []);
+          const i = list.findIndex((w: any) => w.id === a.id);
+          if (i < 0) throw "không có quy trình này";
+          list.splice(i, 1);
+        },
         // V2-8 (26.4): this machine's host only (the board and the dialog send no `hostId`); a plain-string failure for an id the host does not hold
         workflow_get: async (a) => {
           if (state.wfGetDelayMs) await new Promise((r) => setTimeout(r, state.wfGetDelayMs));

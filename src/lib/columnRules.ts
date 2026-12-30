@@ -282,7 +282,7 @@ export const offerShown = (old: BoardColumn[], sets: unknown, repo: string, cap:
 // ---- the conversion of the auto-run rules (3.6) ----
 
 export type Dropped = "stage" | "max" | "statuses";
-export type RuleConvCode = "candidate" | "candidate_no_status" | "collision" | "not_listed" | "lead" | "prompt";
+export type RuleConvCode = "candidate" | "candidate_no_status" | "collision" | "not_listed" | "unreadable" | "lead" | "prompt";
 /** What happens to one old auto column: a candidate rule (the owner fills it in) or nothing. `dropped` names what has no place in a host rule. */
 export type RuleConvLine = { name: string; code: RuleConvCode; dropped: Dropped[]; index: number; /** the other columns of a collision */ with?: string[] };
 export type Candidate = { index: number; column: string; workflow: string; status: RuleStatus | null };
@@ -296,7 +296,7 @@ const ROLE_RULE: Record<string, RuleStatus> = { todo: "todo", doing: "doing", re
  * The host keeps one rule per (repo, status): when two or more candidates map to one status none of them is converted, nothing is guessed (`collision`);
  * the owner makes that rule by hand.
  */
-export function convertRules(old: BoardColumn[], hostWorkflows: string[]): { candidates: Candidate[]; lines: RuleConvLine[] } {
+export function convertRules(old: BoardColumn[], hostWorkflows: string[], cannotRead: string[] = []): { candidates: Candidate[]; lines: RuleConvLine[] } {
   const candidates: Candidate[] = [];
   const lines: RuleConvLine[] = [];
   (Array.isArray(old) ? (old as unknown[]) : []).forEach((raw, index) => {
@@ -314,6 +314,7 @@ export function convertRules(old: BoardColumn[], hostWorkflows: string[]): { can
     const choice = h.choice;
     if (choice?.source === "lead") return void lines.push({ name, code: "lead", dropped, index });
     const id = typeof choice?.id === "string" ? choice.id : "";
+    if (choice?.source === "iketerm" && cannotRead.includes(id)) return void lines.push({ name, code: "unreadable", dropped, index });
     if (choice?.source !== "iketerm" || id === "" || !hostWorkflows.includes(id)) return void lines.push({ name, code: "not_listed", dropped, index });
     const status = typeof c.role === "string" && own(ROLE_RULE, c.role) ? ROLE_RULE[c.role] : null;
     candidates.push({ index, column: name, workflow: id, status });
@@ -347,11 +348,13 @@ export function ruleLineText(l: RuleConvLine, say: Say = plain): string {
         )
       : l.code === "candidate_no_status"
         ? say("Thành quy tắc cột nếu bạn chọn một trạng thái; cột không có vai trò Chưa giao, Đang làm hay Chờ duyệt. Trạng thái tracker cũ không dùng.")
-        : l.code === "lead"
-          ? say("Không chuyển: host không có quy trình chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.")
-          : l.code === "prompt"
-            ? say("Không chuyển: host không gõ chỉ dẫn vào tab.")
-            : say("Không chuyển: host không có quy trình này. Bạn tự làm quy tắc cho nó.");
+        : l.code === "unreadable"
+          ? say("Không chuyển: phiên bản này chưa đọc được quy trình của cột. Bạn tự làm quy tắc cho nó.")
+          : l.code === "lead"
+            ? say("Không chuyển: host không có quy trình chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.")
+            : l.code === "prompt"
+              ? say("Không chuyển: host không gõ chỉ dẫn vào tab.")
+              : say("Không chuyển: host không có quy trình này. Bạn tự làm quy tắc cho nó.");
 }
 
 export const droppedText = (d: Dropped, say: Say = plain): string =>

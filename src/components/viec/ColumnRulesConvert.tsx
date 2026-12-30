@@ -41,6 +41,7 @@ import { STATUS_WORD, asHostError } from "@/lib/viec";
 import { convLineText, convertColumns, withSet } from "@/lib/viecColumns";
 import { settingsErrors } from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
+import { readable, unreadable } from "@/lib/framework";
 
 type Props = {
   repo: string;
@@ -71,9 +72,11 @@ export function ColumnRulesConvert(props: Props) {
 function Inner({ repo, api, off, saveFramework, onClose, returnTo }: Props) {
   const [snap] = useState(() => {
     const cols = convertColumns(api.old);
+    const flows = api.flows ?? [];
     const rules = convertRules(
       api.old,
-      (api.flows ?? []).map((w) => w.id),
+      readable(flows).map((w) => w.id),
+      flows.filter(unreadable).map((w) => w.id),
     );
     return { old: api.old, keys: api.keys, set: cols.set, colLines: cols.lines, ...rules };
   });

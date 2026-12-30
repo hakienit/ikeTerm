@@ -39,6 +39,7 @@ import {
   team,
   world,
   type World,
+  WORKFLOWS,
 } from "./org";
 
 // V2-7 (IKE-347), docs/v2-agent-definitions-spec.md 23.5 (AC222 to AC257) and 24.4: the parts "Đội và phòng ban" and "Cách dùng quy trình" of Settings >
@@ -1570,4 +1571,19 @@ test("one repo is picked from a radio group and several from checkboxes", async 
   await expect(one.getByRole("radiogroup", { name: L.repos, exact: true })).toBeVisible();
   await expect(one.getByRole("radio", { name: /\bapp\b/ })).toBeVisible();
   await expect(one.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("a use that names a workflow with no stage shows it off, and is not saved with it", async ({ page }) => {
+  const BROKEN = { id: "wf-broken", name: "Quy trình mới hơn", description: "", stages: 0, steps: 0, builtin: false };
+  await openPart(page, world({ wfWorkflows: [...WORKFLOWS, BROKEN], uses: [ikeUse({ workflow: "wf-broken" })] } as World), "use");
+  const r = usesR(page);
+  await pick(r, "Quy trình mới hơn");
+  await expect(r).toContainText("chưa đọc được quy trình này");
+  await expect(btn(r, "Lưu")).toBeDisabled();
+  await field(page, "Quy trình").click();
+  await expect(page.getByRole("option", { name: /Quy trình mới hơn/ })).toBeDisabled();
+  await page.getByRole("option", { name: "Giao tính năng" }).click();
+  await expect(btn(r, "Lưu")).toBeEnabled();
+  await field(page, "Quy trình").click();
+  await expect(page.getByRole("option", { name: /Quy trình mới hơn/ })).toHaveCount(0);
 });

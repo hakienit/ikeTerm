@@ -31,6 +31,7 @@ import { asHostError, type HostError, type WorkItem } from "@/lib/viec";
 import { readItems, type ItemsRead } from "@/lib/viecPoll";
 import { fillUseOk, fillUses, findSentUse, sameUseContent, workflowNames, type UseSave, type WorkflowUse } from "@/lib/workflowUses";
 import { itemList } from "@/lib/useViec";
+import { unreadable } from "./framework.ts";
 
 /** Every command this file may send. The scan reads this union. */
 type OrgCmd =
@@ -63,7 +64,8 @@ const noTeams: TeamData = { rows: [], unreadable: [] };
 const noDepartments: DepartmentData = { rows: [], unreadable: [] };
 const noUses: UseData = { rows: [], unreadable: [] };
 type Lookup<T> = { done: boolean; list: T | null; error: string | null };
-export type Workflow = { id: string; name: string };
+/** `stages` is kept only when it is 0: the host lists a workflow that cannot be read so. */
+export type Workflow = { id: string; name: string; stages?: number };
 
 /** Which list a part's phase comes from, so a refusal is named by the list that was refused. */
 export type PartList = "teams" | "departments" | "uses";
@@ -202,7 +204,7 @@ export function useOrg(on: boolean, need: OrgNeed, lookups: string | null = null
       const list = Array.isArray(got)
         ? got
             .filter((w): w is Workflow => !!w && typeof (w as Workflow).id === "string" && typeof (w as Workflow).name === "string")
-            .map((w) => ({ id: w.id, name: w.name }))
+            .map((w) => ({ id: w.id, name: w.name, ...(unreadable(w) && { stages: 0 }) }))
         : [];
       next = { done: true, list, error: null };
     } catch (e) {

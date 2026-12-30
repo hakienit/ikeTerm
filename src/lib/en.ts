@@ -4185,4 +4185,16 @@ export const en: Record<string, string> = {
   "Chưa đọc được host trên máy này.": "The host on this machine could not be read.",
   "Đã bỏ qua: {stage} (điều kiện không đúng, theo số lỗi agent tự báo)":
     "Passed over: {stage} (condition not true, by the findings the agents report themselves)",
+  "Chưa đọc được": "Cannot be read",
+  "Phiên bản này chưa đọc được quy trình này: chọn một quy trình khác.": "This version cannot read this workflow yet: choose another one.",
+  "Phiên bản này chưa đọc được quy trình này nên không chạy được.": "This version cannot read this workflow yet, so it cannot run.",
+  "Không chuyển: phiên bản này chưa đọc được quy trình của cột. Bạn tự làm quy tắc cho nó.":
+    "Not converted: this version cannot read the column's workflow yet. Make a rule for it yourself.",
+  "{host}: phiên bản này chưa đọc được quy trình “{name}” nên không chạy hay sửa được.":
+    "{host}: this version cannot read the workflow “{name}” yet, so it cannot be run or edited.",
+  "Quy trình đến từ một phần mở rộng: gỡ phần mở rộng để xóa.": "It came with an extension: remove the extension to delete it.",
+  "Xóa quy trình “{name}” trên {host}": "Delete the workflow “{name}” on {host}",
+  "Xóa quy trình “{name}” trên {host}? Quy tắc cột, monitor và cách dùng quy trình nêu tên nó sẽ không chạy được nữa. Không hoàn tác được.":
+    "Delete the workflow “{name}” on {host}? Column rules, monitors and uses that name it stop working. This cannot be undone.",
+  "Phiên bản này chưa đọc được quy trình nào của host này.": "This version cannot read any workflow of this host yet.",
 };

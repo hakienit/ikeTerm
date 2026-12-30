@@ -777,3 +777,25 @@ test("a workflow put from the editor is read again by the column rules, with the
   await expect.poll(() => reads(/^workflow_list$/)).toBeGreaterThan(before.flows);
   await expect.poll(() => reads(/^host_column_rule_list$/)).toBeGreaterThan(before.rules);
 });
+
+test("a rule that names a workflow with no stage shows it off, and is not approved", async ({ page }) => {
+  const BROKEN = { id: "wf-broken", name: "Quy trình mới hơn", description: "", stages: 0, steps: 0, builtin: false };
+  await openViec(page, {
+    columnRules: true,
+    wfWorkflows: [...WORKFLOWS, BROKEN],
+    rules: [rule(MAIN, "doing", { workflow: "wf-broken" })],
+    viec: { cards: [card("wi-a1", "doing", { repo: MAIN })] },
+  } as any);
+  await pick(repoPicker(page), /main-app/);
+  const box = await openRuleBox(page, "doing");
+  const picker = box.getByRole("combobox", { name: "Quy trình" });
+  await expect(picker).toContainText("Quy trình mới hơn");
+  await expect(box).toContainText("chưa đọc được quy trình này");
+  await expect(box.getByTestId("viec-rule-approve")).toBeDisabled();
+  await picker.click();
+  await expect(page.getByRole("option", { name: /Quy trình mới hơn/ })).toBeDisabled();
+  await page.getByRole("option", { name: "fix" }).click();
+  await expect(box.getByTestId("viec-rule-save")).toBeEnabled();
+  await picker.click();
+  await expect(page.getByRole("option")).toHaveText(["fix"]);
+});

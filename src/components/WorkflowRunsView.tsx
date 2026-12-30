@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Extension, ExtPermissions } from "@/lib/extensions";
 import { ChevronRight, LoaderCircle, Plus } from "lucide-react";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,7 @@ import {
 import { LEVELS, RunSettingsFields } from "@/components/RunSettingsFields";
 import { basename } from "@/lib/worktrees";
 import { cn } from "@/lib/utils";
+import { readable, unreadable } from "@/lib/framework";
 
 const STATE_LABEL = {
   pending: "Chưa tới",
@@ -148,6 +150,7 @@ export function WorkflowRunsView({
   const [comparing, setComparing] = useState<string | null>(null);
   // set when the comparison is left: the keyboard goes back to the button that opens it
   const toCompare = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
   /** The stage box the record was opened from: the focus stays in it when the button is gone at the close. */
   const recordStage = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -180,6 +183,17 @@ export function WorkflowRunsView({
   );
   const several = w.hosts.length > 1;
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
+  const removeUnreadable = async (hostId: string, x: { id: string; name: string }) => {
+    const ok = await confirmDialog(
+      tr("Xóa quy trình “{name}” trên {host}? Quy tắc cột, monitor và cách dùng quy trình nêu tên nó sẽ không chạy được nữa. Không hoàn tác được.", {
+        name: x.name,
+        host: hostName(hostId),
+      }),
+      { kind: "warning", okLabel: tr("Xóa") },
+    );
+    // its row, and the button that had the focus, go: the focus stays on the page; after the dialog has put it back
+    if (ok && (await w.removeWorkflow(hostId, x.id))) setTimeout(() => root.current?.focus(), 0);
+  };
   const roleName = (id: string) => fw.roles.find((r) => r.id === id)?.name ?? id;
   const run = w.detail;
   // another run was picked, or this one runs again: the comparison starts closed
@@ -349,7 +363,7 @@ export function WorkflowRunsView({
   };
 
   return (
-    <div className="flex flex-col gap-3" data-testid="workflow-runs">
+    <div ref={root} tabIndex={-1} className="flex flex-col gap-3 outline-none" data-testid="workflow-runs">
       <div className="flex items-center gap-3">
         <span className="text-xs text-muted-foreground">
           {tr("{count} lần chạy", { count: w.runs.length })}
@@ -361,7 +375,7 @@ export function WorkflowRunsView({
         <Button
           size="sm"
           className="ml-auto"
-          disabled={w.hosts.every((h) => w.workflowsOf(h.id).length === 0 && !w.needsFramework.includes(h.id))}
+          disabled={w.hosts.every((h) => readable(w.workflowsOf(h.id)).length === 0 && !w.needsFramework.includes(h.id))}
           onClick={() => setStarting(true)}
         >
           <Plus />
@@ -374,6 +388,33 @@ export function WorkflowRunsView({
           <AutomaticStopBanner key={h.id} hostId={h.id} refresh={`${epoch}|${stoppedCount(w.runs)}`} label={several ? hostName(h.id) : undefined} />
         ))}
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
+      {w.hosts
+        .filter((h) => h.state.state === "connected")
+        .flatMap((h) =>
+          w
+            .workflowsOf(h.id)
+            .filter(unreadable)
+            .map((x) => (
+              <Alert key={`${h.id}/${x.id}`} variant="warning" data-testid="unreadable-workflow">
+                <AlertDescription className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="min-w-0 flex-1 break-words">
+                    {tr("{host}: phiên bản này chưa đọc được quy trình “{name}” nên không chạy hay sửa được.", { host: hostName(h.id), name: x.name })}
+                    {x.extension && ` ${tr("Quy trình đến từ một phần mở rộng: gỡ phần mở rộng để xóa.")}`}
+                  </span>
+                  {!x.extension && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-label={tr("Xóa quy trình “{name}” trên {host}", { name: x.name, host: hostName(h.id) })}
+                      onClick={() => void removeUnreadable(h.id, x)}
+                    >
+                      {tr("Xóa")}
+                    </Button>
+                  )}
+                </AlertDescription>
+              </Alert>
+            )),
+        )}
       {w.runs.length === 0 ? (
         <Empty>
           <EmptyHeader>
@@ -890,7 +931,10 @@ export function StartDialog({
   const [hostId, setHostId] = useState(again?.hostId ?? (fixed && hosts.length === 1 ? hosts[0].id : LOCAL_HOST));
   const host = hosts.find((h) => h.id === hostId) ?? hosts[0];
   const remote = hostId !== LOCAL_HOST;
-  const workflows = workflowsOf(hostId);
+  const listed = workflowsOf(hostId);
+  const workflows = readable(listed);
+  // the one asked for, by a request or a run started again, when the host lists it but it cannot be read
+  const cannot = listed.find((x) => x.id === (fixed?.workflow ?? again?.workflow) && unreadable(x));
   const [picked, setWorkflow] = useState(again?.workflow ?? "");
   // a host has its own workflows: the one picked for another host does not carry over. A run started again whose workflow is gone picks
   // none, so another is never run with its task unseen
@@ -911,7 +955,7 @@ export function StartDialog({
   // "the least busy host changed" holds only for the folder and workflow it was said for
   const [moved, setMoved] = useState<{ text: string; for: string } | null>(null);
   const cwd = fixed ? fixed.cwd : auto ? autoCwd.trim() : remote ? remoteCwd.trim() : localCwd;
-  const least = useLeastBusy(auto, cwd, (id) => workflowsOf(id).some((x) => x.id === workflow), workflow);
+  const least = useLeastBusy(auto, cwd, (id) => readable(workflowsOf(id)).some((x) => x.id === workflow), workflow);
   useEffect(() => {
     if (auto && least.picked?.id) setHostId(least.picked.id);
   }, [auto, least.picked]);
@@ -1014,7 +1058,7 @@ export function StartDialog({
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Quy trình")}</span>
             {fixed ? (
-              <span data-testid="fixed-workflow">{workflows.find((x) => x.id === workflow)?.name ?? workflow}</span>
+              <span data-testid="fixed-workflow">{listed.find((x) => x.id === workflow)?.name ?? workflow}</span>
             ) : (
               <PickSelect
                 value={workflow}
@@ -1024,8 +1068,13 @@ export function StartDialog({
               />
             )}
             {gone && !workflow && (
-              <span className="text-xs text-state-waiting">{tr("Quy trình của lần chạy cũ không còn trên host này: chọn một quy trình khác.")}</span>
+              <span className="text-xs text-state-waiting">
+                {cannot
+                  ? tr("Phiên bản này chưa đọc được quy trình này: chọn một quy trình khác.")
+                  : tr("Quy trình của lần chạy cũ không còn trên host này: chọn một quy trình khác.")}
+              </span>
             )}
+            {fixed && cannot && <span className="text-xs text-state-waiting">{tr("Phiên bản này chưa đọc được quy trình này nên không chạy được.")}</span>}
           </div>
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Việc cần làm")}</span>
@@ -1089,7 +1138,17 @@ export function StartDialog({
             {tr("Hủy")}
           </Button>
           <Button
-            disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0 || !connected || offerImport || (auto && !least.picked?.id)}
+            disabled={
+              busy ||
+              !workflow ||
+              !cwd ||
+              !task.trim() ||
+              Object.keys(errors).length > 0 ||
+              !connected ||
+              offerImport ||
+              (auto && !least.picked?.id) ||
+              (!!fixed && !!cannot)
+            }
             onClick={() => {
               setBusy(true);
               if (!limit) localStorage.setItem(RUN_SETTINGS_KEY, JSON.stringify(set));

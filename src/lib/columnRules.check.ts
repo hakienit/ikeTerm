@@ -403,3 +403,13 @@ for (const l of conv.lines) {
 for (const s of sentences) if (!(s in en)) throw new Error(`en.ts has no line for "${s}"`);
 
 console.log("columnRules ok");
+
+// a column whose workflow the host lists but cannot read is not converted, and is not said to be missing
+{
+  const [line] = convertRules(
+    [{ id: "c", name: "Mới", role: "todo", auto: true, handler: { kind: "workflow", choice: { source: "iketerm", id: "later" } } } as never],
+    [],
+    ["later"],
+  ).lines;
+  if (line.code !== "unreadable" || !ruleLineText(line).includes("chưa đọc được")) throw new Error(`unreadable column: ${line.code}`);
+}

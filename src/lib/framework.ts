@@ -307,3 +307,13 @@ export function mergeFramework(cur: Framework, inc: Framework): Framework {
     repoSkills: { ...cur.repoSkills, ...inc.repoSkills },
   };
 }
+
+// ---- a host's list of workflows ----
+
+/** A workflow this app or the host cannot read is listed with its id, its name and no stage; no valid one has none. */
+export const unreadable = (w: { id: string; stages?: number }): boolean => w.stages === 0;
+/** Those of a list that can be picked. */
+export const readable = <T extends { id: string; stages?: number }>(list: readonly T[]): T[] => list.filter((w) => !unreadable(w));
+/** The choices of a picker: the workflows that can be read and, when the chosen one cannot, that one too, off, with why. */
+export const flowOptions = (list: readonly { id: string; name: string; stages?: number }[], chosen: string, why: string): [string, string, string?][] =>
+  list.filter((w) => !unreadable(w) || w.id === chosen).map((w) => (unreadable(w) ? [w.id, w.name, why] : [w.id, w.name]));

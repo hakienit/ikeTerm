@@ -19,6 +19,9 @@ import {
   type Framework,
   type Role,
   type FrameworkWorkflow,
+  flowOptions,
+  readable,
+  unreadable,
 } from "./framework.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -364,3 +367,22 @@ for (const [a, b] of [
   eq(workflowProblems(bad, roles), [], "they stop a save, not a run in a tab");
 }
 console.log("framework names ok");
+
+// a workflow the host lists with no stage cannot be read: it is in no picker, but the one already chosen stays in sight, off
+{
+  const flows = [
+    { id: "a", name: "A", stages: 2 },
+    { id: "b", name: "B", stages: 0 },
+  ];
+  const got = JSON.stringify([readable(flows).map((w) => w.id), unreadable({ id: "c" }), flowOptions(flows, "a", "off"), flowOptions(flows, "b", "off")]);
+  const want = JSON.stringify([
+    ["a"],
+    false,
+    [["a", "A"]],
+    [
+      ["a", "A"],
+      ["b", "B", "off"],
+    ],
+  ]);
+  if (got !== want) throw new Error(`unreadable workflows: ${got}`);
+}

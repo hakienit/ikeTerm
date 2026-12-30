@@ -6,6 +6,7 @@ import { stripTag } from "./monitor.ts";
 import { taskArgs } from "./tasks.ts";
 import type { ItemNewest, ItemCard, WorkItem } from "./viec.ts";
 import { settingsArgs, type RunSettings } from "./workflows.ts";
+import { readable } from "./framework.ts";
 
 /** Vietnamese text with `{name}` filled in; the dialog swaps in the app's translator so the text follows the app language (as `monitor.ts` does). */
 let tr = (key: string, params?: Record<string, string | number>) => (params ? key.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? "")) : key);
@@ -224,8 +225,9 @@ export function rememberGive(prefs: GivePrefs, repo: string, workflow: string | 
   }
   return next;
 }
-/** The workflows a Việc can be given to: those of an extension (their permissions limit is not copied here) and one named like the "no workflow" value are left out. */
-export const giveFlows = <T extends { id: string; extension?: string }>(all: T[]): T[] => all.filter((w) => !w.extension && w.id !== "none");
+/** The workflows a Việc can be given to: one that cannot be read, those of an extension (their permissions limit is not copied here) and one named like the "no workflow" value are left out. */
+export const giveFlows = <T extends { id: string; extension?: string; stages?: number }>(all: T[]): T[] =>
+  readable(all).filter((w) => !w.extension && w.id !== "none");
 /**
  * The route of a give: "none" (one Lượt giao) or the id of a workflow that is listed. The owner's pick wins over the remembered one; with no pick the repo's
  * remembered workflow holds when it is still listed. Never a workflow while the host cannot start it for a Việc (`cap`) or while the list is not read (null).
@@ -234,7 +236,7 @@ export function giveRoute(
   pick: string | null,
   prefs: GivePrefs,
   repo: string | null,
-  flows: { id: string; extension?: string }[] | null,
+  flows: { id: string; extension?: string; stages?: number }[] | null,
   cap: boolean,
 ): string {
   if (!cap || flows === null) return "none";

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { botInput, botTurn, ended, type BotSnapshot, type BotTurn } from "@/lib/bot";
 import { tr } from "@/lib/i18n";
+
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
+import { readable } from "./framework.ts";
 
 type HostTask = { id: string; title: string; observed: string };
 type HostGate = { id: string; kind: string; taskId: string };
@@ -17,7 +19,7 @@ async function snapshot(repos: string[]): Promise<BotSnapshot> {
   ]);
   return {
     repos,
-    workflows: workflows.map((w) => ({ id: w.id, name: w.name, description: w.description })),
+    workflows: readable(workflows).map((w) => ({ id: w.id, name: w.name, description: w.description })),
     runs: runs.map((r) => ({
       id: r.id,
       workflow: r.workflowId,

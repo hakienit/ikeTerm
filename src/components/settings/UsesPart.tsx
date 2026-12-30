@@ -35,6 +35,7 @@ import {
   type UseForm,
   type WorkflowUse,
 } from "@/lib/workflowUses";
+import { flowOptions, unreadable } from "@/lib/framework";
 
 export function UsesPart({ org, query }: { org: OrgApi; query: string }) {
   const confirmLeave = useConfirmLeave();
@@ -170,7 +171,9 @@ function UseEditor({
   const { form, base, pending } = d;
   const words = useWords(tr);
   useDraft(d.dirty, name);
-  const errors = useErrors(form, tr);
+  // a use saved before may name a workflow this version cannot read: it stays in sight, off, and is not saved again
+  const cannot = form.kind === "ikeTerm" && !!org.workflows?.some((x) => x.id === form.workflow && unreadable(x));
+  const errors = { ...useErrors(form, tr), ...(cannot && { workflow: tr("Phiên bản này chưa đọc được quy trình này: chọn một quy trình khác.") }) };
   const lock = busy || org.busy;
   const showErrors = d.dirty;
   const repos = useRepoNames(org, [form.repoId]);
@@ -191,7 +194,7 @@ function UseEditor({
   const workflowOptions = [
     ["", tr("Chọn quy trình")] as const,
     ...(form.workflow !== "" && !workflows.some((x) => x.id === form.workflow) ? [[form.workflow, form.workflow] as const] : []),
-    ...workflows.map((x) => [x.id, x.name] as const),
+    ...flowOptions(workflows, form.workflow, tr("Chưa đọc được")),
   ];
   const setFolder = (i: number, p: string) => d.set({ folders: form.folders.map((x, j) => (j === i ? p : x)) });
   const pick = async (i: number) => {
@@ -256,7 +259,7 @@ function UseEditor({
           <div className="grid content-start gap-1 text-xs text-muted-foreground">
             <span>{tr("Quy trình")}</span>
             <PickSelect label={tr("Quy trình")} value={form.workflow} disabled={lock} options={workflowOptions} onChange={(workflow) => d.set({ workflow })} />
-            {err(errors.workflow)}
+            {cannot ? <p className="text-(length:--text-caption) text-state-error">{errors.workflow}</p> : err(errors.workflow)}
           </div>
           <fieldset className="grid content-start gap-2 text-xs text-muted-foreground" disabled={lock}>
             <legend className="mb-1">{tr("Thư mục")}</legend>
