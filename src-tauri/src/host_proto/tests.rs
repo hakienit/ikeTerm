@@ -2173,7 +2173,7 @@ fn the_stage_check_examples_read_and_write_the_same_names() {
     assert_eq!(back::<super::WorkflowRun>(&run)["failedChecks"], run["failedChecks"]);
     let gate = json!({ "id": "gt-1", "taskId": "tk-1", "kind": "stage", "state": "pending", "createdAt": "2026-12-27T08:00:00Z", "run": "wr-1", "stage": "s2", "label": "Duyệt kết quả", "checkFix": { "deciding": true } });
     assert_eq!(back::<super::Gate>(&gate)["checkFix"], gate["checkFix"]);
-    for look in [json!({ "state": "absent", "roles": [], "stageChecks": false }), json!({ "state": "unreadable", "roles": [], "stageChecks": true })] {
+    for look in [json!({ "state": "absent", "roles": [], "stageChecks": false }), json!({ "state": "unreadable", "roles": [], "stageChecks": true, "graph": true, "conditions": true })] {
         assert_eq!(back::<super::HostWorkflow>(&look), look);
     }
     let put = json!({ "workflow": { "id": "wf-1", "name": "Feature", "description": "", "stages": [] }, "added": ["qa"], "kept": ["dev"] });

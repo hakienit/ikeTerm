@@ -113,6 +113,17 @@ fn host_error(code: &str, message: String) -> HostError {
     HostError { code: code.into(), message }
 }
 
+/// One entry of `graph.list`. One that cannot be read is listed as the host lists a row it cannot read (its id, its name, no stage), so it
+/// can still be deleted; with no id there is nothing to list.
+fn graph_entry(v: &Value) -> Option<WorkflowSummary> {
+    serde_json::from_value(v.clone()).ok().or_else(|| {
+        let id = v["id"].as_str()?.to_string();
+        let name = v["name"].as_str().unwrap_or(&id).to_string();
+        let extension = v["extension"].as_str().map(str::to_string);
+        Some(WorkflowSummary { id, name, description: String::new(), stages: 0, steps: 0, builtin: false, extension })
+    })
+}
+
 /// `failed` that keeps the host's code. A host of another protocol keeps the explanation `failed` gives.
 fn coded(e: crate::host::client::ClientError) -> HostError {
     use crate::host::client::ClientError::*;
@@ -1012,7 +1023,7 @@ impl LinkCore {
     /// not a broken link.
     pub fn workflow_look(&self, id: &str) -> Result<HostWorkflow, HostError> {
         let copy = self.host_copy(id)?;
-        Ok(HostWorkflow { stage_checks: self.lists(CAP_WORKFLOW_CHECKS), ..copy })
+        Ok(HostWorkflow { stage_checks: self.lists(CAP_WORKFLOW_CHECKS), conditions: self.lists(CAP_GRAPHS), ..copy })
     }
 
     fn host_copy(&self, id: &str) -> Result<HostWorkflow, HostError> {
@@ -1021,16 +1032,28 @@ impl LinkCore {
         let roles = client.call::<Value>(Command::RoleList(Empty {})).map_err(coded)?;
         let Ok(RoleListOk { roles }) = serde_json::from_value(roles) else { return Ok(unreadable) };
         let list = client.call::<WorkflowListOk>(Command::WorkflowList(Empty {})).map_err(coded)?.workflows;
-        let Some(found) = list.into_iter().find(|w| w.id == id) else { return Ok(HostWorkflow { state: "absent".into(), roles, ..Default::default() }) };
-        let got = client.call::<Value>(Command::WorkflowGet(IdRef { id: id.to_string() })).map_err(coded)?;
+        let (found, graph) = match list.into_iter().find(|w| w.id == id) {
+            Some(found) => (found, false),
+            None => match self.graphs(client).map_err(coded)?.into_iter().find(|w| w.id == id) {
+                Some(found) => (found, true),
+                None => return Ok(HostWorkflow { state: "absent".into(), roles, ..Default::default() }),
+            },
+        };
+        let get = if graph { Command::GraphGet } else { Command::WorkflowGet };
+        let got = client.call::<Value>(get(IdRef { id: id.to_string() })).map_err(coded)?;
         Ok(match serde_json::from_value::<WorkflowOk>(got) {
-            Ok(got) => HostWorkflow { state: "there".into(), workflow: Some(got.workflow), extension: found.extension, roles, ..Default::default() },
-            Err(_) => unreadable,
+            Ok(got) => HostWorkflow { state: "there".into(), workflow: Some(got.workflow), extension: found.extension, roles, graph, ..Default::default() },
+            Err(_) => HostWorkflow { graph, ..unreadable },
         })
     }
 
     pub fn workflow_put(&self, a: WorkflowPut) -> Result<WorkflowPutOk, HostError> {
-        self.put_ready()?.call::<WorkflowPutOk>(Command::WorkflowPut(a)).map_err(coded)
+        let client = self.put_ready()?;
+        // a host before conditions reads the stages without them, or refuses the frame: neither is this workflow
+        if !self.lists(CAP_GRAPHS) && a.workflow.stages.iter().any(|s| s.condition.is_some()) {
+            return Err(host_error("host_too_old", crate::lang::tr("host này chưa nhận điều kiện", "this host does not take conditions yet")));
+        }
+        client.call::<WorkflowPutOk>(Command::WorkflowPut(a)).map_err(coded)
     }
 
     pub fn check_stop(&self, a: IdRef) -> Result<(), HostError> {
@@ -1233,11 +1256,36 @@ impl LinkCore {
     }
 
     pub fn workflow_get(&self, id: &str) -> Result<Workflow, String> {
-        self.workflowed()?.call::<WorkflowOk>(Command::WorkflowGet(IdRef { id: id.to_string() })).map(|o| o.workflow).map_err(failed)
+        use crate::host::client::ClientError::{Failed, Rejected};
+        let client = self.workflowed()?;
+        let of = || IdRef { id: id.to_string() };
+        let got = match client.call::<WorkflowOk>(Command::WorkflowGet(of())) {
+            // not a stage chain: a host with graphs may hold it as one
+            Err(Rejected(b) | Failed(b)) if b.code == ErrorCode::NotFound && self.lists(CAP_GRAPHS) => client.call(Command::GraphGet(of())),
+            got => got,
+        };
+        got.map(|o| o.workflow).map_err(failed)
     }
 
     pub fn workflow_list(&self) -> Result<Vec<WorkflowSummary>, String> {
-        self.workflowed()?.call::<WorkflowListOk>(Command::WorkflowList(Empty {})).map(|o| o.workflows).map_err(failed)
+        let client = self.workflowed()?;
+        let mut all = client.call::<WorkflowListOk>(Command::WorkflowList(Empty {})).map_err(failed)?.workflows;
+        all.extend(self.graphs(client).map_err(failed)?);
+        Ok(all)
+    }
+
+    /// The host's graphs (`graph.list`): none from a host without the cap, and none for a caller it does not tell them. Read one at a time:
+    /// an entry this build cannot read is that one entry, never the whole list.
+    fn graphs(&self, client: &HostClient) -> Result<Vec<WorkflowSummary>, crate::host::client::ClientError> {
+        use crate::host::client::ClientError::{Failed, Rejected};
+        if !self.lists(CAP_GRAPHS) {
+            return Ok(vec![]);
+        }
+        let got = match client.call::<Value>(Command::GraphList(Empty {})) {
+            Err(Rejected(b) | Failed(b)) if b.code == ErrorCode::Forbidden => return Ok(vec![]),
+            got => got?,
+        };
+        Ok(got["workflows"].as_array().into_iter().flatten().filter_map(graph_entry).collect())
     }
 
     pub fn wfrun_delete(&self, id: &str) -> Result<(), String> {
@@ -1275,6 +1323,8 @@ impl LinkCore {
         if !self.lists(CAP_WORKFLOW_CHECKS) {
             fi.workflows.retain(|w| w.stages.iter().all(|s| s.checks.is_empty()));
         }
+        // `framework.import` writes stage chains, and a stage chain takes no condition: a workflow with one stays here, whatever the host
+        fi.workflows.retain(|w| w.stages.iter().all(|s| s.condition.is_none()));
         self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)
     }
 
@@ -4942,6 +4992,84 @@ mod tests {
         remote.handle(Event::Checks { folder: "/private/tmp/A/".into() });
         assert_eq!(page.0.lock().unwrap().as_slice(), [("checks-changed".to_string(), json!({ "hostId": "host-2", "folder": "/private/tmp/A/" }))]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V5-6 (16.4; AC29, AC38): what the Desktop asks of a host with graphs, and of one without.
+    #[test]
+    fn a_graph_is_listed_read_and_put_only_on_a_host_that_has_the_cap() {
+        let flow = json!({ "id": "wf-1", "name": "F", "description": "", "stages": [] });
+        let graph = json!({ "id": "wf-g", "name": "G", "description": "", "stages": [{ "id": "s", "name": "S", "arrangement": "sequence", "mode": "auto", "steps": [], "condition": { "fact": "stage", "stage": "r", "is": "ran" } }] });
+        let row = |id: &str| json!({ "id": id, "name": id, "description": "", "stages": 1, "steps": 1, "builtin": false });
+        let answer = |graphs: Result<Value, ErrorCode>| {
+            let (flow, graph) = (flow.clone(), graph.clone());
+            move |cmd: &str, args: &Value| {
+                let no = |code: ErrorCode, message: &str| Err(ErrorBody { code, message: message.into(), host_proto: None });
+                Ok(match cmd {
+                    "role.list" => json!({ "roles": [] }),
+                    "workflow.list" => json!({ "workflows": [row("wf-1")] }),
+                    "graph.list" => match &graphs {
+                        Ok(rows) => json!({ "workflows": rows }),
+                        Err(code) => return no(*code, "no graphs"),
+                    },
+                    "workflow.get" if args["id"] == "wf-1" => json!({ "workflow": flow }),
+                    "graph.get" if args["id"] == "wf-g" => json!({ "workflow": graph }),
+                    "graph.get" if args["id"] == "wf-later" => json!({ "workflow": { "id": "wf-later", "somethingNewer": 1 } }),
+                    "graph.get" if args["id"] == "wf-torn" => return no(ErrorCode::Internal, "a row that cannot be read"),
+                    "workflow.get" | "graph.get" => return no(ErrorCode::NotFound, "no workflow"),
+                    "workflow.put" => json!({ "workflow": flow, "added": [], "kept": [] }),
+                    _ => json!({ "roles": 0, "workflows": 1 }),
+                })
+            }
+        };
+        // a later host's entry, and one with nothing to name it, between two this build reads
+        let rows = json!([row("wf-g"), { "id": "wf-later", "name": "Later", "extension": "acme.x", "stages": { "of": "another kind" } }, { "name": "no id" }, row("wf-h"), row("wf-torn")]);
+        let put = |w: &Value| serde_json::from_value::<WorkflowPut>(json!({ "workflow": w, "roles": [], "seen": null })).unwrap();
+        let import = || serde_json::from_value::<FrameworkImport>(json!({ "roles": [], "workflows": [flow, graph] })).unwrap();
+        let sent = |heard: &Mutex<Vec<Value>>, cmd: &str| heard.lock().unwrap().iter().filter(|f| f["cmd"] == cmd).map(|f| f["args"].clone()).collect::<Vec<_>>();
+        let ids = |core: &LinkCore| core.workflow_list().unwrap().into_iter().map(|w| w.id).collect::<Vec<_>>();
+        let caps = [CAP_TASKS, CAP_WORKFLOWS, CAP_WORKFLOW_PUT, CAP_GRAPHS];
+
+        let (d, heard) = fake_host("graphs-new", &caps, answer(Ok(rows.clone())));
+        let new = linked_to(&d);
+        assert_eq!(ids(&new), ["wf-1", "wf-g", "wf-later", "wf-h", "wf-torn"]);
+        let later = new.workflow_list().unwrap().remove(2);
+        assert_eq!((later.name.as_str(), later.stages, later.steps, later.extension.as_deref()), ("Later", 0, 0, Some("acme.x")));
+        assert_eq!(new.workflow_get("wf-1").unwrap().name, "F");
+        assert!(sent(&heard, "graph.get").is_empty(), "a stage chain is asked for once");
+        assert!(new.workflow_get("wf-g").unwrap().stages[0].condition.is_some());
+        assert_eq!(new.workflow_get("wf-none").unwrap_err(), "no workflow");
+        // a row the host lists and cannot read: its sentence, never "there is none"
+        assert_eq!(new.workflow_get("wf-torn").unwrap_err(), "a row that cannot be read");
+        let torn = new.workflow_look("wf-torn").unwrap_err();
+        assert_eq!((torn.code.as_str(), torn.message.as_str()), ("internal", "a row that cannot be read"));
+        let look = |core: &LinkCore, id: &str| {
+            let got = serde_json::to_value(core.workflow_look(id).unwrap()).unwrap();
+            (got["state"].as_str().unwrap().to_string(), got.get("graph").cloned(), got.get("conditions").cloned())
+        };
+        let said = |state: &str, graph: bool, conditions: bool| (state.to_string(), graph.then_some(json!(true)), conditions.then_some(json!(true)));
+        assert_eq!(look(&new, "wf-1"), said("there", false, true));
+        assert_eq!(look(&new, "wf-g"), said("there", true, true));
+        assert_eq!(look(&new, "wf-later"), said("unreadable", true, true));
+        assert_eq!(look(&new, "wf-none"), said("absent", false, true));
+        new.workflow_put(put(&graph)).unwrap();
+        assert_eq!(sent(&heard, "workflow.put")[0]["workflow"]["stages"][0]["condition"]["fact"], "stage");
+        new.framework_import(import()).unwrap();
+        assert_eq!(sent(&heard, "framework.import")[0]["workflows"].as_array().unwrap().len(), 1, "a stage chain takes no condition");
+
+        let (d, heard) = fake_host("graphs-old", &caps[..3], answer(Ok(rows)));
+        let old = linked_to(&d);
+        assert_eq!(ids(&old), ["wf-1"]);
+        assert_eq!(old.workflow_get("wf-g").unwrap_err(), "no workflow");
+        assert_eq!(look(&old, "wf-g"), said("absent", false, false));
+        assert_eq!(old.workflow_put(put(&graph)).unwrap_err().code, "host_too_old");
+        assert!(sent(&heard, "workflow.put").is_empty() && sent(&heard, "graph.list").is_empty() && sent(&heard, "graph.get").is_empty());
+        old.workflow_put(put(&flow)).unwrap();
+
+        // a caller the host does not tell its graphs has the stage chains; any other refusal is said
+        let (d, _) = fake_host("graphs-forbidden", &caps, answer(Err(ErrorCode::Forbidden)));
+        assert_eq!(ids(&linked_to(&d)), ["wf-1"]);
+        let (d, _) = fake_host("graphs-broken", &caps, answer(Err(ErrorCode::Internal)));
+        assert_eq!(linked_to(&d).workflow_list().unwrap_err(), "no graphs");
     }
 
     /// V4-5 and V4-6: the forwards of "Lưu lên host" and of the question before "Xong".

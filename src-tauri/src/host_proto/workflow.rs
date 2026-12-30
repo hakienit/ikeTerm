@@ -828,4 +828,10 @@ pub struct HostWorkflow {
     /// That host takes a workflow with stage checks (`workflow.checks`). Filled by the forward from what the host lists; none does before R10.
     #[serde(default)]
     pub stage_checks: bool,
+    /// The host's copy is a graph. Filled by the forward; no key where it is not one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub graph: bool,
+    /// That host takes a workflow with conditions (`graphs`). Filled as `stage_checks` is; no key where it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conditions: bool,
 }

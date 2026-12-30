@@ -13,12 +13,12 @@ pub(super) fn ran_before(stages: &[RunStage], si: usize) -> Option<&RunStage> {
     stages[..si].iter().rev().find(|s| !s.passed_over)
 }
 
-/// The severities as an answer writes them, gravest first: the order of `FindingSeverity`.
 /// The host's log, when the store did not take or give what a condition needs. No reason: it may hold a path or a command.
 fn not_judged() {
     eprintln!("conditions: a stage could not be judged; it is tried again");
 }
 
+/// The severities as an answer writes them, gravest first: the order of `FindingSeverity`.
 const SEVERITIES: [&str; 4] = ["blocker", "high", "medium", "low"];
 
 fn by_word(holds: bool, word: &str) -> ConditionResult {
@@ -67,6 +67,7 @@ impl Tasks {
                 None => missing("unreadable"),
                 // a store that cannot be read decides nothing
                 Some(Err(_)) => {
+                    not_judged();
                     self.kick_later(&run.id);
                     return Err(Flow::Wait);
                 }
