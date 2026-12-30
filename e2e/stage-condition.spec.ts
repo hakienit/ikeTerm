@@ -381,7 +381,9 @@ test("AC31: a condition with nothing to judge says why and that the stage ran, n
   }
 });
 
-const PASSED = runStage("review", "Soát mã", "skipped", { passedOver: true });
+// with the host's own note, on the stage and on its step, as `wfstage_condition` writes it
+const NOTE = "the condition is not true";
+const PASSED = runStage("review", "Soát mã", "skipped", { passedOver: true, note: NOTE, steps: [{ id: "a", role: "dev", state: "skipped", note: NOTE }] });
 const AFTER_FAILURE = runStage("after", "Gửi", "skipped");
 
 test("AC32: a passed-over stage reads as skipped by its condition, and one skipped after a failure does not", async ({ page }) => {
@@ -393,8 +395,10 @@ test("AC32: a passed-over stage reads as skipped by its condition, and one skipp
         [{ stage: "review", condition: CHECK, result: { holds: false, word: "failed" } }],
       ),
     },
+    wfTexts: { "wr-1": { "review:a": { state: "ok", note: { text: NOTE } } } },
   });
   await expect(view.getByTestId("run-stage-review")).toContainText(PASSED_OVER);
+  await expect(view.getByTestId("run-stage-review")).not.toContainText(NOTE);
   // a passed-over stage counts as done (16.3, 16.6): it and the one that succeeded, of the four
   await expect(view.getByTestId("run-wr-1")).toContainText("2/4");
   await expect(view.getByTestId("run-stage-after")).toContainText("Đã bỏ qua");
@@ -407,6 +411,10 @@ test("AC32: a passed-over stage reads as skipped by its condition, and one skipp
   const at = await open(view, "review:a");
   await expect(at).toContainText("Điều kiện không đúng.");
   await expect(at).toContainText("Đã đọc: kiểm tra không đạt");
+  await expect.poll(async () => (await callsTo(page, "host_wfrun_node_text")).length).toBeGreaterThan(0);
+  await expect(at).not.toContainText("Đang đọc…");
+  await expect(at).not.toContainText("Ghi chú");
+  await expect(at).not.toContainText(NOTE);
 });
 
 test("AC32: the comparison of two runs says which run passed the stage over, and gives that run no figure for it", async ({ page }) => {

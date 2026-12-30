@@ -14,6 +14,11 @@ export type Condition =
   | { fact: "check"; check: string; is: "passed" | "not_passed" };
 export type Fact = Condition["fact"];
 
+/** The host's own note on a stage passed over by its condition, and on its steps, as `wfstage_condition` writes it. */
+const PASSED_OVER_NOTE = "the condition is not true";
+/** A note of a run's stage, step or node, to show: not the one the page already says beside it, in its own words. */
+export const shownNote = (note: string | null | undefined): string | undefined => (note && note !== PASSED_OVER_NOTE ? note : undefined);
+
 /** What one run read for a condition (16.4). `word`: of the tables of 16.6; `missing`: there was nothing to judge, and the stage ran. */
 export type ConditionResult = { holds: boolean; count?: number; word?: string; missing?: true };
 /** A stage of a run that has a condition; no `result`: not judged yet. */

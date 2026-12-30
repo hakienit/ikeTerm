@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { shownNote } from "@/lib/condition";
 import type { Extension, ExtPermissions } from "@/lib/extensions";
 import { ChevronRight, LoaderCircle, Plus } from "lucide-react";
 import { confirmDialog } from "@/components/ConfirmHost";
@@ -309,13 +310,13 @@ export function WorkflowRunsView({
             </Badge>
           </span>
         </div>
-        {(s.steps.length > 0 || s.note || (records && !!s.checkFixes?.length)) && (
+        {(s.steps.length > 0 || shownNote(s.note) || (records && !!s.checkFixes?.length)) && (
           <div className="border-t px-2.5 py-1.5">
             {s.steps.map((p) => (
               <div key={p.id} className="flex items-baseline gap-2 py-1 text-xs">
                 <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[stepLook(p.state).tone])} />
                 <span className="min-w-28 font-medium">{roleName(p.role)}</span>
-                <span className="flex-1 text-muted-foreground">{p.note ?? tr(stepLook(p.state).label)}</span>
+                <span className="flex-1 text-muted-foreground">{shownNote(p.note) ?? tr(stepLook(p.state).label)}</span>
                 {records && p.task && <RecordButton what={roleName(p.role)} id={p.task} onOpen={(el) => openRecord(p.task!, el)} />}
               </div>
             ))}
@@ -344,7 +345,7 @@ export function WorkflowRunsView({
                 <CollapsibleContent>{loop.before.map(loopRow)}</CollapsibleContent>
               </Collapsible>
             )}
-            {s.note && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
+            {shownNote(s.note) && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
           </div>
         )}
         {run && (

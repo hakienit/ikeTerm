@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { duration } from "@/lib/checks";
-import { conditionText, namesOf, resultText, type RunCondition } from "@/lib/condition";
+import { conditionText, namesOf, resultText, type RunCondition, shownNote } from "@/lib/condition";
 import { tr } from "@/lib/i18n";
 import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
 import { figure, nodeSum } from "@/lib/runCompare";
@@ -260,9 +260,9 @@ export function RunNodePanel({ hostId, run, node, condition, roles, ids, history
               <Plain label={tr("Lỗi")} text={answer.failure} />
             </Part>
           )}
-          {answer.note && (
+          {shownNote(answer.note?.text) && (
             <Part title={tr("Ghi chú")}>
-              <Plain label={tr("Ghi chú")} text={answer.note} />
+              <Plain label={tr("Ghi chú")} text={answer.note!} />
             </Part>
           )}
         </>
