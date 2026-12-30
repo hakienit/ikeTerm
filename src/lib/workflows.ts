@@ -3,6 +3,7 @@
 import { clearName, nameKey, nameProblems, workflowProblems, type Binding, type Framework, type FrameworkWorkflow, type Role } from "./framework.ts";
 import { pushOpen } from "./pushGate.ts";
 import type { Tr } from "./automaticStop.ts";
+import { cleanCondition } from "./condition.ts";
 import { visible } from "./transcript.ts";
 import type { Gate, Limits, Permissions, StageState, StepState } from "./tasks.ts";
 import type { CheckState } from "@/types";
@@ -30,6 +31,8 @@ export type LoopTask = { step: string; round: number; task: string };
 export type StageCheck = { name: string; state: CheckState | "never" | "stale"; id?: string; exitCode?: number; flagged?: string[]; fenced?: false };
 
 export type RunStage = {
+  /** Skipped because its condition was not true (16.4). */
+  passedOver?: true;
   id: string;
   name: string;
   state: StageState;
@@ -103,6 +106,9 @@ export type HostWorkflow = {
   extension?: string;
   roles: Role[];
   stageChecks?: boolean;
+  /** The host's copy is a graph, and it takes conditions (cap `graphs`): the app fills both, as it does `stageChecks` (16.4). */
+  graph?: boolean;
+  conditions?: boolean;
 };
 /** `host_workflow_put`: the ids of the roles the host added, and of those it keeps as it has them. */
 export type WorkflowPutOk = { workflow: FrameworkWorkflow; added: string[]; kept: string[] };
@@ -172,6 +178,7 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
         // the host refuses a field it does not know (an older one): send it only when on
         ...(s.push ? { push: true } : {}),
         ...(s.checks?.length ? { checks: s.checks } : {}),
+        ...(s.condition ? { condition: cleanCondition(s.condition) } : {}),
       })),
     });
   return { roles: fw.roles.map(role), workflows: fw.workflows.map(workflow) };
@@ -179,7 +186,7 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
 
 /**
  * The part of the Framework a host takes: one role or workflow it refuses would cost the whole `framework_import`. `left` is the ids of the
- * workflows that stay here.
+ * workflows that stay here; `conditional` those that have a condition, which only "Lưu lên host" carries (16.8).
  */
 export function importable(fw: Pick<Framework, "roles" | "workflows">) {
   const seen = new Set<string>();
@@ -189,20 +196,22 @@ export function importable(fw: Pick<Framework, "roles" | "workflows">) {
     seen.add(key);
     return true;
   });
+  const conditional = workflows.filter((w) => w.stages.some((s) => s.condition));
   return {
     roles: fw.roles.filter((r) => clearName(r.name)),
-    workflows,
+    workflows: workflows.filter((w) => !conditional.includes(w)),
     left: fw.workflows.filter((w) => !workflows.includes(w)).map((w) => w.id),
+    conditional: conditional.map((w) => w.id),
   };
 }
 
 /** What a hand-over to `hostId` left here, by workflow id: those the host would refuse, and those with stage checks it did not take. */
-export type Stayed = { hostId: string; refused: string[]; checked: string[] };
+export type Stayed = { hostId: string; refused: string[]; checked: string[]; conditional: string[] };
 
 /** `took`: how many workflows the host answered it took; fewer than were sent are those the forward keeps from a host without `workflow.checks`. */
 export function stayedFrom(hostId: string, take: ReturnType<typeof importable>, took = take.workflows.length): Stayed {
   const checked = took < take.workflows.length ? take.workflows.filter((w) => w.stages.some((s) => s.checks?.length)).map((w) => w.id) : [];
-  return { hostId, refused: take.left, checked };
+  return { hostId, refused: take.left, checked, conditional: take.conditional };
 }
 
 /** What to say now, or null. A workflow the host holds (`held`) or the Framework no longer has is not named; a name is the Framework's now. */
@@ -214,9 +223,11 @@ export function leftHere(tr: Tr, stayed: Stayed, fw: Pick<Framework, "workflows"
       .join(", ");
   const refused = names(stayed.refused);
   const checked = names(stayed.checked);
+  const conditional = names(stayed.conditional);
   const said = [
     refused && tr("Chưa chuyển lên host vì host không nhận: {names}. Sửa trong Framework rồi lưu lên host.", { names: refused }),
     checked && tr("Chưa chuyển lên host vì host chưa nhận giai đoạn có kiểm tra: {names}.", { names: checked }),
+    conditional && tr('Chưa chuyển lên host vì có điều kiện: {names}. Dùng "Lưu lên host" ở từng quy trình.', { names: conditional }),
   ];
   return said.filter(Boolean).join(" ") || null;
 }
@@ -375,7 +386,8 @@ export type AgainRun = { hostId: string; workflow: string; task: string; cwd: st
 
 /** What going on from the failed step runs again (IKE-233): the first stage that did not succeed, and its steps that did not. */
 export function resumeFrom(run: Pick<WorkflowRun, "stages">): { stage: RunStage; steps: RunStage["steps"] } | null {
-  const stage = run.stages.find((s) => s.state !== "succeeded");
+  // a passed-over stage is not run again, as the host leaves it
+  const stage = run.stages.find((s) => s.state !== "succeeded" && !s.passedOver);
   return stage ? { stage, steps: stage.steps.filter((p) => p.state !== "succeeded") } : null;
 }
 
@@ -411,7 +423,9 @@ export function waitingFor(run: WorkflowRun, gates: Gate[]): Waiting[] {
 
 /** How far a run is: stages that succeeded of all of them. */
 export const progress = (run: Pick<WorkflowRun, "stages" | "progress">) =>
-  run.stages.length ? { done: run.stages.filter((s) => s.state === "succeeded").length, total: run.stages.length } : (run.progress ?? { done: 0, total: 0 });
+  run.stages.length
+    ? { done: run.stages.filter((s) => s.state === "succeeded" || s.passedOver).length, total: run.stages.length }
+    : (run.progress ?? { done: 0, total: 0 });
 
 /** The short line a run's row says about how it ran: the level of its permissions, then the model when one was set. None for a run from before this was kept. */
 export function howShort(s?: StartedWith): { level: PermLevel | "default" | "custom"; model?: string } | null {

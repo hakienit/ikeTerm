@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/workflowPut.check.ts
 import { en } from "./en.ts";
 import { withChecks, type FrameworkWorkflow, type Stage } from "./framework.ts";
-import { fillLook, hostLine, putArgs, putChanges, putLines, putRoles, sameWorkflow, type HostLook } from "./workflowPut.ts";
+import { fillLook, hostLine, noConditions, putArgs, putChanges, putLines, putRoles, sameWorkflow, type HostLook } from "./workflowPut.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -142,5 +142,61 @@ const every = putLines(
 );
 eq([every.length, every.filter((l) => l.warn).map((l) => l.text)], [9, ["Giai đoạn {stage} không còn cần kiểm tra {name}.|S,t⟨U+200B⟩"]], "a line for each");
 eq(putLines(say, putChanges(mine, theirs), { added: [], kept: [] }, mine.name), [], "nothing changes, nothing listed");
+
+// a condition, and what a graph on the host changes (16.4, 16.8)
+{
+  const plain = (id: string, more: Partial<Stage> = {}): Stage => ({ ...stage(id, id), fixLoop: null, ...more });
+  const team = [{ id: "dev", name: "Dev" }];
+  const when: Stage["condition"] = { fact: "stage", stage: "s1", is: "ran" };
+  const flow = wf([plain("s1"), plain("s2", { condition: when })]);
+  const reordered = wf([plain("s1"), plain("s2", { condition: { is: "ran", stage: "s1", fact: "stage" } })]);
+  eq(sameWorkflow(flow, reordered), true, "the keys of a condition in any order");
+  eq(sameWorkflow(flow, wf([plain("s1"), plain("s2")])), false, "a condition is a difference");
+  eq((putArgs(flow, [], undefined).workflow as unknown as FrameworkWorkflow).stages[1].condition, when, "it is sent");
+  eq("condition" in (putArgs(flow, [], undefined).workflow as unknown as FrameworkWorkflow).stages[0], false, "none is no key");
+
+  const look = (more: object) => ({ look: { state: "absent" as const, roles: [], ...more } });
+  eq(hostLine(look({ conditions: true }), flow, false, team).put, true, "a host with the cap takes it");
+  eq(
+    [hostLine(look({}), flow, false, team).put, hostLine(look({}), flow, false, team).key?.startsWith("Host này chưa nhận")],
+    [false, true],
+    "one without does not",
+  );
+  eq(hostLine(look({}), wf([plain("s1")]), false, team).put, true, "and takes a workflow with none");
+  eq(hostLine(look({ conditions: true }), flow, false, team, 200).blocked, undefined, "200 nodes are taken");
+  const big = hostLine(look({ conditions: true }), flow, false, team, 201);
+  eq([big.blocked?.includes("Điều kiện chỉ dùng được"), big.params], [true, { n: "201" }], "201 are not, and the number is said");
+  const kept = hostLine(look({ conditions: true, graph: true }), wf([plain("s1")]), false, team, 201);
+  eq(kept.blocked?.includes("Trên host quy trình này là sơ đồ"), true, "a graph stays one after its last condition");
+  eq(hostLine(look({ conditions: true }), wf([plain("s1")]), false, team, 201).blocked, undefined, "a stage chain has no limit");
+  eq(hostLine(look({ conditions: true }), flow, true, team, 201).blocked, "Lưu quy trình trước khi lưu lên host.", "unsaved is said first");
+
+  const manual = wf([plain("s1", { mode: "manual", arrangement: "parallel", fixLoop: { fixer: "fix", max: 2 } }), plain("s2", { condition: when })]);
+  const asGraph = wf([plain("s1", { mode: "manual" }), plain("s2", { condition: when })]);
+  eq([sameWorkflow(manual, asGraph), sameWorkflow(manual, asGraph, true)], [false, true], "what a graph does not keep is no difference");
+  eq([putChanges(flow).becomesGraph, putChanges(flow).flattened], [true, undefined], "the first time");
+  eq(putChanges(flow, flow, true).becomesGraph, undefined, "asked once only");
+  eq(
+    putChanges(manual, asGraph, true),
+    { name: false, description: false, added: [], removed: [], moved: [], changed: [], unchecked: [], flattened: true },
+    "the loss is said, and no change",
+  );
+  const lines = putLines((key) => key, putChanges(manual), { added: [], kept: [] }, manual.name);
+  eq(
+    [lines[0].text.startsWith("Quy trình này sẽ không hiện"), lines[1].text.startsWith("Giai đoạn chờ người"), lines[0].warn, lines[1].warn],
+    [true, true, true, true],
+    "both first, and they stand out",
+  );
+
+  const under = [null, look({ conditions: true }), look({}), { code: "internal", message: "busy" }].map((r) => noConditions(r));
+  eq(
+    under,
+    ["Đang đọc…", undefined, "Host trên máy này chưa xét được điều kiện của giai đoạn.", "Chưa đọc được host trên máy này."],
+    "a host still read, or one that failed, is not called an old one",
+  );
+
+  const read = fillLook({ state: "absent", roles: [], conditions: true, graph: true });
+  eq([read.conditions, read.graph], [true, true], "the two caps are read");
+}
 
 console.log("workflowPut ok");

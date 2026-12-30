@@ -23,7 +23,7 @@ import { stoppedBySwitch, stoppedCount, words as stopWords } from "@/lib/automat
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
-import { CheckFixNote, StageChecks } from "@/components/StageChecks";
+import { CheckFixNote, PassedOverNote, StageChecks } from "@/components/StageChecks";
 import { PUSH_FOOT, pushOpen, pushStatus } from "@/lib/pushGate";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
 import { useHasRecords } from "@/lib/useTranscript";
@@ -107,7 +107,8 @@ function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
           key={s.id}
           className={cn(
             "h-1.5 flex-1 rounded-full",
-            s.state === "succeeded"
+            // passed over is done, as in the count beside the bar
+            s.state === "succeeded" || s.passedOver
               ? "bg-state-busy"
               : s.state === "failed" || s.state === "defects_left"
                 ? "bg-state-error"
@@ -215,6 +216,7 @@ export function WorkflowRunsView({
           <span>
             {tr("Giai đoạn này cần bạn duyệt trước khi đi tiếp:")} {gate.label && <b>{gate.label}</b>}
             <CheckFixNote fix={w.gatesOf(run!.hostId).find((g) => g.id === gate.gate)?.checkFix} />
+            <PassedOverNote stages={w.gatesOf(run!.hostId).find((g) => g.id === gate.gate)?.passedOver} />
           </span>
           <span className="ml-auto flex gap-1.5">
             <Button size="xs" variant="outline" onClick={() => void w.decide(run?.hostId ?? LOCAL_HOST, gate.gate, false)}>
@@ -289,7 +291,7 @@ export function WorkflowRunsView({
             {s.round > 0 && <Badge variant="outline">{tr("Vòng sửa {count}", { count: s.round })}</Badge>}
             <Badge variant={at.waiting ? "waiting" : stepLook(s.state).tone}>
               {spin(!at.waiting && s.state === "running")}
-              {at.waiting ? tr("Chờ bạn") : tr(stepLook(s.state).label)}
+              {at.waiting ? tr("Chờ bạn") : s.passedOver ? tr("Đã bỏ qua (điều kiện không đúng)") : tr(stepLook(s.state).label)}
             </Badge>
           </span>
         </div>

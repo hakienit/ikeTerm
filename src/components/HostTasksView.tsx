@@ -1,6 +1,7 @@
 import { failureWords } from "@/lib/transcript";
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import { PassedOverNote } from "@/components/StageChecks";
 import { Badge } from "@/components/ui/badge";
 import { ChecksPart } from "@/components/ChecksPart";
 import { Button } from "@/components/ui/button";
@@ -186,6 +187,7 @@ export function HostTasksView({
           <AlertDescription className="flex items-center gap-3 text-xs">
             <span>
               {tr(gateLabel(g.kind))}: <b>{w.allTasks?.find((t) => t.id === g.taskId)?.title ?? g.taskId}</b>
+              <PassedOverNote stages={g.passedOver} />
             </span>
             <span className="ml-auto flex shrink-0 gap-1.5">
               <Button size="xs" variant="outline" onClick={() => void w.decide(g.id, false)}>

@@ -17,6 +17,15 @@ import type { CheckResults, CheckRun } from "@/types";
 
 const muted = "text-xs break-words text-muted-foreground";
 
+/** The stages whose condition was not true, said where a person approves what comes after them (AC69). */
+export function PassedOverNote({ stages }: { stages: Gate["passedOver"] }) {
+  return stages?.map((stage, i) => (
+    <span key={i} className="block break-words text-muted-foreground" data-testid="gate-passed-over">
+      {tr("Đã bỏ qua: {stage} (điều kiện không đúng)", { stage: visible(stage) })}
+    </span>
+  ));
+}
+
 export function CheckFixNote({ fix }: { fix: Gate["checkFix"] }) {
   if (!fix) return null;
   return (

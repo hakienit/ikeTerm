@@ -5,6 +5,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { fillChecks } from "./checks";
 import { hostArgs } from "./hostMonitors";
 import { asHostError } from "./viec";
+import type { FrameworkWorkflow } from "./framework";
+import { hostImport } from "./workflows";
 import { fillLook, type HostLook } from "./workflowPut";
 
 export type HostLookApi = { read: HostLook; again: () => Promise<HostLook>; retry: () => void };
@@ -41,4 +43,19 @@ export function useCheckNames(on: boolean): string[] {
     );
   }, [on]);
   return names;
+}
+
+/** How many nodes the workflow's graph would have. Unknown while it is not asked, and when the command cannot read the draft. */
+export function useNodeCount(workflow: FrameworkWorkflow, wanted: boolean): number | undefined {
+  const [count, setCount] = useState<number>();
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    invoke<number>("workflow_nodes", { workflow: hostImport({ roles: [], workflows: [workflow] }).workflows[0] }).then(
+      (n) => live && setCount(n),
+      () => live && setCount(undefined),
+    );
+    return () => void (live = false);
+  }, [workflow, wanted]);
+  return wanted ? count : undefined;
 }

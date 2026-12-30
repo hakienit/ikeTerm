@@ -71,6 +71,8 @@ export type Gate = {
   push?: PushGate;
   /** A fixer of the stage's checks changed files after the steps. `deciding`: one of them decides what a check runs. */
   checkFix?: { deciding: boolean };
+  /** The stages passed over since the last approval before this one, by name (AC69). */
+  passedOver?: string[];
 };
 
 export type PushCommit = { hash: string; subject: string; author: string };

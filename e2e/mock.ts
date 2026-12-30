@@ -15,9 +15,12 @@ export type Fake = {
   gateRules?: string | null;
   /**
    * V4-5 (13.6): the workflows each host holds, by host id (`local` for this machine). A host that is absent takes no workflow from the editor
-   * (`host_too_old`). `stageChecks`: it lists `workflow.checks` too. `refuse` / `fail` / `lose` / `delay` act on the next look or put.
+   * (`host_too_old`). `stageChecks`: it lists `workflow.checks` too; `conditions`: it takes a stage condition (V5-6, 16.4);
+   * `graph`: its copy is a graph, as it is once a put had a condition. `refuse` / `fail` / `lose` / `delay` act on the next look or put.
    */
   hostCopies?: Record<string, Record<string, any>>;
+  /** What `workflow_nodes` answers: how many nodes the graph of the workflow would have. The count itself is the Rust test's. */
+  workflowNodes?: number;
   /** ikeTerm's saved framework, as the JSON text `framework_load` answers. Absent: the first run, from the shipped set. */
   framework?: string | null;
   /** What `skill_body` answers, by `scope:name`; a skill not listed is gone. */
@@ -2352,13 +2355,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const c = copiesOf(a);
           if (c.fail) throw c.fail;
           const roles = c.roles ?? [];
-          if (c.unreadable) return { state: "unreadable", roles: [], stageChecks: !!c.stageChecks };
+          // the keys a host that lacks them does not send
+          const caps = { stageChecks: !!c.stageChecks, ...(c.conditions && { conditions: true }), ...(c.graph && { graph: true }) };
+          if (c.unreadable) return { state: "unreadable", roles: [], ...caps };
           const w = c.workflows?.[A(a).id];
-          const stageChecks = !!c.stageChecks;
           return clone(
-            w
-              ? { state: "there", workflow: w, roles, stageChecks, ...(c.extension ? { extension: c.extension } : {}) }
-              : { state: "absent", roles, stageChecks },
+            w ? { state: "there", workflow: w, roles, ...caps, ...(c.extension ? { extension: c.extension } : {}) } : { state: "absent", roles, ...caps },
           );
         },
         // like the host (13.6): a copy that is not the one the owner was shown is not overwritten, and a role it has stays
@@ -2367,6 +2369,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const { workflow, roles, seen } = A(a);
           if (c.delay) await new Promise((r) => setTimeout(r, c.delay));
           if (!c.stageChecks && workflow.stages.some((s: any) => s.checks?.length)) throw err("invalid_args", "host này chưa nhận giai đoạn có kiểm tra");
+          const conditional = workflow.stages.some((s: any) => s.condition);
+          if (!c.conditions && conditional) throw err("host_too_old", "host này chưa nhận điều kiện");
           if (c.refuse) {
             const refusal = c.refuse;
             delete c.refuse;
@@ -2376,6 +2380,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const has = new Set((c.roles ?? []).map((r: any) => r.id));
           c.roles = [...(c.roles ?? []), ...roles.filter((r: any) => !has.has(r.id))];
           c.workflows = { ...c.workflows, [workflow.id]: workflow };
+          if (conditional) c.graph = true;
           // and in the list `workflow_list` answers, as on the host
           const into = a.hostId && a.hostId !== "local" ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;
           const key = into === state ? "wfWorkflows" : "workflows";
@@ -2387,6 +2392,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const ids = (there: boolean) => roles.map((r: any) => r.id).filter((id: string) => has.has(id) === there);
           return clone({ workflow, added: ids(false), kept: ids(true) });
         },
+        workflow_nodes: () => state.workflowNodes ?? 1,
         // V4-1: the mock stores what it is sent; splitting a command and refusing it are the host's, tested in Rust
         host_check_list: (a) => {
           const c = checksOf(a);

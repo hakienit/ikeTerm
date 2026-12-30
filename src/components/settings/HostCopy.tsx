@@ -11,10 +11,10 @@ import { hostArgs } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
 import type { RemoteHost } from "@/lib/remoteHosts";
 import { visible } from "@/lib/transcript";
-import { useHostLook, type HostLookApi } from "@/lib/useHostLook";
+import { useHostLook, useNodeCount, type HostLookApi } from "@/lib/useHostLook";
 import { cn } from "@/lib/utils";
 import { asHostError } from "@/lib/viec";
-import { hostLine, putArgs, putChanges, putLines, putRoles, sameWorkflow, type PutLine } from "@/lib/workflowPut";
+import { hasCondition, hostLine, putArgs, putChanges, putLines, putRoles, sameWorkflow, type PutLine } from "@/lib/workflowPut";
 import { LOCAL_HOST, WORKFLOWS_CHANGED } from "@/lib/workflows";
 
 type Asking = { lines: PutLine[]; args: ReturnType<typeof putArgs> };
@@ -48,10 +48,13 @@ export function HostCopy({
     );
   }, []);
 
-  const line = hostLine(host.read, workflow, unsaved, roles);
+  const look = host.read && "look" in host.read ? host.read.look : undefined;
+  // only a graph has a limit, so only for one is the number asked
+  const nodes = useNodeCount(workflow, !!look?.graph || hasCondition(workflow));
+  const line = hostLine(host.read, workflow, unsaved, roles, nodes);
   // a refusal is of one saved copy, and says nothing once the host holds that copy
   const there = host.read && "look" in host.read ? host.read.look.workflow : undefined;
-  const refused = refusal?.of === workflow && !(there && sameWorkflow(workflow, there)) ? refusal.said : null;
+  const refused = refusal?.of === workflow && !(there && sameWorkflow(workflow, there, look?.graph)) ? refusal.said : null;
   const name = hosts.find((h) => h.id === hostId)?.name ?? "";
   /** The host inside a sentence; `first` when the sentence begins with it. */
   const where = (first: boolean) => (hostId !== LOCAL_HOST ? name : first ? tr("Máy này") : tr("máy này"));
@@ -64,7 +67,7 @@ export function HostCopy({
     const named = (ids: string[]) => ids.map((id) => roles.find((r) => r.id === id)?.name ?? id);
     setRefusal(null);
     setAsking({
-      lines: putLines(tr, putChanges(workflow, look.workflow), { added: named(used.added), kept: named(used.kept) }, workflow.name),
+      lines: putLines(tr, putChanges(workflow, look.workflow, look.graph), { added: named(used.added), kept: named(used.kept) }, workflow.name),
       args: putArgs(workflow, roles, look.workflow),
     });
   }
@@ -132,7 +135,7 @@ export function HostCopy({
           </Button>
         )}
       </div>
-      {line.blocked && <p className="text-muted-foreground">{tr(line.blocked)}</p>}
+      {line.blocked && <p className="text-muted-foreground">{tr(line.blocked, line.params)}</p>}
       {refused && (
         <Alert variant="error" role="alert">
           <AlertDescription className="text-xs break-words text-state-error">{visible(refused)}</AlertDescription>

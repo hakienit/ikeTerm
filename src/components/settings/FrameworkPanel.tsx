@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { HostCopy } from "@/components/settings/HostCopy";
 import { StageEditor } from "@/components/settings/StageEditor";
+import { copyStages } from "@/lib/condition";
+import { hasCondition, noConditions, tooBig } from "@/lib/workflowPut";
 import { PickSelect } from "@/components/PickSelect";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
 import {
@@ -34,7 +36,7 @@ import { AgentDefRows, AgentDefSection } from "@/components/settings/AgentDefSec
 import { SecretHint } from "@/components/settings/AgentDefForm";
 import { roleSync } from "@/lib/agentDefs";
 import { useAgentDefs, type AgentDefsApi } from "@/lib/useAgentDefs";
-import { useCheckNames, useHostLook } from "@/lib/useHostLook";
+import { useCheckNames, useHostLook, useNodeCount } from "@/lib/useHostLook";
 import { LOCAL_HOST } from "@/lib/workflows";
 
 type Kind = "workflow" | "agent";
@@ -296,7 +298,7 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
               id: newId(),
               name: copyName(x.name, fw.workflows),
               builtin: false,
-              stages: x.stages.map((s) => ({ ...s, id: newId(), steps: s.steps.map((p) => ({ ...p, id: newId() })) })),
+              stages: copyStages(x.stages, newId),
             })}
             isNew={!fw.workflows.some((w) => w.id === shownWf.id)}
             onSave={saveWf}
@@ -599,7 +601,12 @@ function WorkflowEditor({
   // required checks are offered only when this machine's host says it takes them (15.1)
   const local = useHostLook(LOCAL_HOST, initial.id);
   const offer = !!local.read && "look" in local.read && !!local.read.look.stageChecks;
-  const checks = { offer, names: useCheckNames(offer) };
+  const conditionsOff = noConditions(local.read);
+  const checks = { offer, names: useCheckNames(offer || !conditionsOff) };
+  // only a graph has a limit: a workflow with a condition, or one the host already holds as a graph
+  const graph = !!local.read && "look" in local.read && !!local.read.look.graph;
+  const nodes = useNodeCount(w, graph || hasCondition(w));
+  const big = tooBig(w, graph, nodes);
   const move = (i: number, d: -1 | 1) => setW((x) => ({ ...x, stages: moveStage(x.stages, i, d) }));
   /** Both ways of editing add a stage like this; the diagram opens it beside the canvas. */
   const addStage = (role: Role) => {
@@ -663,7 +670,17 @@ function WorkflowEditor({
         }
       />
       {view === "diagram" && addBar}
-      {view === "diagram" && <WorkflowCanvas workflow={w} roles={roles} checks={checks} onChange={setW} selected={selectedStage} onSelect={setSelectedStage} />}
+      {view === "diagram" && (
+        <WorkflowCanvas
+          workflow={w}
+          roles={roles}
+          checks={checks}
+          conditionsOff={conditionsOff}
+          onChange={setW}
+          selected={selectedStage}
+          onSelect={setSelectedStage}
+        />
+      )}
       {view === "form" && (
         <div className="grid gap-0 text-xs">
           <Card className="bg-state-shell/8 px-3 py-2 text-center font-semibold">{tr("Yêu cầu của người dùng · ticket")}</Card>
@@ -678,6 +695,7 @@ function WorkflowEditor({
                 total={w.stages.length}
                 roles={roles}
                 checks={checks}
+                conditions={{ off: conditionsOff, stages: w.stages }}
                 onChange={(patch) => setStage(i, patch)}
                 onMove={(d) => move(i, d)}
                 onDelete={() => setW({ ...w, stages: w.stages.filter((_, j) => j !== i) })}
@@ -715,6 +733,12 @@ function WorkflowEditor({
             ))}
           </ul>
         </Alert>
+      )}
+      {/* once saved, the line about the host's copy says it, beside the button it turns off */}
+      {big && (dirty || isNew) && (
+        <p role="status" className="text-xs text-state-waiting">
+          {tr(big, { n: nodes! })}
+        </p>
       )}
       <p className="text-(length:--text-caption) text-muted-foreground">
         {w.stages.map((s) => `${s.name || "?"} (${s.steps.map((st) => roleName(st.role)).join(s.arrangement === "parallel" ? " ‖ " : " → ")})`).join("  ›  ")}

@@ -528,3 +528,42 @@ test("13.6: a list read before a put and answered after the next one does not br
   await page.waitForTimeout(2000);
   await expect(row).toContainText("host tự chạy Ship 2 trong");
 });
+
+// The host answers `conditions` here, on top of the mock's copy.
+test("a stage condition: the only step left is still named, a suggested check keeps the focus, a failed read is not an old host", async ({ page }) => {
+  const step = (id: string) => ({ id, role: "dev", task: "{{task}}" });
+  const plan = { ...stage(), id: "s1", name: "Plan", steps: [step("a"), step("b")] };
+  const build = { ...stage(), id: "s2", name: "Build", condition: { fact: "findings", stage: "s1", step: "a", severity: "low", is: "at_least", n: 1 } };
+  const workflow = { id: "wf-1", name: "Ship", description: "", stages: [plan, build] };
+  await start(page, {
+    framework: JSON.stringify({ version: 1, roles: [role("dev", "Dev")], workflows: [workflow], bindings: [] }),
+    hostCopies: { local: { stageChecks: true, fail: { code: "internal", message: "store is busy" } } },
+  });
+  await page.evaluate(() => {
+    const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, ...rest: unknown[]) => Promise<object> } }).__TAURI_INTERNALS__;
+    const real = tauri.invoke;
+    tauri.invoke = async (cmd, ...rest) => {
+      if (cmd === "workflow_nodes") return 3 as unknown as object;
+      const answer = await real(cmd, ...rest);
+      return cmd === "host_workflow_look" ? { ...answer, conditions: true } : answer;
+    };
+  });
+  const region = await toEditor(page);
+  const condition = region.getByRole("group", { name: "Giai đoạn 2", exact: true }).getByRole("group", { name: "Điều kiện chạy" }).first();
+  await expect(condition).toContainText("Chưa đọc được host trên máy này.");
+  await expect(condition).not.toContainText("chưa xét được");
+  await host(page, "local", { fail: null });
+  await region.getByTestId("host-copy").getByRole("button", { name: "Thử lại" }).click();
+
+  const where = condition.getByRole("combobox", { name: "Đếm lỗi ở" });
+  await expect(where).toHaveText("Plan › Dev (1)");
+  await region.getByRole("group", { name: "Giai đoạn 1", exact: true }).getByRole("button", { name: "Bỏ bước 2" }).click();
+  await expect(where).toHaveText("Plan › Dev");
+
+  await condition.getByRole("combobox", { name: "Xét theo" }).click();
+  await page.getByRole("option", { name: "Kiểm tra", exact: true }).click();
+  await condition.getByRole("button", { name: "lint", exact: true }).press("Enter");
+  const name = condition.getByRole("textbox", { name: "Tên kiểm tra được hỏi" });
+  await expect(name).toHaveValue("lint");
+  await expect(name).toBeFocused();
+});

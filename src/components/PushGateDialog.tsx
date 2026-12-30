@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { approveProblem, branchHint, edited, pushStatus, shortHash, textProblem, type PushStatus } from "@/lib/pushGate";
 import type { Gate } from "@/lib/tasks";
 import { tr } from "@/lib/i18n";
-import { CheckFixNote } from "@/components/StageChecks";
+import { CheckFixNote, PassedOverNote } from "@/components/StageChecks";
 import { openLink } from "@/lib/useViec";
 import { safeUrl } from "@/lib/trace";
 
@@ -169,6 +169,11 @@ export function PushGateDialog({
             <TriangleAlert />
             <AlertDescription className="break-words">{p.blocked}</AlertDescription>
           </Alert>
+        )}
+        {waiting && !!gate?.passedOver?.length && (
+          <div className="text-xs" data-testid="push-gate-passed-over">
+            <PassedOverNote stages={gate.passedOver} />
+          </div>
         )}
         {waiting && gate?.checkFix && (
           <Alert variant="warning" data-testid="push-gate-check-fix">

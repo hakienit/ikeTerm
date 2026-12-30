@@ -4,13 +4,14 @@
  * No graph, however wrong, makes it throw or loop, and every node is placed once.
  */
 
+import type { RunCondition } from "./condition.ts";
 import type { Tr } from "./automaticStop.ts";
 import { duration } from "./checks.ts";
 
 // The page's mirror of 14.2 (`host_proto/run_nodes.rs`). A node's task texts are not in the answer: `wfrun.node_text` reads one node's.
 export type NodeKind = "agent" | "fork" | "join" | "loop" | "wait" | "check" | "approval" | "push";
 export type NodeState = "pending" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "defects_left" | "retry";
-export type NodeWhy = "before" | "rejected" | "gate_before" | "restarted" | "result_gate" | "not_pushed" | "nothing_to_push" | "push_failed";
+export type NodeWhy = "before" | "rejected" | "gate_before" | "restarted" | "result_gate" | "not_pushed" | "nothing_to_push" | "push_failed" | "condition";
 export type TryOutcome = "running" | "succeeded" | "failed" | "cancelled" | "limit_reached" | "lost";
 export type NodeTry = {
   execution: string;
@@ -40,7 +41,15 @@ export type RunNode = {
   gate?: { id: string; askedAt: string; decidedAt?: string; by?: string };
 };
 export type GraphEdge = { from: string; to: string };
-export type RunNodes = { run: string; roles: Record<string, string>; nodes: RunNode[]; edges: GraphEdge[]; cut?: true };
+export type RunNodes = {
+  run: string;
+  roles: Record<string, string>;
+  nodes: RunNode[];
+  edges: GraphEdge[];
+  cut?: true;
+  /** One for each stage of the run that has a condition. */
+  conditions?: RunCondition[];
+};
 export type NodeText = { text: string; left?: number; tail?: string };
 export type RunNodeText = {
   state: "ok" | "secrets_unread";
@@ -268,6 +277,7 @@ const WHY: Record<NodeWhy, string> = {
   not_pushed: "Bạn đã chọn không push.",
   nothing_to_push: "Không có gì để push.",
   push_failed: "Push không thành công.",
+  condition: "Điều kiện không đúng.",
 };
 const OUTCOMES: Record<TryOutcome, string> = {
   running: "Đang chạy",
@@ -288,6 +298,10 @@ export const whyWord = (tr: Tr, why: string): string => {
   const known = own(WHY, why);
   return known ? tr(known) : why;
 };
+/** A node's state where the reason does not stand beside it: "skipped" alone also follows a failure. */
+export const skippedWord = (tr: Tr, node: Pick<RunNode, "state" | "why">): string =>
+  node.state === "skipped" && node.why === "condition" ? tr("Đã bỏ qua (điều kiện không đúng)") : stateWord(tr, node.state).text;
+
 export const outcomeWord = (tr: Tr, outcome: string): string => {
   const known = own(OUTCOMES, outcome);
   return known ? tr(known) : outcome;

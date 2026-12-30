@@ -27,6 +27,7 @@ import {
   waitingFor,
   type RunStage,
   type WorkflowRun,
+  resumeFrom,
 } from "./workflows.ts";
 import { SEED_ROLES, SEED_WORKFLOWS } from "./frameworkSeed.ts";
 import type { Gate } from "./tasks.ts";
@@ -467,6 +468,33 @@ eq(howShort({}), { level: "default" }, "empty settings");
   eq(said(1, [odd]), `checks[${b.name}]`, "one the host holds now is no longer named");
   eq(said(1, [odd, checked]), null, "nothing is left");
   eq(leftHere(say, stayedFrom("h", take, 1), { workflows: [{ ...odd, name: "Bc" }] }), "refused[Bc]", "the name of now; a deleted one is gone");
+}
+
+// V5-6: a host's `framework_import` takes no condition: such a workflow stays, and the page says how to carry it
+{
+  const [a, b] = SEED_WORKFLOWS;
+  const stages = [
+    a.stages[0],
+    { ...b.stages[0], id: "later", name: "Later", condition: { fact: "stage" as const, stage: a.stages[0].id, is: "ran" as const } },
+  ];
+  const fw = { roles: SEED_ROLES, workflows: [{ ...a, stages }, b] };
+  const take = importable(fw);
+  eq([take.workflows.map((w) => w.id), take.conditional, take.left], [[b.id], [a.id], []], "left out, and not as refused");
+  eq(
+    leftHere((key, params) => `${key.includes("điều kiện") ? "condition" : "other"}[${params?.names}]`, stayedFrom("h", take, 1), fw),
+    `condition[${a.name}]`,
+    "said, and no check is blamed",
+  );
+}
+
+// a passed-over stage counts as done (16.3) and is not run again
+{
+  const stage = (id: string, state: string, more = {}) =>
+    ({ id, name: id, state, steps: [{ id: `p-${id}`, role: "dev", state }], ...more }) as unknown as RunStage;
+  const stages = [stage("a", "succeeded"), stage("b", "skipped", { passedOver: true }), stage("c", "failed")];
+  eq(progress({ stages }), { done: 2, total: 3 }, "done, as the list of runs counts it");
+  eq(resumeFrom({ stages })?.stage.id, "c", "not where it goes on from");
+  eq(resumeFrom({ stages: stages.slice(0, 2) }), null, "nothing left to run");
 }
 
 console.log("workflows.check: ok");

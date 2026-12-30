@@ -23,7 +23,7 @@ import {
   shortTime,
   type RunCompare as Compare,
 } from "@/lib/runCompare";
-import { nodeName, stateWord, type RunNode, type RunNodes } from "@/lib/runGraph";
+import { nodeName, skippedWord, stateWord, type RunNode, type RunNodes } from "@/lib/runGraph";
 import { useRunNodes } from "@/lib/useRunNodes";
 import { cn } from "@/lib/utils";
 import { asHostError, type HostError } from "@/lib/viec";
@@ -347,7 +347,9 @@ function CompareTable({
       <div className="flex flex-col items-start gap-1">
         {alone && <span className="text-xs text-muted-foreground">{tr("Chỉ có ở lần chạy này")}</span>}
         {named && <span>{nodeName(tr, n, graph.roles)}</span>}
-        <Badge variant={state.tone}>{state.text}</Badge>
+        <Badge variant={state.tone} className="h-auto whitespace-normal">
+          {skippedWord(tr, n)}
+        </Badge>
         <Figures node={n} />
       </div>
     );

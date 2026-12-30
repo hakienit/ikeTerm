@@ -1,3 +1,4 @@
+import { conditionProblem, type Condition } from "./condition.ts";
 import type { GateRule } from "./gates.ts";
 import { stageChecksOk } from "./checks.ts";
 import { hasHidden } from "./transcript.ts";
@@ -54,6 +55,8 @@ export type Stage = {
   push?: boolean;
   /** Names of checks of the run's repo that must read "Đạt" before the stage ends (V4-5, 13.1). Only a run on a host holds to them. */
   checks?: string[];
+  /** When the stage runs (16.1); absent: always. Only a run on a host reads it. */
+  condition?: Condition;
 };
 
 /** The stage with these required checks. None is no key, so a workflow without them keeps the hash its approvals were given for. */
@@ -165,8 +168,10 @@ export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[
   if (wf.name.trim() === "") out.push(say("Quy trình chưa có tên."));
   if (wf.stages.length === 0) out.push(say("Quy trình chưa có giai đoạn nào."));
   const seen = new Set<string>();
-  for (const s of wf.stages) {
+  for (const [at, s] of wf.stages.entries()) {
     const key = nameKey(s.name);
+    const condition = conditionProblem(wf.stages, at);
+    if (condition) out.push(`${say(condition)}: ${s.name}`);
     if (key === "") out.push(say("Có giai đoạn chưa có tên."));
     else if (seen.has(key)) out.push(`${say("Hai giai đoạn trùng tên")}: ${s.name}`);
     seen.add(key);
@@ -259,7 +264,9 @@ export const isFramework = (v: unknown): v is Framework => {
             str(s.name) &&
             Array.isArray(s.steps) &&
             s.steps.every((p) => str(p?.role) && str(p.task)) &&
-            (s.checks === undefined || (Array.isArray(s.checks) && s.checks.every(str))),
+            (s.checks === undefined || (Array.isArray(s.checks) && s.checks.every(str))) &&
+            // its shape is for `workflowProblems` to say: a bad condition must not cost the whole file
+            (s.condition === undefined || (typeof s.condition === "object" && s.condition !== null)),
         ),
     ) &&
     f.bindings.every((b) => str(b?.repo) && str(b.role) && str(b.agent))

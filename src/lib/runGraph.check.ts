@@ -11,6 +11,7 @@ import {
   startNode,
   stateWord,
   whyWord,
+  skippedWord,
   type Box,
   type NodeKind,
   type NodeState,
@@ -364,6 +365,11 @@ eq(stateWord(tr, "succeeded"), { text: "tr(Xong)", tone: "busy", spin: false }, 
 eq(stateWord(tr, "skipped").text, "tr(Đã bỏ qua)", "the word the app says");
 for (const word of ["paused|x", "toString"]) eq(stateWord(tr, word), { text: word, tone: "outline", spin: false }, "an unknown word, as it came");
 eq([whyWord(tr, "restarted"), whyWord(tr, "later|y")], ["tr(Host đã khởi động lại.)", "later|y"], "reasons");
+eq(
+  [skippedWord(tr, { state: "skipped", why: "condition" }), skippedWord(tr, { state: "skipped", why: "before" })],
+  ["tr(Đã bỏ qua (điều kiện không đúng))", "tr(Đã bỏ qua)"],
+  "a condition is told from a failure before",
+);
 eq([outcomeWord(tr, "lost"), outcomeWord(tr, "constructor")], ["tr(Mất liên lạc)", "constructor"], "outcomes");
 eq(
   sent.nodes.map((x) => nodeName(tr, x, sent.roles)),

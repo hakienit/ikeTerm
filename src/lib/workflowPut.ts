@@ -2,15 +2,26 @@
 // what the editor says about it. It compares; it does not send. Pure code: src/lib/workflowPut.check.ts runs it under node.
 import type { Tr } from "./automaticStop.ts";
 import { gateOfError } from "./checks.ts";
+import { MAX_GRAPH_NODES } from "./condition.ts";
 import { nameProblems, workflowProblems, type FrameworkWorkflow, type Role } from "./framework.ts";
 import { visible } from "./transcript.ts";
 import { hostImport, rolesOf, type HostWorkflow } from "./workflows.ts";
 
-/** A workflow as it would be sent, so a field one side leaves out or adds is no difference. `builtin` changes nothing a run does. */
-function sendable(w: FrameworkWorkflow): FrameworkWorkflow {
+/** Whether a put of this workflow, or the host's copy of it, is a graph: it has a condition, or the host holds it as one already (16.8). */
+export const hasCondition = (w: Pick<FrameworkWorkflow, "stages">): boolean => w.stages.some((s) => s.condition);
+
+/** What the host's graph does not keep of a manual stage, and the engine never used (12.4). */
+const flat = (s: FrameworkWorkflow["stages"][number]) => (s.mode === "manual" ? { ...s, arrangement: "sequence" as const, fixLoop: null } : s);
+
+/**
+ * A workflow as it would be sent, so a field one side leaves out or adds is no difference. `builtin` changes nothing a run does. `graph`: the
+ * host's copy is one, so what the way back from it loses is no difference either.
+ */
+function sendable(w: FrameworkWorkflow, graph = false): FrameworkWorkflow {
   // an empty text may come back with no key at all; filled before `hostImport`, so both sides hold their keys in one order. The host trims
   // a workflow's name
-  const whole = { ...w, name: w.name.trim(), description: w.description ?? "", stages: w.stages.map((s) => ({ ...s, gate: s.gate ?? "" })) };
+  const stages = w.stages.map((s) => ({ ...s, gate: s.gate ?? "" })).map((s) => (graph ? flat({ ...s, gate: s.gate.trim() }) : s));
+  const whole = { ...w, name: w.name.trim(), description: w.description ?? "", stages };
   const sent = hostImport({ roles: [], workflows: [whole] }).workflows[0] as unknown as FrameworkWorkflow;
   delete sent.builtin;
   return sent;
@@ -18,7 +29,8 @@ function sendable(w: FrameworkWorkflow): FrameworkWorkflow {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export const sameWorkflow = (mine: FrameworkWorkflow, theirs: FrameworkWorkflow): boolean => same(sendable(mine), sendable(theirs));
+export const sameWorkflow = (mine: FrameworkWorkflow, theirs: FrameworkWorkflow, graph = false): boolean =>
+  same(sendable(mine, graph), sendable(theirs, graph));
 
 /** The fewest ids to move so that `ids`, in our order, comes from `before`: all but a longest part already in that order. */
 function moved(before: string[], ids: string[]): string[] {
@@ -41,12 +53,18 @@ export type WorkflowChanges = {
   changed: string[];
   /** A required check that goes away, from a stage that stays or goes: each has a line of its own. */
   unchecked: { stage: string; check: string }[];
+  /** The put turns the host's copy into a graph: an older ikeTerm no longer lists it (AC29). */
+  becomesGraph?: true;
+  /** A manual stage has an arrangement or a fix loop that a graph does not keep. */
+  flattened?: true;
 };
 
 /** `theirs` absent: the host has no copy, so every stage is new. */
-export function putChanges(mine: FrameworkWorkflow, theirs?: FrameworkWorkflow): WorkflowChanges {
-  const now = sendable(mine);
-  const was = theirs && sendable(theirs);
+export function putChanges(mine: FrameworkWorkflow, theirs?: FrameworkWorkflow, graph = false): WorkflowChanges {
+  const now = sendable(mine, graph);
+  const was = theirs && sendable(theirs, graph);
+  const writesGraph = graph || hasCondition(mine);
+  const flattened = writesGraph && mine.stages.some((s) => s.mode === "manual" && (s.arrangement === "parallel" || s.fixLoop));
   const old = new Map((was?.stages ?? []).map((s) => [s.id, s]));
   const both = now.stages.filter((s) => old.has(s.id));
   const reordered = moved(
@@ -65,6 +83,8 @@ export function putChanges(mine: FrameworkWorkflow, theirs?: FrameworkWorkflow):
       // exactly, as the host compares: a name written in another case is another name
       return (s.checks ?? []).filter((c) => !stays?.checks?.includes(c)).map((check) => ({ stage: (stays ?? s).name, check }));
     }),
+    ...(!graph && writesGraph && { becomesGraph: true as const }),
+    ...(flattened && { flattened: true as const }),
   };
 }
 
@@ -80,9 +100,10 @@ export function fillLook(answer: unknown): HostWorkflow {
   const a = (answer && typeof answer === "object" ? answer : {}) as Partial<HostWorkflow>;
   const roles = Array.isArray(a.roles) ? a.roles : [];
   const stageChecks = a.stageChecks === true;
-  if (a.state === "absent") return { state: "absent", roles, stageChecks };
-  if (a.state !== "there" || !a.workflow || !Array.isArray(a.workflow.stages)) return { state: "unreadable", roles, stageChecks };
-  return { state: "there", workflow: a.workflow, roles, stageChecks, ...(typeof a.extension === "string" && { extension: a.extension }) };
+  const caps = { stageChecks, ...(a.conditions === true && { conditions: true }), ...(a.graph === true && { graph: true }) };
+  if (a.state === "absent") return { state: "absent", roles, ...caps };
+  if (a.state !== "there" || !a.workflow || !Array.isArray(a.workflow.stages)) return { state: "unreadable", roles, ...caps };
+  return { state: "there", workflow: a.workflow, roles, ...caps, ...(typeof a.extension === "string" && { extension: a.extension }) };
 }
 
 /** What `host_workflow_put` takes: the workflow, the roles it uses, and the copy the owner was shown, as the host sent it. */
@@ -98,6 +119,10 @@ export type PutLine = { text: string; warn?: true };
 export function putLines(tr: Tr, changes: WorkflowChanges, roles: { added: string[]; kept: string[] }, name: string): PutLine[] {
   const list = (key: string, names: string[]): PutLine[] => (names.length ? [{ text: tr(key, { names: names.map(visible).join(", ") }) }] : []);
   return [
+    ...(changes.becomesGraph
+      ? [{ text: tr("Quy trình này sẽ không hiện trên bản ikeTerm cũ, và quy tắc đã duyệt cho nó phải duyệt lại."), warn: true as const }]
+      : []),
+    ...(changes.flattened ? [{ text: tr("Giai đoạn chờ người không giữ cách sắp xếp và vòng sửa: host không dùng tới."), warn: true as const }] : []),
     ...(changes.name ? [{ text: tr("Đổi tên thành {name}.", { name: visible(name) }) }] : []),
     ...(changes.description ? [{ text: tr("Đổi mô tả.") }] : []),
     ...list("Thêm giai đoạn: {names}.", changes.added),
@@ -122,7 +147,26 @@ export type HostLook = { look: HostWorkflow } | { code: string; message: string 
  */
 export type HostLine = { key?: string; params?: Record<string, string>; error?: string; put: boolean; blocked?: string; retry?: true };
 
-export function hostLine(read: HostLook, mine: FrameworkWorkflow, unsaved: boolean, roles: Pick<Role, "id" | "name">[]): HostLine {
+/** The sentence for a graph the host would not take: at most 200 nodes, and a workflow that is a graph there stays one. */
+export function tooBig(mine: Pick<FrameworkWorkflow, "stages">, graph: boolean | undefined, nodes: number | undefined): string | undefined {
+  if (nodes === undefined || nodes <= MAX_GRAPH_NODES || (!graph && !hasCondition(mine))) return undefined;
+  return hasCondition(mine)
+    ? "Quy trình có {n} nút. Điều kiện chỉ dùng được khi có tối đa 200 nút."
+    : "Quy trình có {n} nút. Trên host quy trình này là sơ đồ, chỉ lưu được tối đa 200 nút.";
+}
+
+/** Why a condition cannot be edited with this machine's host, as the sentence under a stage; undefined: the host takes conditions. */
+export function noConditions(read: HostLook): string | undefined {
+  const old = "Host trên máy này chưa xét được điều kiện của giai đoạn.";
+  if (!read) return "Đang đọc…";
+  if ("look" in read) return read.look.conditions ? undefined : old;
+  const gate = gateOfError(read.code);
+  if (gate === "old") return old;
+  return gate === "down" ? "Host chưa sẵn sàng." : "Chưa đọc được host trên máy này.";
+}
+
+/** `nodes`: how many the graph of `mine` would have (`workflow_nodes`); absent: not known. */
+export function hostLine(read: HostLook, mine: FrameworkWorkflow, unsaved: boolean, roles: Pick<Role, "id" | "name">[], nodes?: number): HostLine {
   const why = unsaved
     ? "Lưu quy trình trước khi lưu lên host."
     : nameProblems(mine, roles).length
@@ -139,12 +183,17 @@ export function hostLine(read: HostLook, mine: FrameworkWorkflow, unsaved: boole
     if (gate === "old") return old;
     return gate === "down" ? down : { error: read.message, put: false, retry: true };
   }
-  const { state, workflow, extension, stageChecks } = read.look;
-  // a host that takes no stage checks would refuse the put: to this workflow it is an older host
-  const takes = !!stageChecks || !mine.stages.some((s) => s.checks?.length);
-  const offer = (key: string): HostLine => (takes ? { ...say(key), put: true, ...(why && { blocked: why }) } : old);
+  const { state, workflow, extension, stageChecks, conditions, graph } = read.look;
+  // a host that takes no stage checks or no conditions would refuse the put: to this workflow it is an older host
+  const takes = (!!stageChecks || !mine.stages.some((s) => s.checks?.length)) && (!!conditions || !hasCondition(mine));
+  const big = tooBig(mine, graph, nodes);
+  const offer = (key: string): HostLine => {
+    if (!takes) return old;
+    const blocked = why ?? big;
+    return { ...say(key, blocked && blocked === big ? { n: String(nodes) } : undefined), put: true, ...(blocked && { blocked }) };
+  };
   if (extension) return say("Bản trên {host} đi cùng extension {name}, chỉ đổi được bằng extension đó.", { name: visible(extension) });
   if (state === "absent") return offer("{host} chưa có quy trình này.");
   if (state !== "there" || !workflow) return say("ikeTerm này không đọc được bản trên {host}. Cập nhật ikeTerm rồi thử lại.");
-  return sameWorkflow(mine, workflow) ? say("Bản trên {host} giống bản này.") : offer("Bản trên {host} khác bản này.");
+  return sameWorkflow(mine, workflow, graph) ? say("Bản trên {host} giống bản này.") : offer("Bản trên {host} khác bản này.");
 }

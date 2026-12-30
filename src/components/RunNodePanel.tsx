@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { duration } from "@/lib/checks";
+import { conditionText, namesOf, resultText, type RunCondition } from "@/lib/condition";
 import { tr } from "@/lib/i18n";
 import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
 import { figure, nodeSum } from "@/lib/runCompare";
@@ -58,6 +59,8 @@ type Props = {
   hostId: string;
   run: WorkflowRun;
   node: RunNode;
+  /** The condition of the node's stage, when it has one. */
+  condition?: RunCondition;
   roles: Readonly<Record<string, string>>;
   ids: ReadonlySet<string>;
   history: ReturnType<typeof useRunLines>;
@@ -71,7 +74,7 @@ type Props = {
 };
 
 /** One node of the diagram (AC20). Mount one per node: the text it reads goes when it closes. */
-export function RunNodePanel({ hostId, run, node, roles, ids, history, narrow, off, actions, onClose }: Props) {
+export function RunNodePanel({ hostId, run, node, condition, roles, ids, history, narrow, off, actions, onClose }: Props) {
   const read = useNodeText(hostId, run.id, node);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
@@ -111,6 +114,7 @@ export function RunNodePanel({ hostId, run, node, roles, ids, history, narrow, o
   const rows =
     node.kind === "approval" || node.kind === "push" ? historyOf(node, run.id, [], ids) : history.lines && historyOf(node, run.id, history.lines, ids);
   const reached = node.state !== "pending" && node.state !== "skipped";
+  const judged = condition && resultText(tr, condition.result);
   const wantsLines = node.kind === "agent" || node.kind === "wait" || node.kind === "loop";
 
   return (
@@ -148,6 +152,19 @@ export function RunNodePanel({ hostId, run, node, roles, ids, history, narrow, o
       )}
       {reason && <p className={muted}>{reason}</p>}
       {loop && <p className={muted}>{loop}</p>}
+      {condition && judged && (
+        <Part title={tr("Điều kiện")}>
+          <p className="text-xs break-words">
+            {conditionText(
+              tr,
+              condition.condition,
+              namesOf(run.stages, (id) => roles[id]),
+            )}
+          </p>
+          <p className={muted}>{judged.verdict}</p>
+          {judged.read && <p className={muted}>{judged.read}</p>}
+        </Part>
+      )}
       {/* what the list shows beside the same buttons: a check's file the agent changed, a check that ran unfenced */}
       {(node.kind === "approval" || node.kind === "push") && <StageChecks hostId={hostId} checks={checks} off={off} />}
       {actions && <div className="overflow-hidden rounded-lg border empty:hidden [&>*]:flex-wrap [&>*]:border-t-0">{actions}</div>}

@@ -100,7 +100,8 @@ function RunBox({ data: { node, name, meta, open } }: NodeProps<Node<RunData>>) 
             {spinner}
             {look.text}
           </Badge>
-          <span className="truncate">{meta}</span>
+          {/* "skipped" alone would read as a failure before it */}
+          <span className="truncate">{node.why === "condition" ? whyWord(tr, node.why) : meta}</span>
         </span>
       )}
       {ends}
@@ -443,6 +444,7 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
           key={opened.id}
           hostId={hostId}
           run={run}
+          condition={data.conditions?.find((c) => c.stage === opened.stage)}
           node={opened}
           roles={data.roles}
           ids={new Set(data.nodes.map((n) => n.id))}

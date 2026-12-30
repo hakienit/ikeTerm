@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MAX_FIX_ROUNDS, newId, unknownVars, type Role, type Stage, type Step } from "@/lib/framework";
 import { addCheckProblem, checkSuggestions, MAX_CHECKS, visibleCommand } from "@/lib/checks";
+import { StageCondition } from "@/components/settings/StageCondition";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -121,6 +122,7 @@ export function StageEditor({
   total,
   roles,
   checks,
+  conditions,
   onChange,
   onMove,
   onDelete,
@@ -130,6 +132,8 @@ export function StageEditor({
   total: number;
   roles: Role[];
   checks: CheckField;
+  /** All the stages, for a condition names an earlier one; `off`: why this machine's host takes none now. */
+  conditions: { off?: string; stages: Stage[] };
   onChange: (patch: Partial<Stage>) => void;
   onMove: (d: -1 | 1) => void;
   onDelete: () => void;
@@ -265,6 +269,14 @@ export function StageEditor({
         </label>
         <span className="text-(length:--text-caption) text-muted-foreground">{tr("Host đẩy nhánh và mở PR sau khi bạn duyệt.")}</span>
       </div>
+      <StageCondition
+        stages={conditions.stages}
+        at={index}
+        off={conditions.off}
+        roles={roles}
+        checkNames={checks.names}
+        onChange={(condition) => onChange({ condition })}
+      />
     </Card>
   );
 }
