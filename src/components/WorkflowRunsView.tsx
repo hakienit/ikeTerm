@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { shownNote } from "@/lib/condition";
+import { shownNote } from "@/lib/engineNote";
 import type { Extension, ExtPermissions } from "@/lib/extensions";
 import { ChevronRight, LoaderCircle, Plus } from "lucide-react";
 import { RetryCountdown } from "@/components/RetryCountdown";
@@ -311,7 +311,7 @@ export function WorkflowRunsView({
             </Badge>
           </span>
         </div>
-        {(s.steps.length > 0 || shownNote(s.note) || (records && !!s.checkFixes?.length)) && (
+        {(s.steps.length > 0 || shownNote(tr, s.note, s.manual) || (records && !!s.checkFixes?.length)) && (
           <div className="border-t px-2.5 py-1.5">
             {s.steps.map((p) => (
               <div key={p.id} className="flex items-baseline gap-2 py-1 text-xs">
@@ -323,7 +323,7 @@ export function WorkflowRunsView({
                       {tr("Chờ thử lại")} · <RetryCountdown retry={p.retry} />
                     </>
                   ) : (
-                    (shownNote(p.note) ?? tr(stepLook(p.state).label))
+                    (shownNote(tr, p.note, s.manual) ?? tr(stepLook(p.state).label))
                   )}
                 </span>
                 {records && p.task && <RecordButton what={roleName(p.role)} id={p.task} onOpen={(el) => openRecord(p.task!, el)} />}
@@ -354,7 +354,7 @@ export function WorkflowRunsView({
                 <CollapsibleContent>{loop.before.map(loopRow)}</CollapsibleContent>
               </Collapsible>
             )}
-            {shownNote(s.note) && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
+            {shownNote(tr, s.note, s.manual) && <p className="py-1 text-xs text-muted-foreground">{shownNote(tr, s.note, s.manual)}</p>}
           </div>
         )}
         {run && (

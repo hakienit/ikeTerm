@@ -10,7 +10,6 @@ import {
   namesOf,
   newCondition,
   resultText,
-  shownNote,
   takesCondition,
   type Condition,
 } from "./condition.ts";
@@ -167,12 +166,5 @@ eq(resultText(say, { holds: true, missing: true, word: "no_answer" }), {
   eq(resultText(en, { holds: true, count: 1 }).read, "Read: 1 finding, as the agents report", "one");
   eq(resultText(en, { holds: true, count: 2 }).read, "Read: 2 findings, as the agents report", "two");
 }
-
-// the host's note on a passed-over stage is said by the page already; any other note is shown as it came
-eq(
-  [shownNote("the condition is not true"), shownNote("done by hand"), shownNote("the condition is not true."), shownNote(undefined)],
-  [null, "done by hand", "the condition is not true.", null],
-  "note",
-);
 
 console.log("condition: ok");

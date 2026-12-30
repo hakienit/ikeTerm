@@ -493,3 +493,53 @@ test("AC69: the approval of a step's result, in the list of Lượt giao, names 
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
   await expect(said(page.getByTestId("host-gate-gt-9"))).toHaveText(LINES);
 });
+
+test("IKE-507: the engine's fixed notes are said in the page's language, any other note as it came", async ({ page }) => {
+  const stages = [
+    runStage("build", "Xây", "failed", {
+      note: "3 blocker or high findings are left after 2 rounds of fixes",
+      steps: [{ id: "a", role: "dev", state: "failed", note: "the step gave no answer" }],
+    }),
+    runStage("ship", "Đẩy", "skipped", {
+      note: "an earlier stage did not go through",
+      steps: [{ id: "a", role: "dev", state: "skipped", note: "xem /tmp/a.mp4" }],
+    }),
+    // a person's own words on a manual stage, that begin as a note of the engine does
+    runStage("sign", "Ký", "failed", {
+      manual: true,
+      note: "the fixer: forgot tests",
+      steps: [{ id: "a", role: "dev", state: "failed", note: "the fixer: forgot tests" }],
+    }),
+  ];
+  const view = await openRuns(page, {
+    wfRuns: [run(stages, { state: "failed" })],
+    wfNodes: { "wr-1": graph([node("build", "failed"), node("ship", "skipped", { why: "before" }), node("sign", "failed", { kind: "wait" })]) },
+    wfTexts: {
+      "wr-1": {
+        "build:a": { state: "ok", note: { text: "the host restarted" } },
+        "ship:a": { state: "ok", note: { text: "an earlier stage did not go through" } },
+        "sign:a": { state: "ok", note: { text: "the fixer: forgot tests" } },
+      },
+    },
+  });
+  const build = view.getByTestId("run-stage-build");
+  await expect(build).toContainText("Bước không trả lời.");
+  await expect(build).toContainText("Còn 3 lỗi chặn hoặc cao sau 2 vòng sửa.");
+  await expect(build).not.toContainText("blocker");
+  const ship = view.getByTestId("run-stage-ship");
+  await expect(ship).toContainText("Một giai đoạn trước đó không xong.");
+  await expect(ship).toContainText("xem /tmp/a.mp4");
+  await expect(view.getByTestId("run-stage-sign")).toContainText("the fixer: forgot tests");
+  await expect(view.getByTestId("run-stage-sign")).not.toContainText("Người sửa");
+  await diagram(view);
+  const at = await open(view, "build:a");
+  await expect(at.getByRole("group", { name: "Ghi chú" })).toHaveText("Host đã khởi động lại.");
+  // a node whose reason stands above has no note that says it again
+  const after = await open(view, "ship:a");
+  await expect(after).toContainText("Một bước trước đó không xong.");
+  await expect.poll(async () => (await callsTo(page, "host_wfrun_node_text")).map((c) => c.args.node)).toContain("ship:a");
+  await expect(after).not.toContainText("Đang đọc…");
+  await expect(after).not.toContainText("Ghi chú");
+  const sign = await open(view, "sign:a");
+  await expect(sign.getByRole("group", { name: "Ghi chú" })).toHaveText("the fixer: forgot tests");
+});

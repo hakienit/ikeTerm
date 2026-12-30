@@ -11,7 +11,8 @@ import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { duration } from "@/lib/checks";
 import { retryLine } from "@/lib/retry";
-import { conditionText, namesOf, resultText, type RunCondition, shownNote } from "@/lib/condition";
+import { conditionText, namesOf, resultText, type RunCondition } from "@/lib/condition";
+import { isEngineNote, shownNote } from "@/lib/engineNote";
 import { tr } from "@/lib/i18n";
 import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
 import { figure, nodeSum } from "@/lib/runCompare";
@@ -94,7 +95,8 @@ export function RunNodePanel({ hostId, run, node, condition, roles, ids, history
     if (document.activeElement === document.body || document.activeElement === button) box.current?.focus();
   });
 
-  const checks = run.stages.find((s) => s.id === node.stage)?.checks;
+  const stage = run.stages.find((s) => s.id === node.stage);
+  const checks = stage?.checks;
   const name = nodeName(tr, node, roles);
   const look = stateWord(tr, node.state);
   const tries = node.tries ?? [];
@@ -270,9 +272,10 @@ export function RunNodePanel({ hostId, run, node, condition, roles, ids, history
               <Plain label={tr("Lỗi")} text={answer.failure} />
             </Part>
           )}
-          {shownNote(answer.note?.text) && (
+          {/* the reason line above is the host's reading of its own note: not said twice */}
+          {shownNote(tr, answer.note?.text, stage?.manual) && !(reason && isEngineNote(answer.note!.text, stage?.manual)) && (
             <Part title={tr("Ghi chú")}>
-              <Plain label={tr("Ghi chú")} text={answer.note!} />
+              <Plain label={tr("Ghi chú")} text={{ ...answer.note!, text: shownNote(tr, answer.note!.text, stage?.manual)! }} />
             </Part>
           )}
         </>

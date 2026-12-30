@@ -65,6 +65,8 @@ const put = (page: Page) => copy(page).getByRole("button", { name: "Lưu lên ho
 const ask = (page: Page) => page.getByTestId("host-copy-ask");
 const yes = (page: Page) => page.getByTestId("host-copy-yes");
 const puts = async (page: Page) => (await callsTo(page, "host_workflow_put")).map((c) => c.args as any);
+/** Why no step offers to be tried again, said once for the workflow. */
+const why = (editor: Locator) => editor.getByTestId("retries-off");
 
 test("AC39: a policy chosen in the editor reaches the host after the question of AC29, asked once", async ({ page }) => {
   const editor = await openEditor(page, PLAIN);
@@ -129,9 +131,10 @@ test("AC39: a host that tries no step again is offered none, and a workflow with
   // a step with no policy shows what it showed before
   await expect(policy(editor, 1)).toHaveCount(0);
   await expect(card(editor, 1)).not.toContainText("thử lại");
+  await expect(why(editor)).toHaveText(CANNOT);
   await expect(again(editor, 2)).toHaveCount(0);
   await expect(policy(editor, 2)).toContainText("Tự thử lại 2 lần nữa, chờ 45 giây.");
-  await expect(policy(editor, 2)).toContainText(CANNOT);
+  await expect(card(editor, 2)).not.toContainText(CANNOT);
   await expect(copy(page)).toContainText(CANNOT);
   await expect(put(page)).toHaveCount(0);
 
@@ -143,10 +146,36 @@ test("AC39: a host that tries no step again is offered none, and a workflow with
   expect(await puts(page)).toEqual([]);
 });
 
+test("17.9: a host that tries no step again is said once for the workflow, in the form and in the diagram", async ({ page }) => {
+  const editor = await openEditor(page, PLAIN, { hostCopies: { local: { ...OLDER } } });
+  await expect(why(editor)).toHaveText(CANNOT);
+  await expect(editor.getByText(CANNOT)).toHaveCount(1);
+  await editor.getByRole("button", { name: "Sơ đồ", exact: true }).click();
+  await expect(why(editor)).toHaveText(CANNOT);
+  await expect(editor.getByText(CANNOT)).toHaveCount(1);
+});
+
+test("17.9: nothing is said of retries where no stage could have a policy, or the host takes them", async ({ page }) => {
+  const editor = await openEditor(page, [stage("s1", "Tay", { mode: "manual" })], { hostCopies: { local: { ...OLDER } } });
+  await expect(card(editor, 1)).toBeVisible();
+  await expect(put(page)).toBeVisible();
+  await expect(why(editor)).toHaveCount(0);
+  await card(editor, 1).getByRole("button", { name: "Tự động" }).click();
+  await expect(why(editor)).toHaveText(CANNOT);
+});
+
+test("17.9: a host that cannot be read says so in the host line, not as a reason above the steps", async ({ page }) => {
+  const editor = await openEditor(page, PLAIN, { hostCopies: { local: { ...OLDER, fail: { code: "no_host", message: "no answer" } } } });
+  await expect(copy(page)).toContainText("Host chưa sẵn sàng.");
+  await expect(why(editor)).toHaveCount(0);
+  await expect(again(editor, 1)).toHaveCount(0);
+});
+
 test("AC39: a remote host that tries no step again is not put a workflow with a policy, though this machine takes it", async ({ page }) => {
   const H1 = { id: "h1", name: "build-01", destination: "me@build-01" };
-  await openEditor(page, WITH, { hosts: [H1], hostCopies: { local: { ...NEW }, h1: { ...OLDER } } });
+  const editor = await openEditor(page, WITH, { hosts: [H1], hostCopies: { local: { ...NEW }, h1: { ...OLDER } } });
   await expect(put(page)).toBeEnabled();
+  await expect(why(editor)).toHaveCount(0);
   await copy(page).getByRole("combobox", { name: "Máy" }).click();
   await page.getByRole("option", { name: "build-01" }).click();
   await expect(copy(page)).toContainText(CANNOT);

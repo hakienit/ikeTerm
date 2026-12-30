@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { HostCopy } from "@/components/settings/HostCopy";
 import { StageEditor } from "@/components/settings/StageEditor";
 import { copyStages } from "@/lib/condition";
-import { needsGraph, noConditions, noRetries, tooBig } from "@/lib/workflowPut";
+import { CANNOT_RETRY, needsGraph, noConditions, noRetries, tooBig } from "@/lib/workflowPut";
 import { PickSelect } from "@/components/PickSelect";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
 import {
@@ -670,6 +670,12 @@ function WorkflowEditor({
           ] as const
         }
       />
+      {/* why no step offers to be tried again: once for the workflow, not under each step (17.9) */}
+      {retriesOff === CANNOT_RETRY && w.stages.some((s) => s.mode !== "manual" && s.steps.length > 0) && (
+        <p data-testid="retries-off" className="text-(length:--text-caption) text-muted-foreground">
+          {tr(retriesOff)}
+        </p>
+      )}
       {view === "diagram" && addBar}
       {view === "diagram" && (
         <WorkflowCanvas

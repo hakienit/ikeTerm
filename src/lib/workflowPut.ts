@@ -163,7 +163,7 @@ export function tooBig(mine: Pick<FrameworkWorkflow, "stages">, graph: boolean |
     : "Quy trình có {n} nút. Trên host quy trình này là sơ đồ, chỉ lưu được tối đa 200 nút.";
 }
 
-const CANNOT_RETRY = "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng.";
+export const CANNOT_RETRY = "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng.";
 
 /** Why this machine's host does not offer what the cap stands for; undefined: it does. */
 function offBecause(read: HostLook, cap: "conditions" | "retries", old: string): string | undefined {

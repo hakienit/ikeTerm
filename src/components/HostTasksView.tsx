@@ -1,3 +1,4 @@
+import { shownNote } from "@/lib/engineNote";
 import { failureWords } from "@/lib/transcript";
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
@@ -624,7 +625,7 @@ function PlanCard({
             {st.gate && <span className="text-muted-foreground"> · {tr("cần bạn duyệt")}</span>}
             {st.dependsOn.length > 0 && <span className="text-muted-foreground"> · {tr("sau {steps}", { steps: st.dependsOn.join(", ") })}</span>}
           </span>
-          <span className="text-muted-foreground">{st.note ?? tr(stateLook(st.state, STEP_LABEL).label)}</span>
+          <span className="text-muted-foreground">{shownNote(tr, st.note) ?? tr(stateLook(st.state, STEP_LABEL).label)}</span>
           {onRecord && st.task && <RecordButton what={st.title} id={st.task} onOpen={(el) => onRecord(st.task!, el)} />}
         </span>
       ))}

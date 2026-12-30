@@ -9,8 +9,8 @@ import { DEFAULT_RETRY, MAX_EXTRA, MAX_WAIT, type Retry } from "@/lib/retry";
 const note = "text-(length:--text-caption) text-muted-foreground";
 
 /**
- * "Khi bước hỏng" of one step (17.9). `off`: why this machine's host takes no policy now; then, and in a stage that waits for a person,
- * a step that has one can only lose it, and a step with none shows nothing.
+ * "Khi bước hỏng" of one step (17.9). `off`: this machine's host takes no policy now; then, and in a stage that waits for a person,
+ * a step that has one can only lose it, and a step with none shows nothing. The editor says why, once for the workflow.
  */
 export function StepRetry({
   n,
@@ -22,34 +22,31 @@ export function StepRetry({
   n: number;
   retry?: Retry;
   manual: boolean;
-  off?: string;
+  off: boolean;
   onChange: (retry: Retry | undefined) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const fixed = manual || off !== undefined;
+  const fixed = manual || off;
   if (fixed && !retry) return null;
 
   return (
     <div ref={box} role="group" aria-label={tr("Khi bước {n} hỏng", { n })} className="grid gap-1.5">
       {fixed ? (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 basis-40">{tr("Tự thử lại {count} lần nữa, chờ {wait} giây.", { count: retry!.extra, wait: retry!.wait })}</span>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                // the button goes with the whole group: the focus stays at the step
-                box.current?.parentElement?.querySelector("textarea")?.focus();
-                onChange(undefined);
-              }}
-            >
-              {tr("Bỏ tự thử lại")}
-            </Button>
-          </div>
-          {!manual && off !== undefined && <p className={note}>{tr(off)}</p>}
-        </>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 basis-40">{tr("Tự thử lại {count} lần nữa, chờ {wait} giây.", { count: retry!.extra, wait: retry!.wait })}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              // the button goes with the whole group: the focus stays at the step
+              box.current?.parentElement?.querySelector("textarea")?.focus();
+              onChange(undefined);
+            }}
+          >
+            {tr("Bỏ tự thử lại")}
+          </Button>
+        </div>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">

@@ -1511,7 +1511,7 @@ test("Agents, Task: a gate and a Plan of a remote host are decided on that host"
     execution: null,
     createdAt: "2026-12-06T10:00:00Z",
     steps: [
-      { key: "a", title: "Read the code", prompt: "p", dependsOn: [], gate: false, state: "pending" },
+      { key: "a", title: "Read the code", prompt: "p", dependsOn: [], gate: false, state: "skipped", note: "an earlier step did not go through" },
       { key: "b", title: "Change it", prompt: "p", dependsOn: ["a"], gate: true, state: "pending" },
     ],
   });
@@ -1557,6 +1557,8 @@ test("Agents, Task: a gate and a Plan of a remote host are decided on that host"
   await view.getByTestId("task-tk-1").click();
   await expect(view.getByTestId("plan-pl-1")).toContainText("Đề xuất");
   await expect(view.getByTestId("plan-pl-1").getByTestId("plan-step-b")).toContainText("Change it · cần bạn duyệt · sau a");
+  // the host's fixed note on a step, in the page's language
+  await expect(view.getByTestId("plan-pl-1").getByTestId("plan-step-a")).toContainText("Một bước trước đó không xong.");
   await view.getByTestId("plan-pl-1").getByRole("button", { name: "Duyệt", exact: true }).click();
   // the steps run in the Task's folder unless another is typed: unchanged sends no placement
   await expect(page.getByRole("dialog").getByRole("textbox", { name: "Thư mục" })).toHaveValue("/srv/app");

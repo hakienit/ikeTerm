@@ -211,7 +211,7 @@ export function StageEditor({
                 {tr("Biến lạ: {vars}. Chỉ có {known}.", { vars: unknownVars(st.task).join(" "), known: "{{task}} {{ticket}} {{prev}}" })}
               </p>
             )}
-            <StepRetry n={k + 1} retry={st.retry} manual={s.mode === "manual"} off={retries.off} onChange={(retry) => setStep(k, { retry })} />
+            <StepRetry n={k + 1} retry={st.retry} manual={s.mode === "manual"} off={retries.off !== undefined} onChange={(retry) => setStep(k, { retry })} />
           </Card>
         ))}
         <div>
