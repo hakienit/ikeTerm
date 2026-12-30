@@ -75,6 +75,11 @@ export function RunNodePanel({ hostId, run, node, roles, ids, history, narrow, o
   const read = useNodeText(hostId, run.id, node);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
+  // a narrower or wider window can take away what had the focus (the drawing goes `inert`, "Đóng khung nút" goes): it comes here, where Escape works
+  useEffect(() => {
+    const at = document.activeElement;
+    if (at === document.body || at?.closest("[inert]")) box.current?.focus();
+  }, [narrow]);
   // a pressed button can go, or be off while it reads: the focus would fall to the page, and Escape would stop working
   const pressed = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {

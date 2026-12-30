@@ -351,6 +351,20 @@ test("AC18: a resize into the other form keeps the focus, the open panel and wha
   await expect(view.getByTestId("run-node-panel")).toBeVisible();
 });
 
+test("AC18: the drawing put away by a narrow window gives its focus to the panel, and Escape still closes it", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const view = await openGraph(page);
+  await open(view, "build:api");
+  const node = view.locator('.react-flow__node[data-id="build:api"]');
+  await node.focus();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(panel(view).getByRole("button", { name: "Về sơ đồ" })).toBeVisible();
+  await expect(panel(view)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(view)).toHaveCount(0);
+  await expect(node).toBeFocused();
+});
+
 test("AC24: looking at the diagram sends no command", async ({ page }) => {
   const view = await openRun(page, {});
   await expect(view.getByTestId("run-stage-build")).toBeVisible();
