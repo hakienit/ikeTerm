@@ -2062,6 +2062,8 @@ Checks: `scripts/rust-test.sh --lib <retry_tests|retry_restart_tests|graph|graph
 
 ### 17.12 For the PM: two questions before anybody builds
 
+**Answered (PM, 2026-12-30, "theo khuyến nghị", IKE-506): 1 (a), 2 (a).** The retry while the host lives comes first and is released alone; a step that hit its own limit or whose sign-in ended is not tried again. If M0 changes what question 1 is about, it goes back to the PM.
+
 **1. Khi host bị tắt đột ngột (sập, mất điện) giữa một bước có đặt tự thử lại thì sao?** Cập nhật hoặc đóng app thì khác: agent được dừng có trật tự và bước đó không tự thử lại.
 
 - (a) Làm phần thử lại khi host đang sống trước và phát hành được ngay. Trong lúc đó, sau khi host khởi động lại, lần chạy báo hỏng như hiện nay và bạn bấm "Chạy tiếp", kể cả khi bước đang chờ thử lại. Phần tự đi tiếp sau khởi động lại làm sau, thành một bước riêng. **Khuyến nghị:** một bước hỏng khi host đang chạy là chuyện thường gặp, host sập thì hiếm; phần sau thêm hai đầu việc, đều cần rà soát bảo mật, cho trường hợp hiếm đó. Phần khó nhất (biết chắc mọi thứ lần trước đã mở đều dừng, trên cả ba hệ máy) nằm trong phần làm trước, chọn cách nào cũng phải làm. Đổi lại: thêm một vòng rà soát bảo mật và một lần phát hành.
