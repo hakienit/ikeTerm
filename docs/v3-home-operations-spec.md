@@ -1,6 +1,6 @@
 # V3: Home and Operations, split into steps, and the full spec of step V3-1
 
-Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-4 (IKE-379, 4D) and V3-5 (4E) are built and pushed. The host side of V3-6 is built and pushed (`6a610cba`, 4F). V3-7 is specified and designed (4G, Q33 to Q35 answered 2026-12-24), not built. Line numbers are those of the tree on 2026-12-23, in 4F and 4G on 2026-12-24.
+Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-4 (IKE-379, 4D) and V3-5 (4E) are built and pushed. The host side of V3-6 is built and pushed (`6a610cba`, 4F). V3-7 (4G) and the follow-ups of 4H are built and pushed. V3-8, the QA round, is not finished (IKE-390). Line numbers are those of the tree on 2026-12-23, in 4F and 4G on 2026-12-24.
 
 Sources: `docs/product-goal-v3-plan.md` 2.2 ("Home screen, one operations view, a host-wide run queue"), `docs/product-goal-v3.0.md` 3.2, 7.6, 12.2, `docs/v3-architecture-proposal.md` (approved by the PM), `PLAN.md` section 6.
 
@@ -1205,6 +1205,8 @@ Places are given when a lần chạy ends, a start begins to wait, the limit cha
 
 **Release gate.** No screen can set a limit before V3-5, so V3-4 alone may be released. V3-5 may not, until AC135 has been measured by hand on Linux and has passed. If it fails, Q18 comes back to the PM: the host's own probe is then all that holds the fence of a request.
 
+**What happened (written 2026-12-30).** 0.0.21 and 0.0.22 were released with the limit while this gate still stood open; no exception was recorded. Measured 2026-12-28 on Ubuntu 24.04 arm64 without bubblewrap, with Claude Code 2.1.358 and a stand-in model: claude ended with an error before it asked the model anything, and no command ran. Not measured: a real model, x86_64, other versions. Whether this is taken as AC135 is the PM's to say (IKE-390).
+
 A waiting Task reads what it read before, on every Desktop. A new one shows nowhere on Home. A waiting re-run of a failed one still shows "Lỗi" in "Vừa xong" and its Việc under "Việc bị kẹt" (`src/lib/home.ts:313-314`, `:382`). So V3-5 must, in the same release as the limit setting: make Giao and "Task" say they can wait (without it, Giao over the limit cancels its Task), show the waiting answer, and show a waiting Task as waiting.
 
 ### 4D.6 Out of scope
@@ -1388,7 +1390,7 @@ Refused: taking `sched` or `starting` for the stop, or a flag in memory. The fir
 *In the runtime,* `RunRequest` (`host/runtime/mod.rs:81`) gains `must_fence: bool`, false in `RunRequest::new`, set only by `start_run_for` from the request. It is not `only_fenced`, and does two things in the Claude adapter:
 
 1. where the adapter checks the refusal (`host/runtime/claude.rs:873`), it also refuses when `must_fence` is set and `fences` of its state is false. The row is taken by then, so this ends as a failed lần chạy with its reason. It closes the window after the host's check;
-2. in the settings it has built (`claude.rs:904`), it sets `sandbox.failIfUnavailable` to true, so Claude is asked to refuse Bash where the sandbox does not start. **Whether it does is measured nowhere:** M13 of `docs/h2c-read-fence-spec.md` is open, and `the_host_says_fenced_only_when_the_sandbox_holds` (`sandbox.rs:2910`) runs the sandbox engine with no Claude. It is AC135.
+2. in the settings it has built (`claude.rs:904`), it sets `sandbox.failIfUnavailable` to true, so Claude is asked to refuse Bash where the sandbox does not start. **It does on the one machine measured** (IKE-452, see the release gate in 4D.5); M13 of `docs/h2c-read-fence-spec.md` asks for a real model and is open, and `the_host_says_fenced_only_when_the_sandbox_holds` (`sandbox.rs:2910`) runs the sandbox engine with no Claude. It is AC135.
 
 Refused: treating the run as `only_fenced`. That also refuses an account whose own settings widen the fence (`sandbox.rs:1498`), so for such an owner every start that waited would fail while the same start with a place free runs.
 
@@ -1706,7 +1708,7 @@ Versions, hosts, cost, words:
 
 One more read per host each 10 s on Home and in "Task", only while shown; two reads when Giao opens. An older host: AC139, AC157. A host with only commit 1 of V3-4 is never released, so no criterion covers it. An older Desktop on a host with a limit: 4D.9.
 
-**Release gate (4D.5):** this step is not released until AC135 has passed on Linux.
+**Release gate (4D.5):** this step is not released until AC135 has passed on Linux. (It was released in 0.0.21; see there.)
 
 May change: `src/`, `package.json` (one check file), `e2e/`, `e2e-real/tasks.spec.ts` (one new test), the flow page and its FRD, `docs/frd/08-host.md`, `docs/design/` (the `NO_UI` row of FR-H20 goes), `docs/ui-sandbox/`. `e2e-real/org.spec.ts` stays as it is. The pins that change on purpose, by file and line: 4E.9.
 
@@ -2700,7 +2702,7 @@ Every criterion from AC166 to AC202 has one task above; AC201 and AC202 are manu
 
 ## 4G. Step V3-7 in full: reading the record, and the switch
 
-Status: written 2026-12-24 (IKE-388); questions answered the same day (4G.8), designed (4G.9), built the same day; AC234 is open (V3-8). Desktop only: no host change is needed (4G.9 weighs each point). The criteria are written for the answers given. The design changed two of them: AC223 begins with "Khi bật,", and AC225 says that the switch cannot be pressed while the answer is out (it read "is off", against AC227). UI words are proposals.
+Status: written 2026-12-24 (IKE-388); questions answered the same day (4G.8), designed (4G.9), built the same day; AC234: the part with the stand-in agent is in `e2e-real/tasks.spec.ts`, and on macOS a real run was read while it went by the host's answers; Windows, Linux and a look at the page are open (V3-8). Desktop only: no host change is needed (4G.9 weighs each point). The criteria are written for the answers given. The design changed two of them: AC223 begins with "Khi bật,", and AC225 says that the switch cannot be pressed while the answer is out (it read "is off", against AC227). UI words are proposals.
 
 ### 4G.1 Goal and stories
 
@@ -3243,7 +3245,7 @@ These hold: `hostTasks.check.ts:76-95` picks fields by name; `home.check.ts` and
 
 ## 4H. Two follow-ups: an old failed push (IKE-373), the records of a fix loop (IKE-389)
 
-Status: designed 2026-12-24 by reading the tree at `40e944f5`; nothing built, nothing run. They share no file and can be built in either order. UI words are proposals.
+Status: designed 2026-12-24 by reading the tree at `40e944f5`; built and pushed since (IKE-373, IKE-389). They share no file and can be built in either order. UI words are proposals.
 
 ### 4H.1 IKE-373: a push that waits is found however old it is
 
