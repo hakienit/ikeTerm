@@ -21,23 +21,32 @@ pub(super) fn apart(c: &Connection, other: &'static str, id: &str, name: &str) -
     Ok(())
 }
 
+/// The text of a cell whatever was written into it, so a value set by SQL is at worst a graph that does not parse.
+fn bytes_text(r: &Row, i: usize) -> rusqlite::Result<String> {
+    Ok(String::from_utf8_lossy(r.get_ref(i)?.as_bytes().unwrap_or_default()).into_owned())
+}
+
 impl Store {
-    /// In the order they came. One row that cannot be read fails them all, as for stage chains.
-    pub fn graphs(&self) -> Result<Vec<Graph>, String> {
+    /// Every row in the order they came: its id, its name and the graph, none for one this host cannot read. Such a row stops nothing but
+    /// itself.
+    pub fn graphs(&self) -> Result<Vec<(String, String, Option<Graph>)>, String> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT json FROM wf_graphs ORDER BY rowid").map_err(db_err)?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
-        rows.iter().map(|j| parse_json(j)).collect()
+        let mut st = c.prepare("SELECT id, name, json FROM wf_graphs ORDER BY rowid").map_err(db_err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&bytes_text(r, 2)?).ok()))).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
     /// The row as it is kept, also one this host cannot read.
     pub fn graph_json(&self, id: &str) -> Result<Option<String>, String> {
-        self.conn.lock().unwrap().query_row("SELECT json FROM wf_graphs WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db_err)
+        self.conn.lock().unwrap().query_row("SELECT json FROM wf_graphs WHERE id = ?1", [id], |r| bytes_text(r, 0)).optional().map_err(db_err)
+    }
+
+    pub fn graph(&self, id: &str) -> Result<Option<Graph>, String> {
+        self.graph_json(id)?.map(|j| parse_json(&j)).transpose()
     }
 
     /// The graph, the new Roles and the audit row, all or none. A stage chain of the same id becomes the graph: its row alone goes, so every
     /// workflow use, rule and run finds the workflow again under the same id.
-    #[cfg_attr(not(test), allow(dead_code))] // `workflow.put` writes by it
     pub(in crate::host) fn graph_put(&self, g: &Graph, new_roles: &[Role], row: Option<(&NewRow, &Signer)>) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;

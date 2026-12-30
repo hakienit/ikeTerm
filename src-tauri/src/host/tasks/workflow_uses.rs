@@ -236,7 +236,7 @@ impl Tasks {
         if workflow != a.workflow {
             return Err(outside());
         }
-        if self.store.wf_workflow_get(&a.workflow).map_err(from_store)?.is_none() {
+        if self.store.wf_workflow_get(&a.workflow).map_err(from_store)?.is_none() && self.store.graph_json(&a.workflow).map_err(from_store)?.is_none() {
             return Err(err(ErrorCode::NotFound, tr("không có quy trình này", "there is no such workflow")));
         }
         // the Grant's own cap (`grant::validate` applies it later): refused before any entry is canonicalised

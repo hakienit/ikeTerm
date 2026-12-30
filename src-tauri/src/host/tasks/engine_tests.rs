@@ -1108,8 +1108,14 @@ fn nothing_that_writes_a_stage_chain_takes_a_condition() {
     assert!(t.role_list().unwrap().iter().all(|r| r.id != "ext-role") && t.extension_list().unwrap().is_empty(), "a refused write leaves nothing");
     t.role_save(&b.roles[0]).unwrap();
     refused("workflow.save", t.workflow_save(&b.workflow).unwrap_err());
-    refused("workflow.put", t.workflow_put(&WorkflowPut { workflow: b.workflow.clone(), roles: vec![], seen: None }, None).unwrap_err());
-    assert!(t.workflow_list().unwrap().is_empty());
+    assert!(t.workflow_list().unwrap().is_empty() && t.graph_list().unwrap().is_empty());
+    // `workflow.put` is the one writer of a graph, and writes none over what came with an extension
+    let clean = ExtInstall { manifest: manifest("acme.plain", "1", "edit", &[], 1), bundles: vec![bundle("Plain", "ext-role")], source: "/src/acme".into(), module: None };
+    let theirs = t.extension_install(&clean).unwrap().workflows.remove(0);
+    let mut over = b.workflow.clone();
+    over.id = theirs.clone();
+    let e = t.workflow_put(&WorkflowPut { workflow: over, roles: vec![], seen: Some(t.workflow_get(&theirs).unwrap()) }, None).unwrap_err();
+    assert!(e.message.contains("acme.plain") && t.graph_list().unwrap().is_empty(), "{e:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1117,14 +1123,16 @@ fn nothing_that_writes_a_stage_chain_takes_a_condition() {
 fn a_record_or_a_snapshot_with_a_condition_that_breaks_a_rule_starts_nothing() {
     let (t, _, d) = rig("bad-condition");
     let fine = ok("fine", json!({}));
-    save(&t, "wf-c", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)]), stage("s2", Arrangement::Sequence, &[("b", "qa", &script(1, "failed", "no"))])]);
+    let mut w = Workflow { id: "wf-c".into(), name: "Flow".into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)]), stage("s2", Arrangement::Sequence, &[("b", "qa", &script(1, "failed", "no"))])], builtin: None };
+    w.stages[1].condition = Some(Condition::Stage { stage: "s1".into(), is: StageIs::Ran });
+    t.workflow_put(&WorkflowPut { workflow: w, roles: vec![], seen: None }, None).unwrap();
     let failed = begin(&t, &d, "wf-c");
     wait_for("the run to fail", || run_state(&t, &failed.id) == WfState::Failed);
     // by hand, in both: the stage before it is told to look at the one after it
     let bad = r#"{"fact":"stage","stage":"s2","is":"ran"}"#;
     {
         let c = t.store.conn_for_tests();
-        assert_eq!(c.execute("UPDATE wf_workflows SET json = json_set(json, '$.stages[0].condition', json(?1)) WHERE id = 'wf-c'", [bad]).unwrap(), 1);
+        assert_eq!(c.execute("UPDATE wf_graphs SET json = json_set(json, '$.stages[0].condition', json(?1)) WHERE id = 'wf-c'", [bad]).unwrap(), 1);
         assert_eq!(c.execute("UPDATE wf_runs SET snapshot = json_set(snapshot, '$.workflow.stages[0].condition', json(?1)) WHERE id = ?2", [bad, failed.id.as_str()]).unwrap(), 1);
     }
     let start = WfRunStart { workflow: "wf-c".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };

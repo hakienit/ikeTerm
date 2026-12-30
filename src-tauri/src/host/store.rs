@@ -2291,7 +2291,9 @@ impl Store {
     pub(in crate::host) fn wf_workflow_delete_recorded(&self, id: &str, row: Option<(&NewRow, &Signer)>) -> Result<bool, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
-        if tx.execute("DELETE FROM wf_workflows WHERE id = ?1", [id]).map_err(db_err)? == 0 {
+        // one id is in one of the two tables
+        let chains = tx.execute("DELETE FROM wf_workflows WHERE id = ?1", [id]).map_err(db_err)?;
+        if chains + tx.execute("DELETE FROM wf_graphs WHERE id = ?1", [id]).map_err(db_err)? == 0 {
             if let Some((_, s)) = row {
                 s.abandon();
             }

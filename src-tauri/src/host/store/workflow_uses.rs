@@ -103,6 +103,9 @@ struct Raw {
     updated_at: String,
 }
 
+/// The records of one id, of either kind: a workflow is a stage chain or a graph.
+const HELD_COUNT: &str = "SELECT COUNT(*) FROM (SELECT id FROM wf_workflows UNION ALL SELECT id FROM wf_graphs) WHERE id = ?1";
+
 /// A column as text. One that is not text (a blob, a number) reads as empty, so the row is an unreadable one and never a failed read.
 fn text(r: &Row, i: usize) -> String {
     match r.get_ref(i) {
@@ -188,7 +191,7 @@ fn check_in(c: &Connection, req: &WorkflowUseSave, folders: &[String]) -> Result
         }
     }
     if let Some(w) = &req.workflow
-        && count(c, "SELECT COUNT(*) FROM wf_workflows WHERE id = ?1", [w])? == 0
+        && count(c, HELD_COUNT, [w])? == 0
     {
         return Ok(Err(UseWrite::NoWorkflow));
     }
@@ -252,7 +255,7 @@ pub(in crate::host) fn use_label_in(c: &Connection, id: &str) -> Result<UseLabel
     match (u.workflow, u.file_name) {
         (Some(w), _) => {
             let name = c
-                .query_row("SELECT name FROM wf_workflows WHERE id = ?1", [&w], |r| Ok(cell_text(r, 0).flatten()))
+                .query_row("SELECT name FROM wf_workflows WHERE id = ?1 UNION ALL SELECT name FROM wf_graphs WHERE id = ?1", [&w], |r| Ok(cell_text(r, 0).flatten()))
                 .optional()
                 .map_err(db_err)?
                 .flatten();
@@ -365,7 +368,7 @@ impl Store {
         let ids: BTreeSet<&String> = rows.iter().filter_map(|r| r.workflow.as_ref()).collect();
         let mut gone = BTreeSet::new();
         for id in ids {
-            if count(&c, "SELECT COUNT(*) FROM wf_workflows WHERE id = ?1", [id])? == 0 {
+            if count(&c, HELD_COUNT, [id])? == 0 {
                 gone.insert(id.clone());
             }
         }

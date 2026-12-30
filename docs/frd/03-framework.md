@@ -45,6 +45,9 @@ Host lưu workflow và role trong `host.db` (bảng `wf_roles`, `wf_workflows`).
 - `workflow.get` `{id}`: lấy workflow đầy đủ, kèm role dùng.
 - `workflow.list` `{}`: liệt kê workflow (tóm tắt: số giai đoạn, số bước).
 - `workflow.delete` `{id}`: xoá workflow.
+- `workflow.put` `{workflow, roles, seen}`: lưu một quy trình cùng role nó dùng, kiểm tra và điều kiện của giai đoạn lên host; `seen` là bản đã đọc trước khi sửa (Desktop only). Quy trình từng có điều kiện thì được giữ riêng: `workflow.save`, `workflow.get`, `workflow.list` và `workflow.export` không đọc hay ghi đè nó, còn `workflow.delete` xoá được.
+- `graph.list` `{}`: liệt kê quy trình có điều kiện, dạng tóm tắt như `workflow.list` (Desktop only, cap `graphs`). Quy trình host không đọc được vẫn hiện, với 0 giai đoạn, để xoá được.
+- `graph.get` `{id}`: lấy một quy trình có điều kiện, kèm role dùng (Desktop only, cap `graphs`).
 - `workflow.export` `{id}`: xuất workflow + role dùng thành JSON.
 - `workflow.import` `{version, roles, workflow}`: nhập JSON (kiểm hợp lệ, từ chối nếu có lỗi).
 - `framework.import` `{roles, workflows}`: nhập mẫu Framework từ app (chỉ lần đầu khi host chưa có workflow).

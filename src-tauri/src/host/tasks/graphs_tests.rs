@@ -1,8 +1,14 @@
 //! Graphs in the store of a running host (docs/v5-run-canvas-spec.md 12.6 and 16.3).
 use super::engine_tests::{ok, rig, run_state, save, stage, wait_for};
+use super::items::{test_desktop, ItemDecider};
 use super::*;
+use crate::host::audit::{KeySource, MemKeys};
 use crate::host::graph::graph_of;
+use crate::host::runtime::claude::sandbox::allow_unfenced_for_tests;
+use crate::host::store::Decider;
+use crate::host::{NoObserver, RING_BYTES};
 use serde_json::json;
+use std::path::Path;
 
 fn flow(id: &str, name: &str, role: &str) -> Workflow {
     Workflow { id: id.into(), name: name.into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", role, "do it")])], builtin: None }
@@ -115,5 +121,239 @@ fn a_gate_names_the_passed_over_stages_since_the_last_earlier_stage_with_a_gate(
     pass("nonsense");
     assert!(named().iter().all(|g| g.2.is_empty()));
     assert!(t.wfrun_get(&r.id).unwrap().stages.iter().all(|s| !s.passed_over && s.condition.is_none()));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The stages `s1` and `s2` of the role `dev`, `s2` with the condition.
+fn two(id: &str, condition: Option<Condition>) -> Workflow {
+    let second = Stage { condition, ..stage("s2", Arrangement::Sequence, &[("b", "dev", "after")]) };
+    Workflow { stages: vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "first")]), second], ..flow(id, "Cond", "dev") }
+}
+
+fn after_s1(is: StageIs) -> Option<Condition> {
+    Some(Condition::Stage { stage: "s1".into(), is })
+}
+
+fn put(t: &Tasks, workflow: Workflow, seen: Option<&Workflow>) -> Result<Workflow, ErrorBody> {
+    t.workflow_put(&WorkflowPut { workflow, roles: vec![], seen: seen.cloned() }, None).map(|o| o.workflow)
+}
+
+/// AC3, AC38 and the put of 16.4.
+#[test]
+fn a_put_with_a_condition_makes_a_graph_that_only_the_new_reads_show() {
+    let (t, _, d) = rig("graph-put");
+    let chain = t.workflow_save(&two("wf-c", None)).unwrap();
+    t.workflow_save(&flow("wf-other", "Other", "dev")).unwrap();
+    let listed = || t.workflow_list().unwrap().into_iter().filter(|w| w.id != "wf-c").map(|w| serde_json::to_string(&w).unwrap()).collect::<Vec<_>>();
+    let before = listed();
+    let with = two("wf-c", after_s1(StageIs::Ran));
+    let made = put(&t, with.clone(), Some(&chain)).unwrap();
+    assert_eq!(made, with);
+    assert_eq!(listed(), before, "the other workflows read as they did");
+    assert!(t.workflow_list().unwrap().iter().all(|w| w.id != "wf-c") && t.store.wf_workflows().unwrap().len() == 1);
+    assert_eq!((t.workflow_get("wf-c").unwrap_err().code, t.workflow_export("wf-c").unwrap_err().code), (ErrorCode::NotFound, ErrorCode::NotFound));
+    assert_eq!(t.graph_list().unwrap().iter().map(|w| (w.id.as_str(), w.stages)).collect::<Vec<_>>(), vec![("wf-c", 2)]);
+    assert_eq!(t.graph_get("wf-c").unwrap(), made);
+    // the phone page, the bot and the API ask for a run by id, so they are told of both kinds
+    let mut asked: Vec<String> = t.workflow_list_held().unwrap().into_iter().map(|w| w.id).collect();
+    asked.sort();
+    assert_eq!(asked, ["wf-c", "wf-other"]);
+    assert_eq!(t.graph_get("wf-other").unwrap_err().code, ErrorCode::NotFound, "a stage chain is no graph");
+    // what an older Desktop sends
+    for (what, got) in [("save", t.workflow_save(&chain)), ("put", put(&t, chain.clone(), None))] {
+        let e = got.expect_err(what);
+        assert!(e.message.contains("is a graph") || e.message.contains("là một sơ đồ"), "{what}: {e:?}");
+    }
+    let e = put(&t, two("wf-c", after_s1(StageIs::PassedOver)), Some(&chain)).unwrap_err();
+    assert!(e.code == ErrorCode::Exists && (e.message.contains("changed") || e.message.contains("đổi")), "{e:?}");
+    // AC33 and AC35 at the put
+    let changed = |f: &dyn Fn(&mut Stage)| {
+        let mut w = made.clone();
+        f(&mut w.stages[1]);
+        w
+    };
+    for (what, bad) in [
+        ("an approval", changed(&|s| s.gate = "OK?".into())),
+        ("a push", changed(&|s| s.push = true)),
+        ("by hand", changed(&|s| s.mode = StageMode::Manual)),
+        ("a required check", changed(&|s| s.checks = vec!["test".into()])),
+        ("itself", changed(&|s| s.condition = Some(Condition::Stage { stage: "s2".into(), is: StageIs::Ran }))),
+    ] {
+        assert_eq!(put(&t, bad, Some(&made)).unwrap_err().code, ErrorCode::InvalidArgs, "{what}");
+    }
+    assert_eq!(t.graph_get("wf-c").unwrap(), made, "nothing was written");
+    // without its condition it stays a graph
+    let without = put(&t, two("wf-c", None), Some(&made)).unwrap();
+    assert_eq!((t.graph_get("wf-c").unwrap(), t.workflow_get("wf-c").unwrap_err().code), (without, ErrorCode::NotFound));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A monitor's rule and a column rule over `workflow`, each approved; their ids.
+fn rules(t: &Tasks, d: &Path, desk: &ItemDecider, workflow: &str) -> (String, String) {
+    let folder = d.join("repo");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    std::fs::write(folder.join(".git").join("config"), "").unwrap();
+    let repo = crate::host::repoid::main_worktree(&folder).unwrap();
+    let rule = MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), ..Default::default() }), limits: Some(LimitsArg { max_seconds: Some(600), ..Default::default() }), model: None, effort: None };
+    let m = HostMonitor { name: "Feed".into(), repo: repo.clone(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![MonitorRequest { argv: vec!["true".into()], ..Default::default() }], workflow: workflow.into(), prompt: "{{events}}".into(), rule: Some(rule.clone()), ..Default::default() };
+    let monitor = t.monitor_save(&m, CLIENT_DESKTOP).unwrap().id;
+    let column = ColumnRule { id: String::new(), repo, status: ItemStatus::Todo, workflow: workflow.into(), prompt: "Fix the ticket".into(), rule, state: String::new(), approval_hash: String::new(), void: None, approved_at: None, refused: None, created_at: String::new() };
+    let column = t.column_rule_save(&column, desk).unwrap().id;
+    (monitor, column)
+}
+
+/// AC65.
+#[test]
+fn a_condition_that_comes_changes_and_goes_voids_each_approved_rule() {
+    let (t, _, d) = rig("graph-rules");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    allow_unfenced_for_tests(&d);
+    let desk = test_desktop(&d);
+    let chain = t.workflow_save(&two("wf-r", None)).unwrap();
+    let (monitor, column) = rules(&t, &d, &desk, "wf-r");
+    let state = || {
+        let m = t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|m| m.id == monitor).unwrap();
+        let c = t.column_rule_list(&ColumnRuleList::default(), &desk).unwrap().rules.into_iter().find(|c| c.id == column).unwrap();
+        (m.rule_on, m.rule_void, c.state, c.void, c.approval_hash)
+    };
+    let approve = || {
+        t.monitor_rule_approve(&monitor, None, CLIENT_DESKTOP).unwrap();
+        let shown = state().4;
+        t.column_rule_approve(&ColumnRuleApprove { id: column.clone(), approval_hash: shown }, &desk).unwrap();
+        let got = state();
+        assert_eq!((got.0, got.2.as_str()), (true, "armed"), "{got:?}");
+    };
+    approve();
+    let as_chain = t.rule_content("wf-r");
+    let stages = chain.stages.clone();
+    let mut seen = chain;
+    // the last one has the stages of the chain that was approved first, and is a graph
+    for (what, condition) in [("comes", after_s1(StageIs::Ran)), ("changes", after_s1(StageIs::PassedOver)), ("goes", None)] {
+        seen = put(&t, two("wf-r", condition), Some(&seen)).unwrap();
+        let got = state();
+        assert_eq!((got.0, got.1.as_deref(), got.2.as_str(), got.3.as_deref()), (false, Some("workflow"), "void", Some("workflow")), "a condition that {what}: {got:?}");
+        approve();
+    }
+    // the same stages, and yet another content: the kind of the record is in the hash (12.8)
+    assert_eq!(t.graph_get("wf-r").unwrap().stages, stages);
+    assert_ne!(t.rule_content("wf-r"), as_chain);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC67: what 0.0.22 approved stays approved over step 44, by the same hash.
+#[test]
+fn rules_approved_on_a_store_of_0_0_22_still_hold_after_step_44() {
+    let d = std::env::temp_dir().join(format!("iketerm-graphs-old-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    {
+        let c = rusqlite::Connection::open(crate::host::store::db_path(&d)).unwrap();
+        c.execute_batch(include_str!("../testdata/v0-0-22-store.sql")).unwrap();
+        c.execute_batch(include_str!("../testdata/v0-0-22-rules.sql")).unwrap();
+    }
+    let log = EventLog::open(&d.join("events"), 1).unwrap();
+    let t = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    allow_unfenced_for_tests(&d);
+    let desk = test_desktop(&d);
+    let content = t.rule_content("wf-rule");
+    let m = t.monitor_list(CLIENT_DESKTOP).unwrap().remove(0);
+    assert_eq!((m.rule_on, m.rule_void.as_deref(), m.rule_content.as_deref()), (true, None, Some(content.as_str())), "the monitor's rule");
+    let c = t.column_rule_list(&ColumnRuleList::default(), &desk).unwrap().rules.remove(0);
+    assert_eq!((c.state.as_str(), c.void.as_deref()), ("armed", None), "the column rule");
+    // the start a rule makes, with the content its approval bound
+    let start = WfRunStart { workflow: "wf-rule".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let run = t.wfrun_start_in(&start, &Decider::by(format!("rule:{}", m.id)), None, None, Some(&content)).map_err(ErrorBody::from).expect("it may start");
+    wait_for("the run to end", || run_state(&t, &run.id) != crate::host_proto::RunState::Running);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC68: what runs a workflow by its id runs a graph, and a required check that goes with a graph is recorded.
+#[test]
+fn a_start_runs_a_graph_and_a_check_it_loses_is_recorded() {
+    let (t, _, d) = rig("graph-start");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    let fine = ok("fine", json!({}));
+    let mut w = two("wf-s", after_s1(StageIs::Ran));
+    w.stages[0].steps[0].task = fine.clone();
+    w.stages[1].steps[0].task = fine;
+    let made = put(&t, w, None).unwrap();
+    let r = t.wfrun_start(&WfRunStart { workflow: "wf-s".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+    wait_for("the run to end", || run_state(&t, &r.id) == crate::host_proto::RunState::Done);
+    let kept: Value = serde_json::from_str(&t.store.wfrun_snapshot(&r.id).unwrap()).unwrap();
+    assert_eq!((kept["graph"].as_bool(), kept["workflow"]["stages"][1]["condition"]["stage"].as_str()), (Some(true), Some("s1")));
+    t.wfrun_nodes(&r.id).expect("the run's page reads what it kept");
+    let lost = || t.store.audit_rows().unwrap().iter().filter(|r| r.kind == "workflow.checks_removed").count();
+    let mut checked = made.clone();
+    checked.stages[0].checks = vec!["test".into()];
+    let checked = put(&t, checked, Some(&made)).unwrap();
+    assert_eq!(lost(), 0);
+    let again = put(&t, made.clone(), Some(&checked)).unwrap();
+    assert_eq!(lost(), 1, "the put that takes it away");
+    put(&t, checked, Some(&again)).unwrap();
+    t.workflow_delete("wf-s").unwrap();
+    assert_eq!((lost(), t.graph_list().unwrap().len()), (2, 0), "and the delete");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_graph_that_cannot_be_read_stops_only_its_own_and_can_be_deleted() {
+    let (t, _, d) = rig("graph-unread");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    t.role_save(&Role { id: "rev".into(), name: "Rev".into(), instruction: "You review.".into(), ..Default::default() }).unwrap();
+    let drawn = graph_of(&flow("wf-bad", "Broken", "rev"));
+    t.store.graph_put(&drawn, &[], None).unwrap();
+    assert_eq!(t.store.graph("wf-bad").unwrap(), Some(drawn));
+    t.store.conn_for_tests().execute("UPDATE wf_graphs SET json = X'ff00' WHERE id = 'wf-bad'", []).unwrap();
+    assert!(t.store.graph("wf-bad").is_err() && t.store.graph("wf-none").unwrap().is_none());
+    // every other write goes on
+    let other = t.workflow_save(&two("wf-2", None)).unwrap();
+    put(&t, two("wf-2", after_s1(StageIs::Ran)), Some(&other)).unwrap();
+    t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: flow("wf-in", "In", "dev"), roles: vec![] }).unwrap();
+    assert_eq!(t.workflow_save(&flow("wf-3", "broken", "dev")).unwrap_err().code, ErrorCode::Exists, "its name is still its own");
+    // its own is refused, by name
+    let said = |e: ErrorBody| assert!(e.code == ErrorCode::Internal && e.message.contains("wf-bad"), "{e:?}");
+    said(t.workflow_save(&flow("wf-bad", "Mine", "dev")).unwrap_err());
+    said(put(&t, flow("wf-bad", "Mine", "dev"), None).unwrap_err());
+    said(t.graph_get("wf-bad").unwrap_err());
+    let start = WfRunStart { workflow: "wf-bad".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    said(t.wfrun_start(&start, "desktop").unwrap_err());
+    // it may use any Role, so none is deleted while it is there
+    said(t.role_delete("rev").unwrap_err());
+    let ids = |all: Vec<WorkflowSummary>| all.into_iter().map(|w| w.id).collect::<Vec<_>>();
+    assert!(t.graph_list().unwrap().iter().any(|w| w.id == "wf-bad" && w.name == "Broken" && w.stages == 0), "seen, to be deleted");
+    assert!(!ids(t.workflow_list_held().unwrap()).contains(&"wf-bad".into()), "and nothing is asked to run it");
+    t.workflow_delete("wf-bad").unwrap();
+    assert!(t.store.audit_rows().unwrap().iter().any(|r| r.kind == "workflow.checks_removed" && r.outcome.as_deref() == Some("unreadable")), "it may have had checks");
+    t.role_delete("rev").unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_stage_chain_that_holds_a_condition_in_its_row_or_its_snapshot_runs_nothing() {
+    let (t, _, d) = rig("chain-condition");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    save(&t, "wf-h", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &ok("fine", json!({})))]), stage("s2", Arrangement::Sequence, &[("b", "qa", r#"[{"event":"started"},{"event":"hang"}]"#)])]);
+    let start = WfRunStart { workflow: "wf-h".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let r = t.wfrun_start(&start, "desktop").unwrap();
+    wait_for("s2 to run", || t.wfrun_get(&r.id).unwrap().stages[1].state == StepState::Running);
+    t.wfrun_cancel(&r.id).unwrap();
+    // a condition that keeps every rule
+    let holds = r#"{"fact":"stage","stage":"s1","is":"ran"}"#;
+    let refused = |what: &str, e: ErrorBody| assert!(e.code == ErrorCode::InvalidArgs && (e.message.contains("takes no condition") || e.message.contains("không nhận điều kiện")), "{what}: {e:?}");
+    {
+        let c = t.store.conn_for_tests();
+        assert_eq!(c.execute("UPDATE wf_runs SET snapshot = json_set(snapshot, '$.workflow.stages[1].condition', json(?1)) WHERE id = ?2", [holds, r.id.as_str()]).unwrap(), 1);
+    }
+    refused("a resume", t.wfrun_resume(&r.id, "desktop").unwrap_err());
+    t.store.conn_for_tests().execute("UPDATE wf_workflows SET json = json_set(json, '$.stages[1].condition', json(?1)) WHERE id = 'wf-h'", [holds]).unwrap();
+    refused("a start", t.wfrun_start(&start, "desktop").unwrap_err());
+    assert_eq!(t.rule_content("wf-h"), "", "and no rule is approved over it");
+    // the owner may still write over it
+    let mut clean = t.workflow_get("wf-h").unwrap();
+    clean.stages[1].condition = None;
+    t.workflow_save(&clean).unwrap();
+    t.wfrun_start(&start, "desktop").unwrap();
+    t.cancel_all_runs();
     let _ = std::fs::remove_dir_all(&d);
 }

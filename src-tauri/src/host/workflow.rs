@@ -143,6 +143,11 @@ pub fn validate_role(r: &Role) -> Result<(), String> {
 /// A workflow is sound when its parts are within bounds and every role it names (a step's, a fixer) is one of `roles`.
 pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Result<(), String> {
     validate_stages(w, role_exists)?;
+    takes_no_condition(w)
+}
+
+/// A condition is a graph's alone (16.2): a stage chain that is sent with one, or holds one because it was changed under the host, is refused.
+pub fn takes_no_condition(w: &Workflow) -> Result<(), String> {
     if w.stages.iter().any(|s| s.condition.is_some()) {
         return Err(crate::lang::tr("chuỗi giai đoạn không nhận điều kiện", "a stage chain takes no condition"));
     }

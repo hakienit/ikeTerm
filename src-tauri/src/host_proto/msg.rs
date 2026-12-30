@@ -131,6 +131,11 @@ pub enum Command {
     WorkflowList(Empty),
     #[serde(rename = "workflow.delete")]
     WorkflowDelete(IdRef),
+    #[serde(rename = "graph.list")]
+    GraphList(Empty),
+    /// The stage form of a graph, with its conditions.
+    #[serde(rename = "graph.get")]
+    GraphGet(IdRef),
     /// A workflow and the roles it uses, as JSON of the schema version 2.
     #[serde(rename = "workflow.export")]
     WorkflowExport(IdRef),
@@ -605,6 +610,8 @@ pub const CAP_CHECKS: &str = "checks";
 pub const CAP_CHECKS_RUN: &str = "checks.run";
 /// `workflow.put` (V4-5). Refuse a stage with checks until the engine runs them.
 pub const CAP_WORKFLOW_PUT: &str = "workflow.put";
+/// `graph.list` and `graph.get` are there, and `workflow.put` takes conditions (V5-6).
+pub const CAP_GRAPHS: &str = "graphs";
 /// A workflow with stage checks is taken (V4-4). List it once the engine runs them.
 pub const CAP_WORKFLOW_CHECKS: &str = "workflow.checks";
 /// `check.unmet` and the refusal of "Xong".

@@ -2138,7 +2138,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_GRAPHS, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2691,6 +2691,70 @@ mod service {
 
     /// One request on a connection of its own (a `HostClient` keeps its stream open on a thread after it is dropped, so it cannot stand for a
     /// Desktop that goes away): the answer's `ok` and data.
+    /// AC3, AC38: what a client from before conditions reads, before and after one is saved.
+    #[test]
+    fn a_workflow_that_gains_a_condition_leaves_the_old_reads_and_every_other_one_reads_as_it_did() {
+        // the shapes of the release before, which refuse a key they do not know
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct OldStage { id: String, name: String, arrangement: String, mode: String, steps: Vec<Value>, fix_loop: Option<Value>, #[serde(default)] gate: String, #[serde(default)] push: bool, #[serde(default)] checks: Vec<String> }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct OldWorkflow { id: String, name: String, #[serde(default)] description: String, stages: Vec<OldStage>, builtin: Option<bool> }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct OldSummary { id: String, name: String, description: String, stages: u32, steps: u32, builtin: bool, extension: Option<String> }
+
+        let d = dir("graph-wire");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let ask = |cmd: Command| c.request(cmd).unwrap();
+        let data = |cmd: Command| {
+            let r = c.request(cmd).unwrap();
+            assert!(r.ok, "{:?}", r.error);
+            r.data.unwrap()
+        };
+        let stage = |id: &str| serde_json::json!({ "id": id, "name": id, "arrangement": "sequence", "mode": "auto", "steps": [{ "id": "a", "role": "dev", "task": "work" }] });
+        let workflow = |id: &str, condition: bool| -> Workflow {
+            let mut second = stage("s2");
+            if condition {
+                second["condition"] = serde_json::json!({ "fact": "stage", "stage": "s1", "is": "ran" });
+            }
+            serde_json::from_value(serde_json::json!({ "id": id, "name": id, "description": "", "stages": [stage("s1"), second] })).unwrap()
+        };
+        let role = Role { id: "dev".into(), name: "Dev".into(), instruction: "You write.".into(), ..Default::default() };
+        let put = |workflow: Workflow, seen: Option<Workflow>| data(Command::WorkflowPut(WorkflowPut { workflow, roles: vec![role.clone()], seen }));
+        put(workflow("wf-c", false), None);
+        put(workflow("wf-o", false), None);
+        let listed = || data(Command::WorkflowList(Empty {}))["workflows"].as_array().unwrap().iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let id = |id: &str| IdRef { id: id.into() };
+        let other = || (data(Command::WorkflowGet(id("wf-o"))).to_string(), data(Command::WorkflowExport(id("wf-o"))).to_string());
+        let (before, other_before) = (listed(), other());
+
+        put(workflow("wf-c", true), Some(workflow("wf-c", false)));
+        let after = listed();
+        assert_eq!(after, before.iter().filter(|w| !w.contains("\"wf-c\"")).cloned().collect::<Vec<_>>(), "it left the list, and the others are as they were");
+        assert_eq!(after.len() + 1, before.len());
+        assert_eq!(other(), other_before);
+        for w in &after {
+            serde_json::from_str::<OldSummary>(w).unwrap();
+        }
+        serde_json::from_value::<OldWorkflow>(data(Command::WorkflowGet(id("wf-o")))["workflow"].clone()).unwrap();
+        for (what, cmd) in [("get", Command::WorkflowGet(id("wf-c"))), ("export", Command::WorkflowExport(id("wf-c")))] {
+            assert_eq!(refusal(&ask(cmd)).0, ErrorCode::NotFound, "workflow.{what}");
+        }
+
+        let graphs = data(Command::GraphList(Empty {}));
+        assert_eq!(graphs["workflows"].as_array().unwrap().iter().map(|w| w["id"].clone()).collect::<Vec<_>>(), vec!["wf-c"]);
+        assert_eq!(data(Command::GraphGet(id("wf-c")))["workflow"], serde_json::to_value(workflow("wf-c", true)).unwrap());
+        assert_eq!(refusal(&ask(Command::GraphGet(id("wf-o")))).0, ErrorCode::NotFound, "a stage chain is no graph");
+        rt.stop();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn raw_call(stream: &interprocess::local_socket::Stream, id: u64, cmd: Command) -> serde_json::Value {
         write_frame(&mut &*stream, &Frame::Req(Request { id, cmd })).unwrap();
         loop {
@@ -2768,6 +2832,8 @@ mod service {
             ("workflow.save", wf.clone()),
             ("workflow.get", id.clone()),
             ("workflow.delete", id.clone()),
+            ("graph.list", serde_json::json!({})),
+            ("graph.get", id.clone()),
             ("workflow.export", id.clone()),
             ("workflow.put", serde_json::json!({ "workflow": wf, "roles": [], "seen": null })),
             ("check.get", id.clone()),
@@ -3529,6 +3595,7 @@ mod service {
         before.push(CAP_TRANSCRIPTS);
         before.push(CAP_CHECKS);
         before.push(CAP_WORKFLOW_PUT);
+        before.push(CAP_GRAPHS);
         before.push(CAP_ITEM_CLOSE_UNMET);
         before.push(CAP_CHECKS_RUN);
         before.push(CAP_WFRUN_NODES);

@@ -8,12 +8,38 @@ use super::items::ItemDecider;
 use super::*;
 use crate::host::audit::{Class, NewRow};
 use crate::host::store::new_id;
-use crate::host::graph::stages_of;
+use crate::host::graph::{graph_of, stages_of, validate_graph};
 use crate::host::workflow::{self as wf, name_key, ROLES_MAX, WORKFLOWS_MAX};
 use crate::lang::tr;
 
 fn bad(message: impl Into<String>) -> ErrorBody {
     err(ErrorCode::InvalidArgs, message)
+}
+
+/// A workflow as its id finds it: a stage chain, or a graph in the stage form (16.5).
+pub(super) struct Held {
+    pub workflow: Workflow,
+    pub graph: bool,
+}
+
+#[cfg(test)]
+impl Held {
+    pub(super) fn chain(w: &Workflow) -> Held {
+        Held { workflow: w.clone(), graph: false }
+    }
+}
+
+/// Whether `w` may use the Role. One of `workflows_held` with no stage is a graph this host cannot read: it may use any.
+fn may_use(w: &Workflow, role: &str) -> bool {
+    w.stages.is_empty() || wf::roles_used(w).iter().any(|r| r == role)
+}
+
+fn unread_graph(id: &str) -> ErrorBody {
+    err(ErrorCode::Internal, tr(format!("Không đọc được sơ đồ {id}. Xóa nó rồi tạo lại."), format!("The graph {id} cannot be read. Delete it and make it again.")))
+}
+
+fn graph_stages(id: &str, json: &str) -> Result<Workflow, ErrorBody> {
+    serde_json::from_str::<Graph>(json).ok().and_then(|g| stages_of(&g).ok()).ok_or_else(|| unread_graph(id))
 }
 
 fn changed_on_host() -> ErrorBody {
@@ -83,7 +109,10 @@ impl Tasks {
         if self.store.wf_role_get(id).map_err(from_store)?.is_none() {
             return Err(err(ErrorCode::NotFound, format!("no role {id}")));
         }
-        if let Some(w) = self.workflows_held()?.iter().find(|w| wf::roles_used(w).iter().any(|r| r == id)) {
+        if let Some(w) = self.workflows_held()?.iter().find(|w| may_use(w, id)) {
+            if w.stages.is_empty() {
+                return Err(unread_graph(&w.id));
+            }
             return Err(bad(format!("workflow {} uses role {id}: change or delete it first", w.id)));
         }
         if !self.role_delete_def(id, by, signer.as_ref())? {
@@ -112,20 +141,24 @@ impl Tasks {
         for r in roles {
             wf::validate_role(r).map_err(bad)?;
         }
-        let stored = || self.store.wf_workflow_get(&w.id).map_err(from_store);
+        let stored = || self.stored(&w.id);
         // the key's wait (up to 5 s) before the library lock, and only when a required check goes away
-        let signer = stored()?.filter(|old| checks_gone(old, Some(w)) > 0).map(|_| self.audit_signer(Class::Refused)).transpose()?;
+        let signer = stored()?.filter(|old| checks_gone(&old.workflow, Some(w)) > 0).map(|_| self.audit_signer(Class::Refused)).transpose()?;
         let _one = self.lib();
         // a key taken away while the key store was waited on writes nothing
         if let Some(d) = by {
             self.item_check(d, false)?;
         }
         self.not_owned(Some(&w.id), None)?;
-        // before anything else is compared: what an older Desktop sends is a stage chain, and it has to be told why it is not written (12.6)
-        if self.store.graph_json(&w.id).map_err(from_store)?.is_some() {
+        let old = stored()?;
+        let was_graph = old.as_ref().is_some_and(|o| o.graph);
+        // before anything else is compared: a save, or a put that saw nothing, is what an older Desktop sends, and it is told why (12.6)
+        if was_graph && !matches!(seen, Some(Some(_))) {
             return Err(err(ErrorCode::Exists, tr("Trên host, quy trình này là một sơ đồ. ikeTerm này không ghi đè được.", "On the host this workflow is a graph. This ikeTerm cannot write over it.")));
         }
-        let old = stored()?;
+        let old = old.map(|o| o.workflow);
+        // `workflow.put` alone writes a graph: for a condition, and over a graph, which stays one (16.4)
+        let graph = seen.is_some() && (was_graph || w.stages.iter().any(|s| s.condition.is_some()));
         if seen.is_some_and(|seen| old.as_ref() != seen) {
             return Err(changed_on_host());
         }
@@ -146,7 +179,13 @@ impl Tasks {
         if have.len() + new_roles.len() > ROLES_MAX {
             return Err(bad(format!("there are at most {ROLES_MAX} roles")));
         }
-        wf::validate_workflow(w, &|id| have.iter().chain(&new_roles).any(|r| r.id == id)).map_err(bad)?;
+        let exists = |id: &str| have.iter().chain(&new_roles).any(|r| r.id == id);
+        if graph {
+            // the rules of a condition on what was sent, so nothing the conversion drops passes unasked
+            wf::conditions_ok(&w.stages).and_then(|()| validate_graph(&graph_of(w), &exists)).map_err(bad)?;
+        } else {
+            wf::validate_workflow(w, &exists).map_err(bad)?;
+        }
         let all = self.workflows_held()?;
         let name = w.name.trim();
         if all.iter().any(|x| x.id != w.id && name_key(&x.name) == name_key(name)) {
@@ -155,7 +194,12 @@ impl Tasks {
         if all.len() >= WORKFLOWS_MAX && !all.iter().any(|x| x.id == w.id) {
             return Err(bad(format!("there are at most {WORKFLOWS_MAX} workflows")));
         }
-        let kept_workflow = Workflow { name: name.to_string(), ..w.clone() };
+        let mut kept_workflow = Workflow { name: name.to_string(), ..w.clone() };
+        // a graph answers with what it keeps, so the next put has seen what `graph.get` gives
+        let drawn = graph.then(|| graph_of(&kept_workflow));
+        if let Some(g) = &drawn {
+            kept_workflow = stages_of(g).map_err(bad)?;
+        }
         let gone = old.as_ref().map_or(0, |o| checks_gone(o, Some(&kept_workflow)));
         let row = old.as_ref().filter(|_| gone > 0).map(|o| checks_row(o, Some(&kept_workflow), gone, by));
         let recorded = match (&row, &signer) {
@@ -164,7 +208,11 @@ impl Tasks {
             (Some(_), None) => return Err(changed_on_host()),
             _ => None,
         };
-        self.store.wf_apply_recorded(&new_roles, std::slice::from_ref(&kept_workflow), recorded).map_err(from_store)?;
+        match &drawn {
+            Some(g) => self.store.graph_put(g, &new_roles, recorded),
+            None => self.store.wf_apply_recorded(&new_roles, std::slice::from_ref(&kept_workflow), recorded),
+        }
+        .map_err(from_store)?;
         if let Some(s) = &signer {
             self.audit_flush(s);
         }
@@ -179,12 +227,53 @@ impl Tasks {
         self.store.wf_workflow_get(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no workflow {id}")))
     }
 
-    /// Every workflow the host holds, of either kind: the stage chains, then the graphs in the stage form (12.6). What a write has to know.
+    /// What an id finds, a stage chain first; nothing is asked of it. A graph that cannot be read is an error.
+    fn stored(&self, id: &str) -> Result<Option<Held>, ErrorBody> {
+        if let Some(workflow) = self.store.wf_workflow_get(id).map_err(from_store)? {
+            return Ok(Some(Held { workflow, graph: false }));
+        }
+        let Some(json) = self.store.graph_json(id).map_err(from_store)? else { return Ok(None) };
+        Ok(Some(Held { workflow: graph_stages(id, &json)?, graph: true }))
+    }
+
+    /// What a start, a rule and a request run by an id (16.5). A stage chain that holds a condition was changed under the host: refused.
+    pub(super) fn workflow_held(&self, id: &str) -> Result<Held, ErrorBody> {
+        let held = self.stored(id)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no workflow {id}")))?;
+        if !held.graph {
+            wf::takes_no_condition(&held.workflow).map_err(bad)?;
+        }
+        Ok(held)
+    }
+
+    /// Every workflow the host holds, of either kind: the stage chains, then the graphs in the stage form (12.6). What a write has to know. A
+    /// graph this host cannot read is here by its id and name with no stage: it holds both and counts, and stops no write of another.
     fn workflows_held(&self) -> Result<Vec<Workflow>, ErrorBody> {
         let mut all = self.store.wf_workflows().map_err(from_store)?;
-        for g in self.store.graphs().map_err(from_store)? {
-            all.push(stages_of(&g).map_err(|m| err(ErrorCode::Internal, m))?);
+        for (id, name, graph) in self.store.graphs().map_err(from_store)? {
+            all.push(graph.and_then(|g| stages_of(&g).ok()).unwrap_or(Workflow { id, name, description: String::new(), stages: vec![], builtin: None }));
         }
+        Ok(all)
+    }
+
+    /// `graph.list` (12.7). A graph this host cannot read is listed with no stage, so that it is seen and can be deleted.
+    pub fn graph_list(&self) -> Result<Vec<WorkflowSummary>, ErrorBody> {
+        let graphs = self.store.graphs().map_err(from_store)?;
+        Ok(graphs
+            .into_iter()
+            .map(|(id, name, graph)| wf::summary(&graph.and_then(|g| stages_of(&g).ok()).unwrap_or(Workflow { id, name, description: String::new(), stages: vec![], builtin: None })))
+            .collect())
+    }
+
+    /// `graph.get` (16.4): the stage form. A stage chain is not a graph.
+    pub fn graph_get(&self, id: &str) -> Result<Workflow, ErrorBody> {
+        let json = self.store.graph_json(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no workflow {id}")))?;
+        graph_stages(id, &json)
+    }
+
+    /// What a run can be asked for by id from outside the Desktop (the phone page, the bot, the API): both kinds.
+    pub(super) fn workflow_list_held(&self) -> Result<Vec<WorkflowSummary>, ErrorBody> {
+        let mut all = self.workflow_list()?;
+        all.extend(self.graph_list()?.into_iter().filter(|g| g.stages > 0));
         Ok(all)
     }
 
@@ -201,10 +290,20 @@ impl Tasks {
     /// The row of a delete that takes required checks with it. One this host cannot read may have any: its row says `unreadable`. A store
     /// that cannot be read is an error, never "no checks".
     fn delete_row(&self, id: &str, by: Option<&ItemDecider>) -> Result<Option<NewRow>, ErrorBody> {
-        let Some(json) = self.store.wf_workflow_json(id).map_err(from_store)? else { return Ok(None) };
-        Ok(match serde_json::from_str::<Workflow>(&json) {
-            Ok(w) => Some(checks_gone(&w, None)).filter(|gone| *gone > 0).map(|gone| checks_row(&w, None, gone, by)),
-            Err(_) => Some(NewRow { from_state: Some(super::api::sha256_hex(&json)), outcome: Some("unreadable".into()), ..NewRow::new("workflow.checks_removed", "desktop", by.map(|b| b.id()), "workflow", id) }),
+        let (json, held) = match self.store.wf_workflow_json(id).map_err(from_store)? {
+            Some(json) => {
+                let held = serde_json::from_str::<Workflow>(&json).ok();
+                (json, held)
+            }
+            None => {
+                let Some(json) = self.store.graph_json(id).map_err(from_store)? else { return Ok(None) };
+                let held = graph_stages(id, &json).ok();
+                (json, held)
+            }
+        };
+        Ok(match held {
+            Some(w) => Some(checks_gone(&w, None)).filter(|gone| *gone > 0).map(|gone| checks_row(&w, None, gone, by)),
+            None => Some(NewRow { from_state: Some(super::api::sha256_hex(&json)), outcome: Some("unreadable".into()), ..NewRow::new("workflow.checks_removed", "desktop", by.map(|b| b.id()), "workflow", id) }),
         })
     }
 
@@ -307,7 +406,7 @@ impl Tasks {
         let (drop_w, drop_r) = old.as_ref().map(|e| (e.workflows.clone(), e.roles.clone())).unwrap_or_default();
         let mut all: Vec<Workflow> = self.workflows_held()?.into_iter().filter(|w| !drop_w.contains(&w.id)).collect();
         // a role the old version added stays when a workflow of the user's uses it
-        let used_elsewhere = |r: &str| all.iter().any(|w| wf::roles_used(w).iter().any(|x| x == r));
+        let used_elsewhere = |r: &str| all.iter().any(|w| may_use(w, r));
         let drop_r: Vec<String> = drop_r.into_iter().filter(|r| !used_elsewhere(r)).collect();
         let mut have: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| !drop_r.contains(&r.id)).collect();
         let (mut flows, mut roles) = (vec![], vec![]);
@@ -347,7 +446,7 @@ impl Tasks {
             return Err(err(ErrorCode::NotFound, format!("no extension {id}")));
         };
         let rest: Vec<Workflow> = self.workflows_held()?.into_iter().filter(|w| !e.workflows.contains(&w.id)).collect();
-        let roles: Vec<String> = e.roles.iter().filter(|r| !rest.iter().any(|w| wf::roles_used(w).iter().any(|x| x == *r))).cloned().collect();
+        let roles: Vec<String> = e.roles.iter().filter(|r| !rest.iter().any(|w| may_use(w, r))).cloned().collect();
         self.store.ext_apply(id, None, &e.workflows, &roles, &[], &[]).map_err(from_store)?;
         self.logged("extension.removed", json!({ "extension": id }));
         Ok(())

@@ -369,6 +369,7 @@ impl Server {
                         CAP_TRANSCRIPTS.to_string(),
                         CAP_CHECKS.to_string(),
                         CAP_WORKFLOW_PUT.to_string(),
+                        CAP_GRAPHS.to_string(),
                         CAP_ITEM_CLOSE_UNMET.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
@@ -564,6 +565,8 @@ impl Server {
             }
             Command::WorkflowGet(a) => answer(id, self.tasks().and_then(|t| t.workflow_get(&a.id)).map(|workflow| WorkflowOk { workflow })),
             Command::WorkflowList(_) => answer(id, self.tasks().and_then(|t| t.workflow_list()).map(|workflows| WorkflowListOk { workflows })),
+            Command::GraphList(_) => answer(id, self.tasks().and_then(|t| t.graph_list()).map(|workflows| WorkflowListOk { workflows })),
+            Command::GraphGet(a) => answer(id, self.tasks().and_then(|t| t.graph_get(&a.id)).map(|workflow| WorkflowOk { workflow })),
             Command::WorkflowDelete(a) => {
                 let who = name.to_string();
                 match self.item_off(out, id, key, name, move |t, d| t.desktop_only(&who).and_then(|_| t.workflow_delete_by(&a.id, Some(d))).map(|_| Empty {})) {

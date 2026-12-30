@@ -244,8 +244,8 @@ impl Tasks {
     /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
     pub(super) fn rule_content(&self, workflow: &str) -> String {
         // one hasher: the very read a start makes, so the approval, the void and the start can never disagree; a read that fails hashes none
-        let Ok(w) = self.workflow_get(workflow) else { return String::new() };
-        self.start_read(&w).map(|r| r.hash).unwrap_or_default()
+        let Ok(held) = self.workflow_held(workflow) else { return String::new() };
+        self.start_read(&held).map(|r| r.hash).unwrap_or_default()
     }
 
     /// Why an approved rule no longer holds: `monitor` once the monitor changed, `workflow` once its workflow or a role did. The first
@@ -476,10 +476,10 @@ impl Tasks {
     /// for each change of `(Role, reason, version)`, not on every pass.
     fn rule_agents_look(&self, m: &HostMonitor, by: &str) -> Result<(), String> {
         // a workflow the host cannot read is the funnel's to answer
-        let Ok(w) = self.workflow_get(&m.workflow) else { return Ok(()) };
+        let Ok(held) = self.workflow_held(&m.workflow) else { return Ok(()) };
         let Some(rule) = &m.rule else { return Ok(()) };
         // the whole check of a start (availability, then the ceiling and the words), on the one read: a refusal that does not change is told once
-        let refusal = match self.start_read(&w).map_err(Some).and_then(|read| self.rule_check(&w, &read, &rule_start_args(m, rule, "", ""), At::Start).map_err(Some)) {
+        let refusal = match self.start_read(&held).map_err(Some).and_then(|read| self.rule_check(&held.workflow, &read, &rule_start_args(m, rule, "", ""), At::Start).map_err(Some)) {
             Err(Some(r)) => r,
             _ => {
                 self.monitors.refused_seen.lock().unwrap().remove(&m.id);
@@ -488,7 +488,7 @@ impl Tasks {
         };
         let key = refusal.seen_key();
         if self.monitors.refused_seen.lock().unwrap().insert(m.id.clone(), key.clone()).as_ref() != Some(&key) {
-            self.refusal_event(&refusal, &w.id, by);
+            self.refusal_event(&refusal, &held.workflow.id, by);
         }
         Err(format!("the run did not start: {}", refusal.text()))
     }
@@ -539,15 +539,15 @@ impl Tasks {
         // the one read of the approval: its hash is what is stored, and the same read is what the ceiling check composes. A content that could not
         // be read binds nothing: no approval is taken on it (V2-1, fail closed)
         let unread = || bad(tr("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved"));
-        let w = self.workflow_get(&m.workflow).map_err(|_| unread())?;
-        let read = self.start_read(&w).map_err(|_| unread())?;
+        let held = self.workflow_held(&m.workflow).map_err(|_| unread())?;
+        let read = self.start_read(&held).map_err(|_| unread())?;
         if approval_hash.is_some_and(|given| given != super::column_rules::approval_hash(&rule_hash(&m), &read.hash)) {
             return Err(bad(tr("quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt", "the rule changed since you looked at it: look again, then approve")));
         }
         // AC52: a rule over an available agent's ceiling is refused here, naming the item and (to the owner, Q13) the word; nothing is stored and no
         // event is written (an approval refused is not a start)
         if let Some(rule) = &m.rule
-            && let Err(r) = self.rule_check(&w, &read, &rule_start_args(&m, rule, "approval", ""), At::Approval)
+            && let Err(r) = self.rule_check(&held.workflow, &read, &rule_start_args(&m, rule, "approval", ""), At::Approval)
         {
             return Err(if r.reason() == Reason::Ceiling { bad(r.owner_text(false)) } else { r.body() });
         }
@@ -585,7 +585,7 @@ impl Tasks {
         if m.prompt.len() > PROMPT_MAX {
             return Err(bad(format!("the template of a monitor is at most {PROMPT_MAX} bytes")));
         }
-        self.workflow_get(&m.workflow)?;
+        self.workflow_held(&m.workflow)?;
         let all = self.store.monitors().map_err(from_store)?;
         let old = all.iter().map(|(x, _)| x).find(|x| x.id == m.id);
         if !m.id.is_empty() && old.is_none() {

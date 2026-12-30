@@ -283,7 +283,8 @@ impl Tasks {
         if self.host.is_stopping() {
             return Err(StartError::from(err(ErrorCode::HostStopping, "the host is stopping")));
         }
-        let workflow = self.workflow_get(&a.workflow)?;
+        let found = self.workflow_held(&a.workflow)?;
+        let workflow = found.workflow.clone();
         let job = a.task.trim();
         if job.is_empty() || job.len() > TASK_MAX {
             return Err(StartError::from(bad(format!("the task is 1 to {TASK_MAX} bytes"))));
@@ -299,7 +300,7 @@ impl Tasks {
         // The one read of the definitions (V2-2, 14.3): for every start, by hand included. A read that fails refuses the start; it is never "no
         // definition" (AC45). The same read is hashed for a rule's compare, checked for availability, composed with the request, written into the
         // snapshot, recorded on each Execution and turned into the flags of each process (AC55).
-        let read = match self.start_read(&workflow) {
+        let read = match self.start_read(&found) {
             Ok(r) => r,
             Err(r) => return Err(self.def_refusal(&r, &workflow.id, &by.by)),
         };
@@ -379,6 +380,10 @@ impl Tasks {
         }
         // the definitions the run was built from go into the snapshot only when there are some: with none the bytes are what they always were (AC39)
         let mut snap = json!({ "workflow": ctx.workflow, "roles": ctx.roles });
+        // and the kind of the record only for a graph: a resume takes a condition from no stage chain
+        if found.graph {
+            snap["graph"] = json!(true);
+        }
         let kept: BTreeMap<&String, Value> = ctx.defs.values().filter_map(|p| p.def.as_ref().map(|d| (&p.role, json!({ "version": d.version, "limits": d.limits })))).collect();
         if !kept.is_empty() {
             snap["agents"] = json!(kept);
@@ -597,11 +602,17 @@ impl Tasks {
         struct Kept {
             workflow: Workflow,
             roles: Vec<Role>,
+            /// Built from a graph; absent: from a stage chain.
+            #[serde(default)]
+            graph: bool,
             /// The definitions the run was built from (V2-2); absent in a run made before, or with none.
             #[serde(default)]
             agents: BTreeMap<String, KeptAgent>,
         }
         let kept: Kept = serde_json::from_str(&self.store.wfrun_snapshot(id).map_err(from_store)?).map_err(|_| bad("the workflow this run kept cannot be read: start it again"))?;
+        if !kept.graph {
+            wf::takes_no_condition(&kept.workflow).map_err(bad)?;
+        }
         let root = self.task(&run.task_id)?;
         let a = WfRunStart {
             workflow: kept.workflow.id.clone(),

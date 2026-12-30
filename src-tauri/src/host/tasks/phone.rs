@@ -616,8 +616,8 @@ impl Tasks {
     }
 
     /// What Claude is shown of this host: its workflows, runs, Tasks and gates that wait. The repos are the folders the app allowed the phone.
-    fn phone_snapshot(&self, owner: &str) -> Value {
-        let workflows: Vec<Value> = self.workflow_list().unwrap_or_default().iter().map(|w| json!({ "id": w.id, "name": w.name, "description": w.description })).collect();
+    pub(super) fn phone_snapshot(&self, owner: &str) -> Value {
+        let workflows: Vec<Value> = self.workflow_list_held().unwrap_or_default().iter().map(|w| json!({ "id": w.id, "name": w.name, "description": w.description })).collect();
         let runs: Vec<Value> = self
             .wfrun_list(&WfRunList { workflow: None, state: None, limit: Some(20) })
             .unwrap_or_default()

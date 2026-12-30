@@ -12,6 +12,8 @@
 //!
 //! The event log gets ids, versions, states and the decider (the key's fingerprint, an id) only; the audit row holds the same and the hash of the
 //! bound fields. No text of a field, no tool name and no model name is in an event, a row, a log line or an error (AC21).
+use super::workflows::Held;
+use crate::host::graph::graph_of;
 use super::*;
 use crate::host::audit::{Class, NewRow, Signer};
 use crate::host::ceiling::{Outside, Word};
@@ -558,9 +560,15 @@ fn def_row(kind: &str, role: &str, by: Option<&ItemDecider>, from: Option<AgentS
 /// definition the JSON has no "agents" key at all, so every hash made before V2-1 is byte-equal (AC19). Private: every caller goes through
 /// `start_read`, so none can hash without loading the limits.
 fn content_of(w: &Workflow, roles: &[Role], limits: &BTreeMap<String, AgentLimits>) -> String {
+    record_hash("workflow", w, roles, limits)
+}
+
+/// The key names the kind of the record, so a stage chain and a graph of the same stages never hash the same (12.8).
+fn record_hash(kind: &str, record: &impl serde::Serialize, roles: &[Role], limits: &BTreeMap<String, AgentLimits>) -> String {
     let mut roles = roles.to_vec();
     roles.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut v = json!({ "workflow": w, "roles": roles });
+    let mut v = json!({ "roles": roles });
+    v[kind] = json!(record);
     if !limits.is_empty() {
         v["agents"] = json!(limits);
     }
@@ -590,8 +598,8 @@ impl Tasks {
     /// The one read of a start (14.3): every Role of the workflow and every record of them, in one store call under one lock, each parsed, a draft
     /// included. A record that cannot be read, a state word the host does not know and a store error are refusals, never an empty result (AC45).
     /// The hash is the V2-1 hash: the records in force of the Roles that exist.
-    pub(super) fn start_read(&self, w: &Workflow) -> Result<StartRead, Refusal> {
-        let used = crate::host::workflow::roles_used(w);
+    pub(super) fn start_read(&self, held: &Held) -> Result<StartRead, Refusal> {
+        let used = crate::host::workflow::roles_used(&held.workflow);
         let (roles, reads) = self.store.agent_start_read(&used).map_err(|_| Refusal::unreadable(None))?;
         let (mut now, mut hashed) = (BTreeMap::new(), BTreeMap::new());
         for r in &reads {
@@ -606,7 +614,8 @@ impl Tasks {
             }
             now.insert(r.role.clone(), n);
         }
-        Ok(StartRead { hash: content_of(w, &roles, &hashed), roles, now })
+        let hash = if held.graph { record_hash("graph", &graph_of(&held.workflow), &roles, &hashed) } else { content_of(&held.workflow, &roles, &hashed) };
+        Ok(StartRead { hash, roles, now })
     }
 
     /// The record of one Role as a check reads it now: none for a Role with no record. For a sub-task's approval (AC77).

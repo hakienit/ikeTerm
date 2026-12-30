@@ -155,7 +155,7 @@ fn limited(l: &Option<LimitsArg>) -> bool {
 impl Tasks {
     /// A rule names a workflow the host has: one it does not know is a bad argument of the rule, not a missing rule.
     fn workflow_known(&self, id: &str) -> Result<(), ErrorBody> {
-        match self.workflow_get(id) {
+        match self.workflow_held(id) {
             Err(e) if e.code == ErrorCode::NotFound => Err(bad("quy trình của quy tắc không có trên host này", "the workflow of the rule is not on this host")),
             other => other.map(|_| ()),
         }
@@ -212,13 +212,13 @@ impl Tasks {
         let hash = column_rule_hash(&row.repo, &row.status, &row.body);
         // the one read of the approval: a content that could not be read binds nothing, no approval is taken on it (V2-1, fail closed)
         let unread = || bad("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved");
-        let w = self.workflow_get(&body.workflow)?;
-        let read = self.start_read(&w).map_err(|_| unread())?;
+        let held = self.workflow_held(&body.workflow)?;
+        let read = self.start_read(&held).map_err(|_| unread())?;
         if approval_hash(&hash, &read.hash) != a.approval_hash {
             return Err(bad("quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt", "the rule changed since you looked at it: look again, then approve"));
         }
         // AC52: a rule over an available agent's ceiling is refused here, before the audit key is asked: naming the item and, to the owner (Q13), the word
-        if let Err(r) = self.rule_check(&w, &read, &rule_args(&row.repo, &body, "", None), At::Approval) {
+        if let Err(r) = self.rule_check(&held.workflow, &read, &rule_args(&row.repo, &body, "", None), At::Approval) {
             return Err(if r.reason() == Reason::Ceiling { err(ErrorCode::InvalidArgs, r.owner_text(false)) } else { r.body() });
         }
         let content = read.hash;

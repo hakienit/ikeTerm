@@ -489,7 +489,7 @@ impl Tasks {
         let warn = unfenced_note(&fence);
         // where a card may say a phone approves: the page is on and unlocked, and for a run the host would not refuse it as unattended
         let page_on = self.phone_web_can_approve().is_ok();
-        let workflows: Vec<String> = self.workflow_list().unwrap_or_default().into_iter().map(|w| w.id).collect();
+        let workflows: Vec<String> = self.workflow_list_held().unwrap_or_default().into_iter().map(|w| w.id).collect();
         let mut out = vec![];
         for p in actions.as_array().into_iter().flatten().take(MAX_ACTIONS) {
             let action = match check_proposal(p, &profile.dirs, &workflows) {

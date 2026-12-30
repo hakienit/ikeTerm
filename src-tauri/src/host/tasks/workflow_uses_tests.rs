@@ -185,6 +185,20 @@ fn events_of_family(r: &Rig) -> usize {
     ["workflow_use.saved", "workflow_use.deleted"].iter().map(|k| events(r, k).len()).sum()
 }
 
+/// AC68: a use may name a graph, and starts it.
+#[test]
+fn a_use_of_a_workflow_that_became_a_graph_is_not_gone_is_saved_and_starts_it() {
+    let r = rig("graph-use");
+    let w = world(&r);
+    let chain = r.t.workflow_get("wf-a").unwrap();
+    r.t.store.graph_put(&crate::host::graph::graph_of(&chain), &[], None).unwrap();
+    assert!(!uses(&r).remove(0).workflow_gone);
+    let other = repo(&r, "other");
+    save(&r, &req(&w.dept.id, "wf-a", &[&other])).expect("a use of a graph is saved");
+    let run = go(&r, &args("wf-a", &w.sub, Some(&w.used.id))).unwrap();
+    ended(&r, &run.id);
+}
+
 /// Every row of a table as text, by SQL.
 fn dump(r: &Rig, table: &str) -> String {
     let c = r.t.store.conn_for_tests();

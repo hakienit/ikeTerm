@@ -339,7 +339,7 @@ impl Tasks {
         match (req.method.as_str(), parts.as_slice()) {
             ("GET", ["v1", "workflows"]) => {
                 scope("read")?;
-                let l = self.workflow_list().map_err(e)?;
+                let l = self.workflow_list_held().map_err(e)?;
                 Ok((200, json!({ "workflows": l.iter().map(|w| json!({ "id": w.id, "name": w.name, "description": w.description, "extension": w.extension })).collect::<Vec<_>>() })))
             }
             ("GET", ["v1", "runs"]) => {
@@ -372,7 +372,7 @@ impl Tasks {
                     return Err(fail(400, format!("ticket: at most {TITLE_MAX} bytes")));
                 }
                 check_cwd(&a.cwd)?;
-                self.workflow_get(&a.workflow).map_err(e)?;
+                self.workflow_held(&a.workflow).map_err(e)?;
                 self.api_ask(token, "run", json!({ "workflow": a.workflow, "task": a.task, "ticket": a.ticket, "cwd": a.cwd }))
             }
             ("GET", ["v1", "requests", id]) => match self.store.api_request(id).map_err(|x| e(from_store(x)))? {
@@ -614,6 +614,44 @@ mod tests {
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         let auth = secret.map(|s| format!("Authorization: Bearer {s}\r\n")).unwrap_or_default();
         send(port, format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
+    }
+
+    /// What asks for a run by a workflow's id is told of a graph as of any workflow: its id, name and description.
+    #[test]
+    fn the_readers_that_ask_for_a_run_say_of_a_graph_its_name_and_nothing_of_its_stages() {
+        let (t, _, d) = rig("graph-readers");
+        let stage = |id: &str| json!({ "id": id, "name": id, "arrangement": "sequence", "mode": "auto", "steps": [{ "id": "a", "role": "dev", "task": "do the hidden step" }] });
+        let mut second = stage("s2-hidden");
+        second["condition"] = json!({ "fact": "check", "check": "lint-hidden", "is": "passed" });
+        let graph: Workflow = serde_json::from_value(json!({ "id": "wf-g", "name": "Graph", "description": "about", "stages": [stage("s1-hidden"), second] })).unwrap();
+        let role = Role { id: "dev".into(), name: "Dev".into(), instruction: "You write.".into(), ..Default::default() };
+        t.workflow_put(&WorkflowPut { workflow: graph, roles: vec![role], seen: None }, None).unwrap();
+        assert_eq!(t.graph_list().unwrap().len(), 1, "it is a graph");
+        let nothing_more = |what: &str, said: String| assert!(!said.contains("hidden") && !said.contains("condition") && !said.contains("stages"), "{what}: {said}");
+
+        t.api_enable();
+        let secret = token(&t, &["read", "run"]);
+        let p = port(&t);
+        // the API names the extension of a workflow too, and a graph has none
+        let (code, list) = call(p, "GET", "/v1/workflows", Some(&secret), None);
+        assert_eq!((code, list), (200, json!({ "workflows": [{ "id": "wf-g", "name": "Graph", "description": "about", "extension": null }] })));
+        assert_eq!(t.phone_snapshot(PHONE_TOKEN)["workflows"], json!([{ "id": "wf-g", "name": "Graph", "description": "about" }]), "the phone's snapshot");
+
+        let asked = json!({ "workflow": "wf-g", "task": "ship it", "ticket": "", "cwd": d.to_string_lossy() });
+        let (code, said) = call(p, "POST", "/v1/runs", Some(&secret), Some(asked.clone()));
+        assert!((200..300).contains(&code), "{code} {said}");
+        nothing_more("the API's run request", said.to_string());
+        assert_eq!(t.api_request_list(&ApiRequestList::default(), CLIENT_DESKTOP).unwrap()[0].body, asked);
+
+        t.phone_enable_host();
+        let dirs = t.phone_profile_set(&PhoneProfile { dirs: vec![d.to_string_lossy().into()], ..Default::default() }, CLIENT_DESKTOP).unwrap().dirs;
+        let action = json!([{ "type": "run", "workflow": "wf-g", "task": "ship it", "cwd": dirs[0] }]);
+        let mut notes = vec![];
+        let cards = t.phone_propose_noted(&action, &crate::host::store::Owner { id: PHONE_TOKEN, name: "bot" }, &mut notes);
+        assert!(notes.iter().any(|n| n.contains("run of wf-g")), "it was proposed: {notes:?}");
+        nothing_more("the bot's proposal", cards.iter().map(|c| c.text.as_str()).chain(notes.iter().map(String::as_str)).collect::<Vec<_>>().join("\n"));
+        t.api_stop();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn logged(log: &EventLog, kind: &str) -> usize {

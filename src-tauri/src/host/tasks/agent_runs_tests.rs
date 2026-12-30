@@ -277,7 +277,7 @@ fn in_window(r: &Rig, f: impl FnOnce(&Tasks, &ItemDecider) + Send + 'static) {
 /// The run's context as a start builds it, without making a run: the read, then the check (`run_ctx`).
 fn ctx_of(r: &Rig, a: &WfRunStart) -> Result<engine::RunCtx, CtxError> {
     let w = r.t.workflow_get(&a.workflow).unwrap();
-    let read = r.t.start_read(&w).unwrap();
+    let read = r.t.start_read(&crate::host::tasks::workflows::Held::chain(&w)).unwrap();
     let used = crate::host::workflow::roles_used(&w);
     let now: BTreeMap<String, Option<AgentNow>> = used.iter().map(|x| (x.clone(), read.now.get(x).cloned())).collect();
     r.t.run_ctx(a, w, read.roles, "", "", &now, &used, At::Start)
@@ -1356,7 +1356,7 @@ fn the_content_of_a_rule_the_test_hasher_and_the_hash_of_a_start_read_are_the_sa
     flow(&r, "wf", &[&[("dev", &done())], &[("qa", &done())]]);
     let w = r.t.workflow_get("wf").unwrap();
     let agree = |what: &str| {
-        let read = r.t.start_read(&w).unwrap_or_else(|_| panic!("{what}: a read"));
+        let read = r.t.start_read(&crate::host::tasks::workflows::Held::chain(&w)).unwrap_or_else(|_| panic!("{what}: a read"));
         let roles = r.t.store.wf_roles().unwrap().into_iter().filter(|x| crate::host::workflow::roles_used(&w).contains(&x.id)).collect::<Vec<_>>();
         assert_eq!(r.t.rule_content("wf"), read.hash, "{what}: rule_content");
         assert_eq!(r.t.content_now(&w, &roles).0, read.hash, "{what}: content_now");
@@ -1374,7 +1374,7 @@ fn the_content_of_a_rule_the_test_hasher_and_the_hash_of_a_start_read_are_the_sa
     agree("paused");
     // a record that cannot be read: no hash from any of them
     r.t.store.conn_for_tests().execute("UPDATE agent_defs SET enforced = 'not json' WHERE role_id = 'qa'", []).unwrap();
-    assert!(r.t.start_read(&w).is_err());
+    assert!(r.t.start_read(&crate::host::tasks::workflows::Held::chain(&w)).is_err());
     assert_eq!(r.t.rule_content("wf"), "");
     assert_eq!(r.t.content_now(&w, &r.t.store.wf_roles().unwrap()).0, "");
 }
@@ -1384,12 +1384,12 @@ fn a_broken_record_of_a_role_the_workflow_does_not_use_or_of_a_role_that_is_gone
     let r = rig("broken-draft");
     flow(&r, "wf", &[&[("dev", &done())]]);
     let w = r.t.workflow_get("wf").unwrap();
-    let before = r.t.start_read(&w).unwrap().hash;
+    let before = r.t.start_read(&crate::host::tasks::workflows::Held::chain(&w)).unwrap().hash;
     // a broken draft of a Role the workflow does not use
     r.t.role_save(&Role { id: "other".into(), name: "other".into(), instruction: "x".into(), ..Default::default() }).unwrap();
     save_def(&r, "other");
     r.t.store.conn_for_tests().execute("UPDATE agent_defs SET enforced = 'not json', state = 'zzz' WHERE role_id = 'other'", []).unwrap();
-    assert_eq!(r.t.start_read(&w).unwrap().hash, before, "an unused Role is not read");
+    assert_eq!(r.t.start_read(&crate::host::tasks::workflows::Held::chain(&w)).unwrap().hash, before, "an unused Role is not read");
     // the tombstone of a Role that is gone, with a state word nobody knows, for a workflow that still names it
     r.t.role_save(&Role { id: "ghost".into(), name: "ghost".into(), instruction: "x".into(), ..Default::default() }).unwrap();
     live(&r, "ghost");
@@ -1398,14 +1398,14 @@ fn a_broken_record_of_a_role_the_workflow_does_not_use_or_of_a_role_that_is_gone
     r.t.store.conn_for_tests().execute("UPDATE agent_defs SET enforced = 'not json', state = 'zzz' WHERE role_id = 'ghost'", []).unwrap();
     let mut named = w.clone();
     named.stages[0].steps.push(WorkflowStep { id: "g".into(), role: "ghost".into(), task: done() });
-    let got = r.t.start_read(&named).expect("a tombstone of a Role that is gone is not parsed");
+    let got = r.t.start_read(&crate::host::tasks::workflows::Held::chain(&named)).expect("a tombstone of a Role that is gone is not parsed");
     let used = crate::host::workflow::roles_used(&named);
     let roles: Vec<Role> = r.t.store.wf_roles().unwrap().into_iter().filter(|x| used.contains(&x.id)).collect();
     assert_eq!(got.hash, r.t.content_now(&named, &roles).0, "the hash is the old one: the records in force of the Roles that exist");
     // a broken draft of a Role the workflow uses fails the read, and so does the hash of a rule over it
     save_def(&r, "dev");
     r.t.store.conn_for_tests().execute("UPDATE agent_defs SET enforced = 'not json' WHERE role_id = 'dev'", []).unwrap();
-    assert!(r.t.start_read(&w).is_err());
+    assert!(r.t.start_read(&crate::host::tasks::workflows::Held::chain(&w)).is_err());
     assert_eq!(r.t.rule_content("wf"), "");
 }
 

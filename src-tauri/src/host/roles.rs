@@ -65,6 +65,8 @@ pub fn need(cmd: &Command) -> Need {
         | Command::WorkflowSave(_)
         | Command::WorkflowGet(_)
         | Command::WorkflowDelete(_)
+        | Command::GraphList(_)
+        | Command::GraphGet(_)
         | Command::WorkflowExport(_)
         | Command::WorkflowImport(_)
         | Command::ExtensionInstall(_)
@@ -270,6 +272,8 @@ mod tests {
             serde_json::json!({ "cmd": "check.results", "args": { "folder": "/r" } }),
             serde_json::json!({ "cmd": "check.get", "args": { "id": "ck-1" } }),
             serde_json::json!({ "cmd": "workflow.put", "args": { "workflow": { "id": "wf", "name": "n", "stages": [] }, "roles": [], "seen": null } }),
+            serde_json::json!({ "cmd": "graph.list", "args": {} }),
+            serde_json::json!({ "cmd": "graph.get", "args": { "id": "wf" } }),
             serde_json::json!({ "cmd": "check.unmet", "args": { "item": "wi-1" } }),
             // V2-1 (AC14): the three agent definition commands, every one the proven Desktop's, the list too
             serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
