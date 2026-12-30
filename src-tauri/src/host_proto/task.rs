@@ -206,6 +206,9 @@ pub struct Gate {
     /// A check fixer changed files after the steps ran (13.9): the page says so wherever the gate can be approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_fix: Option<CheckFix>,
+    /// The stages passed over that this gate stands after, by name: since the last earlier stage that had a gate of its own (16.7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_over: Vec<String>,
 }
 
 /// What a push gate shows before anything leaves the machine (docs/h2b-gated-push-spec.md section 8.2). Every list is capped, so a list of

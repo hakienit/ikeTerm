@@ -8,6 +8,7 @@ use super::items::ItemDecider;
 use super::*;
 use crate::host::audit::{Class, NewRow};
 use crate::host::store::new_id;
+use crate::host::graph::stages_of;
 use crate::host::workflow::{self as wf, name_key, ROLES_MAX, WORKFLOWS_MAX};
 use crate::lang::tr;
 
@@ -82,7 +83,7 @@ impl Tasks {
         if self.store.wf_role_get(id).map_err(from_store)?.is_none() {
             return Err(err(ErrorCode::NotFound, format!("no role {id}")));
         }
-        if let Some(w) = self.store.wf_workflows().map_err(from_store)?.iter().find(|w| wf::roles_used(w).iter().any(|r| r == id)) {
+        if let Some(w) = self.workflows_held()?.iter().find(|w| wf::roles_used(w).iter().any(|r| r == id)) {
             return Err(bad(format!("workflow {} uses role {id}: change or delete it first", w.id)));
         }
         if !self.role_delete_def(id, by, signer.as_ref())? {
@@ -120,6 +121,10 @@ impl Tasks {
             self.item_check(d, false)?;
         }
         self.not_owned(Some(&w.id), None)?;
+        // before anything else is compared: what an older Desktop sends is a stage chain, and it has to be told why it is not written (12.6)
+        if self.store.graph_json(&w.id).map_err(from_store)?.is_some() {
+            return Err(err(ErrorCode::Exists, tr("Trên host, quy trình này là một sơ đồ. ikeTerm này không ghi đè được.", "On the host this workflow is a graph. This ikeTerm cannot write over it.")));
+        }
         let old = stored()?;
         if seen.is_some_and(|seen| old.as_ref() != seen) {
             return Err(changed_on_host());
@@ -142,7 +147,7 @@ impl Tasks {
             return Err(bad(format!("there are at most {ROLES_MAX} roles")));
         }
         wf::validate_workflow(w, &|id| have.iter().chain(&new_roles).any(|r| r.id == id)).map_err(bad)?;
-        let all = self.store.wf_workflows().map_err(from_store)?;
+        let all = self.workflows_held()?;
         let name = w.name.trim();
         if all.iter().any(|x| x.id != w.id && name_key(&x.name) == name_key(name)) {
             return Err(err(ErrorCode::Exists, format!("a workflow is named {name} already")));
@@ -172,6 +177,15 @@ impl Tasks {
 
     pub fn workflow_get(&self, id: &str) -> Result<Workflow, ErrorBody> {
         self.store.wf_workflow_get(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no workflow {id}")))
+    }
+
+    /// Every workflow the host holds, of either kind: the stage chains, then the graphs in the stage form (12.6). What a write has to know.
+    fn workflows_held(&self) -> Result<Vec<Workflow>, ErrorBody> {
+        let mut all = self.store.wf_workflows().map_err(from_store)?;
+        for g in self.store.graphs().map_err(from_store)? {
+            all.push(stages_of(&g).map_err(|m| err(ErrorCode::Internal, m))?);
+        }
+        Ok(all)
     }
 
     pub fn workflow_list(&self) -> Result<Vec<WorkflowSummary>, ErrorBody> {
@@ -236,7 +250,7 @@ impl Tasks {
     pub fn workflow_import(&self, b: &WorkflowBundle) -> Result<Workflow, ErrorBody> {
         let _one = self.lib();
         let have = self.store.wf_roles().map_err(from_store)?;
-        let all = self.store.wf_workflows().map_err(from_store)?;
+        let all = self.workflows_held()?;
         let (w, new_roles) = prepare_import(b, &have, &all)?;
         self.store.wf_apply(&new_roles, std::slice::from_ref(&w)).map_err(from_store)?;
         self.logged("workflow.imported", json!({ "workflow": w.id, "roles": new_roles.len() }));
@@ -291,7 +305,7 @@ impl Tasks {
         let _one = self.lib();
         let old = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == m.id);
         let (drop_w, drop_r) = old.as_ref().map(|e| (e.workflows.clone(), e.roles.clone())).unwrap_or_default();
-        let mut all: Vec<Workflow> = self.store.wf_workflows().map_err(from_store)?.into_iter().filter(|w| !drop_w.contains(&w.id)).collect();
+        let mut all: Vec<Workflow> = self.workflows_held()?.into_iter().filter(|w| !drop_w.contains(&w.id)).collect();
         // a role the old version added stays when a workflow of the user's uses it
         let used_elsewhere = |r: &str| all.iter().any(|w| wf::roles_used(w).iter().any(|x| x == r));
         let drop_r: Vec<String> = drop_r.into_iter().filter(|r| !used_elsewhere(r)).collect();
@@ -332,7 +346,7 @@ impl Tasks {
         let Some(e) = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == id) else {
             return Err(err(ErrorCode::NotFound, format!("no extension {id}")));
         };
-        let rest: Vec<Workflow> = self.store.wf_workflows().map_err(from_store)?.into_iter().filter(|w| !e.workflows.contains(&w.id)).collect();
+        let rest: Vec<Workflow> = self.workflows_held()?.into_iter().filter(|w| !e.workflows.contains(&w.id)).collect();
         let roles: Vec<String> = e.roles.iter().filter(|r| !rest.iter().any(|w| wf::roles_used(w).iter().any(|x| x == *r))).cloned().collect();
         self.store.ext_apply(id, None, &e.workflows, &roles, &[], &[]).map_err(from_store)?;
         self.logged("extension.removed", json!({ "extension": id }));
@@ -347,7 +361,7 @@ impl Tasks {
         let _one = self.lib();
         // the workflows an extension added are not the user's own: a host with only those still takes the Framework
         let owned: Vec<String> = self.store.extensions().map_err(from_store)?.into_iter().flat_map(|e| e.workflows).collect();
-        if self.store.wf_workflows().map_err(from_store)?.iter().any(|w| !owned.contains(&w.id)) {
+        if self.workflows_held()?.iter().any(|w| !owned.contains(&w.id)) {
             return Err(err(ErrorCode::Exists, "this host has workflows already: the Framework is imported once"));
         }
         let have = self.store.wf_roles().map_err(from_store)?;

@@ -421,6 +421,20 @@ pub struct RunStep {
     pub note: Option<String>,
 }
 
+/// What a condition came to when the run reached its stage (16.3): numbers and words of closed sets, never a text of an agent.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ConditionResult {
+    pub holds: bool,
+    /// Of `findings`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    /// The fact was not there: the stage runs, and `word` is the cause.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStage {
@@ -446,6 +460,12 @@ pub struct RunStage {
     /// The Tasks of the check fixers, oldest first. Not in `loop_tasks`: a client before it would draw one as a step with no role.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub check_fixes: Vec<String>,
+    /// Not there: the stage has no condition, or it was not evaluated yet. Never sent: the page reads it from the run's nodes.
+    #[serde(skip)]
+    pub condition: Option<ConditionResult>,
+    /// Skipped because its condition did not hold, which fails nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passed_over: bool,
 }
 
 /// `round` counts from 0. The fixer of round n works after the steps of round n; its work is what the steps of round n + 1 check.

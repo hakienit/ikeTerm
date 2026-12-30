@@ -10,7 +10,7 @@ mod record_tests;
 
 const OWN: &str = "SECRET-ROLE-WORDS write code";
 
-fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
+pub(super) fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
     let d = std::env::temp_dir().join(format!("iketerm-engine-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -29,7 +29,7 @@ fn seed(t: &Tasks) {
 
 /// The ceiling is for a runner that is starved, not a pace: a test that passes does not wait for it (the Windows runner ran a whole
 /// `cargo test` in about 150 s and gave up at 10 s here, IKE-244).
-fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+pub(super) fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
     while !f() {
         assert!(Instant::now() < end, "gave up waiting for {what}");
@@ -47,13 +47,13 @@ fn answer(summary: &str, findings: &[(&str, &str)], trace: Value) -> String {
     json!({ "summary": summary, "findings": f, "trace": trace }).to_string()
 }
 
-fn ok(summary: &str, trace: Value) -> String {
+pub(super) fn ok(summary: &str, trace: Value) -> String {
     script(0, "succeeded", &answer(summary, &[], trace))
 }
 
 const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
 
-fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)]) -> Stage {
+pub(super) fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)]) -> Stage {
     Stage {
         condition: None,
         checks: Default::default(),
@@ -68,7 +68,7 @@ fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)]) -> St
     }
 }
 
-fn save(t: &Tasks, id: &str, stages: Vec<Stage>) -> Workflow {
+pub(super) fn save(t: &Tasks, id: &str, stages: Vec<Stage>) -> Workflow {
     t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages, builtin: None }).unwrap()
 }
 
@@ -76,7 +76,7 @@ fn begin(t: &Tasks, d: &std::path::Path, workflow: &str) -> WorkflowRun {
     t.wfrun_start(&WfRunStart { workflow: workflow.into(), task: "Ship the login fix".into(), ticket: "IKE-9".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap()
 }
 
-fn run_state(t: &Tasks, id: &str) -> WfState {
+pub(super) fn run_state(t: &Tasks, id: &str) -> WfState {
     t.wfrun_get(id).unwrap().state
 }
 

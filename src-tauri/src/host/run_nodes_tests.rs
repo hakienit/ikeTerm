@@ -53,6 +53,8 @@ fn full() -> Graph {
 
 fn run_stage(state: StepState, steps: &[(&str, StepState)]) -> RunStage {
     RunStage {
+        condition: None,
+        passed_over: false,
         id: "s".into(),
         name: "s".into(),
         state,

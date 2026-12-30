@@ -1118,7 +1118,7 @@ mod tests {
     #[test]
     fn a_gate_is_pushed_without_its_push_part_to_a_connection_that_is_not_the_desktop() {
         let task = || Box::new(serde_json::from_value::<Task>(serde_json::json!({ "id": "t", "title": "t", "prompt": "", "cwd": "/", "desired": "active", "observed": "new", "createdAt": "", "updatedAt": "" })).unwrap());
-        let gate = || Box::new(Gate { check_fix: None, id: "g".into(), task_id: "t".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: String::new(), decided_at: None, decided_by: None, run: None, stage: None, label: None, push: Some(PushGate { remote: "r".into(), branch: "b".into(), ..Default::default() }) });
+        let gate = || Box::new(Gate { passed_over: vec![], check_fix: None, id: "g".into(), task_id: "t".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: String::new(), decided_at: None, decided_by: None, run: None, stage: None, label: None, push: Some(PushGate { remote: "r".into(), branch: "b".into(), ..Default::default() }) });
         let event = || Event::TaskEvent { kind: "gate.created".into(), task: task(), execution: None, gate: Some(gate()), plan: None, run: None };
         let mut seen = event();
         cut_push(&mut seen, false);

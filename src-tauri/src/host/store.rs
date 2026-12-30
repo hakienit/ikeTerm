@@ -14,6 +14,7 @@ mod agent_defs;
 mod audit;
 mod checks;
 mod column_rules;
+mod graphs;
 mod item_view;
 mod items;
 mod run_nodes;
@@ -598,7 +599,16 @@ CREATE TABLE phone_web (
  UPDATE check_runs SET pressed = 1;
  ALTER TABLE check_runs ADD COLUMN stop_asked INTEGER NOT NULL DEFAULT 0;
  ALTER TABLE executions ADD COLUMN cwd TEXT;
- INSERT INTO store_floor VALUES (43, 43);"];
+ INSERT INTO store_floor VALUES (43, 43);",
+// 44: graphs, and the result of a stage's condition (V5-1 and V5-6, docs/v5-run-canvas-spec.md 16.3). The floor rises, one way: an older host
+// would give the name of a graph to a stage chain, delete a Role a graph uses, and read a passed-over stage as a failed one.
+"CREATE TABLE wf_graphs (
+   id TEXT PRIMARY KEY,
+   name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+   json TEXT NOT NULL,
+   updated_at TEXT NOT NULL);
+ ALTER TABLE wf_run_stages ADD COLUMN condition TEXT;
+ INSERT INTO store_floor VALUES (44, 44);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -763,7 +773,24 @@ pub struct NewRun<'a> {
 
 const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings,
     (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin, end_reason, use_id, department_id, team_id,
-    (SELECT checks FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'failed' AND checks IS NOT NULL ORDER BY ord LIMIT 1) FROM wf_runs";
+    (SELECT checks FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'failed' AND checks IS NOT NULL ORDER BY ord LIMIT 1),
+    (SELECT json_group_array(condition) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'skipped' AND typeof(condition) = 'text') FROM wf_runs";
+
+/// "Passed over" is one test everywhere (16.3): skipped, and the stored result says the condition did not hold. A text that cannot be read
+/// counts as one that held.
+fn passed_over(state: StepState, condition: Option<&str>) -> bool {
+    state == StepState::Skipped && condition.and_then(|t| serde_json::from_str::<ConditionResult>(t).ok()).is_some_and(|c| !c.holds)
+}
+
+/// The stages a gate has to name (16.7), of the stages before its own as `GATE_SELECT` gives them: those passed over after the nearest one
+/// that had a gate of its own.
+fn gate_passed_over(before: &str) -> Vec<String> {
+    let mut before: Vec<(i64, String, String, Option<String>, bool)> = serde_json::from_str(before).unwrap_or_default();
+    before.sort_by_key(|s| s.0);
+    let mut named: Vec<String> = before.into_iter().rev().take_while(|s| !s.4).filter(|s| StepState::parse(&s.2).is_some_and(|state| passed_over(state, s.3.as_deref()))).map(|s| s.1).collect();
+    named.reverse();
+    named
+}
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
@@ -786,7 +813,12 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         trace: serde_json::from_str(&trace).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
-        progress: Some(RunProgress { done: r.get(11)?, total: r.get(12)? }).filter(|p| p.total > 0),
+        // a passed-over stage is done with
+        progress: {
+            let skipped: Vec<String> = serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default();
+            let passed = skipped.iter().filter(|c| passed_over(StepState::Skipped, Some(c))).count() as u32;
+            Some(RunProgress { done: r.get::<_, u32>(11)? + passed, total: r.get(12)? }).filter(|p| p.total > 0)
+        },
         node: None,
         stages: vec![],
         failed_checks: match r.get::<_, String>(4)?.as_str() {
@@ -859,7 +891,7 @@ fn gate_audit(tx: &rusqlite::Transaction, id: &str, state: GateState, by: &str, 
 
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     let Some(mut run) = c.query_row(&format!("{RUN_SELECT} WHERE id = ?1"), [id], run_row).optional().map_err(db_err)? else { return Ok(None) };
-    let mut stages = c.prepare("SELECT stage, name, state, note, round, manual, checks FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
+    let mut stages = c.prepare("SELECT stage, name, state, note, round, manual, checks, condition FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
     let mut steps = c
         .prepare(
             "SELECT step, role, state, note, (SELECT id FROM tasks WHERE run_id = wf_run_steps.run_id AND run_stage = wf_run_steps.stage AND run_step = wf_run_steps.step
@@ -872,11 +904,11 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     // a check fixer (V4-4) has its own numbers and does not move the round
     let mut fixers = c.prepare(&format!("SELECT id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND run_step = '{CHECK_FIXER}' ORDER BY run_round, rowid")).map_err(db_err)?;
     let heads = stages
-        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?, r.get::<_, Option<String>>(6)?)))
+        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?, r.get::<_, Option<String>>(6)?, cell_text(r, 7).flatten())))
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)?;
-    for (stage, name, state, note, round, manual, asked) in heads {
+    for (stage, name, state, note, round, manual, asked, condition) in heads {
         let list = steps
             .query_map(params![id, stage], |r| Ok(RunStep { id: r.get(0)?, role: r.get(1)?, state: word(r, 2, StepState::parse)?, note: r.get(3)?, task: r.get(4)? }))
             .map_err(db_err)?
@@ -889,7 +921,7 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
             .map_err(db_err)?;
         let check_fixes = fixers.query_map(params![id, stage], |r| r.get(0)).map_err(db_err)?.collect::<Result<Vec<String>, _>>().map_err(db_err)?;
         let checks = checks::stage_checks(c, asked)?;
-        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list, loop_tasks, checks, check_fixes });
+        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list, loop_tasks, checks, check_fixes, passed_over: passed_over(state, condition.as_deref()), condition: condition.and_then(|t| serde_json::from_str(&t).ok()) });
     }
     Ok(Some(run))
 }
@@ -1877,6 +1909,32 @@ impl Store {
             .map_err(db_err)
     }
 
+    /// What the condition of a stage came to, written once and only while the run goes and the stage has not started. A condition that does
+    /// not hold passes the stage over in the same transaction: the stage and its steps skipped. `false`: nothing was written.
+    #[cfg_attr(not(test), allow(dead_code))] // the engine's condition pass calls it
+    pub(in crate::host) fn wfstage_condition(&self, run: &str, stage: &str, r: &ConditionResult) -> Result<bool, String> {
+        const NOTE: &str = "the condition is not true";
+        let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let wrote = tx
+            .execute(
+                "UPDATE wf_run_stages SET condition = ?3 WHERE run_id = ?1 AND stage = ?2 AND state = 'pending' AND condition IS NULL
+                     AND EXISTS (SELECT 1 FROM wf_runs WHERE id = ?1 AND state = 'running')",
+                params![run, stage, json],
+            )
+            .map_err(db_err)?;
+        if wrote == 0 {
+            return Ok(false);
+        }
+        if !r.holds {
+            tx.execute("UPDATE wf_run_stages SET state = 'skipped', note = ?3 WHERE run_id = ?1 AND stage = ?2", params![run, stage, NOTE]).map_err(db_err)?;
+            tx.execute("UPDATE wf_run_steps SET state = 'skipped', note = ?3 WHERE run_id = ?1 AND stage = ?2", params![run, stage, NOTE]).map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(true)
+    }
+
     pub fn wfstep_set(&self, run: &str, stage: &str, step: &str, state: StepState, note: Option<&str>) -> Result<(), String> {
         self.conn
             .lock()
@@ -2643,6 +2701,7 @@ impl Store {
             wf_role_upsert(&tx, r, &now)?;
         }
         for w in workflows {
+            graphs::apart(&tx, "wf_graphs", &w.id, &w.name)?;
             let json = serde_json::to_string(w).map_err(|e| e.to_string())?;
             tx.execute("INSERT INTO wf_workflows (id, name, json, updated_at) VALUES (?1, ?2, ?3, ?4)", params![w.id, w.name.trim(), json, now]).map_err(|e| match e {
                 rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => format!("the name {} is used by another workflow", w.name.trim()),
@@ -2679,6 +2738,7 @@ impl Store {
             wf_role_upsert(&tx, r, &now)?;
         }
         for w in workflows {
+            graphs::apart(&tx, "wf_graphs", &w.id, &w.name)?;
             let json = serde_json::to_string(w).map_err(|e| e.to_string())?;
             tx.execute(
                 "INSERT INTO wf_workflows (id, name, json, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET name = excluded.name, json = excluded.json, updated_at = excluded.updated_at",
@@ -2735,7 +2795,11 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin, CASE WHEN run_id IS NULL AND plan_id IS NULL THEN tasks.id IN (SELECT task_id FROM wf_runs) ELSE 0 END FROM tasks";
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push,
     (SELECT CASE WHEN s.checks IS NULL THEN NULL WHEN NOT json_valid(s.checks) THEN 'deciding' WHEN json_type(s.checks) <> 'object' THEN 'deciding' \
-     ELSE CAST(json_extract(s.checks, '$.changed') AS TEXT) END FROM wf_run_stages s WHERE s.run_id = gates.run_id AND s.stage = gates.run_stage) FROM gates";
+     ELSE CAST(json_extract(s.checks, '$.changed') AS TEXT) END FROM wf_run_stages s WHERE s.run_id = gates.run_id AND s.stage = gates.run_stage), \
+    (SELECT json_group_array(json_array(x.ord, x.name, x.state, CASE WHEN typeof(x.condition) = 'text' THEN x.condition END, \
+         json(CASE WHEN EXISTS (SELECT 1 FROM gates g WHERE g.kind = 'stage' AND g.run_id = x.run_id AND g.run_stage = x.stage) THEN 'true' ELSE 'false' END))) \
+     FROM wf_run_stages x WHERE x.run_id = COALESCE(gates.run_id, (SELECT run_id FROM tasks WHERE id = gates.task_id)) \
+     AND x.ord < (SELECT y.ord FROM wf_run_stages y WHERE y.run_id = x.run_id AND y.stage = COALESCE(gates.run_stage, (SELECT run_stage FROM tasks WHERE id = gates.task_id)))) FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
     outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped, agent_id, agent_version FROM executions";
@@ -2802,6 +2866,7 @@ fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
         push: r.get::<_, Option<String>>(11)?.and_then(|j| serde_json::from_str(&j).ok()),
         // a word this host does not know is the graver one
         check_fix: r.get::<_, Option<String>>(12)?.map(|changed| CheckFix { deciding: changed != "files" }),
+        passed_over: gate_passed_over(&r.get::<_, String>(13)?),
     })
 }
 
@@ -2911,6 +2976,7 @@ mod tests {
         ("host/store.rs", "wfrun_trace_set", "what a run shows: no state"),
         ("host/store.rs", "wfstage_set", "the engine's and the host's own moves of a stage; the Desktop's S8 is `wfstage_end`"),
         ("host/store.rs", "wfstep_set", "the engine's and the host's own moves of a step; the Desktop's S8 is `wfstage_end`"),
+        ("host/store.rs", "wfstage_condition", "the engine passes a stage over by the condition the run was started with: it approves and starts nothing"),
         ("host/store.rs", "wfstage_next_round", "the fix loop of a stage goes on: the engine's"),
         ("host/store.rs", "delete_run", "W6 body, built on a table name (`format!`): the audited `wfrun_delete` and the host's retention `wfruns_prune` (kind O) share it"),
         ("host/store/items.rs", "item_pr_keep_in", "D-H (IKE-308): the pull request address a deleted run leaves on its Việc; written only from `delete_run`, no status, revision or decider"),

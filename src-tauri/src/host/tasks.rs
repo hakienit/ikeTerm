@@ -33,6 +33,8 @@ mod audit_tests;
 mod item_view_tests;
 #[cfg(test)]
 mod engine_tests;
+#[cfg(test)]
+mod graphs_tests;
 mod monitors;
 mod orchestrator;
 mod phone;
