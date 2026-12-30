@@ -3744,7 +3744,9 @@
     "state": "running",
     "taskId": "<tk>",
     "ticket": "IKE-9",
-    "trace": {},
+    "trace": {
+     "branch": "fix/order"
+    },
     "workflowId": "wf"
    },
    {
@@ -3849,6 +3851,7 @@
     "taskId": "<tk>",
     "ticket": "IKE-9",
     "trace": {
+     "branch": "fix/order",
      "commit": "the-fix"
     },
     "workflowId": "wf"
@@ -3955,6 +3958,7 @@
     "taskId": "<tk>",
     "ticket": "IKE-9",
     "trace": {
+     "branch": "fix/order",
      "commit": "the-fix"
     },
     "workflowId": "wf"
@@ -4061,6 +4065,7 @@
     "taskId": "<tk>",
     "ticket": "IKE-9",
     "trace": {
+     "branch": "fix/order",
      "commit": "the-fix"
     },
     "workflowId": "wf"
@@ -4169,6 +4174,7 @@
     "taskId": "<tk>",
     "ticket": "IKE-9",
     "trace": {
+     "branch": "fix/order",
      "commit": "the-fix"
     },
     "workflowId": "wf"
@@ -4487,6 +4493,7 @@
     "taskId": "<tk>",
     "ticket": "IKE-9",
     "trace": {
+     "branch": "fix/order",
      "commit": "the-fix"
     },
     "workflowId": "wf"

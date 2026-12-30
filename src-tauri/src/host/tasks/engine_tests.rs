@@ -791,6 +791,37 @@ fn the_fake_adapter_runs_a_fixer_from_the_task_of_the_run() {
 }
 
 #[test]
+fn a_stage_that_ends_with_blockers_keeps_the_branch_and_commit_of_its_steps() {
+    let (t, _, d) = rig("left-trace");
+    let blocked = script(0, "succeeded", &answer("looked", &[("blocker", "it does not build")], json!({ "branch": "of-the-step", "commit": "by-the-step" })));
+    // the last round is spent with a fixer that says nothing of its own, and the fixer itself does not go through
+    for (flow, fixer, end) in [("wf-spent", ok("fixed", json!({})), StepState::DefectsLeft), ("wf-lost", script(1, "failed", "no"), StepState::Failed)] {
+        let mut s = stage("s1", Arrangement::Sequence, &[("a", "qa", &blocked)]);
+        s.fix_loop = Some(FixLoop { fixer: "dev".into(), max: 1 });
+        save(&t, flow, vec![s]);
+        let r = t.wfrun_start(&WfRunStart { workflow: flow.into(), task: fixer, cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+        wait_for("the run to fail", || run_state(&t, &r.id) == WfState::Failed);
+        let got = t.wfrun_get(&r.id).unwrap();
+        assert_eq!(got.stages[0].state, end, "{got:?}");
+        assert_eq!((got.trace.branch.as_deref(), got.trace.commit.as_deref()), (Some("of-the-step"), Some("by-the-step")), "{flow}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_stage_with_a_failed_step_keeps_the_branch_and_commit_of_the_step_before_it() {
+    let (t, _, d) = rig("broken-trace");
+    let did = ok("done", json!({ "branch": "of-the-step", "commit": "by-the-step" }));
+    save(&t, "wf-broken", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &did), ("b", "qa", &script(1, "failed", "no"))])]);
+    let r = begin(&t, &d, "wf-broken");
+    wait_for("the run to fail", || run_state(&t, &r.id) == WfState::Failed);
+    let got = t.wfrun_get(&r.id).unwrap();
+    assert_eq!((got.stages[0].steps[0].state, got.stages[0].steps[1].state), (StepState::Succeeded, StepState::Failed), "{got:?}");
+    assert_eq!((got.trace.branch.as_deref(), got.trace.commit.as_deref()), (Some("of-the-step"), Some("by-the-step")));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_fixer_that_fails_fails_the_stage_and_the_run() {
     let (t, _, d) = looped("fix-bad", 99);
     t.workflow_save(&fixing("wf-bad", "bfx", 2)).unwrap();

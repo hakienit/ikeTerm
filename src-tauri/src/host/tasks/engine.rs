@@ -1050,6 +1050,11 @@ impl Tasks {
                     stages[si].steps[pi].state = StepState::Skipped;
                 }
             }
+            // `finish_stage` is not reached: what the steps that succeeded did stays with the run
+            for r in results.iter().flatten() {
+                steprun::merge_trace(trace, &r.trace);
+            }
+            let _ = self.store.wfrun_trace_set(&run.id, trace);
             return Flow::Broken { going: stages[si].steps.iter().any(|p| p.state == StepState::Running) };
         }
         if stages[si].steps.iter().all(|p| p.state == StepState::Succeeded) {
@@ -1106,6 +1111,11 @@ impl Tasks {
                 blocking.extend(r.iter().flat_map(|r| r.blocking()).map(|f| (name.clone(), f.clone())));
             }
             if !blocking.is_empty() {
+                // the stage may end here or at the fixer without reaching `finish_stage`: what the steps did stays with the run
+                for r in results.iter().flatten() {
+                    steprun::merge_trace(trace, &r.trace);
+                }
+                let _ = self.store.wfrun_trace_set(&run.id, trace);
                 if stages[si].round >= fl.max {
                     let note = format!("{} blocker or high findings are left after {} rounds of fixes", blocking.len(), stages[si].round);
                     return self.stage_fail(root, run, stages, si, StepState::DefectsLeft, &note);

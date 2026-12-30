@@ -239,6 +239,7 @@ fn looping(mut s: Stage, max: u32) -> Stage {
     s
 }
 
+/// `trace.branch` stands from the fix loop on: a round that goes to the fixer keeps what its steps said of branch and commit.
 #[test]
 fn record_a_sequence_a_parallel_stage_a_fix_loop_with_a_gate_and_a_manual_stage() {
     let r = Run::new("order");
