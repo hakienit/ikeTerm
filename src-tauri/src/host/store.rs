@@ -784,10 +784,13 @@ fn passed_over(state: StepState, condition: Option<&str>) -> bool {
 
 /// The stages a gate has to name (16.7), of the stages before its own as `GATE_SELECT` gives them: those passed over after the nearest one
 /// that had a gate of its own.
-fn gate_passed_over(before: &str) -> Vec<String> {
+fn gate_passed_over(before: &str) -> Vec<PassedOver> {
     let mut before: Vec<(i64, String, String, Option<String>, bool)> = serde_json::from_str(before).unwrap_or_default();
     before.sort_by_key(|s| s.0);
-    let mut named: Vec<String> = before.into_iter().rev().take_while(|s| !s.4).filter(|s| StepState::parse(&s.2).is_some_and(|state| passed_over(state, s.3.as_deref()))).map(|s| s.1).collect();
+    let mut named: Vec<PassedOver> = before.into_iter().rev().take_while(|s| !s.4).filter(|s| StepState::parse(&s.2).is_some_and(|state| passed_over(state, s.3.as_deref())))
+        // only the fact of findings comes to a number (16.6)
+        .map(|s| PassedOver { reported: s.3.and_then(|t| serde_json::from_str::<ConditionResult>(&t).ok()).is_some_and(|c| c.count.is_some()), name: s.1 })
+        .collect();
     named.reverse();
     named
 }

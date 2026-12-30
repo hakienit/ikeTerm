@@ -56,6 +56,10 @@ fn stage_gate(t: &Tasks, run: &str, stage: &str) -> Gate {
     find().unwrap()
 }
 
+fn named(gate: &Gate) -> Vec<&str> {
+    gate.passed_over.iter().map(|p| p.name.as_str()).collect()
+}
+
 fn approve(t: &Tasks, gate: &Gate) {
     t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, "desktop").unwrap();
 }
@@ -330,14 +334,14 @@ fn what_stands_before_a_stage_is_the_last_stage_that_ran_for_its_words_and_its_r
     approve(&t, &gate);
     // no stage here has a gate of its own, and the approval of a result does not end the search (16.7)
     let fourth = result_of("s4");
-    assert_eq!(fourth.passed_over, ["Stage s2", "Stage s3"]);
+    assert_eq!(named(&fourth), ["Stage s2", "Stage s3"]);
     approve(&t, &fourth);
     assert_eq!(results(&t, &r.id)[1..3], [said(false, "ran"), said(false, "passed_over")]);
     assert!(prompt("s4").contains("Summary: looked"), "after two passed-over stages: {}", prompt("s4"));
     wait_for("the manual stage", || stage_of(&t, &r.id, "s5").state == StepState::Running);
     t.wfrun_stage_done(&WfStageDone { id: r.id.clone(), stage: "s5".into(), ok: true, note: Some("HANDWORK".into()) }, "desktop").unwrap();
     let seventh = result_of("s7");
-    assert_eq!(seventh.passed_over, ["Stage s2", "Stage s3", "Stage s6"]);
+    assert_eq!(named(&seventh), ["Stage s2", "Stage s3", "Stage s6"]);
     approve(&t, &seventh);
     assert_eq!(ended(&t, &r.id).state, WfState::Done);
     let last = prompt("s7");
@@ -349,17 +353,19 @@ fn what_stands_before_a_stage_is_the_last_stage_that_ran_for_its_words_and_its_r
 fn an_approval_names_the_stages_passed_over_since_the_approval_before() {
     let (t, _, d) = rig("cond-gates");
     let no = of_stage("s1", StageIs::PassedOver);
+    // `s1` reports no finding: a number passes `s2` over, and a plain fact `s4`
+    let few = found(None, FindingSeverity::Low, CountIs::AtLeast, 1);
     let gated = |id: &str| {
         let mut s = one(id, id);
         s.gate = "OK?".into();
         s
     };
-    graph(&t, vec![one("s1", "s1"), when(one("s2", "s2"), no.clone()), gated("s3"), when(one("s4", "s4"), no), gated("s5")]);
+    graph(&t, vec![one("s1", "s1"), when(one("s2", "s2"), few), gated("s3"), when(one("s4", "s4"), no), gated("s5")]);
     let r = begin(&t, &d, "wf");
     let first = stage_gate(&t, &r.id, "s3");
-    assert_eq!(first.passed_over, ["Stage s2"]);
+    assert_eq!(first.passed_over, [PassedOver { name: "Stage s2".into(), reported: true }]);
     approve(&t, &first);
-    assert_eq!(stage_gate(&t, &r.id, "s5").passed_over, ["Stage s4"]);
+    assert_eq!(stage_gate(&t, &r.id, "s5").passed_over, [PassedOver { name: "Stage s4".into(), reported: false }]);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -390,9 +396,9 @@ fn a_push_approval_names_what_was_passed_over_and_a_push_with_nothing_to_send_do
     t.wfrun_stage_done(&WfStageDone { id: r.id.clone(), stage: "s3".into(), ok: true, note: None }, "desktop").unwrap();
     let push = stage_gate(&t, &r.id, "s5");
     assert!(push.push.is_some());
-    assert_eq!(push.passed_over, ["Stage s1", "Stage s4"]);
+    assert_eq!(named(&push), ["Stage s1", "Stage s4"]);
     t.gate_decide(&GateDecide { id: push.id, approve: false, ..Default::default() }, "desktop").unwrap();
-    assert_eq!(stage_gate(&t, &r.id, "s7").passed_over, ["Stage s6"]);
+    assert_eq!(named(&stage_gate(&t, &r.id, "s7")), ["Stage s6"]);
     let _ = std::fs::remove_dir_all(&d);
 }
 

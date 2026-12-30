@@ -430,8 +430,9 @@ test("AC32: the comparison of two runs says which run passed the stage over, and
   await expect(cells.nth(1)).not.toContainText("$0");
 });
 
-const NAMES = ["Soát mã", "Quét bảo mật"];
-const LINES = NAMES.map((n) => `Đã bỏ qua: ${n} (điều kiện không đúng)`);
+// one passed over by a number of findings the agents gave themselves, one not
+const NAMES = [{ name: "Soát mã", reported: true }, { name: "Quét bảo mật" }];
+const LINES = ["Đã bỏ qua: Soát mã (điều kiện không đúng, theo số lỗi agent tự báo)", "Đã bỏ qua: Quét bảo mật (điều kiện không đúng)"];
 const gate = (more: Record<string, unknown> = {}) => ({
   id: "gt-9",
   taskId: "tk-1",

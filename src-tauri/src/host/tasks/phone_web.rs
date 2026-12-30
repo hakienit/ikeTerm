@@ -1270,7 +1270,9 @@ mod tests {
         assert!(got.get("passedOver").is_none());
         // AC69: a stage before the gate's that a condition passed over is named
         t.store.conn_for_tests().execute_batch(r#"INSERT INTO wf_run_stages (run_id, stage, ord, name, state, round, manual, condition) SELECT run_id, 's0', -1, 'Soát', 'skipped', 0, 0, '{"holds":false,"word":"ran"}' FROM wf_run_stages"#).unwrap();
-        assert_eq!(shown()["passedOver"], json!(["Soát"]));
+        assert_eq!(shown()["passedOver"], json!([{ "name": "Soát" }]));
+        t.store.conn_for_tests().execute_batch(r#"UPDATE wf_run_stages SET condition = '{"holds":false,"count":0}' WHERE stage = 's0'"#).unwrap();
+        assert_eq!(shown()["passedOver"], json!([{ "name": "Soát", "reported": true }]));
     }
 
     /// IKE-273: the overview holds all of a push gate, and the phone's approval is bound to what it showed; a push that changes CI files is

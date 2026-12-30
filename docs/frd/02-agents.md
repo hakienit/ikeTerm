@@ -392,7 +392,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **W12. Duyệt sau một giai đoạn bị bỏ qua**
 
 - Khi: Nút Duyệt ở "Danh sách", khung của sơ đồ, hộp duyệt push hoặc danh sách Lượt giao
-- Kết quả: Khi host xét được điều kiện: chỗ duyệt ghi "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)", mỗi giai đoạn một dòng, để người duyệt biết giai đoạn nào không chạy trước khi đồng ý. Không có giai đoạn nào bị bỏ qua thì không thêm gì.
+- Kết quả: Khi host xét được điều kiện: chỗ duyệt ghi "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)", mỗi giai đoạn một dòng; giai đoạn bị bỏ qua theo số lỗi thì dòng ghi thêm "theo số lỗi agent tự báo", để người duyệt biết giai đoạn nào không chạy trước khi đồng ý. Không có giai đoạn nào bị bỏ qua thì không thêm gì.
 - Test e2e: `AC69: an approval names each passed-over stage, in the list and in the panel of the diagram`; `AC69: an approval before which nothing was passed over says nothing about it`; `AC69: the dialog of a push approval names each passed-over stage`; `AC69: the approval of a step's result, in the list of Lượt giao, names each passed-over stage`
 
 ### FR-T. Việc: ticket và Bảng việc

@@ -159,7 +159,7 @@ const gate = {
   decidedAt: null,
   decidedBy: null,
   label: "Ship it?",
-  passedOver: ["Fix what was found"],
+  passedOver: [{ name: "Fix what was found", reported: true }],
 };
 
 /** Agents > Workflows, on one run. */

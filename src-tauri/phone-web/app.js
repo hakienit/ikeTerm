@@ -238,7 +238,7 @@ const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem k�
 function gateLine(g, may) {
   const where = g.run ? "Lần chạy " + g.run + (g.stage ? " · " + g.stage : "") : "Task " + g.task;
   // the stages a condition passed over, and a check fixer that changed files: said wherever the gate can be approved
-  const skipped = (g.passedOver ?? []).map((name) => "Đã bỏ qua: " + name + " (điều kiện không đúng)");
+  const skipped = (g.passedOver ?? []).map((s) => "Đã bỏ qua: " + s.name + " (điều kiện không đúng" + (s.reported ? ", theo số lỗi agent tự báo" : "") + ")");
   const changed = g.checkFix
     ? "Người sửa đã đổi tệp sau khi các bước chạy xong." + (g.checkFix.deciding ? " Trong các tệp đã đổi có tệp quyết định kiểm tra chạy gì." : "")
     : undefined;

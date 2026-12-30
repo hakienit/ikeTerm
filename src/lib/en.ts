@@ -4183,4 +4183,6 @@ export const en: Record<string, string> = {
   "Đã bỏ qua: {stage} (điều kiện không đúng)": "Passed over: {stage} (condition not true)",
   "Điều kiện": "Condition",
   "Chưa đọc được host trên máy này.": "The host on this machine could not be read.",
+  "Đã bỏ qua: {stage} (điều kiện không đúng, theo số lỗi agent tự báo)":
+    "Passed over: {stage} (condition not true, by the findings the agents report themselves)",
 };

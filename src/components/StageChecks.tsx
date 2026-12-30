@@ -19,9 +19,11 @@ const muted = "text-xs break-words text-muted-foreground";
 
 /** The stages whose condition was not true, said where a person approves what comes after them (AC69). */
 export function PassedOverNote({ stages }: { stages: Gate["passedOver"] }) {
-  return stages?.map((stage, i) => (
+  return stages?.map(({ name, reported }, i) => (
     <span key={i} className="block break-words text-muted-foreground" data-testid="gate-passed-over">
-      {tr("Đã bỏ qua: {stage} (điều kiện không đúng)", { stage: visible(stage) })}
+      {tr(reported ? "Đã bỏ qua: {stage} (điều kiện không đúng, theo số lỗi agent tự báo)" : "Đã bỏ qua: {stage} (điều kiện không đúng)", {
+        stage: visible(name),
+      })}
     </span>
   ));
 }

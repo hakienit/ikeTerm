@@ -208,7 +208,16 @@ pub struct Gate {
     pub check_fix: Option<CheckFix>,
     /// The stages passed over that this gate stands after, by name: since the last earlier stage that had a gate of its own (16.7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub passed_over: Vec<String>,
+    pub passed_over: Vec<PassedOver>,
+}
+
+/// A stage a gate names as passed over (16.7). `reported`: its condition counted findings, so the number that passed it over is what an
+/// agent said of itself.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PassedOver {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reported: bool,
 }
 
 /// What a push gate shows before anything leaves the machine (docs/h2b-gated-push-spec.md section 8.2). Every list is capped, so a list of

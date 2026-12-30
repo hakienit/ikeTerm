@@ -1303,3 +1303,54 @@ test("Phone page (V1-7 AC20): with the stop offered, the Việc close form is un
   expect(h.decided).toEqual([{ kind: "item", id: "it-12", shownStatus: "doing", shownRev: 7, pin: "482913" }]);
   await expect(page.locator("#automatic-stop")).toHaveCount(1);
 });
+
+// V5-6 (docs/v5-run-canvas-spec.md 16.7, AC69): a phone decides gates too, so it says what a condition passed over before them
+test("Phone page (V5-6 AC69): a gate names each stage a condition passed over, as text, says when findings an agent reported decided it, and nothing when there is none", async ({
+  page,
+}) => {
+  const gate = (id: string, more: Record<string, unknown> = {}) => ({ id, kind: "stage", task: "tk-1", title: id, run: "wr-1", stage: "ship", ...more });
+  const marked = 'Soát <img src=x onerror="window.ran = true">';
+  const push = {
+    remote: "https://github.com/acme/app.git",
+    branch: "ikt/fix",
+    base: "origin/main",
+    head: "abc1234def",
+    stamp: "stamp-1",
+    textHash: "th-0",
+    commits: [],
+    total: 0,
+    paths: [],
+    pathsTotal: 0,
+    added: 0,
+    removed: 0,
+    title: "Fix",
+    body: "",
+  };
+  const line = (name: string) => `Đã bỏ qua: ${name} (điều kiện không đúng)`;
+  const reported = (name: string) => `Đã bỏ qua: ${name} (điều kiện không đúng, theo số lỗi agent tự báo)`;
+  const gates = [
+    gate("gt-two", { passedOver: [{ name: "Soát mã", reported: true }, { name: marked }] }),
+    gate("gt-push", { passedOver: [{ name: "Quét", reported: true }], push }),
+    gate("gt-fixed", { passedOver: [{ name: "Soát" }], checkFix: { deciding: false } }),
+    gate("gt-none"),
+    gate("gt-empty", { passedOver: [] }),
+  ];
+  await overviewTab(
+    page,
+    hostOf({ gates }, () => [200, {}]),
+  );
+  const items = page.locator("#gates li");
+  await expect(items).toHaveCount(5);
+  const said = async (n: number) => {
+    await expect(items.nth(n).locator(".warn")).toBeVisible();
+    // one line for each stage, so the text as it is laid out
+    return (await items.nth(n).locator(".warn").innerText()).split("\n");
+  };
+  expect(await said(0)).toEqual([reported("Soát mã"), line(marked)]);
+  expect(await said(1)).toEqual([reported("Quét")]);
+  expect(await said(2)).toEqual([line("Soát"), "Người sửa đã đổi tệp sau khi các bước chạy xong."]);
+  for (const n of [3, 4]) await expect(items.nth(n).locator(".warn")).toHaveCount(0);
+  // a name with markup in it is its letters: no element of it, and nothing of it ran
+  await expect(page.locator("#gates img")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as { ran?: boolean }).ran)).toBeUndefined();
+});

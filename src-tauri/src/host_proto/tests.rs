@@ -2276,7 +2276,7 @@ fn what_a_condition_came_to_and_the_stages_passed_over_go_as_the_design_writes_t
     let read: Gate = serde_json::from_value(gate.clone()).unwrap();
     assert!(read.passed_over.is_empty() && serde_json::to_value(&read).unwrap().get("passedOver").is_none());
     let mut named = gate;
-    named["passedOver"] = serde_json::json!(["Review"]);
+    named["passedOver"] = serde_json::json!([{ "name": "Review" }, { "name": "Fix", "reported": true }]);
     assert_eq!(serde_json::to_value(serde_json::from_value::<Gate>(named.clone()).unwrap()).unwrap()["passedOver"], named["passedOver"]);
     let mut read: RunStage = serde_json::from_value(stage.clone()).unwrap();
     assert!(!read.passed_over && serde_json::to_value(&read).unwrap().get("passedOver").is_none());

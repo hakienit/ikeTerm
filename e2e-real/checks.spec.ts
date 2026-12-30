@@ -702,4 +702,103 @@ describe("ikeTerm checks in the real app", function () {
       { state: "Xong", "Thời gian, chi phí, lượt": "—" },
     ]);
   });
+
+  // a stage with a condition (the same document, AC31, AC32, AC37, AC69): the host judges it and the page says what was read. The quy trình
+  // is put on the host by the command "Lưu lên host" sends
+  it("a stage whose condition is not true is passed over and one with nothing to judge runs, the page says which, the approval after names the passed-over stages and Chạy tiếp leaves them (run canvas AC31, AC32, AC37, AC69)", async function () {
+    await open();
+    const repo = repoWith("condition", { first: "echo ok\n" });
+    await approve(repo, [check("first")]);
+    await useVietnamese(browser);
+    const answers = (outcome: string, findings: string[] = []) =>
+      JSON.stringify([
+        { event: "started", runtime_session: "s-condition" },
+        {
+          after_ms: 100,
+          event: "finished",
+          outcome,
+          result: JSON.stringify({ summary: "looked", findings: findings.map((severity) => ({ severity, text: `one ${severity}` })), trace: {} }),
+        },
+      ]);
+    const doing = (id: string, more: object = {}, task = answers("succeeded"), checks: string[] = []) =>
+      stage(id, checks, { steps: [{ id: `step-${id}`, role: "dev", task }], ...more });
+    const stages = [
+      // one finding, of the least severity, and a required check that passes
+      doing("s1", {}, answers("succeeded", ["low"]), ["first"]),
+      doing("s2", { condition: { fact: "findings", stage: "s1", severity: "medium", is: "at_least", n: 1 } }),
+      // the stage it asks about is passed over, so there is no number to judge
+      doing("s3", { condition: { fact: "findings", stage: "s2", severity: "low", is: "at_least", n: 1 } }),
+      doing("s4", { condition: { fact: "check", check: "first", is: "not_passed" } }),
+      doing("s5", { gate: "Đi tiếp?" }),
+      doing("s6", {}, answers("failed")),
+    ];
+    await invoke(browser, "host_workflow_put", {
+      args: {
+        workflow: { id: "flow-condition", name: "flow-condition", description: "", stages },
+        roles: [{ id: "dev", name: "Dev", instruction: "You are Dev." }],
+        seen: null,
+      },
+    });
+    const run = await runFlow(repo, "flow-condition");
+    const gate: any = await until("the approval after the passed-over stages", 90000, async () => (await stageGates(run)).find((g) => g.stage === "s5"));
+
+    // what the host answers, before what the page says
+    // by the findings an agent reported, and by a check
+    expect(gate.passedOver).to.deep.equal([{ name: "Stage s2", reported: true }, { name: "Stage s4" }]);
+    const stood = async () => (await flowOf(run.id)).stages.map((s: any) => [s.state, !!s.passedOver]);
+    const [ran, passedOver] = [
+      ["succeeded", false],
+      ["skipped", true],
+    ];
+    expect(await stood()).to.deep.equal([ran, passedOver, ran, passedOver, ["running", false], ["pending", false]]);
+    const judged = async () =>
+      (await nodesOf(run.id)).conditions.map((c: any) => [c.stage, c.result.holds, c.result.count ?? null, c.result.word ?? null, !!c.result.missing]);
+    const read = [
+      ["s2", false, 0, null, false],
+      ["s3", true, null, "passed_over", true],
+      ["s4", false, null, "passed", false],
+    ];
+    expect(await judged()).to.deep.equal(read);
+    const notRun = async () => (await flowOf(run.id)).stages.flatMap((s: any) => (s.passedOver ? s.steps.map((p: any) => p.task) : []));
+    expect(await notRun(), "a passed-over stage has no Task").to.deep.equal([undefined, undefined]);
+
+    const named = async (where: string) => {
+      await shows(where, "Đã bỏ qua: Stage s2 (điều kiện không đúng, theo số lỗi agent tự báo)");
+      await shows(where, "Đã bỏ qua: Stage s4 (điều kiện không đúng)");
+      expect(await textOf(browser, where)).to.not.include("Đã bỏ qua: Stage s3");
+    };
+    await showRun(run.id);
+    for (const id of ["s2", "s4"]) await shows(card(id), "Đã bỏ qua (điều kiện không đúng)");
+    await shows(card("s3"), "Xong");
+    expect(await textOf(browser, card("s3"))).to.not.include("bỏ qua");
+    await named(card("s5"));
+
+    await toDiagram();
+    for (const id of ["s2", "s4"]) await shows(node(`${id}:step-${id}`), "Điều kiện không đúng.");
+    await shows(node("s3:step-s3"), "Xong");
+    const reading = async (id: string, words: string) => {
+      await click(browser, node(`${id}:step-${id}`));
+      await shows(panel, words);
+      return textOf(browser, panel);
+    };
+    await reading("s2", "Đã đọc: 0 lỗi, agent tự báo");
+    const missing = await reading("s3", "Không có số liệu để xét (giai đoạn được hỏi đã bị bỏ qua), nên giai đoạn vẫn chạy.");
+    expect(missing).to.not.include("Đã đọc").and.not.include("0 lỗi");
+    await reading("s4", "Đã đọc: kiểm tra đang đạt");
+
+    await click(browser, node("s5:.gate"));
+    await named(panel);
+    await click(browser, `${panel}//button[normalize-space(.)="Duyệt"]`);
+    await untilFlow("the last step to fail the run", run.id, (r) => r.state === "failed");
+
+    // going on runs the failed step again, and neither judges a condition again nor runs what was passed over, though the files have changed
+    const tries = async () => (await invoke(browser, "task_get", { id: (await flowOf(run.id)).stages[5].steps[0].task })).executions.length;
+    expect(await tries()).to.equal(1);
+    writeFileSync(join(repo, "later.txt"), "later\n");
+    await invoke(browser, "wfrun_resume", { id: run.id });
+    await until("the failed step to have run again", 90000, async () => (await tries()) === 2 && (await flowOf(run.id)).state === "failed");
+    expect(await stood()).to.deep.equal([ran, passedOver, ran, passedOver, ran, ["failed", false]]);
+    expect(await judged()).to.deep.equal(read);
+    expect(await notRun()).to.deep.equal([undefined, undefined]);
+  });
 });

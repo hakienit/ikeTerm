@@ -103,7 +103,7 @@ fn a_gate_names_the_passed_over_stages_since_the_last_earlier_stage_with_a_gate(
         false
     });
     let named = || {
-        let mut all: Vec<(String, bool, Vec<String>)> = gates().into_iter().map(|g| (g.stage.clone().unwrap_or_else(|| t.task(&g.task_id).unwrap().run.unwrap().stage), g.kind == GateKind::AfterResult, g.passed_over)).collect();
+        let mut all: Vec<(String, bool, Vec<String>)> = gates().into_iter().map(|g| (g.stage.clone().unwrap_or_else(|| t.task(&g.task_id).unwrap().run.unwrap().stage), g.kind == GateKind::AfterResult, g.passed_over.into_iter().map(|p| p.name).collect())).collect();
         all.sort();
         all
     };
