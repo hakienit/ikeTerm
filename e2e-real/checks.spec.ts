@@ -801,4 +801,236 @@ describe("ikeTerm checks in the real app", function () {
     expect(await judged()).to.deep.equal(read);
     expect(await notRun()).to.deep.equal([undefined, undefined]);
   });
+
+  // ---- a step that is tried again by itself (docs/v5-run-canvas-spec.md section 17). The stand-in agent does what the script says; no model is
+  // called. macOS offers a retry; a host that cannot confirm that an attempt's programs have ended offers none.
+
+  /** A debug build with this set says it can confirm nothing: the host inherits it from the app, so it is set before the app starts. */
+  const NO_RETRIES = "IKETERM_TEST_NO_RETRIES";
+  afterEach(() => {
+    delete process.env[NO_RETRIES];
+  });
+
+  /** Adds a line to `file` in the run's folder, and ends the run as failed while the file holds `n` lines or fewer. */
+  const failFirst = (n: number) => ({ event: "fail_first", n, file: "tried.txt" });
+  const started = { event: "started", runtime_session: "s-retry" };
+  const FAILS = { event: "finished", outcome: "failed", reason: "step broke" };
+  const cost = { event: "usage", cost_usd: 0.25, turns: 1 };
+  const passes = { event: "finished", outcome: "succeeded", result: JSON.stringify({ summary: "done", findings: [], trace: {} }) };
+  const alwaysFails = JSON.stringify([started, cost, FAILS]);
+  const failsFirst = (n: number) => JSON.stringify([started, cost, failFirst(n), passes]);
+
+  const NOT_OFFERED = "Máy này không xác nhận được chương trình cũ đã dừng nên không tự thử lại được.";
+  const NOT_SURE = "Không chắc lần trước đã dừng hẳn: không tự thử lại.";
+  const LEFT_RUNNING =
+    'Còn chương trình chạy nền mở từ ikeTerm sau khi bước bắt đầu (số tiến trình 4711): không tự thử lại. Tắt chương trình đó rồi bấm "Chạy tiếp".';
+
+  /** Saves a quy trình whose first step has this policy, on the host, as "Lưu lên host" does; a second stage follows it. */
+  const putRetry = (id: string, task: string, retry: { extra: number; wait: number }) =>
+    attempt(browser, "host_workflow_put", {
+      args: {
+        workflow: {
+          id,
+          name: id,
+          description: "",
+          stages: [stage("s1", [], { steps: [{ id: "a", role: "dev", task, retry }] }), stage("s2", [])],
+        },
+        roles: [{ id: "dev", name: "Dev", instruction: "You are Dev." }],
+        seen: null,
+      },
+    });
+  /** Whether this host says it can confirm that an attempt's programs have ended. */
+  const offersRetry = async (): Promise<boolean> => {
+    const { retries } = await call(browser, "host_workflow_look", { args: { id: "none" } });
+    console.log(`      retries of this host: ${retries === true}`);
+    if (process.env[NO_RETRIES]) expect(retries, "switched off").to.not.equal(true);
+    else if (mac) expect(retries, "macOS offers a retry").to.equal(true);
+    return retries === true;
+  };
+  /** The host takes the page's language a moment after the page does: wait for a refusal in Vietnamese before reading what the host writes. */
+  const hostSpeaksVietnamese = () =>
+    until("the host to refuse a bad policy in Vietnamese (AC39)", 30000, async () =>
+      (await putRetry("flow-bad", alwaysFails, { extra: 4, wait: 0 })).err?.message.includes("từ 1 đến 3 lần"),
+    );
+  /** A repo, a quy trình with the policy, and a run of it started by hand. */
+  const retryRun = async (id: string, task: string, retry: { extra: number; wait: number }) => {
+    const repo = tempRepo(id);
+    const { err } = await putRetry(id, task, retry);
+    expect(err, "the host takes the policy").to.equal(undefined);
+    return { repo, run: await runFlow(repo, id) };
+  };
+  const stepOf = async (id: string) => (await flowOf(id)).stages[0].steps[0];
+  const nodeOf = async (id: string) => (await nodesOf(id)).nodes.find((n: any) => n.id === "s1:a");
+  const attemptsOf = async (id: string): Promise<any[]> => (await invoke(browser, "task_get", { id: (await stepOf(id)).task })).executions;
+  const outcomesOf = async (id: string) => (await attemptsOf(id)).map((e: any) => e.outcome);
+  const waiting = (id: string) => until("the step to wait for its retry", 60000, async () => (await nodeOf(id))?.state === "retry");
+  const retriedRows = async (): Promise<any[]> => (await call(browser, "host_audit_list", { args: { kind: "wfrun.retried" } })).rows;
+  const openStep = async (id: string) => {
+    await showRun(id);
+    await toDiagram();
+    await click(browser, node("s1:a"));
+  };
+
+  it("a step that fails once waits and reads Chờ thử lại with the time left, then is tried again in the same folder and passes (run canvas AC39, AC41, AC43, AC47, AC52, AC72)", async function () {
+    await open();
+    await useVietnamese(browser);
+    if (!(await offersRetry())) this.skip();
+    await hostSpeaksVietnamese();
+    const { repo, run } = await retryRun("flow-once", failsFirst(1), { extra: 2, wait: 45 });
+
+    await waiting(run.id);
+    const held = await nodeOf(run.id);
+    expect([held.retry.attempt, held.retry.after, held.retry.wait, held.max]).to.deep.equal([2, "failed", 45, 3]);
+    expect([(await flowOf(run.id)).state, (await stepOf(run.id)).state]).to.deep.equal(["running", "running"]);
+    expect(await outcomesOf(run.id)).to.deep.equal(["failed"]);
+    await openStep(run.id);
+    await shows(node("s1:a"), "Chờ thử lại");
+    expect(await textOf(browser, node("s1:a")))
+      .to.match(/còn \d\d:\d\d/)
+      .and.match(/Lần \d\/3/);
+    await shows(panel, "Tự thử lại lần 2 sau khi hỏng");
+
+    await untilFlow("the run to be done", run.id, (r) => r.state === "done");
+    expect(await outcomesOf(run.id)).to.deep.equal(["failed", "succeeded"]);
+    // the second attempt found the line the first one wrote, and added its own
+    expect(readFileSync(join(repo, "tried.txt"), "utf8").trim().split("\n")).to.have.length(2);
+    const rows = await retriedRows();
+    expect(rows).to.have.length(1);
+    expect(JSON.stringify(rows)).to.include(`${run.id}:s1:a`);
+    await shows(node("s1:a"), "Lần 2/3");
+    await shows(panel, "$0.50");
+  });
+
+  it("a step that keeps failing is tried as often as its policy says, then reads Hỏng, the run fails and the next stage does not start (run canvas AC42, AC47)", async function () {
+    await open();
+    await useVietnamese(browser);
+    if (!(await offersRetry())) this.skip();
+    const { run } = await retryRun("flow-used-up", alwaysFails, { extra: 2, wait: 0 });
+    await untilFlow("the run to fail", run.id, (r) => r.state === "failed");
+    expect((await flowOf(run.id)).stages.map((s: any) => s.state)).to.deep.equal(["failed", "skipped"]);
+    expect(await outcomesOf(run.id)).to.deep.equal(["failed", "failed", "failed"]);
+    expect((await nodeOf(run.id)).state).to.equal("failed");
+    expect(await retriedRows()).to.have.length(2);
+    await showRun(run.id);
+    await toDiagram();
+    await shows(node("s1:a"), "Hỏng");
+  });
+
+  it("Dừng cancels a waiting retry; with automatic work stopped, a run started by hand keeps its retry and it starts (run canvas AC44)", async function () {
+    await open();
+    await useVietnamese(browser);
+    if (!(await offersRetry())) this.skip();
+    const cut = (await retryRun("flow-cancel", alwaysFails, { extra: 1, wait: 600 })).run;
+    await waiting(cut.id);
+    await invoke(browser, "wfrun_cancel", { id: cut.id });
+    await untilFlow("the run to be cancelled", cut.id, (r) => r.state === "cancelled");
+    expect((await stepOf(cut.id)).retry, "the wait is cleared").to.equal(undefined);
+    expect((await nodeOf(cut.id)).state).to.not.equal("retry");
+    expect(await outcomesOf(cut.id)).to.deep.equal(["failed"]);
+
+    const kept = (await retryRun("flow-switch", failsFirst(1), { extra: 1, wait: 30 })).run;
+    await waiting(kept.id);
+    await call(browser, "automatic_stop", {});
+    expect((await nodeOf(kept.id)).state, "still waiting after the stop").to.equal("retry");
+    expect(await outcomesOf(kept.id)).to.deep.equal(["failed"]);
+    await untilFlow("the retry to start and pass", kept.id, (r) => r.state === "done");
+    expect(await outcomesOf(kept.id)).to.deep.equal(["failed", "succeeded"]);
+  });
+
+  it("a host stopped while a retry waits: the run fails as restarted, and Chạy tiếp gives the step its retry again (run canvas AC50)", async function () {
+    await open();
+    await useVietnamese(browser);
+    if (!(await offersRetry())) this.skip();
+    const { run } = await retryRun("flow-restart", failsFirst(2), { extra: 1, wait: 30 });
+    await waiting(run.id);
+    const old = (await running(browser)).host;
+    process.kill(old, "SIGKILL");
+    const banner = await browser.$('[data-testid="host-lost-banner"]');
+    await banner.waitForDisplayed({ timeout: 20000 });
+    await banner.waitForExist({ timeout: 30000, reverse: true });
+    expect(hostInfo()?.pid).to.not.equal(old);
+    await untilFlow("the run to fail", run.id, (r) => r.state === "failed");
+    const after = await flowOf(run.id);
+    expect(after.stages.map((s: any) => [s.state, s.steps[0].note])).to.deep.equal([
+      ["failed", "the host restarted"],
+      ["skipped", "the host restarted"],
+    ]);
+    expect(after.stages[0].steps[0].retry).to.equal(undefined);
+    // the attempt had ended by itself before the host went: it is not a lost one
+    expect(await outcomesOf(run.id)).to.deep.equal(["failed"]);
+
+    // the step fails once more, and has its one retry again: without a new count this would end the run. The numbers go on: 3 of 3.
+    await invoke(browser, "wfrun_resume", { id: run.id });
+    await waiting(run.id);
+    const again = await nodeOf(run.id);
+    expect([again.retry.attempt, again.max]).to.deep.equal([3, 3]);
+    await untilFlow("the run to be done", run.id, (r) => r.state === "done");
+    expect(await outcomesOf(run.id)).to.deep.equal(["failed", "failed", "succeeded"]);
+  });
+
+  it("an attempt whose end is not confirmed is not tried again, and the page says why (run canvas AC70)", async function () {
+    await open();
+    await useVietnamese(browser);
+    if (!(await offersRetry())) this.skip();
+    await hostSpeaksVietnamese();
+    const unsure = (answer: object) => JSON.stringify([{ event: "gone", ...answer }, started, FAILS]);
+    const runs = [
+      { why: NOT_SURE, run: (await retryRun("flow-unsure", unsure({ answer: "notsure" }), { extra: 2, wait: 0 })).run },
+      { why: LEFT_RUNNING, run: (await retryRun("flow-left", unsure({ answer: "other", n: 4711 }), { extra: 2, wait: 0 })).run },
+    ];
+    // the host asks for up to 60 s after the retry was due
+    for (const { run } of runs) await untilFlow("the run to fail", run.id, (r) => r.state === "failed");
+    for (const { run, why } of runs) {
+      expect(await outcomesOf(run.id), why).to.deep.equal(["failed"]);
+      expect((await nodeOf(run.id)).state).to.equal("failed");
+      await openStep(run.id);
+      await shows(node("s1:a"), "Hỏng");
+      await shows(panel, why);
+    }
+    expect(await retriedRows()).to.have.length(0);
+  });
+
+  it("a policy that is stored on a host which then cannot confirm ends is not acted on: one attempt and no wait (run canvas AC70)", async function () {
+    // the driver of the other systems starts the app, so the switch reaches a host only here
+    if (!mac) this.skip();
+    await open();
+    const repo = tempRepo("flow-stored");
+    expect((await putRetry("flow-stored", alwaysFails, { extra: 2, wait: 0 })).err).to.equal(undefined);
+    await closeApp(browser);
+    browser = null;
+    await stopHost();
+    process.env[NO_RETRIES] = "1";
+    await open();
+    expect(await offersRetry()).to.equal(false);
+    const run = await runFlow(repo, "flow-stored");
+    await untilFlow("the run to fail", run.id, (r) => r.state === "failed");
+    expect(await outcomesOf(run.id)).to.deep.equal(["failed"]);
+    expect((await stepOf(run.id)).retry).to.equal(undefined);
+    expect((await nodeOf(run.id)).state).to.equal("failed");
+    expect(await retriedRows()).to.have.length(0);
+  });
+
+  it("a host that cannot confirm the end of an attempt saves no retry policy, and the editor says why (run canvas AC70)", async function () {
+    if (mac) process.env[NO_RETRIES] = "1";
+    await open();
+    await useVietnamese(browser);
+    if (await offersRetry()) this.skip();
+    await until("the host to refuse the policy in Vietnamese", 30000, async () =>
+      (await putRetry("flow-none", alwaysFails, { extra: 1, wait: 0 })).err?.message.includes(NOT_OFFERED),
+    );
+    expect((await call(browser, "host_workflow_look", { args: { id: "flow-none" } })).state).to.equal("absent");
+
+    const framework = {
+      version: 1,
+      roles: [{ id: "dev", name: "Dev", instruction: "You are Dev." }],
+      workflows: [{ id: "flow-editor", name: "flow-editor", description: "", stages: [stage("s1", [])] }],
+      bindings: [],
+    };
+    await invoke(browser, "framework_save", { json: JSON.stringify(framework) });
+    await useVietnamese(browser);
+    await click(browser, named("button", "Cài đặt"));
+    await click(browser, `${labelled("Mục cài đặt")}//button[starts-with(normalize-space(.), "Framework")]`);
+    await click(browser, `${labelled("Phần của Framework")}//button[starts-with(normalize-space(.), "Quy trình")]`);
+    await shows("//body", "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng.");
+  });
 });
