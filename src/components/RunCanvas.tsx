@@ -24,6 +24,7 @@ import { tr } from "@/lib/i18n";
 import {
   firstView,
   inView,
+  keptView,
   layoutGraph,
   nodeMeta,
   nodeName,
@@ -244,19 +245,29 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
     returnTo.current = open;
     setOpen(null);
   };
-  // the panel takes room from the canvas: what was in the middle stays there, and the open node stays in sight
+  // the panel takes room from the canvas: what was in the middle stays there, and the open node stays in sight. The other form (side by side, or
+  // stacked) only moves the nodes of the same drawing, so the focus stays on its node: there what was looked at keeps its height
   const wide = useRef(0);
+  const drawnBefore = useRef(layout);
   useEffect(() => {
-    const grown = wide.current ? size.w - wide.current : 0;
+    const before = wide.current;
     wide.current = size.w;
     const flow = rf.current;
     if (!flow || !layout) return;
     const at = flow.getViewport();
-    const moved = grown ? { ...at, x: at.x + grown / 2 } : at;
-    const b = layout.nodes.find((n) => n.id === open);
-    const next = b ? inView(b, moved, size.w, size.h) : moved;
+    let next = at;
+    if (before && before < NARROW !== narrow && drawnBefore.current) {
+      const held = box.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
+      next = keptView(drawnBefore.current, layout, at, size.w, size.h, held ?? open ?? undefined);
+    } else {
+      if (before && size.w !== before) next = { ...at, x: at.x + (size.w - before) / 2 };
+      const b = layout.nodes.find((n) => n.id === open);
+      if (b) next = inView(b, next, size.w, size.h);
+    }
     if (next !== at) void flow.setViewport(next);
   }, [open, size.w]); // eslint-disable-line react-hooks/exhaustive-deps
+  // after the effect above, which reads the drawing as it was
+  useEffect(() => void (drawnBefore.current = layout), [layout]);
 
   if (old)
     return (
@@ -388,8 +399,6 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
         >
           {size.w > 0 && (
             <ReactFlow
-              // another form is another drawing: it opens at its own first view
-              key={String(narrow)}
               nodes={graph.nodes}
               edges={graph.edges}
               nodeTypes={nodeTypes}

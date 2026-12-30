@@ -1,6 +1,7 @@
 // Run: node --experimental-strip-types src/lib/runGraph.check.ts
 import {
   historyOf,
+  keptView,
   layoutGraph,
   nodeName,
   nodeOf,
@@ -414,4 +415,14 @@ eq(nodeFacts(n("x")), { left: 0 }, "no lần chạy");
 ok(textStamp(twice) !== textStamp({ ...twice, state: "succeeded" }), "a new state: read again");
 ok(textStamp(twice) === textStamp({ ...twice }), "nothing new: not");
 
+// the other form of a drawing: what was looked at keeps its height
+{
+  const drawn = (ys: number[]) => ({ w: 200, h: 900, stages: [], groups: [], edges: [], nodes: ys.map((y, i) => ({ id: `k${i}`, x: 0, y, w: 200, h: 60 })) });
+  const was = drawn([0, 100, 200]);
+  const now = drawn([0, 100, 400]);
+  eq(keptView(was, now, { x: 0, y: 8, zoom: 1 }, 400, 500), { x: 100, y: 8, zoom: 1 }, "at the top: stays at the top");
+  eq(keptView(was, now, { x: 0, y: 50, zoom: 1 }, 400, 500, "k2"), { x: 100, y: -150, zoom: 1 }, "the node with the focus stays at its height");
+  eq(keptView(was, now, { x: 0, y: -90, zoom: 1 }, 400, 500).y, -90, "else the first node not above the canvas");
+  eq(keptView(was, drawn([]), { x: 0, y: -90, zoom: 1 }, 400, 500).y, 8, "gone: the first view");
+}
 console.log("runGraph: ok");

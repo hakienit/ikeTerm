@@ -339,6 +339,18 @@ export function firstView(l: RunLayout, id: string | undefined, width: number, h
   return b ? inView(b, top, width, height) : top;
 }
 
+/**
+ * The view of `now`, the drawing in its other form, that keeps in sight what `at` showed of `was`: the node `id`, else the first one not above the
+ * canvas, stays at its height.
+ */
+export function keptView(was: RunLayout, now: RunLayout, at: View, width: number, height: number, id?: string): View {
+  const from = was.nodes.find((n) => n.id === id) ?? was.nodes.find((n) => (n.y + n.h) * at.zoom + at.y > 0);
+  const to = now.nodes.find((n) => n.id === from?.id);
+  const top = firstView(now, undefined, width, height);
+  if (!from || !to) return top;
+  return inView(to, { ...top, y: from.y * at.zoom + at.y - to.y * top.zoom }, width, height);
+}
+
 const ENDED = ["succeeded", "failed", "cancelled", "defects_left"];
 
 /** The line under a node's state: what there is to say beside its name. */

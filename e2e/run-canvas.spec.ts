@@ -327,6 +327,30 @@ test("AC18: in a narrow window the steps side by side stand one under another", 
   await expect(view.getByTestId("run-canvas").getByText("Song song")).toBeVisible();
 });
 
+test("AC18: a resize into the other form keeps the focus, the open panel and what was looked at", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const view = await openGraph(page);
+  const node = view.locator('.react-flow__node[data-id="build:api"]');
+  const canvas = view.getByTestId("run-canvas");
+  await node.focus();
+  const held = await node.elementHandle();
+  for (const width of [800, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    // the stacked form has the two steps in one column: that is when the drawing is the other one
+    const x = async (id: string) => (await view.getByTestId(`run-node-${id}`).boundingBox())!.x;
+    await expect.poll(async () => Math.round((await x("build:api")) - (await x("build:ui"))) === 0).toBe(width === 800);
+    await expect(node).toBeFocused();
+    expect(await held!.evaluate((e) => e.isConnected)).toBe(true);
+    await expect
+      .poll(async () => (await at(node)).y >= (await at(canvas)).y && (await at(node)).y < (await at(canvas)).y + (await at(canvas)).height)
+      .toBe(true);
+  }
+  await page.keyboard.press("Enter");
+  await expect(view.getByTestId("run-node-panel")).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(view.getByTestId("run-node-panel")).toBeVisible();
+});
+
 test("AC24: looking at the diagram sends no command", async ({ page }) => {
   const view = await openRun(page, {});
   await expect(view.getByTestId("run-stage-build")).toBeVisible();
