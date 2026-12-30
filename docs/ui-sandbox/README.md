@@ -622,3 +622,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Stage condition (2026-12-30)
 
 `2026-12-30-stage-condition.html`: V5-6 (IKE-504, `docs/v5-run-canvas-spec.md`, section 16). The stage editor's "Điều kiện chạy" with each fact, a stage that takes none, the first stage, a condition left over, a host without the cap, more than 200 nodes, the question at "Lưu lên host", the sentences of a Claude tab and of the hand-over; and the run's pages: the passed-over stage in the diagram and the list, the panel with what was read, the line at an approval; 320 px. A state is picked on the page or by `#state` / `#state:narrow`. Status: Draft; no wait for layout approval, the design system is the gate.
+
+## Step retry (2026-12-30)
+
+`2026-12-30-step-retry.html`: V5-7 (`docs/v5-run-canvas-spec.md`, section 17). The stage editor's "Khi bước hỏng" on each step, a value outside its bounds, a manual stage, a host that cannot retry, more than 200 nodes, the question at "Lưu lên host", the sentences elsewhere, "Chờ thử lại" on the diagram and in "Danh sách", the node's panel with its attempts, and the notes that say why there is no retry. A sentence with * is proposed by the draft: section 17 does not write it.

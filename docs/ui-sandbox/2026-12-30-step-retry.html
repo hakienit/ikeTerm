@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tự thử lại bước hỏng (V5-7)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+/* the dark tokens of src/index.css */
+:root{color-scheme:dark;--background:#0e0e13;--foreground:#ececf1;--card:#17171e;--muted:#202029;--muted-fg:#9a9aa8;--primary:oklch(0.58 0.2 277);--border:oklch(1 0 0 / 9%);--input:oklch(1 0 0 / 13%);--ring:oklch(0.64 0.17 277);--waiting:#f5a524;--busy:#3ecf8e;--error:#f87171;--radius:0.625rem}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
+header.doc{padding:12px 16px;border-bottom:1px solid var(--border);display:grid;gap:8px}header.doc h1{margin:0;font-size:15px}
+.note{margin:0;color:var(--muted-fg);font-size:12px;max-width:900px}
+fieldset{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;border:0}legend{font-size:12px;color:var(--muted-fg);padding:0 0 4px}
+fieldset label{padding:2px 10px;border:1px solid var(--border);border-radius:calc(var(--radius) * 0.8);font-size:12px;cursor:pointer}
+fieldset input{position:absolute;opacity:0;pointer-events:none}
+fieldset label:has(:checked){background:var(--muted);border-color:var(--input)}
+fieldset label:has(:focus-visible),button:focus-visible,select:focus-visible,input:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent)}
+main{padding:16px}
+.page{display:grid;gap:10px;min-width:0;max-width:760px;grid-template-columns:minmax(0,1fr);font-size:12px}
+main.narrow .page{width:320px;max-width:100%;outline:1px dashed var(--border);outline-offset:4px}
+.card{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--border);border-radius:calc(var(--radius) * 1.4);background:var(--card)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.grow{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+h2{margin:0;font-size:13px}h3{margin:0;font-size:13px;overflow-wrap:anywhere}
+button{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 10px;border:1px solid var(--input);border-radius:min(calc(var(--radius) * 0.8),10px);background:color-mix(in oklch,var(--input) 30%,transparent);color:inherit;font:500 12px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer}
+button:hover{background:color-mix(in oklch,var(--input) 50%,transparent)}button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--primary);border-color:transparent}
+select,input[type=number],input[type=text]{height:28px;min-width:0;max-width:100%;padding:0 8px;border:1px solid var(--input);border-radius:var(--radius);background:color-mix(in oklch,var(--input) 30%,transparent);color:inherit;font:inherit;font-size:12px}
+input[type=number]{width:64px}input[type=text]{font-family:ui-monospace,monospace;width:12rem}
+.seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border:1px solid var(--border);border-radius:var(--radius)}.seg button{border-color:transparent;background:transparent}.seg button[aria-pressed=true]{background:var(--muted);border-color:var(--input)}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 10px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.busy{background:color-mix(in srgb,var(--busy) 15%,transparent);color:var(--busy)}.badge.outline{border-color:var(--border)}.badge.err{background:color-mix(in srgb,var(--error) 15%,transparent);color:var(--error)}.badge.waiting{background:color-mix(in srgb,var(--waiting) 15%,transparent);color:var(--waiting)}
+.alert{padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);overflow-wrap:anywhere}
+.alert.warn{border-color:color-mix(in srgb,var(--waiting) 45%,transparent);background:color-mix(in srgb,var(--waiting) 8%,transparent)}
+.alert.err{border-color:color-mix(in srgb,var(--error) 40%,transparent);background:color-mix(in srgb,var(--error) 8%,transparent);color:var(--error)}
+.muted{color:var(--muted-fg);margin:0;overflow-wrap:anywhere}
+.cond,.retry{display:grid;gap:6px;min-width:0}
+.step{display:grid;gap:6px;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius)}
+.node{display:grid;gap:4px;justify-items:start;width:220px;max-width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:calc(var(--radius) * 1.4);background:var(--card)}
+.node.off{color:var(--muted-fg)}.node.open{border-color:var(--ring);box-shadow:0 0 0 2px color-mix(in oklch,var(--ring) 40%,transparent)}
+.stage{display:grid;gap:8px;justify-items:center;padding:10px;border:1px dashed var(--border);border-radius:var(--radius)}.stage>b{justify-self:start}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:0}dt{color:var(--muted-fg)}dd{margin:0;overflow-wrap:anywhere}
+ul{margin:0;padding-left:18px}li{overflow-wrap:anywhere}li.warn{color:var(--waiting)}
+</style>
+
+<header class="doc">
+  <h1>Tự thử lại bước hỏng (V5-7)</h1>
+  <p class="note">Bản nháp theo mục 17 của <code>docs/v5-run-canvas-spec.md</code>. Dữ liệu tự đặt. Chọn trạng thái; địa chỉ <code>#trạng-thái</code> hoặc <code>#trạng-thái:narrow</code> mở thẳng một trạng thái. Câu có dấu * là câu bản nháp đề xuất, mục 17 chưa viết.</p>
+  <fieldset id="states"><legend>Trạng thái</legend></fieldset>
+  <fieldset id="widths"><legend>Bề rộng</legend></fieldset>
+  <p class="note" id="why"></p>
+</header>
+<main><div class="page" id="page"></div></main>
+
+<script>
+const CHOICE = ["Dừng lần chạy", "Tự thử lại"];
+const seg = (on) => `<div class="row"><span class="muted">Khi bước hỏng</span><span class="seg" role="group" aria-label="Khi bước hỏng">${CHOICE.map(t => `<button aria-pressed="${t === on}">${t}</button>`).join("")}</span></div>`;
+const stageHead = (n, name, extra = "") => `<div class="row"><span class="badge outline">${n}</span><b class="grow">${name}</b>${extra}</div>`;
+const card = (n, name, body, extra = "") => `<section class="card" aria-label="Giai đoạn ${n}">${stageHead(n, name, extra)}${body}</section>`;
+const step = (role, body) => `<div class="step"><div class="row"><span class="badge outline">${role}</span><span class="grow muted">Việc của bước…</span></div>${body}</div>`;
+const HINT = extra => `<p class="muted">Mỗi lần thử lại chạy lại cả bước với giới hạn như cũ, nên bước có thể tốn gấp ${extra + 1}. Thư mục giữ nguyên như lần trước để lại. Khi bước hỏng, ikeTerm tắt agent và mọi chương trình nó mở ra rồi mới thử lại; việc agent đã giao cho chương trình chạy sẵn (máy chủ build, tmux, dịch vụ) thì không tính. Không chắc đã tắt hết thì không thử lại.</p>`;
+const counts = (extra, wait, bad) => `<div class="row"><select aria-label="Số lần thử lại" data-extra>${[1, 2, 3].map(n => `<option value="${n}"${n === extra ? " selected" : ""}>${n} lần nữa</option>`).join("")}</select><span>chờ</span><input type="number" min="0" max="600" value="${wait}" aria-label="Số giây chờ"${bad ? ' aria-invalid="true" style="border-color:var(--error)"' : ""}><span>giây</span></div>`;
+const retry = (extra, wait, bad) => `<div class="retry">${seg(CHOICE[1])}${counts(extra, wait, bad)}${HINT(extra)}</div>`;
+const none = () => `<div class="retry">${seg(CHOICE[0])}</div>`;
+const problem = list => `<div class="alert err" role="alert"><ul>${list.map(t => `<li>${t}</li>`).join("")}</ul></div>`;
+const hostLine = (text, off) => `<div class="row"><span class="grow muted">${text}</span><button${off ? " disabled" : ""}>Lưu lên host</button></div>`;
+const NOHOST = "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng.";
+
+// the run's pages
+const node = (name, [state, tone], meta = [], cls = "") => `<div class="node ${cls}"><b>${name}</b><span class="badge ${tone}">${state}</span>${meta.map(m => `<span class="muted">${m}</span>`).join("")}</div>`;
+const RUN = ["Đang chạy", "busy"], WAIT = ["Chờ thử lại", "outline"], DONE = ["Xong", "busy"], FAIL = ["Hỏng", "err"];
+const attempts = (rows, sum) => `<div class="cond"><b>Các lần chạy</b><dl>${rows.map(([n, what, cost]) => `<dt>Lần ${n}</dt><dd>${what} · ${cost}</dd>`).join("")}</dl><span class="muted">Chi phí của nút: ${sum}</span></div>`;
+const panel = (name, state, lines, body = "") => `<section class="card" aria-label="Khung của nút ${name}"><div class="row"><h3 class="grow">${name}</h3><span class="badge ${state[1]}">${state[0]}</span></div>${lines.map(l => `<p class="muted">${l}</p>`).join("")}${body}</section>`;
+const note = text => `<div class="alert"><span class="muted">Ghi chú</span><br>${text}</div>`;
+
+const STATES = {
+  off: ["Dừng lần chạy", "Mặc định, như hiện nay. Mỗi bước của giai đoạn không chờ người có một ô chọn.", () => card(2, "Rà soát", step("reviewer", none()))],
+  on: ["Tự thử lại", "Chọn một lần thử lại và 30 giây chờ là giá trị đầu. Hai bước cạnh nhau, mỗi bước một lựa chọn.", () => card(2, "Rà soát", step("reviewer", retry(1, 30)) + step("security", none()))],
+  max: ["3 lần, 600 giây", "Câu dưới đổi theo số lần.", () => card(2, "Rà soát", step("reviewer", retry(3, 600)))],
+  bad: ["Số ngoài khoảng", "Một vấn đề của quy trình: chưa lưu được. Câu của host chưa có trong mục 17.", () => card(2, "Rà soát", step("reviewer", retry(1, 900, true))) + problem(["Thời gian chờ trước khi thử lại từ 0 đến 600 giây: Rà soát*"])],
+  manual: ["Giai đoạn chờ người", "Không có ô chọn; nói lý do, như điều kiện.", () => card(3, "Thử trên máy thật", `<p class="muted">Giai đoạn chờ người không tự thử lại.*</p>`)],
+  oldhost: ["Host không làm được", "Bước chưa đặt thì không có ô chọn; bước đã đặt còn gỡ được.", () => card(2, "Rà soát", step("reviewer", `<div class="row"><span class="grow">Tự thử lại 1 lần nữa, chờ 30 giây.*</span><button>Bỏ tự thử lại*</button></div><p class="muted">${NOHOST}</p>`) + step("security", `<p class="muted">${NOHOST}</p>`))],
+  many: ["201 nút", "", () => `<div class="alert err" role="alert">Quy trình có 201 nút. Tự thử lại chỉ dùng được khi có tối đa 200 nút.</div>` + hostLine("Bản trên máy này khác bản này.", true)],
+  ask: ["Hỏi khi lưu lên host", "Câu đầu chỉ hiện khi bản trên host chưa phải sơ đồ.", () => `<div class="card" role="dialog" aria-labelledby="ask"><h2 id="ask">Lưu Giao tính năng lên máy này?</h2><ul><li class="warn">Quy trình này sẽ không hiện trên bản ikeTerm cũ, và quy tắc đã duyệt cho nó phải duyệt lại.</li><li>Sửa giai đoạn: Rà soát.</li></ul><p class="muted">Quy tắc tự động đang dùng quy trình này phải được duyệt lại. Lần chạy đang đi giữ bản cũ.</p><div class="row" style="justify-content:flex-end"><button>Hủy</button><button class="primary">Lưu lên host</button></div></div>`],
+  elsewhere: ["Tab Claude, chuyển giao, bản cũ", "Hộp Chạy quy trình; sau lần chuyển Framework đầu tiên; một ikeTerm cũ hơn đọc bản trên host.", () => `<div class="alert warn">Tab Claude không tự thử lại bước hỏng. Muốn tự thử lại, hãy chạy trên host.</div><div class="alert">Chưa chuyển sang host vì có tự thử lại: Giao tính năng. Dùng "Lưu lên host" ở từng quy trình.*</div><div class="alert">Quy trình này do một ikeTerm mới hơn lưu. Hãy cập nhật ikeTerm để xem và sửa.</div>`],
+  diagram: ["Sơ đồ", "Nút của một bước có đặt tự thử lại luôn ghi \"Lần n/m\". Chờ không phải việc của bạn, nên nhãn không mang màu \"Chờ bạn\".", () => `<div class="stage"><b>Rà soát</b>${node("Lần đầu", RUN, ["Lần 1/2"])}${node("Đang chờ", WAIT, ["còn 00:24", "Lần 1/2"], "open")}${node("Hết giờ chờ, chưa tới lượt", WAIT, ["chờ tới lượt", "Lần 1/2"])}${node("Đang thử lại", RUN, ["Lần 2/2"])}</div>`],
+  list: ["Danh sách", "Cùng những chữ như trên nút.", () => `<div class="card">${stageHead(2, "Rà soát", `<span class="badge busy">Đang chạy</span>`)}<div class="row"><span class="grow">reviewer</span><span class="muted">Lần 1/2</span><span class="badge outline">Chờ thử lại</span><span class="muted">còn 00:24</span></div><div class="row"><span class="grow">security</span><span class="muted">chờ tới lượt</span><span class="badge outline">Chờ thử lại</span></div></div>`],
+  waiting: ["Khung: đang chờ", "Số trong câu là lần chạy sắp tới.", () => panel("Rà soát A", WAIT, ["Tự thử lại lần 2 sau khi hỏng", "còn 00:24"], attempts([[1, "Hỏng, 2 phút 05 giây", "0,42 USD"]], "0,42 USD"))],
+  lost: ["Khung: mất liên lạc", "Host khởi động lại giữa bước. Lần mất liên lạc không có chi phí.", () => panel("Rà soát A", WAIT, ["Tự thử lại lần 2 sau khi mất liên lạc", "còn 09:10"], attempts([[1, "Mất liên lạc", "Không rõ"]], "Không rõ"))],
+  done: ["Khung: xong sau khi thử lại", "", () => panel("Rà soát A", DONE, [], attempts([[1, "Hỏng, 2 phút 05 giây", "0,42 USD"], [2, "Xong, 3 phút 40 giây", "0,61 USD"]], "1,03 USD"))],
+  stopped: ["Khung: không thử lại", "Ghi chú do host viết, hiện ở chỗ ghi chú đã có. Mỗi ô là một lý do.", () => panel("Rà soát A", FAIL, [], attempts([[1, "Hỏng, 2 phút 05 giây", "0,42 USD"]], "0,42 USD") + ["Không chắc lần trước đã dừng hẳn: không tự thử lại.", "Còn chương trình chạy nền mở từ ikeTerm sau khi bước bắt đầu (số tiến trình 4821): không tự thử lại. Tắt chương trình đó rồi bấm \"Chạy tiếp\".", "Lần trước chạy có rào mà giờ không rào được: không tự thử lại.", "Máy này không rào được: không tự thử lại.", "Không thử lại nữa: một bước khác của giai đoạn đã hỏng.", "Đã hết 10 lần tự thử lại của lần chạy này."].map(note).join(""))],
+};
+const WIDTHS = { wide: "Cả bề rộng", narrow: "Khung 320 px" };
+
+const radios = (box, name, entries) => box.insertAdjacentHTML("beforeend", entries.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}">${t}</label>`).join(""));
+radios(document.getElementById("states"), "state", Object.entries(STATES).map(([k, v]) => [k, v[0]]));
+radios(document.getElementById("widths"), "width", Object.entries(WIDTHS));
+
+function draw() {
+  const [s, w] = decodeURIComponent(location.hash.slice(1)).split(":");
+  const state = STATES[s] ? s : "off", width = w === "narrow" ? "narrow" : "wide";
+  document.querySelector(`[name=state][value=${state}]`).checked = true;
+  document.querySelector(`[name=width][value=${width}]`).checked = true;
+  document.querySelector("main").className = width;
+  document.getElementById("why").textContent = STATES[state][1];
+  document.getElementById("page").innerHTML = STATES[state][2]();
+}
+const go = (state, width = document.querySelector("[name=width]:checked").value) => (location.hash = width === "narrow" ? `${state}:narrow` : state);
+document.querySelector("header").addEventListener("change", () => go(document.querySelector("[name=state]:checked").value));
+// the choice and the number of tries work on the step itself, so that the focus and the sentence below can be tried
+const page = document.getElementById("page");
+page.addEventListener("click", e => {
+  const t = e.target.closest(".seg button")?.textContent;
+  if (!t) return;
+  const box = e.target.closest(".retry");
+  box.outerHTML = t === CHOICE[1] ? retry(1, 30).replace('class="retry"', 'class="retry" data-now') : none().replace('class="retry"', 'class="retry" data-now');
+  const now = page.querySelector("[data-now]");
+  now.removeAttribute("data-now");
+  now.querySelector("[aria-pressed=true]").focus();
+});
+page.addEventListener("change", e => {
+  if (!e.target.matches("[data-extra]")) return;
+  e.target.closest(".retry").querySelector("p").outerHTML = HINT(Number(e.target.value));
+});
+addEventListener("hashchange", draw);
+draw();
+</script>
+</html>
