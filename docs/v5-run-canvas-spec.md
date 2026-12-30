@@ -1,6 +1,6 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30). Section 15 is the design of V5-8 (2026-12-30), with three open questions for the PM (15.6). Section 16 is the design of V5-6 with part B of V5-1 (2026-12-30), with three open questions for the PM (16.11); it changes parts of section 12 (the table in 16.5). The design of V5-7 is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30). Section 15 is the design of V5-8 (2026-12-30), with three open questions for the PM (15.6). Section 16 is the design of V5-6 with part B of V5-1 (2026-12-30), with three open questions for the PM (16.11); it changes parts of section 12 (the table in 16.5). Section 17 is the design of V5-7 (2026-12-30), with two open questions for the PM (17.12); security's GO of 2026-12-30 has four conditions, and two more after a second read, which are written in; a measurement on the three systems comes first (M0).
 
 ## Decided already, not asked again
 
@@ -293,7 +293,7 @@ The analyst's open points were answered from the code (section 11). What is left
 | Q6 | (a) the kinds of the plan, with condition and retry |
 | Q7 | (a) a "Sơ đồ" mode beside "Danh sách" |
 
-**Open:** none. The three questions of V5-8 (15.6) and the three of V5-6 (16.11) were answered by the PM on 2026-12-30, (a) each time. Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
+**Open:** the two questions of V5-7 (17.12, 2026-12-30). The three questions of V5-8 (15.6) and the three of V5-6 (16.11) were answered by the PM on 2026-12-30, (a) each time. Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
 
 The questions stay as they were asked, with the options that were not taken. Each says which criteria it changes; the recommendations are the analyst's, and in Q8 the architect's.
 
@@ -371,7 +371,7 @@ The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the n
 - **A retry goes through the start every step goes through**, so the kill switch, the fence, the Grant, the agent definition and the run limit are asked again in one place. The test in `host/tasks/switch.rs` that lists every caller of a start must not gain one.
 - **What a retry reuses.** The stored `fenced` of the attempt before it, and `must_fence` of the start, which a waiting start uses already (AC45). The rebuild that `wfrun.resume` makes of how the steps run, with all its checks (AC48). `append_system_prompt` for the host's sentence, so the prompt stays as it is (AC72).
 - **After a restart the starter shown does not change.** `decided_by` stays the run's; only the checks are asked as for a start not by hand, and the audit row says that a restart came before.
-- **The end of an old process is confirmed for each lần chạy** by its number and its start time, after the host asked it to end, on macOS and Linux. On Windows the job object ends it with the host. The answer has to reach the engine before the first pass over the runs (AC70).
+- **The end of an old process is confirmed for each lần chạy** by its number and its start time, after the host asked it to end, on macOS and Linux. On Windows the job object ends it with the host. The answer has to reach the engine before the first pass over the runs (AC70). (Đổi 2026-12-30: it is asked before every retry, for all that the attempt started, also while the host lives, and on Windows each run has a job object of its own, 17.5. After a restart a pass leaves such a run alone until the answer is there, 17.7.)
 
 ### 11.4 The rules of security's design read (2026-12-27)
 
@@ -388,11 +388,11 @@ The canvas depends on the conversion (V5-1) and on the read (V5-3), not on the n
 | Conditions | none where a person or a check decides; a skipped stage is named on the approval | AC35, AC69 |
 | Approval of a graph | the kind of the record is in the hash | AC65, AC67, AC68 |
 
-`security-reviewer` still reads the design of V5-7 (the row of AC71, the confirmation of AC70) and the code of each step named in section 6.
+`security-reviewer` read the design of V5-7 on 2026-12-30 (GO with four conditions, and two more after a second read, section 17) and still reads the code of each step named in section 6.
 
 ### 11.5 The three systems
 
-Two things of V5-7 differ by system. Windows never can fence, so there AC45 is an everyday case: a retry of a run started by hand works until the host restarts, and after that, or for a run not started by hand, only with the allow switch on. The end of an old process (AC70) is confirmed by the process on macOS and Linux and by the job object on Windows; AC70 has a test on each. Rust tests run on the three in CI.
+Two things of V5-7 differ by system. Windows never can fence, so there AC45 is an everyday case: a retry of a run started by hand works until the host restarts, and after that, or for a run not started by hand, only with the allow switch on. The end of what an attempt started (AC70) is confirmed by the coalition on macOS, the cgroup on Linux and the job object of that run on Windows (17.5). A measurement on each comes first; a system that gives no certain answer is not offered the retry. AC70 has a test on each. Rust tests run on the three in CI.
 
 ## 12. V5-1: the design (architect, 2026-12-29)
 
@@ -471,7 +471,7 @@ pub struct GraphNode {
 
 - **One flat struct, not an enum with a variant for each kind.** With serde an internally tagged enum lets a unit variant (`fork`, `join`) take any extra field, `command` too, in spite of `deny_unknown_fields`. In the flat struct an unknown field never parses, and a known field on the wrong kind is refused by the shape rule of 12.4.
 - **AC5 read exactly.** The words a node may hold are a role, a task text, check names, the label of an approval and the number of rounds; the rest is `id`, `kind` and `stage`. The label, the rounds and the steps of a wait are in a stage today, so AC5's list has to name them (12.10).
-- **No `condition` and no `retry`.** The record is JSON, so neither needs a column later. V5-6 and V5-7 each store something of their own in any case (the result of AC31, the row of AC71), so leaving the two fields out costs no step that is not needed anyway. Until then both are unknown fields and are refused.
+- **No `condition` and no `retry`.** The record is JSON, so neither needs a column later. V5-6 and V5-7 each store something of their own in any case (the result of AC31, the row of AC71), so leaving the two fields out costs no step that is not needed anyway. Until then both are unknown fields and are refused. (Đổi 2026-12-30: the condition is a field of the stage, 16.1; `retry` becomes a field of an `agent` node with V5-7, 17.1.)
 - `builtin` is not in a graph: a graph is always the owner's own.
 - **The page's type has no task text.** The graph of a run that V5-3 answers with leaves out `task` and `steps[].task`, in the host: they would go past the filter of AC66, and the text of a node comes only from the read of one node. `type GraphNode = { id: string; kind: "agent" | "fork" | "join" | "loop" | "wait" | "check" | "approval" | "push"; stage: string; role?: string; max?: number; label?: string; checks?: string[]; steps?: { id: string; role: string }[] }`.
 
@@ -933,7 +933,7 @@ export type RunNodeText = { state: "ok" | "secrets_unread"; execution?: string; 
 | `skipped` | Đã bỏ qua | all | V5-3 |
 | `cancelled` | Đã hủy | all | V5-3 |
 | `defects_left` | Còn lỗi chặn | `loop` | V5-3 |
-| `retry` | Chờ thử lại | `agent`, `loop` | V5-7; no host sends it before |
+| `retry` | Chờ thử lại | `agent` (Đổi 2026-12-30: a fixer has no policy, 17.1) | V5-7; no host sends it before |
 
 "Mất liên lạc" is no state: it is the `outcome` `lost` of an attempt.
 
@@ -1459,7 +1459,7 @@ The stage form goes over the wire, never `Graph`: the page has no conversion (AC
 | `RunStage` | `passedOver?: true` |
 | `RunNode.why` | one more word, `condition` |
 | `RunNodesOk` | `conditions?: RunCondition[]`, one for each stage that has a condition, also before it was evaluated |
-| `Gate` | `passedOver?: string[]`, stage names (16.7) |
+| `Gate` | `passedOver?: {name, reported?: true}[]`; `reported` when the condition was on findings (changed 2026-12-30, security's read of the engine). stage names (16.7) |
 | `HostWorkflow` (the Desktop's look, no frame) | `graph: boolean`, the host's copy is a graph; `conditions: boolean`, the host has the cap |
 
 ```rust
@@ -1564,7 +1564,7 @@ A run whose stages were all passed over is done.
 | the list of Lượt giao (the approval of a result) | the same |
 | the phone page | a line of `gateLine`, as `checkFix` has |
 
-The bot and the local API cannot decide a gate, so they get nothing. The line: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)", one for each stage.
+The bot and the local API cannot decide a gate, so they get nothing. The line: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)", one for each stage. For a condition on findings the line says whose number it was: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng, theo số lỗi agent tự báo)".
 
 ### 16.8 The editor and "Lưu lên host"
 
@@ -1591,7 +1591,7 @@ The bot and the local API cannot decide a gate, so they get nothing. The line: "
 | ---- | ----- | ---------- | ----- | ------ | ----- |
 | **K1** The record, its writes and its readers | rust | L, **critical**, security | `host_proto/workflow.rs`, `host_proto/graph.rs`, `host_proto/task.rs`, `host_proto/msg.rs`, `host_proto/tests.rs`, `host/graph.rs`, `host/workflow.rs`, `host/store.rs`, `host/store/graphs.rs` (new), `host/store/workflow_uses.rs`, `host/tasks.rs`, `host/tasks/workflows.rs`, `host/tasks/agent_defs.rs`, `host/tasks/monitors.rs`, `host/tasks/column_rules.rs`, `host/tasks/workflow_uses.rs`, `host/tasks/api.rs`, `host/tasks/phone.rs`, `host/tasks/phone_ops.rs`, `host/roles.rs`, `host/server.rs`, `host/tests.rs`, `host/tasks/graphs_tests.rs` (new), `host/tasks/agent_defs_tests.rs`, `host/tasks/agent_runs_tests.rs`, `host/tasks/workflow_uses_tests.rs`; and one line in the files the exception below names | AC3, AC5, AC6, AC30 (types), AC33, AC35 (save), AC38, AC65, AC67, AC68, AC69 (the read) | the answers |
 | **K2** The engine | rust | L, **critical**, security | `host/tasks/engine.rs`, `host/tasks/engine/conditions.rs` (new), `host/tasks/engine/stage_checks.rs` (only what the job of a check fact shares with it), `host/tasks/check_runs.rs` (`Unmet.causes`), `host/tasks/check_runs_tests.rs`, `host/tasks/engine_tests.rs` (`mod`), `host/tasks/engine_tests/condition_tests.rs` (new), `host/run_nodes.rs`, `host/run_nodes_tests.rs`, `host_proto/run_nodes.rs`, `host/tasks/run_nodes.rs`, `host/tasks/phone_web.rs`, `phone-web/app.js` | AC30 to AC32, AC34 to AC37, AC62, AC69 | K1 |
-| **K3** The Desktop's forward | rust | S, standard | `pty_host.rs`, `lib.rs` | AC29, AC38 | K1 |
+| **K3** The Desktop's forward (Đổi 2026-12-30: it reads `graph.list` one workflow at a time, 17.8) | rust | S, standard | `pty_host.rs`, `lib.rs` | AC29, AC38 | K1 |
 | **K4** The editor and the host's copy | frontend | L, standard | `docs/ui-sandbox/` (the draft first), `src/lib/condition.ts` and its `.check.ts` (new), `package.json`, `src/lib/framework.ts`, `src/lib/workflows.ts`, `src/lib/workflowPut.ts` and their `.check.ts`, `src/components/StageEditor.tsx`, `src/components/WorkflowCanvas.tsx`, `src/components/settings/FrameworkPanel.tsx`, `src/components/settings/HostCopy.tsx`, `src/components/RunWorkflowDialog.tsx`, `src/lib/en.ts` (every word of this section, for K5 too) | AC29, AC30 (the screen's word), P1 | the answers; from 16.1 and 16.4 with the mocked host, beside K1. In the app it works when K3 is on `main` |
 | **K5** The run's pages | frontend | M, standard | `src/lib/runGraph.ts` and its check, `src/lib/tasks.ts`, `src/components/RunNodePanel.tsx`, `src/components/RunCompare.tsx`, `src/components/WorkflowRunsView.tsx`, `src/components/StageChecks.tsx` (`PassedOverNote`), `src/components/PushGateDialog.tsx`, `src/components/HostTasksView.tsx` | AC31, AC32, AC69 | K4's first commit: `condition.ts`, `workflows.ts`, `en.ts` |
 | **K6** The page's tests | qa | M, standard | `e2e/stage-condition.spec.ts` (new), `e2e/mock.ts`, `e2e/phone-web.spec.ts` | AC29, AC31, AC32, AC69, P1 | beside K4 and K5 |
@@ -1675,3 +1675,416 @@ Checks: `scripts/rust-test.sh --lib <graph|graphs_tests|agent_defs|workflow|stor
 | 1 b | K2 asks for the check as a stage with required checks does and waits for it, with its fence, its limit and the kill switch by who started the run; security reads that design first; a waiting state for the screen in K5 |
 | 2 b | one line of 16.6, one sentence of 16.9 and the tests of AC30. AC69 then matters more: the approval must say that there was no figure |
 | 3 b | the count of 16.6 goes over all rounds, the hint about the fix loop in 16.8 goes, and one test more |
+
+## 17. V5-7: the design (architect, 2026-12-30)
+
+Read from the branch at `c5493c6f`, where the condition of a stage can be saved and the engine does not evaluate one yet (K2 of 16.10 is being written); nothing was run. It covers AC39 to AC52, AC63, AC64 and AC70 to AC72. `security-reviewer` read this section on 2026-12-30: GO with four conditions, which are written in (17.5: what an attempt started has ended before every retry, and `fenced` is the adapter's own reading; 17.7: who a run counts as started by, everywhere; the job on Windows). It read 17.5 and 17.7 again the same day: GO with two more conditions, written in too (17.5: what holds a `Yes` on macOS and Linux, and the start of a run on Windows). **R0 begins with a measurement on the three systems (M0 in 17.10), and a system that gives no honest `Yes` is not offered the retry. M0 runs before the answers, since its result can change what question 1 is about; nobody builds before the questions of 17.12 are answered; R1 and what follows it also wait for K2 to K5 of V5-6 on `main`.** The text is written for the recommended answers; 17.12 says what another answer changes.
+
+**In short:** an agent step may hold a policy: how many more times, and how long to wait. When its lần chạy ends "Hỏng", the engine stores one short row and the step waits. When the time is over, and the host has confirmed that nothing the attempt before started is still there, the step starts again through the one way every step starts, in the same Task, the same folder and with the same prompt. What is not confirmed is not tried again. One store step, 45, with a floor. The work is two blocks: **A**, a retry while the host lives, with that confirmation in it, and **B**, what goes on by itself after a restart. A can be released without B.
+
+### 17.1 Where the policy lives
+
+| Option | For | Against |
+| ------ | --- | ------- |
+| **A. `retry` on `WorkflowStep` and on the `agent` `GraphNode` (taken)** | the shape of 16.1: the write, the hash (AC65), the snapshot, "Chạy tiếp", the comparison and the editor carry it by themselves; the criteria speak of a node | about 60 places in 24 files, nearly all tests, get the line `retry: None` |
+| B. one policy for a stage, for all its steps | fewer fields in the editor | AC64 has two steps side by side of which one has none; a costly step and a cheap one would share a number |
+| C. a policy on the Role | one place for every workflow | a Role has no hash of its own in a run, and one change would touch workflows that were approved |
+
+```rust
+#[serde(deny_unknown_fields)]
+pub struct Retry { pub extra: u32, pub wait: u32 }   // extra 1 to 3, wait 0 to 600, in seconds
+// WorkflowStep, GraphNode: #[serde(default, skip_serializing_if = "Option::is_none")] pub retry: Option<Retry>
+```
+
+```ts
+export type Retry = { extra: number; wait: number }; // on a step: retry?: Retry
+```
+
+`pub fn retries_ok(stages: &[Stage]) -> Result<(), String>` in `host/workflow.rs`, beside `conditions_ok`, is asked at the same two places: `validate_graph` and `run_ctx`. So a record or a snapshot that was changed under the host starts nothing.
+
+| Rule | Criterion |
+| ---- | --------- |
+| `extra` is 1 to 3 and `wait` is 0 to 600; the sentence has the limit | AC39 |
+| no step of a manual stage has one | AC51 |
+| on a node that is not `agent`: "Kiểm tra không tự thử lại: bấm \"Chạy lại\"." for `check`, "chỉ bước agent tự thử lại" for the others (`validate_graph`, before the shape rule) | AC51 |
+| a stage chain has none: `takes_no_condition` asks for both, and its sentence names both | AC38 |
+
+- A step of a stage with an approval, a push or required checks **may** have one: all three come after the steps (17.4).
+- **The fixer and the check fixer have none.** AC39 says an agent node, and a fixer that fails ends the run as today. The row `retry` of 14.2 is corrected to `agent` alone.
+- More than 200 nodes: no policy (P1). The policy makes a workflow a graph, so `validate_graph` counts it already.
+
+### 17.2 What is tried again
+
+The engine asks this **of the newest lần chạy of the Task**, not of the Task, whose one word "Hỏng" covers several ends.
+
+| End of the lần chạy | Tried again |
+| ------------------- | ----------- |
+| `failed`: the agent ended with an error, or ended without an answer | yes |
+| `failed` at a limit of its own (turns, money, time), or because the sign-in has ended | no (question 2) |
+| `lost` | only after a restart (block B); in block A the run fails as today |
+| `cancelled`, `limit_reached` | no |
+| `succeeded` with an answer that does not fit | no: the lần chạy did not fail, and its answer is read as today |
+| a start that the host or the adapter refused (the ceiling, the definition, the Việc, a missing program, no fence) | no: nothing ran, and the cause stays |
+
+- **The last row is one rule:** `Launch::Failed` ends the step, always. A refusal of the adapter leaves a lần chạy `failed` behind; without the rule it would read as an attempt and be tried again.
+- The failures of the second row have fixed texts in `runtime/claude.rs`. `pub fn again_helps(failure: &str) -> bool` stands beside those texts and knows them; a test takes every text the file can write. A text it does not know is tried again.
+- **Two caps, counted from the store** (AC49): `extra` for the step in this round, and 10 for the run over its whole life, with the retries that wait counted in. "Chạy tiếp" does not give the 10 back. Past the 10 the note reads "Đã hết 10 lần tự thử lại của lần chạy này."
+- **Where the engine asks.** `stage_pass` has two places that turn a failed Task into a failed step: the loop at its start, and the look right after `Launch::Started`. Both go through one function in the new `engine/retries.rs`. AC42's adapter, which fails at once, comes by the second.
+
+### 17.3 The store: step 45
+
+```sql
+ALTER TABLE executions ADD COLUMN retry INTEGER;
+ALTER TABLE executions ADD COLUMN gone INTEGER;
+ALTER TABLE wf_run_steps ADD COLUMN retry_wait TEXT;
+ALTER TABLE wf_runs ADD COLUMN restarted INTEGER NOT NULL DEFAULT 0;
+INSERT INTO store_floor VALUES (45, 45);
+```
+
+- **`executions.gone`:** 1 when the host has confirmed that nothing this lần chạy started is still there (17.5); `NULL` means not confirmed. It is final and is written by `execution_gone_set(id)` alone. It stands on the lần chạy, as `fenced` does, so the wait keeps the five facts of AC71 and a new host does not have to ask again. *Not taken:* the answer in memory only (a wait that a restart meets could then never go on); a wait that is written only after the answer (a crash in between would lose the retry).
+- **`wf_runs.restarted`:** 1 for a run that went on by itself after a restart (17.7). Only block B reads and writes it. It is in this step because a step that was released is never changed, and a second one would be a second floor.
+- **`executions.retry`:** `NULL` for a start that a person or the run itself made; 1, 2 or 3 for the automatic retry of that number. The attempts used are the number on the newest lần chạy, so a "Chạy tiếp" starts again from 1 (AC50) and a new round, which has a Task of its own, does too (AC49), with nothing to reset. The run's 10 are the rows of its Tasks that are not `NULL`.
+- **`wf_run_steps.retry_wait`** is the wait: `{"attempt":2,"after":"failed","at":"2026-12-30T08:00:30.000Z"}`, where `attempt` is the lần chạy that comes. Run, stage and step are the key of the row. Nothing else is in it (AC71).
+- **The state of the step stays `running`** (AC62: an older client reads "Đang chạy"). Only `running` can hold a wait: `wfstep_set` sets it to `NULL` with every other state, so an end, a cancel, a kill switch and a skip all clear it in the write they make today.
+- **A wait is void** when the newest lần chạy of the Task is not `attempt - 1`: it is cleared, and the Task says where the step stands.
+- **The floor is needed.** A host that knows 44 steps refuses the unknown field `retry` in a stored graph, ends a run that waits as one it lost, and does not count what the start of a retry counts (the rule above `MIGRATIONS`). One way, as step 44: `host.db is version 45, newer than this host knows (44): it needs a host that knows 45 steps; update ikeTerm`. When V5-6 and V5-7 come in one release, there is one backup and one line in the release note.
+- **`running_rows` of `store/places.rs` leaves out a row whose wait fits** (its `attempt` is one more than the newest lần chạy), so a wait that was left behind by mistake hides nothing. Today a step that reads `running` with no lần chạy going means "ended, and no pass has read it", and it holds back its siblings and its run. A step that waits was read. Without this line two siblings that wait hold each other for ever, and with a run limit a retry holds itself.
+
+The writes, all in `store.rs`:
+
+```rust
+/// Writes the wait, only while the run and the step are `running`, the newest lần chạy is `attempt - 1` and the run has less than 10
+/// automatic retries, those that wait counted. False: nothing was written.
+pub(in crate::host) fn wfstep_wait(&self, run: &str, stage: &str, step: &str, w: &RetryWait) -> Result<bool, String>;
+
+/// One more argument of `execution_create_as`. In its one transaction: the wait is there and fits, else `RETRY_VOID`; the newest lần chạy
+/// has `gone = 1`, else `RETRY_UNSURE`; the caps are counted again; the stop is read for `by` (`refuse_in`); then the lần chạy with its
+/// number, the wait set to NULL, the audit row. `by` is who the start counts as (17.7), not what the row shows.
+pub(in crate::host) struct RetryStart<'a> { pub run: &'a str, pub stage: &'a str, pub step: &'a str, pub number: u32, pub by: &'a str, pub signer: &'a Signer }
+
+/// The host has confirmed that nothing this lần chạy started is still there.
+pub(in crate::host) fn execution_gone_set(&self, id: &str) -> Result<(), String>;
+```
+
+`RETRY_VOID` is a hold, as `STEP_UNREAD` is: the pass ends, another one is asked for, and it reads what stands there now (a cancel, or a lần chạy that somebody else started). A cap that is full in the insert ends the step, and so does `RETRY_UNSURE`, with the sentence of AC70. So "confirmed before every retry" is held by the one write that makes a retry, whatever the engine believes.
+
+So a crash leaves either the wait or the lần chạy, never both and never neither, and a lần chạy that was written counts even when its process never came (AC48).
+
+**The audit row** (AC47): kind `wfrun.retried` (new in the list of `audit.rs`), target kind `run_node` with `<run>:<stage>:<step>`, the Task, the new lần chạy, `rev_before` and `rev_after` as the two attempts, from the last outcome to `running`, the actor of `decided_by`, and the outcome word `restarted` when a restart came before. No text.
+
+### 17.4 What an attempt does not do twice
+
+| Thing | Why not |
+| ----- | ------- |
+| The Task, its prompt, `{{prev}}`, the skills | made once for a step and a round; a retry is a new lần chạy of that Task |
+| The folder, a worktree, a branch | belong to the run; the start of a step makes none. Nothing is reset, cleaned or stashed (AC72) |
+| Approval, push, checks, the fixer | come after every step of the stage has succeeded; the stage has not got there |
+| An approval that was given | stands before the stage, and `enter_stage` is behind it; an `after_result` approval is asked only of a lần chạy that succeeded |
+| The condition of the stage | stored once (AC31, AC37) |
+| Sub-tasks and notes an agent proposes | taken from a lần chạy that succeeded only |
+| Checks after the work | asked once, when the run is done |
+
+**What the host cannot take back** is what the agent did itself: files, a commit, a push or a message its tools allowed. The attempt is told, by `append_system_prompt` (never in the prompt, which the panel shows), after the words for sub-tasks when there are any: `An earlier attempt at this step ended before it was done. It may have changed files in this folder, made commits or sent something out. Look at what is there before you go on, and do not do again what is done.` The failure of the attempt before is not quoted: it can hold an agent's words.
+
+The checks of the folder's git and of its settings are part of every start of the adapter, so a retry gets them with no code of its own.
+
+### 17.5 The start of a retry: what must have ended, and the fence
+
+A retry goes through `launch_task` and `start_run` (11.3), so the state of the Việc, the ceiling, the definition, the Grant, the run limit and the switch are asked again. `start_run` gets one argument more:
+
+```rust
+/// `track`: the step has a policy, so what its agent starts is followed. Set for its first attempt too.
+pub(super) struct StepStart<'a> { pub track: bool, pub retry: Option<Again<'a>> }
+pub(super) struct Again<'a> { pub at: RetryStart<'a>, pub must_fence: bool }
+```
+
+**What the attempt before started has ended (AC70), before every retry** (Đổi 2026-12-30, security's first condition). The rule: a retry starts only after a `Yes`, and a `Yes` speaks for all that the run started, in whatever process group or session it is. Two things make it. The adapter follows what a run with a policy starts, to end it when that run ends "Hỏng". And what holds the answer is a mark of the system that a process keeps for its whole life: the coalition on macOS, the cgroup on Linux, the job on Windows (the system mark; the mark of 17.7 that a run went on after a restart is another thing). The adapter says one of three things:
+
+```rust
+/// What an adapter knows of the processes of a run that has ended. Asking looks again and ends what is known to be the run's.
+/// `NotYet` has the number of one process that blocks the answer and is not known to be the run's, when there is one.
+pub enum Gone { Yes, NotYet { other: Option<u32> }, NotSure }
+
+// RuntimeAdapter; `Registry` has both by the kind, and an unknown kind is NotSure and false
+fn gone(&self, _execution: &str) -> Gone { Gone::NotSure }
+/// Whether this system can give a `Yes` at all: asked once, when the host starts, by reading the mark of the host itself.
+fn confirms_ends(&self) -> bool { false }
+// RunRequest, set only by the host's own start path
+pub track: bool,
+// RunEvent, said once by each start, headless and interactive, beside `EnvDropped`
+Fence { held: bool },
+```
+
+| System | Followed while the agent runs | Ended when the run ends "Hỏng" | `Yes` |
+| ------ | ----------------------------- | ------------------------------ | ----- |
+| macOS, Linux | every 2 s, and when the agent's last line comes: all that is below the agent or below something already known, and all in a group one of these leads, each with its number and start time (the walk of `strays_of`, never this host or what it runs under). A list only grows, so what is known stays known when its parent ends | the agent's group, then each known process that still has its number and start time; then a new list, until nothing is left or 5 s are over, as a check waits for its own (`settle`) | the last list could be read, and so could the mark of the host and of each process that would be an orphan and started after the run; no known process and no member of a known group is in it, and there is no **orphan with the host's mark that started after the run** |
+| Windows | a job object for each run, followed or not | with `track` only: `TerminateJobObject` | the run is in a job of its own, and the job has no process (`Job::empty`) |
+
+- **An orphan** (Đổi 2026-12-30, security's second read) is a process whose parent is the first process of the system, or stands outside the host's coalition or cgroup (a parent whose mark cannot be read counts as outside). The host's cgroup is its path and all below it. One that was not there when the run began blocks the `Yes`, whoever leads its group. "Not there" is asked of a list taken just before the start; a new host, which has no such list, compares start times, and the same second counts as after. **The host that asks, what it runs under and what is below it are never orphans** (as in `strays_of`), also for a host that started later than the run. It is never ended, since it may be the owner's or another run's. This rule, and not the list above it, is what a `Yes` rests on; the list is what may be ended.
+- **macOS: the coalition.** `proc_pidinfo` with flavor 20 (`PROC_PIDCOALITIONINFO`) gives the coalition of a process. Measured on macOS 27.3: it stays with a process that detaches, and reading it needs no new right. **It is not a documented call.** The fallback is one: a mark that has to be read (the last column of the table) and cannot be is `NotSure`, while that process is still there. When a later macOS drops the call, `confirms_ends` is false from the next start of the host, no retry starts and none is offered.
+- **Linux: the same rule by the cgroup** (`/proc/<pid>/cgroup`, the v2 line). M0 measures it first: a host that the app started, one that `systemd` started for the user, and a system without `systemd`, where all processes may share one cgroup and the rule then blocks more. It also measures a setup where the parent of an orphan is another program of the same cgroup. A setup that M0 has not shown to give an honest `Yes` answers false to `confirms_ends`.
+- **What else has the host's mark.** The coalition is that of whoever started the host: the app, when the app did, and the host's own when it starts at the login. In it are the app and its helpers, the terminals with all the owner runs in them, other runs, and the checks.
+  - A shell in a terminal, a check and another run stand below the host, so they are no orphans and block nothing. What was there before the run began blocks nothing either, so a program the owner left in the background holds at most the retry of a run that began before it, and never the next one.
+  - The rest does block: a program that the owner, a check or another run left in the background while the run went on. It holds this one retry until it ends or the 60 s are over.
+  - M0 measures which helpers of the app the system starts for it (a page in Browser has its own). They block as any orphan until security has read the numbers and agreed to a rule that leaves out what an agent cannot start. R0 invents none.
+- **What the app says then.** When such an orphan is what is left: "Còn chương trình chạy nền mở từ ikeTerm sau khi bước bắt đầu (số tiến trình {n}): không tự thử lại. Tắt chương trình đó rồi bấm \"Chạy tiếp\"." In every other case the sentence of AC70. Only the number is given: a name can be an agent's words.
+- **`NotYet`:** something known, or such an orphan, is still there. **`NotSure`:** the list or a mark cannot be read, or the adapter does not know the run (it was not followed, it is in no job of its own, its thread ended without a word, another host started it).
+- **A system that gives no honest `Yes` is not offered the retry.** The host lists the cap `retries` only where `confirms_ends` of Claude is true, as `checks.run` is listed only where checks run; `workflow.put` refuses a policy there with "Máy này không xác nhận được chương trình cũ đã dừng nên không tự thử lại được.", and the editor shows the same (17.9). The engine asks `confirms_ends` of the runtime of the run. Windows answers true, since the job of each run says the rest. A test sets the gate of the cap and the put by a setter of `Registry` that is there under `cfg(test)` only (R0); a debug build with the fake adapter asks Claude's as a release does. A step with a policy that is stored already starts as usual; when it fails no wait is written, and it ends "Hỏng" as a step with no policy does. An adapter that does not answer the question says `NotSure`, so its steps are never tried again.
+- **The fake adapter** has no process, so it answers `Yes` for a run it was given with `track` and has ended, and `NotSure` for any other. It keeps those names in memory (`FakeAdapter` gets a map). A line of its script sets the answers of that run: `gone notyet <n>` is `NotYet` n times and then `Yes`, `gone never` is `NotYet` always, `gone other <n>` the same with that number, `gone notsure` is `NotSure`. Its `confirms_ends` is true.
+- **What is used again:** `end_strays`, `processes` and `settle` of `command_run.rs`, as they are. `Process` gets its group and its mark. The looks come while the agent lives, since a retry follows an agent that ended by itself.
+- **Cost.** One list serves every run that is followed: whoever asks within a second of the last one gets that one. Without a policy nothing is followed and no list is made. The marks are read only when the answer is asked, not at each look. M0 measures one list on macOS, where it is one `ps`, and one reading of all marks.
+- **What a run without "Hỏng" leaves stays as today:** a server that a step which succeeded started for the next one goes on. A step with a policy that fails has its programs ended also when no attempt is left; the editor says so (17.9).
+- **Windows: every headless run gets a job of its own,** by `platform::spawn_in_job(cmd, true)`, as a check has. The program starts suspended and joins the job before it runs, so nothing is outside. The function answers only when the job was made, its kill limit was set and the program is in it. **A run for which this fails starts as today, under the one job of the whole host, which stays for that** (Đổi 2026-12-30, security's second read). It has no job of its own, so its answer is `NotSure` and it is never tried again. The program of the first try never ran: it is ended while it is suspended. A check stays strict: with no job it does not start. The job of a run that did not end "Hỏng" is kept while something is in it, and let go at a later start when it is empty, so a server lives on until the host ends, as today. `spawn_in_job` takes the caller's creation flags as one more argument, so a run keeps `CREATE_NEW_PROCESS_GROUP`; its two callers pass none.
+- **Who asks, and when.** The timer thread of the run (below), under no lock: as soon as the wait is written, then every 5 s until `Yes`, and at most until 60 s after the retry was due. `Yes` is written on the lần chạy (17.3) and only then the retry can start. When the time is over without it: **no retry**, with one of the two sentences above, the step is "Hỏng" and the run fails. "Chạy tiếp" is there, as a press of a person, and asks nothing of this, as today.
+- **What a `Yes` speaks for:** the processes with the mark. What the system starts on request (an app, a service, a container) has a mark of its own and is not a part of the attempt, on any system. M0 also measures whether the mark of another user's process can be read, whether a host that is started again has the same mark as before, and how often an orphan stands there on a machine in use. Security reads these numbers before the rest of R0.
+
+**The fence** (AC45) is decided in `launch_task`, before a lần chạy is made, from `executions.fenced` of the attempt before and one reading of `sandbox::run_state`:
+
+| Attempt before | Fence now | Started by hand, no restart since | Not by hand, or a restart since |
+| -------------- | --------- | --------------------------------- | ------------------------------- |
+| fenced, or not known | yes | starts, `must_fence` | starts, `must_fence` |
+| fenced, or not known | no | "Lần trước chạy có rào mà giờ không rào được: không tự thử lại." | the same |
+| not fenced | yes | starts, fenced | starts, fenced |
+| not fenced | no | starts | starts with the allow switch on, else "Máy này không rào được: không tự thử lại." |
+
+- `must_fence` goes into the request too, so the adapter holds the same rule by its own reading at the start. A refusal there ends the step (17.2).
+- **`executions.fenced` is what the adapter read for that start** (Đổi 2026-12-30, security's third condition). The adapter reads `run_state` once and builds the fence from it; it says that reading with `RunEvent::Fence`, and `run_event` writes it, as it writes `EnvDropped`. The host makes no second reading for the row, so the row and the run always agree.
+- "Not known" is a lần chạy whose `fenced` is `NULL`: the host stopped between making it and hearing the adapter, or the adapter said nothing. The fake adapter says `held: false` unless its script says otherwise.
+- **Windows** never fences, so only the last two columns of the last row happen there: a run started by hand tries again, any other run only with the allow switch. A step that ran fenced elsewhere cannot come to it: a store does not move between machines while a run goes.
+- "By hand" in the table is asked of who the run counts as started by. In block A that is `decided_by`; block B adds the restart (17.7). `decided_by` of the lần chạy stays the run's (AC46).
+
+**The key of the audit** is asked before `sched`, and a retry is the first row that is written inside a pass. So `engine_pass` first looks in memory whether a retry of this run is due, and only then asks `audit_signer(Class::Refused)`, under no lock of the engine; then it takes `sched`. A retry starts only in a pass that came with the key. The pass that writes a wait never starts it, not with a wait of 0 s either: it asks for another pass. Every way to a pass (the timer, the line of places, the end of a sibling) goes that way, so a step that has its turn does not lose it. While the record cannot be kept a retry is refused, as "Chạy tiếp" is, and the step ends with that sentence. A stop needs no usable key, as today.
+
+**When it is due.** The due time lives in memory as an `Instant`, set when the wait is written and kept until the wait ends; the stored time is read only after a restart. So a clock that is moved changes nothing while the host lives. One thread for each run that has a wait asks the adapter for what the attempt before left (above), sleeps until the earliest retry, holds the host by a `Weak`, and asks for a pass; a pass that comes early, or before the answer, leaves the wait alone. The time a laptop sleeps may not count, and the wait is then longer.
+
+**An idle host must not end in the middle of a wait.** `Host::any_running` counts a retry that has a timer, as it counts a waiting check (`checks_waiting`), and never while the host is stopping.
+
+**Places and siblings:**
+
+- A waiting step holds no place and is not counted in `going`, so another step of the stage, or another run, may start (AC43).
+- Due with no place, or with `max_parallel` reached: it stays "Chờ thử lại", stands in the line, and starts at its turn (AC46).
+- **AC64:** when a step ends for good, each sibling that waits becomes `failed` with "Không thử lại nữa: một bước khác của giai đoạn đã hỏng.", before the pass asks what still goes. A sibling that runs ends first, as today. When both have a policy, both wait.
+
+### 17.6 What ends a wait
+
+| Event | What happens |
+| ----- | ------------ |
+| The policy's `extra` or the run's 10 are used up | the step is "Hỏng" with the failure of the last attempt, the run fails, "Chạy tiếp" is there |
+| "Dừng mọi việc tự động", run not by hand | the sweep ends the run as stopped, as today, and the wait goes with it. A run of a Việc is paused and not ended, as today; its retry starts after the owner lets things go on |
+| the same, run by hand | nothing changes (block A); one that went on after a restart counts as not by hand, so it is the row above (17.7) |
+| It is not confirmed that the attempt before has ended with all it started | no retry: "Không chắc lần trước đã dừng hẳn: không tự thử lại.", the step is "Hỏng" and the run fails (17.5) |
+| "Dừng" of the run | the run is cancelled; the wait is cleared; no retry can start, since the insert asks for the wait |
+| The owner cancels the step's Task | `launch_task` refuses it, as today |
+| The workflow or the policy is changed, or an approval is void | nothing: a run has its own snapshot |
+| The host ends in order | the wait stays in the store; see 17.7. An agent that runs is cancelled by that end, and a cancelled one is not tried again |
+
+**Cost.** Each attempt has the limits of the step again (turns, money, time), so a step with `extra` 3 can cost four times as much. The host has no ceiling on the money of a whole run; that is V9. V5-7 bounds the number of attempts, says the factor in the editor and shows the cost of each attempt and of the node. An attempt that was lost has no cost, and the node then reads "ít nhất".
+
+**With a condition:** a condition reads what stands before its stage, and a stage ends once, so retries before it are not seen; the findings are those of the attempt that succeeded. A stage that a condition passed over starts no step. **With a fix loop:** a retry is inside a round and spends none. **With the checks of a stage:** they start after the steps.
+
+### 17.7 After a restart (block B)
+
+**In block A** a wait that is found when the host starts ends as today: `lose_run`, "the host restarted", and "Chạy tiếp". `lose_run` clears it.
+
+**What a restart is.** An app that is updated or closed ends the host in order, and that cancels the agents that run. So `lost` with a policy comes only from a crash, a killed host or a machine that went off. A step that waits meets every kind of restart.
+
+**Which run goes on.** In `reconcile_runs`, a running run with no memory of how its steps run is kept when, in the stage it stands in, at least one step waits or was `lost` with an attempt left, and every other step that was running can be read by an ordinary pass. Any other run is lost as today (AC10): one that stood at an approval, a check, a push or a fixer, one with a lost step that has no policy, one with `unkept` settings.
+
+1. `reconcile` marks the open lần chạy `lost`, as today. For a run that is kept, a lost step gets a wait (`after: "lost"`, `at`: now and the policy's wait), and the run gets `restarted = 1` in the same write. When that cannot be written the run is lost as today. The run is put in a set; a pass that meets it there does nothing.
+2. After `places_load` in `lifecycle.rs`, `retries_start()` builds how the steps run, with the checks of "Chạy tiếp": the state of the Việc, the runtime, the settings kept, the snapshot and all its rules, the definitions, the extension. The part of `wfrun_resume` that does this becomes one function used by both, so `run_ctx` keeps its three callers. The stop is asked here too: one that is on when the host starts is a refusal and not a wait (AC48), so that no kept run stands still behind it. One that fails: the step is "Hỏng" with that reason, and the run fails.
+3. The time left is `min(at - now, wait of the policy)`, never below 0 (AC71).
+4. Has the attempt before ended with all it started (17.5)? When `executions.gone` is 1, the host before has confirmed it already. Else the new host asks, by the note (below), whether the attempt was `failed` or `lost`. Then the start of 17.5.
+
+**Such a run counts as not started by hand, everywhere** (Đổi 2026-12-30, security's second condition). Its later steps start by themselves too, and nobody has pressed since the restart. This is not left to each start: `decided_by` stays what the page and the record show, and what is **asked** goes through one function.
+
+```rust
+/// Who the work of a run counts as started by: its `decided_by`, and `restart:<decided_by>` once it went on after a restart. That word is
+/// not by hand (`by_hand`), and is the one a check that waited through a restart has. A mark that cannot be read counts as set.
+fn acts_by(&self, run: &str, decided_by: &str) -> String;
+```
+
+| Who reads `decided_by` today | With the mark |
+| ---------------------------- | ------------- |
+| the start of a step, a retry, a fixer and a check fixer (`start_run_for`: `refuse_unattended`) | asks with `acts_by` of the Task's run, so a Task that was made before the restart is covered; the insert of a retry reads the stop for the same word |
+| the checks of a stage (`stage_checks.rs`) and after the work (`end_run`) | the row's `by` is `acts_by`: unfenced only with a press, taken by the stop. The sentence of such a check says "App đã khởi động lại từ lúc có người bấm chạy." in place of "… khi kiểm tra đang chờ." |
+| `automatic_paused` | asks with `acts_by`, so the run stands still while the stop is on |
+| the sweep of the stop, its counts, the re-arm and the end it writes | one fragment, `NOT_BY_HAND` in `store/switch.rs`, becomes "the run is marked, or `decided_by` is not by hand". So the stop ends such a run, and pauses one of a Việc |
+
+- **What does not change:** a push and an approval have a press of their own and do not read the run's starter. The event of a refused start says `restart:<decided_by>`.
+- **The mark ends with "Chạy tiếp",** in the write that lets the run go on (`wfrun_resume`), which reads `decided_by` as today (AC46). A run that is going cannot be given one: the owner stops it first, or lets it go on as it is.
+- *Decided, no question to the PM:* counting only the retry as not by hand was the other way. It would let later steps go on without a fence, or against "Dừng mọi việc tự động", after a restart nobody saw.
+
+**The next host and the attempt before.** The question is `gone` of 17.5, asked for one lần chạy, and a new host answers it from a note:
+
+- **macOS, Linux:** `runs/<execution>.json`, which holds the number, the start time and the start of the machine today. A new host ends what it knows for its own by all three, and looks again (`Left`, V4-2). `Left::look` stays what the checks wait for; a retry needs `gone`, which says `Yes` only by the table below.
+- **Windows:** the same note, new there, and the job object, which ends the processes with the host.
+
+For a run that is followed, block B adds to the note the system mark of the host that started it (the number of the coalition, the path of the cgroup) and what was found besides the agent, each with its number and start time, whenever the list grows. It keeps the note of a run that ended "Hỏng" until `Yes`.
+
+| Read of the note, macOS and Linux | Answer |
+| --------------------------------- | ------ |
+| another start of the machine | `Yes` |
+| the agent's group has no member, or its number belongs to a process with another start time; **and** every process in the note is gone, with all that is below it or in a group it leads; **and** there is no orphan (17.5) with the system mark in the note that started after the agent | `Yes` |
+| something of the above is still there; what is known for the run's was ended and is looked for again | `NotYet` |
+| the wait of `Left` is over; the note cannot be read; it has no start time and the group lives; it is of an earlier version, or has no system mark; a system mark cannot be read now; there is no note | `NotSure` |
+
+- (Đổi 2026-12-30) **Every row of `Yes` holds for all that the run started,** as in 17.5. A process of the note that is found with its start time also makes the agent's group known, when the agent itself is gone.
+- `Left` keeps the names it confirmed. Whatever is in neither that set nor among the notes is `NotSure`, so a new case is a refusal by itself. Checks go on asking `left_behind`, which does not change.
+- **No note** is a process that was never started, or one the host died beside before it wrote the note, or one that ended in order just before. They look the same, so there is no retry. *Not taken:* a mark written before the start. It would tell the first case from the second, and would make every run of the host depend on one more write.
+- The engine asks as in 17.5, from its timer: that question is the look, and it does not lean on the worker of the checks, which does not run on every machine.
+- **Windows, two ways:** (1) a job with a name, which the next host opens; (2) **the same note, with the number, the creation time (`GetProcessTimes`) and `job: true`. (2) is taken.** A name can stay for a moment after the job has ended its processes and can be taken by a stranger, and the note is a shape there is. **`job: true` is written only when all three succeeded: the job was made, its kill limit was set, and the program was put in it** (Đổi 2026-12-30, security's fourth condition). That is what `spawn_in_job` answers for (17.5), and the note takes the word from its answer. `Yes` is: the note says `job`, and no process has that number and creation time. The kill limit then ended all that was in the job with the host. `NotYet`: the process is there. A note without `job`, and none at all, are `NotSure`.
+- **What a `Yes` speaks for** is what 17.5 says, by the system mark in the note; the list in the note says only what may be ended. How often a run is `NotSure` after a host that was ended by force is measured in block B, on macOS and on Linux, before its code is reviewed.
+
+### 17.8 The wire
+
+| Name | Change |
+| ---- | ------ |
+| Cap `retries` (`CAP_RETRIES`) | `workflow.put` takes a policy. A second cap, because a host of V5-6 lists `graphs` and refuses the field. Listed only where `confirms_ends` is true (17.5) |
+| `WorkflowStep.retry`, in `workflow.put`, `graph.get`, `graph.list` | 17.1. `workflow.list`, `.get`, `.export`, `.save`, `.import` never have one |
+| `HostWorkflow` (the Desktop's look) | `retries: boolean`, the host has the cap |
+| `RunStep` | `retry?: RetryWait` while it waits; `state` is `running` |
+| `RunNode` | `state: "retry"` and `retry?: RetryWait` while it waits; `max` for an `agent` with a policy |
+
+```rust
+/// Camel case on the wire. `wait` is the policy's: the page never shows more, whatever its clock says.
+pub struct RetryWait { pub attempt: u32, pub after: String, pub at: String, pub wait: u32 }
+```
+
+```ts
+// RunNode, and a step of a stage of wfrun.get
+retry?: { attempt: number; after: "failed" | "lost"; at: string; wait: number };
+```
+
+- **Who could read a policy and not know it?** An older host: the floor. A Desktop from before V5-6: it asks for stage chains only. **A Desktop of V5-6 with a host of V5-7** is the case that is left: `graph.list` answers with whole workflows, `WorkflowStep` refuses a field it does not know, and one workflow with a policy would take the whole list away. So **K3 of V5-6 reads each workflow of `graph.list` by itself** and leaves out one it cannot read; `graph.get` of such a one, and the look behind "Lưu lên host", say "Quy trình này do một ikeTerm mới hơn lưu. Hãy cập nhật ikeTerm để xem và sửa.", and nothing is written over it. *Not taken:* the host asks each Desktop what it knows and leaves workflows out; it is more to build, and every later field would need it again. **If V5-6 is released without this, V5-7 cannot be released to a host such a Desktop connects to.**
+- `RunStep` and `RunNode` do not refuse unknown fields, so an older client reads the run, with the step as "Đang chạy" (AC62).
+- **"Lần n/m".** The page reads n from the newest lần chạy and m from `max` already. The host gives `max` = attempt of the newest − its number as a retry + `extra`: 1/3, 2/3, 3/3, and after "Chạy tiếp" 4/6. So the numbers are those of the list in the panel. With no lần chạy yet `max` is 1 + `extra`.
+- The column has no `wait`; the store's read fills it from the run's snapshot, or 600 when that cannot be read.
+- No new event: a wait and a retry are `wfrun.step` with the state `running`, and the lần chạy has its own events. The Task of a step that waits reads "Hỏng" meanwhile, and nothing acts on that: a Việc takes the state of the run, the home page (`home.ts`) leaves the Tasks of a run out, and an extension hears of `wfrun.*` only (it gets the `wfrun.step` of each wait and retry).
+- `eval.stats` counts each lần chạy, so an attempt that failed counts as one that failed, as after "Chạy tiếp" today.
+
+### 17.9 On the screen
+
+- **`StageEditor`**, under each step of a stage that is not manual: "Khi bước hỏng": "Dừng lần chạy" / "Tự thử lại"; then "{1, 2, 3} lần nữa" and "chờ {n} giây" (30 offered). Below: "Mỗi lần thử lại chạy lại cả bước với giới hạn như cũ, nên bước có thể tốn gấp {extra + 1}. Thư mục giữ nguyên như lần trước để lại. Khi bước hỏng, ikeTerm tắt mọi chương trình agent của bước đã mở; không chắc đã tắt hết thì không thử lại." A value outside is a problem of `workflowProblems` with the host's sentence. A manual stage and a host without the cap show why in its place, as a condition does; for the host: "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng."
+- **"Lưu lên host"** asks AC29's question for a first policy too, and the count over 200 nodes has "Tự thử lại chỉ dùng được khi có tối đa 200 nút." The way back to a stage chain is that of 16.8. The first hand-over of the Framework leaves such a workflow out.
+- **`RunWorkflowDialog`:** "Tab Claude không tự thử lại bước hỏng. Muốn tự thử lại, hãy chạy trên host."
+- **The node and "Danh sách":** "Chờ thử lại", "còn {mm:ss}"; when the time is over and it has no turn yet, "chờ tới lượt". The card has "Lần n/m" also at the first attempt of a step with a policy. The panel says "Tự thử lại lần {attempt} sau khi {hỏng | mất liên lạc}", and lists the attempts with their costs and the sum, as it does since V5-5.
+- **The comparison** needs nothing: both runs have ended, "Số lần" and the cost over all attempts are there, and a changed policy makes `changed` true.
+- **The phone page** shows "Đang chạy" (AC62).
+
+### 17.10 Tasks
+
+| Task | Owner | Size, tier | Files | Covers | After |
+| ---- | ----- | ---------- | ----- | ------ | ----- |
+| **M0** The measurement R0 begins with | rust writes it; the folder and the CI run are the EM's | S, standard; security reads the result | `spikes/process-end/` (new, outside the app and its build), and the EM's one run in `.github/` | what AC70 rests on: on macOS the coalition, on Linux the cgroup in the three setups of 17.5, on Windows a job inside the job of the host; the helpers of the app; another user's process; the cost | nothing, not the answers either; the EM writes the numbers into 17.5 |
+| **R0** What an attempt started has ended; the adapter's own reading of the fence (17.5) | rust | L, **critical**, security | `host/runtime/mod.rs`, `host/runtime/tests.rs`, `host/runtime/claude.rs` (and `again_helps`), `host/runtime/claude/interactive.rs`, `host/runtime/claude/tests.rs`, `host/runtime/fake.rs`, `host/command_run.rs`, `host/command_run_tests.rs`, `platform.rs`, `fetch.rs` (one argument), `host/tasks.rs` (the arm of `RunEvent::Fence`, and the second reading goes) | AC70 while the host lives, AC45 (`fenced`), AC40 (the texts of `claude.rs`) | M0 with security's read of its numbers, and the answers; nothing of V5-6 |
+| **R1** The record, the store, the wire | rust | M, **critical**, security | `host_proto/workflow.rs`, `host_proto/graph.rs`, `host_proto/msg.rs`, `host_proto/tests.rs`, `host/workflow.rs`, `host/graph.rs`, `host/store.rs`, `host/store/places.rs`, `host/store/graphs.rs`, `host/store/run_nodes.rs` (`TryFacts.retry`, which goes in with its line in `host/run_nodes.rs`), `host/audit.rs`, `host/tasks/audit_tests.rs`, `host/server.rs`, `host/tests.rs`, `host/tasks/workflows.rs`, `host/tasks/graphs_tests.rs`, `host/tasks/agent_defs_tests.rs`; and one line in the files the exception names | AC38, AC39, AC51, AC65, AC71 (the row), P1 | R0, K5, the answers |
+| **R2** The engine while the host lives | rust | L, **critical**, security | `host/tasks/engine.rs`, `host/tasks/engine/retries.rs` (new), `host/tasks.rs`, `host/tasks/orchestrator.rs`, `host/tasks/subtask.rs`, `host/tasks/switch.rs`, `host/mod.rs`, `host/run_nodes.rs`, `host/run_nodes_tests.rs`, `host_proto/run_nodes.rs`, `host/tasks/run_nodes.rs`, `host/tasks/engine_tests.rs` (`mod`), `host/tasks/engine_tests/retry_tests.rs` (new) | AC40 to AC47, AC49, AC50, AC52 (the read), AC62, AC64, AC70 (no retry without the answer), AC72 | R1 |
+| **R3** The Desktop's forward | rust | S, standard | `pty_host.rs` | AC39, AC38 | R1 |
+| **F1** The editor and the host's copy | frontend | M, standard | `docs/ui-sandbox/` (the draft first), `src/lib/workflows.ts`, `src/lib/framework.ts`, `src/lib/workflowPut.ts` and their `.check.ts`, `src/components/settings/StageEditor.tsx`, `src/components/settings/WorkflowCanvas.tsx`, `src/components/settings/FrameworkPanel.tsx`, `src/components/settings/HostCopy.tsx`, `src/components/RunWorkflowDialog.tsx`, `src/lib/en.ts` (every word of 17.9) | AC29, AC39, P1 | the answers; from 17.1 and 17.8 with the mocked host, beside R1 |
+| **F2** The run's pages | frontend | S, standard | `src/lib/runGraph.ts` and its check, `src/lib/tasks.ts`, `src/components/RunCanvas.tsx`, `src/components/RunNodePanel.tsx`, `src/components/WorkflowRunsView.tsx` | AC43, AC52 | F1's first commit (`workflows.ts`, `en.ts`) |
+| **Q** The page's tests | qa | M, standard | `e2e/retry-policy.spec.ts` (new), `e2e/mock.ts` | AC29, AC39, AC43, AC52, P1 | beside F1 and F2 |
+| **R4** The note for the next host (block B) | rust | S, **critical**, security | `host/runtime/claude.rs`, `host/runtime/claude/tests.rs`, `host/command_run.rs`, `host/command_run_tests.rs`, `platform.rs` (the creation time of a process) | AC70 after a restart | block A on `main` |
+| **R5** The runs that go on (block B) | rust | M, **critical**, security | `host/tasks/engine.rs`, `host/tasks/engine/retries.rs`, `host/tasks/engine/stage_checks.rs`, `host/tasks/check_runs.rs` (one sentence), `host/tasks.rs`, `host/tasks/switch.rs`, `host/store.rs`, `host/store/switch.rs`, `host/lifecycle.rs`, `host/tasks/engine_tests.rs` (`mod`), `host/tasks/engine_tests/retry_restart_tests.rs` (new) | AC44, AC45, AC48, AC63, AC70, AC71 | R4 |
+| **SR** | security | | read only: the numbers of M0, and for each system whether its `Yes` is honest; then the code by the list below | | M0, R0, R1, R2, R4, R5 |
+| **CR** | code review | | read only | all | each |
+| **E** | EM | S | the wording below with the analyst, `HANDOFF.md`, `docs/frd/`, `docs/v1-2-audit-spec.md` (the new kind), the design frames, the release note of step 45 | | F2, R5 |
+
+Rust paths are under `src-tauri/src/`.
+
+- **What the conditions add** (Đổi 2026-12-30). Block A: M0 (S) and R0 (L), the first in the row; its Rust work is now L, M and L in one line, since R0, R1 and R2 each touch `host/tasks.rs`. Block B: R4 is S and no longer M, and R5 stays M with the mark in it.
+- **R0 stands alone.** It needs no store step and nothing of V5-6, so after M0 and the answers it can go beside K2 to K5, when none of them has `host/tasks.rs` open. With no policy there is nothing to follow, so what it changes for every run is two things: `fenced` is the adapter's reading, and on Windows a run has its own job where it can. A host may be released with R0 alone. **When M0 finds no honest `Yes` on a system,** `confirms_ends` is false there and R0 builds only that answer for it; the other systems go on. `track`, `gone`, `confirms_ends` and `again_helps` have no caller until R2 and carry `allow(dead_code)` with that reason.
+- **No file is in two tasks that can go side by side.** Block B changes files of block A and starts when A is on `main`. The exception is the one of 16.10: a new field is one line wherever a `WorkflowStep` (24 files, nearly all tests) or a `RunStep` (6) is built, the one call of `execution_create_as` in `host/tasks.rs` gets `None`, and `TryFacts` its field in `host/run_nodes.rs` and its tests. R1 writes those lines before R2, R3 start.
+- **One condition on K3 of V5-6:** `graph.list` is read one workflow at a time (17.8). It belongs into V5-6 before that is released.
+- **Commits.** R0: the reading of the fence; the job of each run on Windows; what a run started, on macOS and Linux; `gone`, with the fake adapter; `again_helps` with its test. R1: the field and the rules, with nothing that saves one; step 45 and its writes; the cap. R2: the wait and the start, with the caps; the fence; the read. **No host is released between R1's cap and the end of R2.** R4 is one commit for each system. R5 is one.
+- **What waits for K2 of V5-6:** `engine.rs` (`enter_stage`, "succeeded or passed over" in `engine_pass`, `may_start` and `wfrun_resume`, the nearest stage that ran), `run_nodes.rs`, `host_proto/run_nodes.rs`, `tasks/run_nodes.rs`: all of R2, and through it R4 and R5. R1 waits for K2 because both add a line to the same tests of the engine. F1 and F2 wait for K4 and K5, which are writing the same pages. If K2 changes the signature of `stage_pass` or `launch_task`, only 17.2 and 17.5 are read again; the store, the wire and the caps do not depend on it.
+- **The pinned tests of `switch.rs`:** no new caller of a start; `run_ctx` stays at three in `engine.rs`; `lose_run` stays before `automatic_paused`. One number changes on purpose, in R5: `retries_start` is the eighth caller of `refuse_stopped`. `automatic_paused` keeps its call of `by_hand(`, which is pinned too, now with `acts_by`. The test that holds the sweep and `by_hand` together gets the mark, with a row for each starter. Any other number that changes there is a finding for security, not a number to correct.
+
+| Criterion | Test (named as a sentence) | File |
+| --------- | --- | ---- |
+| AC38, AC65 | the old types read `workflow.list` before and after a policy is saved; a policy that comes, changes and goes voids a rule each time; the exact list of caps has one more | `host/tests.rs`, `agent_defs_tests.rs`, `graphs_tests.rs` |
+| AC39, AC51, P1 | a table of the refusals at the put, at a start with the record changed by SQL and at "Chạy tiếp" with the snapshot changed; a policy on each kind of node; 200 and 201 nodes | `host/graph.rs`, `graphs_tests.rs`, `retry_tests.rs`; the fields in the e2e file |
+| Step 45 | a store of step 44 opens and its runs read the same; a host that knows 44 refuses with the sentence; a wait is cleared by every other state | `store.rs` |
+| AC40, 17.2 | a table with a row for each end, and each text of `claude.rs`; a refused start ends the step, also when it left a lần chạy | `retry_tests.rs`, `claude.rs` |
+| AC41, AC42 | an adapter that always fails, at once and later: three lần chạy, "Hỏng", the run fails, the first two as they ended | `retry_tests.rs` |
+| AC43 | with a limit of 1 another run starts during the wait; an idle host does not end, a stopping one does; the clock moved during the wait changes nothing | `retry_tests.rs`, `host/mod.rs` |
+| 17.8 | a list with one workflow that has an unknown field: the others are there, `graph.get` of that one says the sentence, a put over it sends no frame | `pty_host.rs` (K3) |
+| 17.3, 17.5 | a wait of 0 s starts in another pass; **two siblings that wait both start again**, with no limit and with a limit of 1; a wait that does not fit the newest lần chạy is void | `retry_tests.rs`, `store/places.rs` |
+| AC70, while the host lives | macOS and Linux with real processes: a shell in a group of its own is found, ended and confirmed; the same when its parent ends first; an orphan with the host's mark blocks the `Yes` until it ends, leading a group or not, gets no signal, and its number is in the answer; one from before the run, and a shell below the host, block nothing; a number that another process has now gets no signal; a list or a mark that cannot be read is `NotSure`, and a host that cannot read its own mark says false to `confirms_ends`; this host is never in a list. Windows: a grandchild whose parent has ended is in the job and ends; a run whose job, kill limit or joining fails (each faked) starts once, under the job of the host, and is `NotSure`; a check with the same failure does not start. A run that succeeds leaves its server alone, on each system | `command_run_tests.rs`, `claude/tests.rs`, `platform.rs` |
+| AC70, in the engine | `NotYet`, then `Yes`: one retry, after the `Yes`; `NotYet` past 60 s, and `NotSure`: no lần chạy, the right one of the two sentences, the run fails; where `confirms_ends` is false the cap is not listed, a policy is refused at the put, and a stored one starts its step and is not tried again; an insert with no `gone` on the lần chạy before is refused by the store alone; an adapter that does not answer is never tried again; the fake adapter says `Yes` only for a run it was given | `retry_tests.rs`, `store.rs`, `host/runtime/tests.rs`; the cap and the put in `host/tests.rs`, `graphs_tests.rs` (R1) |
+| `fenced` | what the row says is what the adapter read for that start; the interactive start says it too; an adapter that says nothing leaves `NULL` | `host/tasks.rs`, `claude/tests.rs`, `claude/interactive.rs` |
+| AC44, AC46 | one for each starter: by hand, a rule, a Việc's run, after "Chạy tiếp"; a stop that lands between the look and the insert | `retry_tests.rs` |
+| AC45 | the table of 17.5, every cell, with the fence faked; none of the refusals leaves a lần chạy; a refusal of the adapter by its own reading ends the step | `retry_tests.rs` |
+| AC47 | one row for each retry with its fields; none when the insert fails; an unusable key refuses the retry and not a cancel; the canary is not in it | `retry_tests.rs`, `audit_tests.rs` |
+| AC49, AC50 | two rounds count each from 1; the eleventh in a run is refused, also after "Chạy tiếp", and with two that wait at nine; "Chạy tiếp" gives the step its own attempts again | `retry_tests.rs` |
+| AC52, AC62 | `max` before the first, at each attempt and after "Chạy tiếp"; the types from before read `running` | `run_nodes_tests.rs`, `host_proto/tests.rs`, `runGraph.check.ts`, the e2e file |
+| AC64 | the four cases: a sibling with no policy fails while one waits; the same with a third that runs; both have a policy; the one that waits is due in the pass that reads the failure | `retry_tests.rs` |
+| AC72 | a file of the first attempt is there for the second; the sentence is sent, alone and after the words for sub-tasks, and is not in the prompt the panel shows; a folder whose settings changed is refused as at a start | `retry_tests.rs` |
+| Block A, restart | a wait that a new host finds ends as "the host restarted", and "Chạy tiếp" works | `retry_tests.rs` |
+| AC48, AC63, AC71 | one for each check that can fail; a crash after the insert counts; a run by hand with the switch on starts nothing; the clock an hour back and an hour ahead; a run at an approval, a check, a push or a fixer is lost as today | `retry_restart_tests.rs` |
+| AC70, after a restart | each row of the table of 17.7, on macOS and Linux with real processes; a new host with the same system mark does not block its own `Yes`, nor does what is below it; Windows with the note, with and without `job`; `gone` that the host before had written is not asked again | `command_run_tests.rs`, `claude/tests.rs`, `retry_restart_tests.rs` |
+| 17.7, the mark | a run by hand that went on, one test for each row of its table: a later step, a fixer and a check fixer with no fence and with the stop on; a check of a stage and one after the work; the pause; the sweep, its counts and the re-arm; a Task made before the restart; "Chạy tiếp" takes the mark away; a mark that cannot be read counts as set | `retry_restart_tests.rs`, `store/switch.rs`, `switch.rs` |
+
+Checks: `scripts/rust-test.sh --lib <retry_tests|retry_restart_tests|graph|graphs_tests|store|places|audit|run_nodes|command_run|claude|host_proto|host::tests|pty_host>`, those a task touches; clippy with `--all-targets` and for `iketerm-host`; `npx tsc --noEmit` and the checks of the touched libs; `npx playwright test e2e/retry-policy.spec.ts --workers=1`. CI on the three systems is a condition for R0 and R4, not a formality. `rust-test.sh` for R0 and R4 also takes `platform` and `fetch`. By hand in the Dev app, for block A: a step whose agent leaves a server in the background and then fails. For block B: a host that is killed while an agent runs, on macOS and on Linux.
+
+**What `security-reviewer` reads in the code:**
+
+1. 17.5: the fence of a retry in every cell, that the decision comes before the insert, and that `fenced` is the adapter's own reading.
+2. 17.3: the caps, the wait, the confirmation and the stop are read in the transaction that makes the lần chạy.
+3. 17.5 and 17.7: when what an attempt started counts as ended, on each system, what is ended and what never is, what else has the host's mark, and the numbers of M0.
+4. 17.7: a run that goes on counts as not started by hand in every row of the table, and passes every check of "Chạy tiếp".
+5. 17.5: the key is asked before `sched`, and what happens without it.
+6. 17.4: the sentence, and that no failure text goes to the next attempt.
+
+| Risk | Control |
+| ---- | ------- |
+| **An attempt and its retry work in one folder** (both blocks) | it is followed while the agent lives, ended and looked for again; only a confirmed answer, stored on the lần chạy, lets the insert happen; what is not known is a refusal (R0, before all else) |
+| A process of the owner is ended | only what was seen below the agent, by its number and start time; an orphan is never ended |
+| An orphan stands there often, and steps are seldom tried again | M0 measures it on a machine in use; the sentence gives its number, and "Chạy tiếp" is there |
+| The mark of another user's process cannot be read, and the system starts such processes all the time | M0 measures it; security decides from the number if they count, and until then the answer is `NotSure` |
+| The helpers of the app are orphans on macOS and hold retries | M0 measures which; the rule that leaves them out is security's word |
+| A later macOS drops the call for the coalition | the host reads its own mark at each start; without it no retry starts and none is offered |
+| A system gives no honest `Yes` | M0 comes first; there the retry is not offered, and the others go on |
+| A step that waits reads as "ended and not read", and a run stands still | `running_rows`; the test with two siblings and a limit of 1 |
+| Attempts cost money that nobody watches | the two caps; a limit that was reached is not tried again; the factor stands in the editor |
+| A fault that always comes back is hidden behind retries | each attempt stays in the list with its outcome, and the card says 2/3 |
+| Step 45 is one way | a backup, the release note, one release with step 44 when they come together |
+
+**Wording to correct with the answers:** AC40 (a limit of its own, an ended sign-in, a refused start); AC44 (the run of a Việc is paused and not ended, as today); AC48 (a process with no note is not confirmed gone, so the attempt counts and is the last); AC49 (the 10 count the retries that wait); AC52 (n and m go on after "Chạy tiếp"); AC70 (it holds for every retry, and for all that the attempt started; its check gets a shell in a group of its own; a second sentence, for a program that was left in the background); AC39 (a policy is refused where the host cannot confirm); AC44 and AC48 (after a restart the whole run counts as not started by hand, not its retries alone); 11.3 (the answer about the old process reaches the engine when the retry is due, not before the first pass).
+
+**Out of scope:** a policy for a fixer; a wait that grows; a policy by the kind of failure; a ceiling on the cost of a run (V9); a button that ends one wait early ("Dừng" and "Chạy tiếp" do it for the run); retries in a Claude tab; telling the next attempt why the last one failed.
+
+### 17.11 Decisions of this design
+
+- **The policy is on the step** (17.1), **the step stays `running` while it waits** (17.3), **a refused start is never tried again** (17.2), **the fixer has no policy** (17.1).
+- **The count is a number on the lần chạy,** not a counter on the step: "Chạy tiếp" and a new round need no reset, and a crash cannot lose it. *Not taken:* counting the rows of the Task, which cannot tell a retry from a press.
+- **What is not confirmed ended is not tried again,** in both blocks (17.5, 17.7). *Not taken:* starting after a fixed time; an answer from the process group or from the list of what was seen alone. The answer rests on a mark of the system, and a system without one is not offered the retry.
+- **After a restart a run counts as not started by hand until "Chạy tiếp",** by a mark on the run that every start, check, pause and sweep reads through one function and one fragment of SQL (17.7). *Not taken:* writing `restart:` into `decided_by`, which would change what the page and the record show (AC46).
+
+### 17.12 For the PM: two questions before anybody builds
+
+**1. Khi host bị tắt đột ngột (sập, mất điện) giữa một bước có đặt tự thử lại thì sao?** Cập nhật hoặc đóng app thì khác: agent được dừng có trật tự và bước đó không tự thử lại.
+
+- (a) Làm phần thử lại khi host đang sống trước và phát hành được ngay. Trong lúc đó, sau khi host khởi động lại, lần chạy báo hỏng như hiện nay và bạn bấm "Chạy tiếp", kể cả khi bước đang chờ thử lại. Phần tự đi tiếp sau khởi động lại làm sau, thành một bước riêng. **Khuyến nghị:** một bước hỏng khi host đang chạy là chuyện thường gặp, host sập thì hiếm; phần sau thêm hai đầu việc, đều cần rà soát bảo mật, cho trường hợp hiếm đó. Phần khó nhất (biết chắc mọi thứ lần trước đã mở đều dừng, trên cả ba hệ máy) nằm trong phần làm trước, chọn cách nào cũng phải làm. Đổi lại: thêm một vòng rà soát bảo mật và một lần phát hành.
+- (b) Làm đủ cả hai rồi mới phát hành. Host sập ban đêm thì sáng ra việc vẫn chạy tiếp, nhưng bạn phải đợi thêm hai đầu việc đó mới có gì để dùng.
+- (c) Không làm phần sau khởi động lại. Ít việc nhất, và sau mỗi lần host sập bạn tự bấm "Chạy tiếp".
+
+**2. Bước hỏng vì chạm giới hạn của chính nó (số lượt, tiền, thời gian) hoặc vì hết hạn đăng nhập: có tự thử lại không?**
+
+- (a) Không. Chờ thêm không làm các lỗi này hết, và một bước chạm trần tiền mà thử lại 3 lần có thể tốn gấp bốn. **Khuyến nghị.** Đổi lại: một bước hỏng chỉ vì hôm đó chạy chậm thì bạn tự bấm "Chạy tiếp".
+- (b) Có, mọi lần hỏng đều như nhau. Đơn giản để nhớ, nhưng tốn tiền và thời gian cho những lần gần như chắc chắn hỏng lại.
+
+**Đã quyết theo điều kiện của rà soát bảo mật, không hỏi nữa** (Đổi 2026-12-30):
+
+- Sau khi host khởi động lại, cả lần chạy tự đi tiếp tính là không do người bấm, cho tới khi bạn bấm "Chạy tiếp": "Dừng mọi việc tự động" kết thúc nó như mọi việc tự động khác, và máy không rào được cần công tắc cho phép. Trên Windows, một lần chạy như vậy chỉ đi tiếp khi công tắc cho phép bật.
+- Chỉ thử lại khi biết chắc mọi thứ lần trước đã mở đều dừng; không chắc thì bước báo hỏng và bạn bấm "Chạy tiếp". Một chương trình chạy nền bạn mở từ ikeTerm trong lúc bước chạy rồi để lại cũng giữ lần thử đó; app ghi số tiến trình để bạn tắt.
+- Trước khi làm, đo trên macOS, Linux và Windows. Hệ máy nào không cho câu trả lời chắc chắn thì ở đó không có tự thử lại, và trình soạn nói rõ lý do.
+
+**Thiết kế chọn, để bạn biết:** khi một bước có đặt tự thử lại bị hỏng, chương trình agent để chạy nền (ví dụ một máy chủ thử) bị tắt, kể cả khi đã hết lần thử. Bước không đặt tự thử lại thì giữ như hiện nay.
+
+**What another answer than (a) changes in this section:**
+
+| Answer | Changes |
+| ------ | ------- |
+| 1 b | nothing in the design; R4 and R5 come before the release, and the test "Block A, restart" goes |
+| 1 c | 17.7, R4, R5, the column `restarted` and `lost` in the wait go; AC48, AC63 and the restart half of AC44, AC45, AC70 and AC71 are taken out by the analyst. R0 stays |
+| 2 b | `again_helps` and its test go; AC40 keeps its words but for the refused start; the sentence of the editor on the cost gets heavier |
