@@ -25,7 +25,7 @@ mod transcripts;
 pub(in crate::host) mod workflow_uses;
 pub(in crate::host) use transcripts::{RecordLook, RecordRow};
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
-pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, ListNamed, NewItem, RunItemLink, StatusWrite, TargetOff};
+pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, ListNamed, NewItem, RunItemLink, StatusWrite, TargetOff, RUN_GOING};
 pub(in crate::host) use checks::{CheckApproval, CheckRow};
 pub(in crate::host) use checks::{CheckGate, CheckRunRow};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
@@ -1933,6 +1933,10 @@ impl Store {
         }
         if let Some(l) = link {
             items::gate_open_in(&tx, l.item)?;
+            // one run at a time for a Việc, asked where the link is written
+            if items::run_going_in(&tx, l.item)? {
+                return Err(items::RUN_GOING.into());
+            }
             items::link_in(&tx, l.item, n.task_id, l.by, l.decider_id, s)?;
         }
         append(&tx, &NewRow { to_state: Some("running".into()), ..b_row(&tx, "wfrun.started", n.decided_by, "run", &id, Some(n.task_id))? }, s)?;

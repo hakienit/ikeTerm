@@ -720,6 +720,20 @@ impl Tasks {
         let gate = self.store.item_gate(item).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
         Self::gate_refusal(&gate)
     }
+
+    /// One workflow run at a time for a Việc, asked of a Desktop start under the start lock, before it makes anything. A column rule's
+    /// start asks a wider question of its own (`rule_expect`), and the insert asks both again.
+    pub(super) fn item_run_gate(&self, item: &str) -> Result<(), ErrorBody> {
+        match self.store.item_run_going(item).map_err(from_store)? {
+            true => Err(Self::item_run_refusal()),
+            false => Ok(()),
+        }
+    }
+
+    /// The words of a start refused because a run of the Việc is going. No new code on the wire: an older Desktop cannot read one it does not know.
+    pub(super) fn item_run_refusal() -> ErrorBody {
+        err(ErrorCode::Exists, tr("Việc này đang có lần chạy quy trình chưa xong: đợi nó xong hoặc dừng nó rồi giao lại", "a workflow run of this Việc is still going: wait for it to end, or stop it, then give it again"))
+    }
 }
 
 #[cfg(test)]

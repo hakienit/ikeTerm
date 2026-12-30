@@ -648,6 +648,11 @@ impl Store {
         item_of_task_in(&self.conn.lock().unwrap(), task_id)
     }
 
+    /// `run_going_in` for the check a start makes before it makes anything.
+    pub(in crate::host) fn item_run_going(&self, item_id: &str) -> Result<bool, String> {
+        run_going_in(&self.conn.lock().unwrap(), item_id)
+    }
+
     /// The status and the repo of a Việc by its id, for the check of a start that names it; `None`: no such Việc.
     pub(in crate::host) fn item_gate(&self, item_id: &str) -> Result<Option<ItemGate>, String> {
         let c = self.conn.lock().unwrap();
@@ -712,6 +717,15 @@ pub(super) fn link_in(tx: &rusqlite::Transaction, item_id: &str, task_id: &str, 
         tx.execute("UPDATE work_items SET given_rev = rev, given_task = ?2 WHERE id = ?1", params![item_id, task_id]).map_err(db_err)?;
     }
     append(tx, &NewRow { task_id: Some(task_id.to_string()), ..item_row("item.linked", by, decider_id, item_id) }, s)
+}
+
+/// What `wfrun_create_in` answers when the Việc it would link has a run going; the engine reads it back by equality.
+pub(in crate::host) const RUN_GOING: &str = "a workflow run of the Việc is going";
+
+/// Whether a workflow run of a Lượt giao of this Việc is in `running` (one that waits at a stage gate is too). A start that names the Việc is
+/// refused then. A Lượt giao with no workflow and a Plan are not asked.
+pub(super) fn run_going_in(c: &Connection, item_id: &str) -> Result<bool, String> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN wf_runs w ON w.task_id = t.id WHERE t.work_item_id = ?1 AND w.state = 'running')", [item_id], |r| r.get(0)).map_err(db_err)
 }
 
 /// The Việc of a start as the link needs it, read in the run's transaction: it must still be there, with a repo, in a status a start accepts.

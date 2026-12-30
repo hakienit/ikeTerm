@@ -1704,7 +1704,11 @@ fn the_end_of_a_run_leaves_no_task_of_it_open_and_no_place_waited_for() {
             st.query_map([&run], |x| Ok((x.get(0)?, x.get(1)?))).unwrap().map(Result::unwrap).collect()
         };
         if unread {
-            r.t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = 'bad' WHERE id = ?1", [&run]).unwrap();
+            // with no engine pass under way, so that none writes the good trace back
+            {
+                let _no_pass = r.t.sched.lock().unwrap_or_else(|e| e.into_inner());
+                r.t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = 'bad' WHERE id = ?1", [&run]).unwrap();
+            }
             assert!(r.t.wfrun_get(&run).is_err());
         }
         if stop {

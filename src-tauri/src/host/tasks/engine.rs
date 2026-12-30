@@ -341,6 +341,7 @@ impl Tasks {
             Some((i, StartLink::Desktop(d))) => {
                 self.item_check(d, false)?;
                 self.item_start_gate(i)?;
+                self.item_run_gate(i)?;
             }
             // S1 (V1-8): the rule's compare under the lock and BEFORE the root is made, so a refusal leaves no Task; the insert repeats it. Two rules'
             // starts are serialized here, and the second meets the first's run in the hour's count or the folder.
@@ -429,6 +430,9 @@ impl Tasks {
                     return Err(StartError::from(err(ErrorCode::Exists, crate::lang::tr("cách dùng quy trình đã đổi; hãy xem lại", "the use changed; look again"))));
                 }
                 // a definition that changed between the read and the run's transaction: the root is made and is cancelled, as every refusal there is
+                if e == crate::host::store::RUN_GOING {
+                    return Err(StartError::from(Self::item_run_refusal()));
+                }
                 if e == crate::host::store::DEF_CHANGED {
                     return Err(self.def_refusal(&Refusal::changed(None), &workflow.id, &by.by));
                 }
@@ -1663,6 +1667,12 @@ impl Tasks {
         let mut line = data.clone();
         if let Some(node) = &node {
             line["node"] = json!(node);
+        }
+        // a step that waits to be tried again still stands `running`: this tells its line from the one of a start (no time: the line has its own)
+        if let Some((stage, Some(step), StepState::Running)) = at
+            && let Some(wait) = read.stages.iter().find(|s| s.id == stage).and_then(|s| s.steps.iter().find(|p| p.id == step)).and_then(|p| p.retry.as_ref())
+        {
+            line["retry"] = json!({ "attempt": wait.attempt, "after": wait.after, "wait": wait.wait });
         }
         let _ = self.log.append_linked(None, kind, line, self.corr_of(&task.id).as_deref(), cause);
         // no stages and no trace: the trace holds what agents wrote (a report, branch names), and `wfrun.get` has it

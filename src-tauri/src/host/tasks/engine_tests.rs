@@ -238,7 +238,7 @@ fn a_step_whose_run_succeeded_just_before_the_run_was_cancelled_is_not_cancelled
     wait_for("a to run", || step_of(&t, &r.id, "s1", "a").state == StepState::Running);
     let a = task_of(&t, &r.id, "s1", "a").id;
     // `running` is written on another thread: it must not come after what this test writes
-    wait_for("the run to be marked as running", || t.get(&a).unwrap().executions[0].observed == ExecutionObserved::Running);
+    wait_for("the run to be marked as running", || t.get(&a).unwrap().executions.first().is_some_and(|e| e.observed == ExecutionObserved::Running));
     let e = t.get(&a).unwrap().executions[0].id.clone();
     t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
     t.wfrun_cancel(&r.id).unwrap();
@@ -257,7 +257,7 @@ fn the_stop_counts_a_run_whose_step_succeeded_just_before_it_as_ended_and_not_fa
     wait_going(&t, &r.id);
     let a = task_of(&t, &r.id, "s1", "a").id;
     // `running` is written on another thread: it must not come after what this test writes
-    wait_for("the run to be marked as running", || t.get(&a).unwrap().executions[0].observed == ExecutionObserved::Running);
+    wait_for("the run to be marked as running", || t.get(&a).unwrap().executions.first().is_some_and(|e| e.observed == ExecutionObserved::Running));
     let e = t.get(&a).unwrap().executions[0].id.clone();
     t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
     let out = stop_all(&t);
@@ -2281,8 +2281,12 @@ fn a_run_whose_row_does_not_read_has_its_going_step_cancelled_by_id_and_a_step_t
     wait_going(&t, &a.id);
     wait_going(&t, &b.id);
     let (ta, tb) = (task_of(&t, &a.id, "s1", "a"), task_of(&t, &b.id, "s1", "a"));
-    // both rows stop reading; the Task of b cannot be cancelled
-    t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id IN ('{}', '{}');", a.id, b.id)).unwrap();
+    // both rows stop reading; the Task of b cannot be cancelled. Written with no engine pass under way: a pass that had read a row would write
+    // the good trace back over it (a later pass cannot read the row and writes nothing)
+    {
+        let _no_pass = t.sched.lock().unwrap_or_else(|e| e.into_inner());
+        t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id IN ('{}', '{}');", a.id, b.id)).unwrap();
+    }
     assert!(t.wfrun_get(&a.id).is_err() && t.wfrun_get(&b.id).is_err());
     t.store.conn_for_tests().execute_batch(&format!("CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", tb.id)).unwrap();
     let out = stop_all(&t);
@@ -2480,7 +2484,11 @@ fn the_wires_stop_answers_with_the_counts_from_before_its_own_sweep() {
     let run = start_by(&t, &d, "wf-hang", "rule:hm-1");
     wait_going(&t, &run.id);
     let task = task_of(&t, &run.id, "s1", "a");
-    t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id = '{}'; CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", run.id, task.id)).unwrap();
+    // with no engine pass under way, so that none writes the good trace back
+    {
+        let _no_pass = t.sched.lock().unwrap_or_else(|e| e.into_inner());
+        t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id = '{}'; CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", run.id, task.id)).unwrap();
+    }
     // the thread cannot be made, so the sweep runs inline: with the answer read AFTER the sweep it would say failed = 1 (and exit 0 at the CLI)
     super::switch::SPAWN_FAILS.set(true);
     let answer = t.automatic_stop_spawned(Stopper::Cli);

@@ -50,6 +50,23 @@ fn ran_out(t: &Tasks, run: &str) -> (WfState, RunStep) {
     (run_state(t, run), step_of(t, run, "s1", "a"))
 }
 
+/// The log says which `running` line of a step is its wait: the lines of its starts have no `retry`.
+#[test]
+fn only_the_line_of_a_wait_tells_the_wait() {
+    let (t, log, d) = rig("retry-line");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    unfenced(&d);
+    t.registry.set_confirms_ends(true);
+    with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", &fails())], &[(0, 1, 0)]);
+    let run = begin(&t, &d, "wf-r");
+    ran_out(&t, &run.id);
+    let running = || -> Vec<Value> { log.tail(0, 5000).into_iter().filter(|l| l["type"] == "wfrun.step" && l["data"]["step"] == "a" && l["data"]["at"] == "running").collect() };
+    wait_for("the lines", || running().len() >= 3);
+    let waits: Vec<Option<Value>> = running().iter().map(|l| l["data"].get("retry").cloned()).collect();
+    assert_eq!(waits, [None, Some(json!({ "attempt": 2, "after": "failed", "wait": 0 })), None], "the start, the wait, the second start");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_failed_step_waits_then_is_tried_again_and_the_run_goes_on() {
     let (t, d, asked, confirmed) = once("retry-on", false);
@@ -355,7 +372,7 @@ fn an_attempt_the_owner_stops_is_not_tried_again_when_it_then_ends_as_failed() {
     seed(&t);
     with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 2, 0)]);
     let run = begin(&t, &d, "wf-r");
-    wait_for("the step to run", || step_of(&t, &run.id, "s1", "a").task.is_some_and(|task| t.runs.lock().unwrap().contains_key(&run_of(&t, &task).id)));
+    wait_for("the step to run", || step_of(&t, &run.id, "s1", "a").task.is_some_and(|task| t.get(&task).unwrap().executions.first().is_some_and(|e| t.runs.lock().unwrap().contains_key(&e.id))));
     let task = step_of(&t, &run.id, "s1", "a").task.unwrap();
     t.cancel_execution(&run_of(&t, &task).id).unwrap();
     let (state, step) = ran_out(&t, &run.id);

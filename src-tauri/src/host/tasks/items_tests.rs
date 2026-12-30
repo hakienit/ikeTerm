@@ -1359,6 +1359,54 @@ fn a_grant_that_does_not_compose_leaves_a_cancelled_unlinked_root_and_frees_the_
     assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done);
 }
 
+/// One workflow run at a time for a Việc: while one is going (here at a stage gate) a second start is refused and makes nothing, whichever
+/// workflow it names. A start without the Việc is as before, and once the run is cancelled the Việc is given again.
+#[test]
+fn a_viec_with_a_run_going_takes_no_second_start() {
+    let r = rig("give-going");
+    define_flow(&r, "wf-give", QUICK, StageMode::Manual);
+    define_flow(&r, "wf-two", QUICK, StageMode::Manual);
+    let it = at(&r, ItemStatus::Doing);
+    let run = give(&r, "wf-give", &it.id).unwrap();
+    let (rows, events) = (made(&r), kinds(&r));
+    for wf in ["wf-give", "wf-two"] {
+        let e = give(&r, wf, &it.id).unwrap_err();
+        assert_eq!((e.code, e.message), (ErrorCode::Exists, Tasks::item_run_refusal().message), "{wf}");
+    }
+    assert_eq!((made(&r), kinds(&r)), (rows, events), "a refused start makes and logs nothing");
+    r.t.wfrun_start(&give_start(&r, "wf-give", None), "desktop").unwrap();
+    give(&r, "wf-give", &at(&r, ItemStatus::Doing).id).unwrap();
+    r.t.wfrun_cancel(&run.id).unwrap();
+    give(&r, "wf-two", &it.id).unwrap();
+}
+
+/// The insert asks again in its own transaction: a link to a Việc with a run going fails the whole insert, whatever the caller checked.
+#[test]
+fn the_insert_of_a_run_refuses_a_viec_that_has_one_going() {
+    let r = rig("give-going-tx");
+    define_flow(&r, "wf-give", QUICK, StageMode::Manual);
+    let it = at(&r, ItemStatus::Doing);
+    let run = give(&r, "wf-give", &it.id).unwrap();
+    let root = r.t.create(&NewTask { title: "second".into(), prompt: "p".into(), cwd: r.repo.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None }).unwrap();
+    let rows = made(&r);
+    let n = crate::host::store::NewRun { workflow_id: "wf-give", name: "n", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "{}", stages: &[] };
+    let link = crate::host::store::RunItemLink { item: &it.id, by: "desktop", decider_id: r.desk.id(), rule: None };
+    let e = r.t.store.wfrun_create_linked(&n, Some(&link), &[], &crate::host::audit::Signer::test()).unwrap_err();
+    assert_eq!(e, crate::host::store::RUN_GOING);
+    assert_eq!((made(&r), linked(&r, &root.id)), (rows, None), "no run, no row, no link");
+
+    // the run is found going only at the insert: the start says the same words and cancels the root it had made
+    r.t.wfrun_cancel(&run.id).unwrap();
+    let (file, id) = (crate::host::store::db_path(&r.d), run.id.clone());
+    *r.t.column_rules.after_root.lock().unwrap() = Some(Box::new(move || {
+        Connection::open(file).unwrap().execute("UPDATE wf_runs SET state = 'running' WHERE id = ?1", [id]).unwrap();
+    }));
+    let rows = made(&r);
+    let e = give(&r, "wf-give", &it.id).unwrap_err();
+    assert_eq!((e.code, e.message), (ErrorCode::Exists, Tasks::item_run_refusal().message));
+    the_root_is_cancelled_and_unlinked(&r, &rows);
+}
+
 /// AC31 (a): a start without the field is as before: no link, no `item.linked` row, the answer has no `item`.
 #[test]
 fn a_start_without_an_id_is_as_before() {
