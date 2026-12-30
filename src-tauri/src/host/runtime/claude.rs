@@ -947,7 +947,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
         (None, Stopping::No) => {
             // the exit and the end of stdout do not say that stderr is read, and it is what tells why. A child may hold that pipe: not for ever
             let until = Instant::now() + STDERR_WAIT;
-            while stderr_reader.as_ref().is_some_and(|r| !r.is_finished()) && Instant::now() < until {
+            while stderr_reader.as_ref().is_some_and(|r| !r.is_finished()) && Instant::now() < until && !cancelled.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(10));
             }
             let said = stderr_tail.lock().unwrap().to_ascii_lowercase();
