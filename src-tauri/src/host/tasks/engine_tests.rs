@@ -823,6 +823,21 @@ fn a_stage_with_a_failed_step_keeps_the_branch_and_commit_of_the_step_before_it(
 }
 
 #[test]
+fn a_run_cancelled_in_the_middle_of_a_stage_keeps_the_branch_and_commit_of_the_step_that_succeeded() {
+    let (t, _, d) = rig("cancelled-trace");
+    let did = ok("done", json!({ "branch": "of-the-step", "commit": "by-the-step" }));
+    let slow = script(60_000, "succeeded", &ok("late", json!({})));
+    save(&t, "wf-cancelled", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &did), ("b", "qa", &slow)])]);
+    let r = begin(&t, &d, "wf-cancelled");
+    // the pass that started b wrote the trace before it ended; "Dừng" takes the same lock, so it comes after
+    wait_for("b to run", || t.wfrun_get(&r.id).unwrap().stages[0].steps[1].state == StepState::Running);
+    t.wfrun_cancel(&r.id).unwrap();
+    let got = t.wfrun_get(&r.id).unwrap();
+    assert_eq!((got.state, got.trace.branch.as_deref(), got.trace.commit.as_deref()), (WfState::Cancelled, Some("of-the-step"), Some("by-the-step")), "{got:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_fixer_that_fails_fails_the_stage_and_the_run() {
     let (t, _, d) = looped("fix-bad", 99);
     t.workflow_save(&fixing("wf-bad", "bfx", 2)).unwrap();

@@ -1062,6 +1062,11 @@ impl Tasks {
         if stages[si].steps.iter().all(|p| p.state == StepState::Succeeded) {
             return self.after_steps(root, run, ctx, stages, si, def, trace, &results);
         }
+        // the run may be cancelled while the stage waits for a step: what the others did stays with it
+        for r in results.iter().flatten() {
+            steprun::merge_trace(trace, &r.trace);
+        }
+        let _ = self.store.wfrun_trace_set(&run.id, trace);
         Flow::Wait
     }
 
