@@ -1,4 +1,6 @@
 // Run: node --experimental-strip-types src/lib/runGraph.check.ts
+// @ts-expect-error The project has no @types/node. Node runs this file.
+import { readFileSync } from "node:fs";
 import {
   historyOf,
   keptView,
@@ -304,6 +306,22 @@ for (const [type, data, node] of [
   eq(nodeOf(line(type, data), ids), node, `${type} ${JSON.stringify(data)}`);
 }
 eq(nodeOf(line("wfrun.step", { stage: "build", step: "ui", node: "build:other" }), ids), "build:other", "the host's own id before the rule");
+
+// the recording of the Rust tests: for a line with the key taken away, the rule says the node the host said
+{
+  type Recorded = Record<string, { lines: Pick<RunLine, "type" | "data">[]; get: { stages: { id: string; manual: boolean }[] }[] }>;
+  const recorded = JSON.parse(readFileSync("src-tauri/src/host/tasks/engine_tests/record_tests.json", "utf8") as string) as Recorded;
+  let named = 0;
+  for (const [name, { lines, get }] of Object.entries(recorded)) {
+    const waits = new Set(get.flatMap((r) => r.stages.filter((s) => s.manual).map((s) => `${s.id}:.wait`)));
+    for (const { type, data } of lines.filter((l) => l.type.startsWith("wfrun."))) {
+      const { node, ...old } = data;
+      eq(nodeOf({ type, data: old }, waits), node, `${name}: ${type} ${JSON.stringify(old)}`);
+      if (node) named++;
+    }
+  }
+  ok(named > 0, "the recording names no node");
+}
 
 // "Lịch sử" (14.6, AC59)
 const ui = sent.nodes[1];

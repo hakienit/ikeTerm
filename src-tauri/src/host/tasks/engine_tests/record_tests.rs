@@ -449,3 +449,52 @@ fn record_a_stage_with_no_steps_and_a_gate() {
     rec.line("wfrun.done");
     r.done(rec, "no steps");
 }
+
+/// AC11 and AC12 beside the recording: a line with no push names its node too, what a reaction is given names none, and no word of an
+/// instruction or of an answer is in the log or in a push.
+#[test]
+fn a_node_is_named_in_the_log_and_the_push_and_not_to_a_reaction() {
+    let (t, log, d) = rig("node-key");
+    let mark = |what: &str| [what, "canary", "53"].join("-");
+    let skills = Some(vec![SkillRef { scope: "iketerm".into(), name: "ghost".into() }]);
+    t.role_save(&Role { id: "told".into(), name: "Told".into(), instruction: mark("instruction"), skills, ..Default::default() }).unwrap();
+    let said = ok(&mark("answer"), json!({ "report": mark("trace") }));
+    let mut hand = stage("s2", Arrangement::Sequence, &[("m", "dev", "by hand")]);
+    hand.mode = StageMode::Manual;
+    save(&t, "wf-k", vec![stage("s1", Arrangement::Sequence, &[("a", "told", &said)]), hand]);
+    let watched = t.watch();
+    let run = t.wfrun_start(&WfRunStart { workflow: "wf-k".into(), task: format!("{}\n{}", mark("task"), mark("second")), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+    let lines = || log.tail(0, 5000).into_iter().filter(|l| l["type"].as_str().is_some_and(|k| k.starts_with("wfrun."))).collect::<Vec<Value>>();
+    wait_for("the manual stage", || lines().iter().any(|l| l["data"]["stage"] == "s2" && l["data"]["at"] == "running"));
+    t.wfrun_stage_done(&WfStageDone { id: run.id.clone(), stage: "s2".into(), ok: true, note: None }, "desktop").unwrap();
+    let mut pushes: Vec<Value> = vec![];
+    while !pushes.iter().any(|p| p["kind"] == "wfrun.done") {
+        pushes.push(serde_json::to_value(watched.recv_timeout(Duration::from_secs(60)).expect("the run ends")).unwrap());
+    }
+    let named: Vec<(String, Option<String>)> = lines().iter().map(|l| (l["type"].as_str().unwrap().to_owned(), l["data"]["node"].as_str().map(str::to_owned))).collect();
+    for (kind, node) in [("wfrun.skills_missing", "s1:a"), ("wfrun.step", "s1:a"), ("wfrun.step", "s2:.wait")] {
+        assert!(named.contains(&(kind.into(), Some(node.into()))), "{kind} {node}: {named:?}");
+    }
+    assert!(named.iter().all(|(kind, node)| node.is_none() || kind == "wfrun.step" || kind == "wfrun.skills_missing"), "{named:?}");
+    assert!(lines().iter().all(|l| l["data"]["node"].is_null() != l["data"]["step"].is_string()), "a line of a step names its node, one of a stage or a run none");
+    assert!(pushes.iter().any(|p| p["run"]["node"] == "s1:a") && pushes.iter().any(|p| p["run"]["node"] == "s2:.wait"));
+    // the push of an end goes out before what a reaction is given
+    wait_for("the end to reach the reaction", || t.reactor.seen.lock().unwrap().iter().any(|e| e["kind"] == "wfrun.done"));
+    let given = t.reactor.seen.lock().unwrap().clone();
+    assert!(given.iter().any(|e| e["kind"] == "wfrun.step" && e["step"] == "a") && given.iter().any(|e| e["kind"] == "wfrun.done"), "{given:?}");
+    assert!(given.iter().all(|e| e.get("node").is_none()), "{given:?}");
+    let logged: String = std::fs::read_dir(d.join("events")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap_or_default()).collect();
+    assert!(logged.contains("wfrun.done"), "the files of the log were read");
+    let sent = serde_json::to_string(&pushes).unwrap();
+    for what in ["instruction", "answer", "trace"] {
+        assert!(!logged.contains(&mark(what)), "{what} is in the log");
+    }
+    // the root Task's title is the first line of the run's task: no line of the run holds it, and the rest of the task is in no line at all
+    assert!(!serde_json::to_string(&lines()).unwrap().contains(&mark("task")), "the task is in a line of the run");
+    assert!(logged.contains(&mark("task")) && sent.contains(&mark("task")), "the title is read from where it stands");
+    assert!(!logged.contains(&mark("second")), "line two is in the log");
+    for what in ["instruction", "answer", "trace", "second"] {
+        assert!(!sent.contains(&mark(what)), "{what} is in a push");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

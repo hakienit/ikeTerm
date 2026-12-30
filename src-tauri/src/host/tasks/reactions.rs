@@ -206,13 +206,16 @@ pub(super) struct Reactor {
     dropped: Mutex<bool>,
     /// An event was dropped because the kill switch's state could not be read: logged once for each streak (V1-7).
     unread: Mutex<bool>,
+    /// Tests: what `reaction` was given.
+    #[cfg(test)]
+    pub(super) seen: Mutex<Vec<Value>>,
 }
 
 impl Reactor {
     pub(super) fn start(tasks: Weak<Tasks>) -> Reactor {
         let (tx, rx) = sync_channel(QUEUE);
         let _ = std::thread::Builder::new().name("reactions".into()).spawn(move || work(tasks, rx));
-        Reactor { tx, modules: Mutex::new(HashMap::new()), runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false), unread: Mutex::new(false) }
+        Reactor { tx, modules: Mutex::new(HashMap::new()), runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false), unread: Mutex::new(false), #[cfg(test)] seen: Mutex::default() }
     }
 }
 
@@ -226,6 +229,8 @@ fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Of)>) {
 impl Tasks {
     /// Queues a workflow run's event for the extensions that react to it. Never waits: a full queue drops it.
     pub(super) fn reaction(&self, event: Value) {
+        #[cfg(test)]
+        self.reactor.seen.lock().unwrap().push(event.clone());
         let event = self.stamped(event);
         let (kind, run) = (event["kind"].as_str().unwrap_or_default(), event["run"].as_str().unwrap_or_default().to_string());
         let of = {

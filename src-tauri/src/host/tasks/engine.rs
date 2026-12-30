@@ -22,6 +22,7 @@
 use super::*;
 use crate::host::audit::Class;
 use crate::host::graph;
+use crate::host::run_nodes::node_at;
 use crate::host::runtime::cut_text;
 use crate::host::ceiling;
 use crate::host::runtime::claude;
@@ -1428,7 +1429,7 @@ impl Tasks {
                 let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
                 let (skills, missing) = steprun::read_skills(role.skills.as_deref().unwrap_or(&[]), self.store.dir(), home.as_deref());
                 if !missing.is_empty() {
-                    let _ = self.log.append_linked(None, "wfrun.skills_missing", json!({ "run": run.id, "stage": stage.id, "step": step_id, "round": round, "skills": missing }), self.corr_of(&root.id).as_deref(), None);
+                    let _ = self.log.append_linked(None, "wfrun.skills_missing", json!({ "run": run.id, "stage": stage.id, "step": step_id, "round": round, "skills": missing, "node": node_at("wfrun.skills_missing", &stage.id, Some(step_id), false) }), self.corr_of(&root.id).as_deref(), None);
                 }
                 let prompt = steprun::step_prompt(role, &skills, task_text, extra);
                 // The Grant of the root Task, less its `before_run` gate: starting the run took that gate's place.
@@ -1514,6 +1515,8 @@ impl Tasks {
 
     /// Log and push one change of a run. The log holds ids, states and the stage and step ids (plain characters), never a prompt, an answer
     /// or a note. The push carries the run without its stages.
+    /// The node of the graph the change is about (14.4), where it is about one, goes into the line and the push, never into what a
+    /// reaction is given.
     pub(super) fn announce_run(&self, kind: &str, task: &Task, run: &WorkflowRun, at: Option<(&str, Option<&str>, StepState)>, cause: Option<&str>) {
         // ids and states only: the title holds the user's words
         let mut data = json!({ "task": task.id, "run": run.id, "state": run.state });
@@ -1524,10 +1527,16 @@ impl Tasks {
             }
             data["at"] = json!(state);
         }
-        let _ = self.log.append_linked(None, kind, data.clone(), self.corr_of(&task.id).as_deref(), cause);
-        // read again: the progress of the run after this change, not before it. No stages and no trace: the trace holds what the agents wrote
-        // (a report, branch names), and `wfrun.get` has it
-        let summary = WorkflowRun { stages: vec![], trace: Default::default(), ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };
+        // read again: the progress of the run after the change, not before it
+        let read = self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone());
+        let node = at.and_then(|(stage, step, _)| node_at(kind, stage, step, read.stages.iter().any(|s| s.id == stage && s.manual)));
+        let mut line = data.clone();
+        if let Some(node) = &node {
+            line["node"] = json!(node);
+        }
+        let _ = self.log.append_linked(None, kind, line, self.corr_of(&task.id).as_deref(), cause);
+        // no stages and no trace: the trace holds what agents wrote (a report, branch names), and `wfrun.get` has it
+        let summary = WorkflowRun { stages: vec![], trace: Default::default(), node, ..read };
         let by_switch = summary.end_reason.as_deref() == Some(STOP_REASON);
         self.send_run(kind, task, summary);
         // V1-7: what the reactor needs to leave the stop's events alone: `endReason` is the run's own (the kill switch ended it); it goes to

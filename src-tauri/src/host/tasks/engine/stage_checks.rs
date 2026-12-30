@@ -275,7 +275,7 @@ impl Tasks {
                     // one line a try, and tries grow apart; a reason that may hold a path is not kept
                     let why = if why.contains(['/', '\\']) { "not said".to_string() } else { cut_text(&why, NOTE_MAX) };
                     let corr = me.wfrun_get(&job.0).ok().and_then(|run| me.corr_of(&run.task_id));
-                    let _ = me.log.append_linked(None, "wfrun.checks_failed", json!({ "run": job.0, "stage": job.1, "why": why }), corr.as_deref(), None);
+                    let _ = me.log.append_linked(None, "wfrun.checks_failed", json!({ "run": job.0, "stage": job.1, "why": why, "node": crate::host::run_nodes::node_at("wfrun.checks_failed", &job.1, None, false) }), corr.as_deref(), None);
                     me.checks_wake();
                     me.push_run(&job.0);
                     me.kick_later(&job.0);

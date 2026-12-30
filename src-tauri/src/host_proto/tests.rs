@@ -2247,3 +2247,16 @@ fn the_reads_of_a_run_as_nodes_have_the_wire_shape_of_the_spec() {
     let held = NodeText { text: "words".into(), left: None, tail: None };
     assert!(!format!("{held:?}").contains("words"));
 }
+
+/// AC11: a push of a host from before the key reads as before, one with the key keeps it, and no key is written where none is.
+#[test]
+fn the_node_of_a_pushed_run_is_there_only_where_a_host_sent_one() {
+    let old = serde_json::json!({"id": "wr-1", "workflowId": "wf-1", "name": "Ship", "taskId": "tk-1", "state": "running", "ticket": "", "createdAt": "t", "decidedBy": "desktop", "stages": [], "trace": {}});
+    let read: WorkflowRun = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(read.node, None);
+    assert!(serde_json::to_value(&read).unwrap().get("node").is_none());
+    let mut new = old;
+    new["node"] = serde_json::json!("s1:a");
+    let read: WorkflowRun = serde_json::from_value(new).unwrap();
+    assert_eq!((read.node.as_deref(), serde_json::to_value(&read).unwrap()["node"].as_str()), (Some("s1:a"), Some("s1:a")));
+}
