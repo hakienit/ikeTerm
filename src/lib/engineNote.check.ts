@@ -11,11 +11,13 @@ const eq = (got: unknown, want: unknown, why = "check") => {
 
 // each note is held to the source that writes it: a word the host changes fails here, the name of a value it puts in does not
 const unnamed = (text: string) => text.replace(/\{[\w.:?#]*\}/g, "{}");
-for (const { host, file, written } of ENGINE_NOTES) {
-  const source = readFileSync(new URL(`../../src-tauri/src/host/${file}`, import.meta.url), "utf8");
-  // what stands before the file's own tests
-  const text = unnamed(source.split(/\n#\[cfg\(test\)\]\nmod \w+ \{/)[0]);
-  for (const part of written ?? [host]) if (!text.includes(`"${unnamed(part)}"`)) throw new Error(`${file} no longer writes "${part}"`);
+for (const { host, file: files, written } of ENGINE_NOTES) {
+  for (const file of [files].flat()) {
+    const source = readFileSync(new URL(`../../src-tauri/src/host/${file}`, import.meta.url), "utf8");
+    // what stands before the file's own tests
+    const text = unnamed(source.split(/\n#\[cfg\(test\)\]\nmod \w+ \{/)[0]);
+    for (const part of written ?? [host]) if (!text.includes(`"${unnamed(part)}"`)) throw new Error(`${file} no longer writes "${part}"`);
+  }
 }
 
 const vi = (key: string, p?: Record<string, string | number>) => translate("vi", key, p);

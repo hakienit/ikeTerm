@@ -5,11 +5,11 @@
 import type { Tr } from "./automaticStop.ts";
 
 /**
- * `host`: the words as the host sends them, with a `{…}` for each value it puts in; `file`: where, under src-tauri/src/host.
+ * `host`: the words as the host sends them, with a `{…}` for each value it puts in; `file`: where, under src-tauri/src/host; each one writes it.
  * `say`: the key, with `{a}` and `{b}` for those values; null: the page says it already, beside the note. `written`: the literals the
  * source builds `host` from, where it does not hold it whole.
  */
-export const ENGINE_NOTES: readonly { host: string; file: string; say: string | null; written?: string[] }[] = [
+export const ENGINE_NOTES: readonly { host: string; file: string | string[]; say: string | null; written?: string[] }[] = [
   { host: "the condition is not true", file: "store.rs", say: null },
   { host: "the user rejected the gate of the step", file: "tasks/orchestrator.rs", say: "Bạn đã từ chối." },
   { host: "done by hand", file: "tasks/engine.rs", say: "Đã xong bằng tay." },
@@ -93,10 +93,10 @@ export const ENGINE_NOTES: readonly { host: string; file: string; say: string | 
   { host: "the runtime ended without saying how the run ended", file: "runtime/mod.rs", say: "Lần chạy dừng mà không cho biết kết thúc ra sao." },
   {
     host: "claude is not installed, or not on the PATH of the user's login shell",
-    file: "runtime/claude.rs",
+    file: ["runtime/claude.rs", "runtime/claude/interactive.rs"],
     say: "Chưa cài Claude, hoặc PATH của shell đăng nhập không có nó.",
   },
-  { host: "claude could not be started: {e}", file: "runtime/claude.rs", say: "Không khởi động được Claude: {a}" },
+  { host: "claude could not be started: {e}", file: ["runtime/claude.rs", "runtime/claude/interactive.rs"], say: "Không khởi động được Claude: {a}" },
   { host: "claude could not be started", file: "runtime/claude.rs", say: "Không khởi động được Claude." },
   { host: "no random id: {e}", file: "runtime/claude.rs", say: "Không tạo được mã ngẫu nhiên: {a}" },
   { host: "this adapter runs headless", file: "runtime/claude.rs", say: "Chỗ này chỉ chạy được ở chế độ nền." },

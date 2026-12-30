@@ -12,10 +12,14 @@ export function RetryCostLine({ hostId, workflow, seen, className }: { hostId: s
   const cost = approvalCost(read);
   const failed = read !== null && cost === "unknown";
   const last = useRef(seen);
+  // a look of a slow host outlasts a refresh: asked again while one is out, it would supersede every answer
+  const out = useRef(false);
   useEffect(() => {
     if (last.current === seen) return;
     last.current = seen;
-    if (failed) void again();
+    if (!failed || out.current) return;
+    out.current = true;
+    void again().finally(() => (out.current = false));
   }, [seen, failed, again]);
   if (cost === null) return null;
   return (

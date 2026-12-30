@@ -11247,8 +11247,23 @@ test("Agents, Task: requests from the API wait in a queue, a Task is approved at
   await expect(dialog.getByTestId("retry-cost")).toHaveText("Chưa biết quy trình có bước tự thử lại hay không.");
   const step = { id: "a", role: "dev", task: "t", retry: { extra: 1, wait: 0 } };
   const stages = [{ id: "s", name: "S", arrangement: "sequence", mode: "auto", steps: [step], fixLoop: null, gate: "" }];
-  await setFake(page, { hostCopies: { local: { workflows: { "wf-ship": { id: "wf-ship", name: "Ship", description: "", stages } } } } });
-  await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+  // the next look outlasts two refreshes of the queue: not asked again meanwhile, so nothing supersedes its answer
+  await setFake(page, {
+    hostCopies: { local: { workflows: { "wf-ship": { id: "wf-ship", name: "Ship", description: "", stages } } } },
+    hostFault: { local: { host_workflow_look: { delayMs: 4000 } } },
+  });
+  const count = async (cmd: string) => (await callsTo(page, cmd)).length;
+  const refresh = async () => {
+    const listed = await count("api_request_list");
+    await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+    await expect.poll(() => count("api_request_list")).toBeGreaterThan(listed);
+  };
+  const looked = await count("host_workflow_look");
+  await refresh();
+  await expect.poll(() => count("host_workflow_look")).toBe(looked + 1);
+  await refresh();
+  await refresh();
+  expect(await count("host_workflow_look")).toBe(looked + 1);
   await expect(dialog.getByTestId("retry-cost")).toHaveText("Có bước tự thử lại: một lần chạy có thể tốn gấp tới 2 lần.");
   await dialog.getByRole("button", { name: "Duyệt và chạy" }).click();
   const run = (await callsTo(page, "api_request_approve"))[1].args;
