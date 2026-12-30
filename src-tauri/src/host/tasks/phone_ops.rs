@@ -470,6 +470,16 @@ impl Tasks {
         Ok(p)
     }
 
+    /// What the card of a proposed run says when a step of the workflow is tried again (17.9): the most one run can cost, in the words of
+    /// the Desktop's approval. A workflow that cannot be read is said to be unknown, never taken for one with no retry.
+    pub(super) fn retry_cost(&self, workflow: &str) -> Option<String> {
+        let Ok(held) = self.workflow_held(workflow) else {
+            return Some(tr("Chưa biết quy trình có bước tự thử lại hay không.", "It is not known whether the workflow has a step that tries again by itself."));
+        };
+        let n = held.workflow.stages.iter().flat_map(|s| &s.steps).filter_map(|p| p.retry).map(|r| r.extra).max()?.saturating_add(1);
+        Some(tr(format!("Có bước tự thử lại: một lần chạy có thể tốn gấp tới {n} lần."), format!("A step here tries again by itself: one run can cost up to {n} times as much.")))
+    }
+
     /// The messages to send the user for what the model proposed: a card with a code for each proposal that passes and fits, a note for each
     /// that is kept for the app only, and why for each that did not pass. The reasons and notes hold no word of the model's.
     /// What the model proposed, checked and filed under `owner`. Discord's get a code to type back; the phone page's are decided in the app
@@ -501,14 +511,21 @@ impl Tasks {
                 }
             };
             let page = page_on && (action.kind() == "task" || sandbox::unattended_refusal(&fence, "phone:").is_none());
-            let fits = body_shown_as_written(&action.body()) && units(&card(&action, "000000", &profile.start, warn.as_deref(), page)) <= CARD_MAX;
+            // above a run's card: the fence, then what a retry can cost
+            let cost = match &action {
+                Action::Run { workflow, .. } => self.retry_cost(workflow),
+                Action::Task { .. } => None,
+            };
+            let above = [warn.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join("\n");
+            let above = (!above.is_empty()).then_some(above);
+            let fits = body_shown_as_written(&action.body()) && units(&card(&action, "000000", &profile.start, above.as_deref(), page)) <= CARD_MAX;
             let code = if fits && discord { self.phone_new_code() } else { None };
             match self.store.phone_proposal_add(owner, action.kind(), &action.body(), code.as_deref(), PENDING_MAX) {
                 Ok(Some(r)) => {
                     let _ = self.log.append(None, "phone.proposed", json!({ "request": r.id, "kind": r.kind }));
                     notes.push(format!("[Proposed {} - waiting for the user]", gist(&r.kind, &r.body)));
                     let text = match &code {
-                        Some(c) => card(&action, c, &profile.start, warn.as_deref(), page),
+                        Some(c) => card(&action, c, &profile.start, above.as_deref(), page),
                         None if !discord => tr("Có một đề xuất chờ duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).", "A proposal waits for you in the Overview tab, or in ikeTerm (Agents › Task)."),
                         None => tr(
                             "Có một đề xuất cần duyệt trong ikeTerm (Agents › Task): nó quá dài, hoặc có ký tự mà điện thoại không hiện an toàn.",

@@ -852,7 +852,8 @@ impl Tasks {
                                 m.insert("appOnly".into(), json!(true));
                             }
                             if r.kind == "run" {
-                                m.insert("how".into(), json!(how(&start)));
+                                let cost = self.retry_cost(r.body["workflow"].as_str().unwrap_or_default());
+                                m.insert("how".into(), json!([Some(how(&start)), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")));
                             }
                         }
                         p
@@ -1322,6 +1323,49 @@ mod tests {
         let (status, v) = decide(port, &host, &token, json!({ "kind": "gate", "id": g.id, "approve": false, "pin": "482913" }));
         assert_eq!((status, v["state"].as_str()), (200, Some("rejected")), "{v}");
         assert_eq!(t.store.gate_get(&g.id).unwrap().unwrap().decided_by.as_deref(), Some("phone:Pixel"));
+    }
+
+    /// 17.9: both cards of a proposed run say what a step that is tried again can cost, and a workflow that cannot be read is not taken
+    /// for one with no such step.
+    #[test]
+    fn a_proposed_run_says_what_a_step_that_tries_again_can_cost() {
+        let dir = std::env::temp_dir().join(format!("ikw-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        let (t, _d, port) = on("retrycard", json!({ "reply": "", "actions": [] }));
+        t.phone_enable_host();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let token = pair(&t, port, "Pixel");
+        let pixel = format!("{PHONE_WEB_PREFIX}{}", t.phone_web_status(CLIENT_DESKTOP).unwrap().devices[0].id);
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        for (id, extra) in [("wf-tried", Some(2)), ("wf-once", None), ("wf-bad", None)] {
+            let step = WorkflowStep { retry: extra.map(|extra| Retry { extra, wait: 0 }), id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+            let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
+            let w = Workflow { id: id.into(), name: id.into(), description: String::new(), stages: vec![stage], builtin: None };
+            t.store.graph_put(&crate::host::graph::graph_of(&w), &[], None).unwrap();
+        }
+        let propose = |workflow: &str, owner: &Owner| t.phone_propose(&json!([{ "type": "run", "workflow": workflow, "task": "ship", "cwd": cwd }]), owner).remove(0).text;
+        let cost = |s: &str| s.contains("gấp tới 3 lần") || s.contains("up to 3 times");
+        let unknown = |s: &str| s.contains("Chưa biết quy trình") || s.contains("It is not known");
+        let (tried, once) = (propose("wf-tried", &crate::host::store::DISCORD), propose("wf-once", &crate::host::store::DISCORD));
+        assert!(cost(&tried) && !unknown(&tried), "{tried}");
+        assert!(once.contains("```") && !cost(&once) && !unknown(&once), "{once}");
+        for workflow in ["wf-tried", "wf-once", "wf-bad"] {
+            propose(workflow, &Owner { id: &pixel, name: "Pixel" });
+        }
+        // broken after it was proposed: what it would cost cannot be said
+        assert_eq!(t.store.conn_for_tests().execute("UPDATE wf_graphs SET json = X'ff00' WHERE id = 'wf-bad'", []).unwrap(), 1);
+        let (status, body) = get(port, "/v1/overview", &token);
+        assert_eq!(status, 200, "{body}");
+        let shown: Value = serde_json::from_str(&body).unwrap();
+        let how = |workflow: &str| {
+            let of_page = shown["proposals"].as_array().unwrap().iter().find(|p| p["workflow"] == workflow && p["from"] == "phone");
+            of_page.unwrap_or_else(|| panic!("{workflow}: {shown}"))["how"].as_str().unwrap().to_string()
+        };
+        assert!(cost(&how("wf-tried")) && !unknown(&how("wf-tried")), "{}", how("wf-tried"));
+        assert!(!cost(&how("wf-once")) && !unknown(&how("wf-once")), "{}", how("wf-once"));
+        assert!(unknown(&how("wf-bad")) && !cost(&how("wf-bad")), "{}", how("wf-bad"));
     }
 
     #[test]
