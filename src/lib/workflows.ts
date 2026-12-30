@@ -22,8 +22,8 @@ export function stateLook<S extends string>(state: string, labels: Record<S, str
 /** What the steps of a run found, merged: a later step's value replaces an earlier one's. */
 export type RunTrace = { branch?: string; commit?: string; mr?: string; liveTest?: "pass" | "fail"; report?: string };
 
-/** `task` is the Task made for the step in the stage's current round, none until it starts (and none for a step of a manual stage). */
-/** `retry`: it failed and waits to run again; its `state` stays `running` (17.8). */
+/** `task` is the Task made for the step in the stage's current round, none until it starts (and none for a step of a manual stage).
+ * `retry`: it failed and waits to run again; its `state` stays `running` (17.8). */
 export type RunStep = { id: string; role: string; task?: string; state: StepState; note?: string; retry?: RetryWait };
 
 /** A Task of a stage's fix loop that is not one of its `steps`: a step of a round before, or a fixer (`step` is `.fix`). `round` counts from 0. */

@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/retry.check.ts
-import { cleanRetry, countdownWord, DEFAULT_RETRY, hasRetry, onSecond, retryLine, retryProblem, secondsLeft, type Retry } from "./retry.ts";
+import { cleanRetry, countdownWord, DEFAULT_RETRY, hasRetry, onSecond, retryLine, retryProblem, secondsLeft, untilDue, type Retry } from "./retry.ts";
 import { workflowProblems, type Stage } from "./framework.ts";
 import { hostImport, importable, leftHere, stayedFrom } from "./workflows.ts";
 import { fillLook, hostLine, noRetries, putArgs, putChanges, sameWorkflow, tooBig } from "./workflowPut.ts";
@@ -115,6 +115,27 @@ two();
 eq(running.size, 0, "none after");
 onSecond(() => {})();
 eq([made, running.size], [2, 0], "and again");
+// none while nothing waits: a time that is over starts no timer, and one that comes ends it
+let clock = now;
+let seen = 0;
+untilDue(
+  { at, wait: 45 },
+  () => seen++,
+  () => now + 46_000,
+)();
+eq([made, running.size], [2, 0], "over already");
+const stop = untilDue(
+  { at, wait: 45 },
+  () => seen++,
+  () => clock,
+);
+clock = now + 44_000;
+running.forEach((run) => run());
+eq([running.size, seen], [1, 1], "a second to go");
+clock = now + 45_000;
+running.forEach((run) => run());
+eq([running.size, seen], [0, 2], "due: told, and no timer");
+stop();
 globalThis.setInterval = real.set;
 globalThis.clearInterval = real.clear;
 

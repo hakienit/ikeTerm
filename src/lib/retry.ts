@@ -63,3 +63,13 @@ export function onSecond(listener: () => void): () => void {
     timer = undefined;
   };
 }
+
+/** Calls `told` each second until `r` is due, and no more. For a time that is over, nothing is started. */
+export function untilDue(r: Pick<RetryWait, "at" | "wait">, told: () => void, now: () => number = Date.now): () => void {
+  if (!secondsLeft(r, now())) return () => {};
+  const stop = onSecond(() => {
+    told();
+    if (!secondsLeft(r, now())) stop();
+  });
+  return stop;
+}
