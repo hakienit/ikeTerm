@@ -6,7 +6,7 @@ import { createServer, type Server } from "net";
 import { homedir } from "os";
 import { basename, join } from "path";
 import { alive, button, clickAndQuit, closeApp, dataDir, dialogShown, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
-import { attempt, call, click, exists, labelled, named, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
+import { attempt, call, click, exists, labelled, named, pressDown, removeTempFolders, requireSafeHome, tempRepo, textOf, useVietnamese } from "./v2.ts";
 
 /**
  * Quality gates seen from the real app (V4, docs/v4-quality-gates-spec.md; IKE-412). No model is called.
@@ -365,15 +365,16 @@ describe("ikeTerm checks in the real app", function () {
     expect((await item(id)).status).to.equal("done");
   });
 
-  const runFlow = (repo: string, workflow: string) => invoke(browser, "wfrun_start", { start: { workflow, task: "Ship it", cwd: repo, runtime: "fake" } });
+  const runFlow = (repo: string, workflow: string, more: object = {}) =>
+    invoke(browser, "wfrun_start", { start: { workflow, task: "Ship it", cwd: repo, runtime: "fake", ...more } });
   /** Imports these quy trình, by the id of each, and starts the first in the repo, as the page does. A host takes one import in its life. */
-  const startFlow = async (repo: string, flows: Record<string, object[]>) => {
+  const startFlow = async (repo: string, flows: Record<string, object[]>, more: object = {}) => {
     const roles = [{ id: "dev", name: "Dev", instruction: "You are Dev." }];
     const workflows = Object.entries(flows).map(([id, stages]) => ({ id, name: id, description: "", stages }));
     const took = await invoke(browser, "framework_import", { import: { roles, workflows } });
     // a host that does not say it runs stage checks is sent no quy trình that has them
     expect(took, "the host takes a quy trình with stage checks").to.deep.equal({ roles: 1, workflows: workflows.length });
-    return runFlow(repo, workflows[0].id);
+    return runFlow(repo, workflows[0].id, more);
   };
   const flowOf = (id: string) => invoke(browser, "wfrun_get", { id });
   /** `until` on a run: when it gives up, the message says where the stages and their checks stand. */
@@ -592,5 +593,113 @@ describe("ikeTerm checks in the real app", function () {
       // a failed cleanup must not hide the test's own error
       await invoke(browser, "host_monitor_delete", { id: monitor.id }).catch(console.log);
     }
+  });
+
+  // two runs side by side (the same document, AC53 and AC54): the figures and findings are the host's, and the page says them
+  it("So sánh với… puts two ended runs side by side with the host's figures and findings, and says when the quy trình changed between them (run canvas AC53, AC54)", async function () {
+    await open();
+    await useVietnamese(browser);
+    const repo = tempRepo("compare");
+    // the stand-in agent: one quarter of a dollar and two turns for each lần chạy
+    const says = (findings: string[], trace: object = {}) =>
+      JSON.stringify([
+        { event: "started", runtime_session: "s-compare" },
+        { event: "usage", cost_usd: 0.25, turns: 2 },
+        {
+          after_ms: 100,
+          event: "finished",
+          outcome: "succeeded",
+          result: JSON.stringify({ summary: "looked", findings: findings.map((severity) => ({ severity, text: `one ${severity}` })), trace }),
+        },
+      ]);
+    const clean = says(["low"], { branch: "feat/a", commit: "aaa1111" });
+    const review = stage("review", [], { steps: [{ id: "look", role: "dev", task: clean }], fixLoop: { fixer: "dev", max: 1 } });
+    const ended = async (run: any, state: string) => await untilFlow(`the run to be ${state}`, run.id, (r) => r.state === state);
+
+    // no blocker: no fix round. Each run has a ticket of its own, which is how the picker tells them apart
+    const first = await ended(await startFlow(repo, { "flow-compare": [review] }, { ticket: "CMP-A" }), "done");
+    const same = await ended(await runFlow(repo, "flow-compare", { ticket: "CMP-B" }), "done");
+    // the step now finds a blocker every time, so the quy trình is another one and this run has a fix round; the fixer works from the
+    // task of the run, and of a stage that is never done only the fixer's branch and commit are kept
+    const workflow = await invoke(browser, "workflow_get", { id: "flow-compare" });
+    workflow.stages[0].steps[0].task = says(["blocker", "low"]);
+    await invoke(browser, "workflow_save", { workflow });
+    const fixed = await ended(
+      await runFlow(repo, "flow-compare", { ticket: "CMP-C", task: says(["medium"], { branch: "feat/c", commit: "ccc3333" }) }),
+      "failed",
+    );
+
+    // what the host answers, before what the page says
+    const found = (id: string, other: string) => invoke(browser, "host_wfrun_compare", { id, with: other });
+    const counts = (blocker: number, medium: number, low: number) => ({ blocker, high: 0, medium, low });
+    expect(await found(same.id, first.id)).to.deep.equal({ changed: false, findings: counts(0, 0, 1), withFindings: counts(0, 0, 1) });
+    // both rounds of the step, and the fixer between them
+    expect(await found(fixed.id, first.id)).to.deep.equal({ changed: true, findings: counts(2, 1, 2), withFindings: counts(0, 0, 1) });
+    const figures = async (id: string) =>
+      Object.fromEntries(
+        (await nodesOf(id)).nodes.map((n: any) => [n.kind, [n.id, n.state, n.attempts, (n.tries ?? []).map((t: any) => `${t.costUsd} ${t.turns}`)]]),
+      );
+    const before = await figures(first.id);
+    const after = await figures(fixed.id);
+    const [look, loop] = [before.agent[0], before.loop[0]];
+    expect(before).to.deep.equal({ agent: [look, "succeeded", 1, ["0.25 2"]], loop: [loop, "succeeded", 0, []] });
+    expect(after).to.deep.equal({ agent: [look, "succeeded", 2, ["0.25 2", "0.25 2"]], loop: [loop, "defects_left", 1, ["0.25 2"]] });
+    expect([first.trace.branch, first.trace.commit, fixed.trace.branch, fixed.trace.commit]).to.deep.equal(["feat/a", "aaa1111", "feat/c", "ccc3333"]);
+
+    const region = '//*[@role="region" and @aria-label="So sánh hai lần chạy"]';
+    /** The table: the two values of each row by the row's name, or by the node's id. The first is of the run that is open. */
+    const table = (): Promise<any> =>
+      browser.execute(() => {
+        const rows: Record<string, unknown[]> = {};
+        for (const tr of document.querySelectorAll<HTMLElement>('[role="region"][aria-label="So sánh hai lần chạy"] tbody tr')) {
+          const [head, ...cells] = [...tr.children] as HTMLElement[];
+          // a narrow window writes whose column it is above each value: only the value itself is read
+          rows[tr.dataset.node ?? head.firstElementChild?.firstChild?.textContent ?? ""] = cells.map((cell) =>
+            tr.dataset.node
+              ? {
+                  state: cell.querySelector('[data-slot="badge"]')?.textContent,
+                  ...Object.fromEntries([...cell.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent])),
+                }
+              : cell.lastChild?.textContent,
+          );
+        }
+        return rows;
+      });
+    /** Opens the run `id`, compares it with the run of `ticket`, and reads the table once the host's findings stand in it. */
+    const compare = async (id: string, ticket: string) => {
+      await showRun(id);
+      await click(browser, '//button[normalize-space(.)="So sánh với…"]');
+      await pressDown(browser, '//button[@role="combobox"][@aria-label="So sánh với…"]');
+      const option = await browser.$(`//*[@role="option"][contains(., "${ticket}")]`);
+      await option.waitForExist({ timeout: 20000 });
+      await browser.execute((el: HTMLElement) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })), option);
+      return until("both sides and their findings", 60000, async () => {
+        const rows = await table();
+        return rows["Lỗi blocker"] && rows[look] && rows["Chi phí"]?.every((v: string) => v.startsWith("$")) ? rows : undefined;
+      });
+    };
+    const note = "Quy trình đã sửa giữa hai lần chạy";
+    const step = (times: string, cost: string, turns: string) => ({ state: "Xong", "Số lần": times, "Chi phí": cost, Lượt: turns });
+    const alike = await compare(same.id, "CMP-A");
+    expect((await textOf(browser, region)).includes(note), "nothing was edited between these two").to.equal(false);
+    expect(alike["Lỗi low"]).to.deep.equal(["1", "1"]);
+
+    const rows = await compare(fixed.id, "CMP-A");
+    await shows(region, note);
+    expect(rows["Kết thúc"]).to.deep.equal(["Hỏng", "Xong"]);
+    expect(rows["Nhánh"]).to.deep.equal(["feat/c", "feat/a"]);
+    expect(rows["Commit"]).to.deep.equal(["ccc3333", "aaa1111"]);
+    expect(rows["Chi phí"]).to.deep.equal(["$0.75", "$0.25"]);
+    for (const took of rows["Thời gian"]) expect(took).to.not.be.oneOf(["", "Không rõ"]);
+    for (const [level, values] of Object.entries({ blocker: ["2", "0"], high: ["0", "0"], medium: ["1", "0"], low: ["2", "1"] })) {
+      expect(rows[`Lỗi ${level}`], level).to.deep.equal(values);
+    }
+    // how long a step took is the machine's: it stands, and is not compared
+    const untimed = (cells: any[]) => cells.map(({ "Thời gian": _took, ...rest }) => rest);
+    expect(untimed(rows[look])).to.deep.equal([step("2", "$0.50", "4"), step("1", "$0.25", "2")]);
+    expect(untimed(rows[loop])).to.deep.equal([
+      { state: "Còn lỗi chặn", "Số lần": "1", "Chi phí": "$0.25", Lượt: "2" },
+      { state: "Xong", "Thời gian, chi phí, lượt": "—" },
+    ]);
   });
 });
