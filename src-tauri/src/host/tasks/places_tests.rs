@@ -171,7 +171,7 @@ impl Rig {
 
     /// A workflow of one stage of steps `(id, role, task)`.
     fn flow(&self, id: &str, arrangement: Arrangement, steps: &[(&str, &str)], fix: Option<FixLoop>) {
-        let steps = steps.iter().map(|(sid, task)| WorkflowStep { id: (*sid).into(), role: "qa".into(), task: (*task).into() }).collect();
+        let steps = steps.iter().map(|(sid, task)| WorkflowStep { retry: None, id: (*sid).into(), role: "qa".into(), task: (*task).into() }).collect();
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement, mode: StageMode::Auto, steps, fix_loop: fix, gate: String::new(), push: false };
         self.t.workflow_save(&Workflow { id: id.into(), name: id.into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
     }

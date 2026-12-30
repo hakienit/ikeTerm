@@ -188,7 +188,7 @@ fn flow_run(r: &Rig, id: &str, script: &str) -> WorkflowRun {
         name: "Stage s1".into(),
         arrangement: Arrangement::Sequence,
         mode: StageMode::Auto,
-        steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script.into() }],
+        steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "dev".into(), task: script.into() }],
         fix_loop: None,
         gate: String::new(),
         push: false,
@@ -952,7 +952,7 @@ fn a_failed_or_lost_run_leaves_the_viec_as_it_was_and_a_move_touches_no_run() {
 /// A workflow of one stage with one step; `script` is the step's script and `mode` the stage's.
 fn define_flow(r: &Rig, id: &str, script: &str, mode: StageMode) {
     r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You code.".into(), ..Default::default() }).unwrap();
-    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script.into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode, steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "dev".into(), task: script.into() }], fix_loop: None, gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
 }
 

@@ -3492,7 +3492,7 @@ mod tests {
         assert!(core.has_workflows());
         let role = |id: &str| Role { id: id.into(), name: id.into(), instruction: "You work.".into(), ..Default::default() };
         // the Framework comes in once; the host answers `exists` after that, and what is there stays
-        let step = |id: &str, task: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: task.into() };
+        let step = |id: &str, task: &str| WorkflowStep { retry: None, id: id.into(), role: "dev".into(), task: task.into() };
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
         let stage = |id: &str, mode: StageMode, task: &str| Stage { condition: None, checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new(), push: false };

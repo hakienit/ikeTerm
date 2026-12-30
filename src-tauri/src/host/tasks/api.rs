@@ -842,7 +842,7 @@ mod tests {
         let (t, _, d) = rig("locked-run");
         t.api_enable();
         t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
         let wf = t.workflow_save(&Workflow { id: "wf-api".into(), name: "Flow".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let run = token(&t, &["run"]);
         let cwd = d.to_string_lossy().to_string();
@@ -907,7 +907,7 @@ mod tests {
             name: "s1".into(),
             arrangement: Arrangement::Sequence,
             mode: StageMode::Auto,
-            steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
+            steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
             fix_loop: None,
             gate: String::new(),
             push: false,
@@ -967,7 +967,7 @@ mod tests {
             name: id.into(),
             arrangement: Arrangement::Sequence,
             mode: StageMode::Auto,
-            steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
+            steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
             fix_loop: None,
             gate: String::new(),
             push: false,

@@ -142,7 +142,7 @@ fn mk_team(r: &Rig, name: &str) -> Team {
 const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
 
 fn stage(id: &str, step: &str, task: &str) -> Stage {
-    Stage { condition: None, checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: step.into(), role: "qa".into(), task: task.into() }], fix_loop: None, gate: String::new(), push: false }
+    Stage { condition: None, checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { retry: None, id: step.into(), role: "qa".into(), task: task.into() }], fix_loop: None, gate: String::new(), push: false }
 }
 
 /// A workflow `id` named `Flow {id}` with one auto stage whose step hangs.

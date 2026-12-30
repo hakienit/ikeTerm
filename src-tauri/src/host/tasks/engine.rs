@@ -460,6 +460,7 @@ impl Tasks {
         }
         // asked again here: the record or the snapshot may have been changed under the host
         wf::conditions_ok(&workflow.stages).map_err(|m| CtxError::from(bad(m)))?;
+        wf::retries_ok(&workflow.stages).map_err(|m| CtxError::from(bad(m)))?;
         // a workflow that came with an extension runs within what the user approved for it
         let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
         if let Some(ext) = &ext {

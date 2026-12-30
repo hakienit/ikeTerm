@@ -146,13 +146,38 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
     takes_no_condition(w)
 }
 
-/// A condition is a graph's alone (16.2): a stage chain that is sent with one, or holds one because it was changed under the host, is refused.
+/// A condition and a retry are a graph's alone (16.2, 17.1): a stage chain that is sent with one, or holds one because it was changed under
+/// the host, is refused.
 pub fn takes_no_condition(w: &Workflow) -> Result<(), String> {
-    if w.stages.iter().any(|s| s.condition.is_some()) {
-        return Err(crate::lang::tr("chuỗi giai đoạn không nhận điều kiện", "a stage chain takes no condition"));
+    if w.stages.iter().any(|s| s.condition.is_some()) || has_retry(&w.stages) {
+        return Err(crate::lang::tr("chuỗi giai đoạn không nhận điều kiện hay tự thử lại", "a stage chain takes no condition and no retry"));
     }
     Ok(())
 }
+
+/// Whether a step of `stages` has a retry policy.
+pub fn has_retry(stages: &[Stage]) -> bool {
+    stages.iter().any(|s| s.steps.iter().any(|p| p.retry.is_some()))
+}
+
+/// What a retry policy has to be (17.1). Asked when a graph is saved, and again at every start and "Chạy tiếp", as `conditions_ok` is.
+pub fn retries_ok(stages: &[Stage]) -> Result<(), String> {
+    for s in stages {
+        for (p, retry) in s.steps.iter().filter_map(|p| p.retry.map(|r| (p, r))) {
+            let refuse = |vi: &str, en: &str| Err(crate::lang::tr(format!("giai đoạn {}, bước {}: {vi}", s.id, p.id), format!("stage {}, step {}: {en}", s.id, p.id)));
+            if s.mode == StageMode::Manual {
+                return refuse("giai đoạn làm tay không tự thử lại", "a manual stage tries nothing again");
+            }
+            if !(1..=RETRY_EXTRA_MAX).contains(&retry.extra) || retry.wait > RETRY_WAIT_MAX {
+                return refuse("tự thử lại thêm từ 1 đến 3 lần, chờ từ 0 đến 600 giây", "a step is tried again 1 to 3 times more, after 0 to 600 seconds");
+            }
+        }
+    }
+    Ok(())
+}
+
+const RETRY_EXTRA_MAX: u32 = 3;
+const RETRY_WAIT_MAX: u32 = 600;
 
 /// A check of a check list by its name, as a stage names it (11.3).
 fn check_name_ok(n: &str) -> bool {
@@ -518,7 +543,7 @@ pub(crate) mod tests {
                 name: "Build".into(),
                 arrangement: Arrangement::Sequence,
                 mode: StageMode::Auto,
-                steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "Do {{task}}".into() }],
+                steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "dev".into(), task: "Do {{task}}".into() }],
                 fix_loop: Some(FixLoop { fixer: "dev".into(), max: 2 }),
                 gate: "Review".into(),
                 push: false,
@@ -617,7 +642,7 @@ pub(crate) mod tests {
         assert!(bad(&dup_step).contains("used once"));
         let many = |w: &mut Workflow| {
             for i in 0..STEPS_MAX {
-                w.stages[0].steps.push(WorkflowStep { id: format!("x{i}"), role: "dev".into(), task: "t".into() });
+                w.stages[0].steps.push(WorkflowStep { retry: None, id: format!("x{i}"), role: "dev".into(), task: "t".into() });
             }
         };
         assert!(bad(&many).contains("steps"));

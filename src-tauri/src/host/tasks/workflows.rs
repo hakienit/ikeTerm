@@ -157,8 +157,8 @@ impl Tasks {
             return Err(err(ErrorCode::Exists, tr("Trên host, quy trình này là một sơ đồ. ikeTerm này không ghi đè được.", "On the host this workflow is a graph. This ikeTerm cannot write over it.")));
         }
         let old = old.map(|o| o.workflow);
-        // `workflow.put` alone writes a graph: for a condition, and over a graph, which stays one (16.4)
-        let graph = seen.is_some() && (was_graph || w.stages.iter().any(|s| s.condition.is_some()));
+        // `workflow.put` alone writes a graph: for a condition or a retry, and over a graph, which stays one (16.4)
+        let graph = seen.is_some() && (was_graph || w.stages.iter().any(|s| s.condition.is_some()) || wf::has_retry(&w.stages));
         if seen.is_some_and(|seen| old.as_ref() != seen) {
             return Err(changed_on_host());
         }
@@ -181,10 +181,14 @@ impl Tasks {
         }
         let exists = |id: &str| have.iter().chain(&new_roles).any(|r| r.id == id);
         if graph {
-            // the rules of a condition on what was sent, so nothing the conversion drops passes unasked
-            wf::conditions_ok(&w.stages).and_then(|()| validate_graph(&graph_of(w), &exists)).map_err(bad)?;
+            // the rules of a condition and a retry on what was sent, so nothing the conversion drops passes unasked
+            wf::conditions_ok(&w.stages).and_then(|()| wf::retries_ok(&w.stages)).and_then(|()| validate_graph(&graph_of(w), &exists)).map_err(bad)?;
         } else {
             wf::validate_workflow(w, &exists).map_err(bad)?;
+        }
+        // nothing reads a retry yet, so none is kept (17.10)
+        if wf::has_retry(&w.stages) {
+            return Err(bad(tr("host này chưa nhận tự thử lại", "this host does not take a retry yet")));
         }
         let all = self.workflows_held()?;
         let name = w.name.trim();

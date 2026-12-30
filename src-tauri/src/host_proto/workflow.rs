@@ -55,6 +55,15 @@ pub struct Role {
     pub builtin: Option<bool>,
 }
 
+/// How a step is tried again by itself when its agent fails (17.1): `extra` times more, `wait` seconds after the failure. Only a graph
+/// holds one, never a stage chain.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Retry {
+    pub extra: u32,
+    pub wait: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowStep {
@@ -63,6 +72,9 @@ pub struct WorkflowStep {
     pub role: String,
     /// What the step does; may use `{{task}}`, `{{ticket}}` and `{{prev}}`.
     pub task: String,
+    /// None is no key, so every step without one has the bytes and the hash it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<Retry>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

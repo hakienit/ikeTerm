@@ -2068,7 +2068,7 @@ mod tests {
         let r = rig_in("run", proposer("", json!([run])), registry);
         crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         allow(&r);
@@ -2103,7 +2103,7 @@ mod tests {
         let r = rig_in("run-locked", proposer("", json!([run])), registry);
         crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         allow(&r);
@@ -2136,7 +2136,7 @@ mod tests {
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "ticket": "IKE-9", "cwd": dir.to_string_lossy() });
         let r = rig_in("unfenced", proposer("", json!([run])), crate::host::runtime::Registry::new());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
@@ -2193,7 +2193,7 @@ mod tests {
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "ticket": "IKE-9", "cwd": dir.to_string_lossy() });
         let r = rig_in(name, proposer("", json!([run, task_action(&dir, "Fix the login bug")])), registry);
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&r.dir);
@@ -2348,7 +2348,7 @@ mod tests {
         allow(&r);
         r.t.api_enable();
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "cwd": dir.to_string_lossy() });
@@ -2373,7 +2373,7 @@ mod tests {
         allow(&r);
         r.t.api_enable();
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let cwd = dir.to_string_lossy();
@@ -2852,7 +2852,7 @@ mod tests {
         crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
         for id in ["wf-ship", "wf-two"] {
-            let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+            let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
             let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
             r.t.workflow_save(&Workflow { id: id.into(), name: id.into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         }
@@ -3138,7 +3138,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let r = rig_in("where", |_| Ok(json!({ "reply": "", "actions": [] })), crate::host::runtime::Registry::new());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         allow(&r);
@@ -3170,7 +3170,7 @@ mod tests {
         crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
         r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() }).unwrap();
         let said = json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": json!({ "summary": "built", "findings": [], "trace": {} }).to_string() }]).to_string();
-        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: said }], fix_loop: None, gate: String::new(), push: true };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "dev".into(), task: said }], fix_loop: None, gate: String::new(), push: true };
         r.t.workflow_save(&Workflow { id: "wf-push".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         r.paired();
         std::fs::write(repo.path().join("c.txt"), "new\n").unwrap();

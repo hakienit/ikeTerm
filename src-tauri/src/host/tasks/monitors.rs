@@ -778,7 +778,7 @@ mod tests {
             name: "s1".into(),
             arrangement: Arrangement::Sequence,
             mode: StageMode::Auto,
-            steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
+            steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
             fix_loop: None,
             gate: String::new(),
             push: false,
@@ -1037,7 +1037,7 @@ mod tests {
         let log = EventLog::open(&d.join("events"), 1).unwrap();
         let t = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host(), registry());
         t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         t.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let feed = d.join("feed.json");
@@ -1452,7 +1452,7 @@ mod tests {
         let log = EventLog::open(&d.join("events"), 1).unwrap();
         let t = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), r);
         t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         t.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         (t, log, d)

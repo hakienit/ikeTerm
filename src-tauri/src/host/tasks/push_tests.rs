@@ -50,7 +50,7 @@ fn stage(id: &str, summary: &str, push: bool) -> Stage {
         name: format!("Stage {id}"),
         arrangement: Arrangement::Sequence,
         mode: StageMode::Auto,
-        steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: said(summary) }],
+        steps: vec![WorkflowStep { retry: None, id: "a".into(), role: "dev".into(), task: said(summary) }],
         fix_loop: None,
         gate: String::new(),
         push,
@@ -1052,7 +1052,7 @@ fn made_up() -> String {
 /// A run with no ticket, so that its title holds the words of `task`, of one push stage with a step for each of `summaries`.
 fn begin_saying(t: &Tasks, repo: &Repo, task: &str, summaries: &[&str]) -> WorkflowRun {
     let mut s = stage("s1", "", true);
-    s.steps = summaries.iter().enumerate().map(|(i, x)| WorkflowStep { id: format!("a{i}"), role: "dev".into(), task: said(x) }).collect();
+    s.steps = summaries.iter().enumerate().map(|(i, x)| WorkflowStep { retry: None, id: format!("a{i}"), role: "dev".into(), task: said(x) }).collect();
     t.workflow_save(&Workflow { id: "wf-push".into(), name: "Ship".into(), description: String::new(), stages: vec![s], builtin: None }).unwrap();
     let a = WfRunStart { workflow: "wf-push".into(), task: task.into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() };
     t.wfrun_start(&a, CLIENT_DESKTOP).unwrap()

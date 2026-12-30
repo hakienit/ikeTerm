@@ -1592,7 +1592,7 @@ mod tests {
             name: id.into(),
             arrangement: Arrangement::Sequence,
             mode: StageMode::Manual,
-            steps: vec![WorkflowStep { id: "m".into(), role: "dev".into(), task: "by hand".into() }],
+            steps: vec![WorkflowStep { retry: None, id: "m".into(), role: "dev".into(), task: "by hand".into() }],
             fix_loop: None,
             gate: String::new(),
             push: false,

@@ -96,7 +96,7 @@ fn a_host_says_stage_checks_and_keeps_a_workflow_that_has_them() {
     assert!(c.hello.caps.iter().any(|x| x == CAP_WORKFLOW_CHECKS), "{:?}", c.hello.caps);
     let role = Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() };
     assert!(c.request(Command::RoleSave(role)).unwrap().ok);
-    let step = WorkflowStep { id: "a".into(), role: "dev".into(), task: "work".into() };
+    let step = WorkflowStep { retry: None, id: "a".into(), role: "dev".into(), task: "work".into() };
     let stage = Stage { condition: None, id: "s1".into(), name: "Build".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, checks: vec!["test".into()], steps: vec![step], fix_loop: None, gate: String::new(), push: false };
     let saved = c.request(Command::WorkflowSave(Workflow { id: "wf-checks".into(), name: "Checked".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
     assert!(saved.ok, "{saved:?}");
@@ -894,7 +894,7 @@ fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("notes.txt"), "alpha: 3\n").unwrap();
     let _ = c.request(Command::RoleSave(Role { id: "reader".into(), name: "Reader".into(), instruction: "You read files and report what is in them. You change nothing.".into(), outputs: "the number in the file".into(), ..Default::default() })).unwrap();
-    let step = WorkflowStep { id: "read".into(), role: "reader".into(), task: "Read notes.txt in the current folder and say the number in it. Task: {{task}}".into() };
+    let step = WorkflowStep { retry: None, id: "read".into(), role: "reader".into(), task: "Read notes.txt in the current folder and say the number in it. Task: {{task}}".into() };
     let stage = Stage { condition: None, id: "s1".into(), name: "Read".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, checks: vec![], steps: vec![step], fix_loop: None, gate: String::new(), push: false };
     let _ = c.request(Command::WorkflowSave(Workflow { id: "wf-remote".into(), name: "Remote".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
     let run: WorkflowRun = c

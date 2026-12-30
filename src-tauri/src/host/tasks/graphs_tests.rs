@@ -188,6 +188,49 @@ fn a_put_with_a_condition_makes_a_graph_that_only_the_new_reads_show() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// AC39 at the put, and at a start and "Chạy tiếp" with what is kept changed under the host. Nothing saves a retry until the engine reads
+/// one (17.10).
+#[test]
+fn a_retry_is_not_saved_and_one_out_of_bounds_in_what_is_kept_starts_nothing() {
+    let (t, _, d) = rig("graph-retry");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    let said = |e: ErrorBody, en: &str, vi: &str| assert!(e.code == ErrorCode::InvalidArgs && (e.message.contains(en) || e.message.contains(vi)), "{en}: {e:?}");
+    let with = |condition: Option<Condition>, extra: u32| {
+        let mut w = two("wf-r", condition);
+        w.stages[0].steps[0].retry = Some(Retry { extra, wait: 0 });
+        w
+    };
+    let chain = t.workflow_save(&two("wf-r", None)).unwrap();
+    for (what, w) in [("alone", with(None, 1)), ("with a condition", with(after_s1(StageIs::Ran), 1))] {
+        said(put(&t, w, Some(&chain)).expect_err(what), "does not take a retry yet", "chưa nhận tự thử lại");
+        said(put(&t, with(None, 4), Some(&chain)).unwrap_err(), "1 to 3", "từ 1 đến 3");
+    }
+    said(t.workflow_save(&with(None, 1)).unwrap_err(), "no retry", "tự thử lại");
+    // the Framework is taken by a host with no workflow yet
+    let (empty, _, d2) = rig("graph-retry-empty");
+    said(empty.framework_import(&FrameworkImport { roles: vec![], workflows: vec![with(None, 1)] }).unwrap_err(), "no retry", "tự thử lại");
+    said(t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: with(None, 1), roles: vec![] }).unwrap_err(), "no retry", "tự thử lại");
+    assert_eq!(t.workflow_get("wf-r").unwrap(), chain, "nothing was written");
+    assert!(t.graph_list().unwrap().is_empty());
+    // a graph that is there stays without one
+    let graph = put(&t, two("wf-r", after_s1(StageIs::Ran)), Some(&chain)).unwrap();
+    said(put(&t, with(after_s1(StageIs::Ran), 1), Some(&graph)).unwrap_err(), "does not take a retry yet", "chưa nhận tự thử lại");
+    assert_eq!(t.graph_get("wf-r").unwrap(), graph);
+    // changed under the host
+    let start = WfRunStart { workflow: "wf-r".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let r = t.wfrun_start(&start, "desktop").unwrap();
+    // the task of a step is no script of the fake runtime: the run fails, and can be gone on with
+    wait_for("the run to end", || run_state(&t, &r.id) == crate::host_proto::RunState::Failed);
+    let over = r#"{"extra":4,"wait":0}"#;
+    assert_eq!(t.store.conn_for_tests().execute("UPDATE wf_runs SET snapshot = json_set(snapshot, '$.workflow.stages[0].steps[0].retry', json(?1)) WHERE id = ?2", [over, r.id.as_str()]).unwrap(), 1);
+    said(t.wfrun_resume(&r.id, "desktop").unwrap_err(), "1 to 3", "từ 1 đến 3");
+    assert_eq!(t.store.conn_for_tests().execute("UPDATE wf_graphs SET json = json_set(json, '$.nodes[0].retry', json(?1)) WHERE id = 'wf-r'", [over]).unwrap(), 1);
+    said(t.wfrun_start(&start, "desktop").unwrap_err(), "1 to 3", "từ 1 đến 3");
+    t.cancel_all_runs();
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&d2);
+}
+
 /// A monitor's rule and a column rule over `workflow`, each approved; their ids.
 fn rules(t: &Tasks, d: &Path, desk: &ItemDecider, workflow: &str) -> (String, String) {
     let folder = d.join("repo");

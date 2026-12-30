@@ -62,7 +62,7 @@ pub(super) fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &s
         name: format!("Stage {id}"),
         arrangement,
         mode: StageMode::Auto,
-        steps: steps.iter().map(|(i, role, task)| WorkflowStep { id: (*i).into(), role: (*role).into(), task: (*task).into() }).collect(),
+        steps: steps.iter().map(|(i, role, task)| WorkflowStep { retry: None, id: (*i).into(), role: (*role).into(), task: (*task).into() }).collect(),
         fix_loop: None,
         gate: String::new(),
         push: false,

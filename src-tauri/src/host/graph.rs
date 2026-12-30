@@ -1,7 +1,8 @@
 //! Stages drawn as a graph and back, and what a graph must be to be saved (docs/v5-run-canvas-spec.md 12.3, 12.4). Pure
 //! code: no store, no command.
 
-use crate::host::workflow::{conditions_ok, validate_stages};
+use crate::host::workflow::{conditions_ok, retries_ok, validate_stages};
+use crate::lang::tr;
 use crate::host_proto::*;
 use std::collections::{HashMap, HashSet};
 
@@ -25,7 +26,7 @@ pub fn graph_of(w: &Workflow) -> Graph {
             g.nodes.push(n);
         };
         let entry = g.nodes.len();
-        let agent = |p: &WorkflowStep| GraphNode { role: Some(p.role.clone()), task: Some(p.task.clone()), ..node(s, &p.id, NodeKind::Agent) };
+        let agent = |p: &WorkflowStep| GraphNode { role: Some(p.role.clone()), task: Some(p.task.clone()), retry: p.retry, ..node(s, &p.id, NodeKind::Agent) };
         match (s.mode, s.arrangement) {
             // the engine reads neither the arrangement nor the fix loop of a manual stage
             (StageMode::Manual, _) => then(&mut g, &mut last, GraphNode { steps: s.steps.clone(), ..node(s, ".wait", NodeKind::Wait) }),
@@ -55,7 +56,7 @@ pub fn graph_of(w: &Workflow) -> Graph {
 
 /// A node of stage `s` that holds nothing yet.
 fn node(s: &Stage, id: &str, kind: NodeKind) -> GraphNode {
-    GraphNode { id: format!("{}:{id}", s.id), kind, stage: s.id.clone(), role: None, task: None, max: None, label: None, checks: vec![], steps: vec![] }
+    GraphNode { id: format!("{}:{id}", s.id), kind, stage: s.id.clone(), role: None, task: None, max: None, label: None, checks: vec![], steps: vec![], retry: None }
 }
 
 /// What follows the steps of a stage, in order: its fix loop (not in a manual stage), its checks, then a push approval or an
@@ -103,7 +104,7 @@ pub fn stages_of(g: &Graph) -> Result<Workflow, String> {
             None => nodes
                 .iter()
                 .filter(|n| n.kind == NodeKind::Agent)
-                .map(|n| WorkflowStep { id: n.id.strip_prefix(&prefix).unwrap_or(&n.id).into(), role: n.role.clone().unwrap_or_default(), task: n.task.clone().unwrap_or_default() })
+                .map(|n| WorkflowStep { id: n.id.strip_prefix(&prefix).unwrap_or(&n.id).into(), role: n.role.clone().unwrap_or_default(), task: n.task.clone().unwrap_or_default(), retry: n.retry })
                 .collect(),
         };
         let push = of(NodeKind::Push);
@@ -218,12 +219,20 @@ pub fn validate_graph(g: &Graph, role_exists: &dyn Fn(&str) -> bool) -> Result<(
     if taken != g.nodes.len() {
         return Err("the graph has a cycle outside a fix loop".into());
     }
+    // before the shape, which would only say that the stage form keeps a policy on an agent's node alone
+    if let Some(n) = g.nodes.iter().find(|n| n.retry.is_some() && n.kind != NodeKind::Agent) {
+        return Err(match n.kind {
+            NodeKind::Check => tr("Kiểm tra không tự thử lại: bấm \"Chạy lại\".", "a check is not tried again by itself: press \"Run again\""),
+            _ => tr("chỉ bước agent tự thử lại", "only an agent's step is tried again"),
+        });
+    }
     let w = stages_of(g)?;
     if graph_of(&w) != *g {
         return Err(NOT_STAGES.into());
     }
     validate_stages(&w, role_exists)?;
-    conditions_ok(&w.stages)
+    conditions_ok(&w.stages)?;
+    retries_ok(&w.stages)
 }
 
 #[cfg(test)]
@@ -235,7 +244,7 @@ mod tests {
     const ANY: &dyn Fn(&str) -> bool = &|r| r != "ghost";
 
     fn step(id: &str, role: &str) -> WorkflowStep {
-        WorkflowStep { id: id.into(), role: role.into(), task: format!("t{id}") }
+        WorkflowStep { retry: None, id: id.into(), role: role.into(), task: format!("t{id}") }
     }
 
     fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str)]) -> Stage {
@@ -366,6 +375,56 @@ mod tests {
             let alone = graph_of(&flow(vec![empty("x", mode)]));
             assert!(alone.nodes.is_empty() && alone.edges.is_empty());
         }
+    }
+
+    /// AC39, AC51 and P1.
+    #[test]
+    fn a_retry_stays_through_the_graph_and_only_an_agents_step_that_is_not_manual_holds_one() {
+        let with = |extra, wait| {
+            let mut w = conditioned(ran("a"));
+            w.stages[0].steps[0].retry = Some(Retry { extra, wait });
+            w
+        };
+        for (extra, wait) in [(1, 0), (3, 600)] {
+            let w = with(extra, wait);
+            let g = graph_of(&w);
+            assert_eq!(validate_graph(&g, ANY), Ok(()));
+            assert_eq!(stages_of(&g).unwrap().stages[0].steps[0].retry, Some(Retry { extra, wait }));
+        }
+        for (extra, wait) in [(0, 0), (4, 0), (1, 601)] {
+            let said = validate_graph(&graph_of(&with(extra, wait)), ANY).unwrap_err();
+            assert!(said.contains("1 to 3") || said.contains("từ 1 đến 3"), "{extra} {wait}: {said}");
+        }
+        // a stage chain holds none
+        let mut chain_of = with(1, 0);
+        chain_of.stages[2].condition = None;
+        let said = validate_workflow(&chain_of, ANY).unwrap_err();
+        assert!(said.contains("no retry") || said.contains("tự thử lại"), "{said}");
+        // nor a step a person does
+        let mut hand = conditioned(ran("a"));
+        hand.stages[1].steps[0].retry = Some(Retry { extra: 1, wait: 0 });
+        let said = validate_graph(&graph_of(&hand), ANY).unwrap_err();
+        assert!(said.contains("manual stage") || said.contains("làm tay"), "{said}");
+        // nor any node but an agent's
+        let mut all = with(1, 0);
+        all.stages[0].fix_loop = Some(FixLoop { fixer: "dev".into(), max: 1 });
+        all.stages[0].checks = vec!["test".into()];
+        let g = graph_of(&all);
+        assert_eq!(validate_graph(&g, ANY), Ok(()));
+        for (i, n) in g.nodes.iter().enumerate().filter(|(_, n)| n.kind != NodeKind::Agent) {
+            let mut bad = g.clone();
+            bad.nodes[i].retry = Some(Retry { extra: 1, wait: 0 });
+            let said = validate_graph(&bad, ANY).unwrap_err();
+            let check = n.kind == NodeKind::Check;
+            assert!(if check { said.contains("\"Run again\"") || said.contains("\"Chạy lại\"") } else { said.contains("only an agent's step") || said.contains("chỉ bước agent") }, "{}: {said}", n.id);
+        }
+        // the limit of a graph's nodes is the limit of what a policy can be in
+        let mut most = chain(10, 0);
+        most.stages[0].steps[0].retry = Some(Retry { extra: 1, wait: 0 });
+        assert_eq!(validate_graph(&graph_of(&most), ANY), Ok(()));
+        let mut over = chain(10, 1);
+        over.stages[0].steps[0].retry = Some(Retry { extra: 1, wait: 0 });
+        assert!(validate_graph(&graph_of(&over), ANY).unwrap_err().contains("this has 201"));
     }
 
     /// `n` stages of 20 steps one after another, and one of `more` steps.
@@ -507,7 +566,7 @@ mod tests {
         let whole = serde_json::to_value(&g).unwrap();
         for i in 0..g.nodes.len() {
             let node = &whole["nodes"][i];
-            for field in ["command", "url", "condition", "retry", "secret"] {
+            for field in ["command", "url", "condition", "secret"] {
                 let mut bad = node.clone();
                 bad[field] = json!("x");
                 assert!(serde_json::from_value::<GraphNode>(bad).is_err(), "{field} on {node}");

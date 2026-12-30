@@ -2211,6 +2211,21 @@ fn a_stage_type_from_before_checks_refuses_a_stage_that_has_them() {
     assert!(refused.to_string().contains("checks"), "{refused}");
 }
 
+/// 17.1: a step without a retry has no key for it, and a retry holds its two numbers and no other word.
+#[test]
+fn a_retry_is_a_key_of_a_step_only_when_it_has_one() {
+    let plain = serde_json::json!({ "id": "a", "role": "dev", "task": "do" });
+    let mut step: super::WorkflowStep = serde_json::from_value(plain.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&step).unwrap(), plain);
+    step.retry = Some(super::Retry { extra: 2, wait: 30 });
+    let sent = serde_json::to_value(&step).unwrap();
+    assert_eq!(sent["retry"], serde_json::json!({ "extra": 2, "wait": 30 }));
+    assert_eq!(serde_json::from_value::<super::WorkflowStep>(sent).unwrap(), step);
+    for bad in [serde_json::json!({ "extra": 1 }), serde_json::json!({ "extra": 1, "wait": 0, "after": "failed" }), serde_json::json!({ "extra": -1, "wait": 0 })] {
+        assert!(serde_json::from_value::<super::Retry>(bad.clone()).is_err(), "{bad}");
+    }
+}
+
 /// 14.2: `item.close` with and without what the owner saw unmet.
 #[test]
 fn a_close_names_what_is_unmet_only_when_it_has_something_to_say() {

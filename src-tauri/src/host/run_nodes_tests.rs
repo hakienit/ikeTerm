@@ -30,7 +30,7 @@ fn stage(id: &str, arrangement: Arrangement, steps: &[&str]) -> Stage {
         name: id.into(),
         arrangement,
         mode: StageMode::Auto,
-        steps: steps.iter().map(|s| WorkflowStep { id: (*s).into(), role: "dev".into(), task: "words of the task".into() }).collect(),
+        steps: steps.iter().map(|s| WorkflowStep { retry: None, id: (*s).into(), role: "dev".into(), task: "words of the task".into() }).collect(),
         checks: Default::default(),
         fix_loop: None,
         gate: String::new(),

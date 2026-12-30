@@ -1,7 +1,7 @@
 //! A workflow drawn as a graph (docs/v5-run-canvas-spec.md 12.2). Plain data, no code: a node holds a Role, a task text,
 //! the names of checks, the label of an approval and a number of rounds. `host/graph.rs` converts it from and to stages.
 
-use super::workflow::{Condition, WorkflowStep};
+use super::workflow::{Condition, Retry, WorkflowStep};
 use serde::{Deserialize, Serialize};
 
 /// Most nodes and edges of a graph that is SAVED. The conversion of a stage chain has no limit of its own.
@@ -77,4 +77,7 @@ pub struct GraphNode {
     /// `wait` only: the steps a person does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<WorkflowStep>,
+    /// `agent` only (17.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<Retry>,
 }
