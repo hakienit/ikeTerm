@@ -5,9 +5,9 @@
 //!   for every stage and step. How the steps run (runtime, model, environment, limits) and the workflow and roles as they are now are kept
 //!   in memory (`RunCtx`): a host that restarts fails a run that was going, and nothing is continued by itself.
 //! - `engine_pass` is one pass over a run. It reads where each step of the first stage that has not succeeded stands from the Task made for
-//!   it, starts the steps that may start (one at a time in a sequence, up to `max_parallel` in parallel), and moves on when every step of
-//!   the stage has succeeded with an answer that fits the schema. It is idempotent and is called again when anything changes (`kick_for`), on
-//!   a thread of its own, because a pass starts runs.
+//!   it, starts the steps the graph of the workflow says may start (`graph::ready`: all that leads to them is done), at most
+//!   `max_parallel` at once, and moves on when every step of the stage has succeeded with an answer that fits the schema. It is
+//!   idempotent and is called again when anything changes (`kick_for`), on a thread of its own, because a pass starts runs.
 //! - A step is a Task under the Grant of the root Task (less its `before_run` gate: starting the run took its place), with the full prompt
 //!   built here: the role, its skills, the step's task and what the stage before said. A step that fails, is cancelled, or answers in a shape
 //!   that does not fit fails its stage and the run; steps not started are skipped and steps going are left to end. Nothing is retried.
@@ -20,6 +20,7 @@
 //! Lock order: `sched` is taken before `starting`, always (the Plan engine's rule).
 use super::*;
 use crate::host::audit::Class;
+use crate::host::graph;
 use crate::host::runtime::cut_text;
 use crate::host::ceiling;
 use crate::host::runtime::claude;
@@ -179,6 +180,26 @@ enum Ready {
     Held,
     /// The user rejected a gate on the result of a step of the stage before.
     Blocked,
+}
+
+/// The ids of the nodes of `w`'s graph that may start now that the rows of the run say what they do. Done is: every node of a stage
+/// that succeeded; in stage `si`, the one in hand, a step that succeeded and the fork and the join around steps in parallel.
+/// Asked only while a step of the stage is pending; a `full` stage, one with as many steps going as the run allows, may start none.
+fn may_start(w: &Workflow, stages: &[RunStage], si: usize, full: bool) -> Vec<String> {
+    if full || !stages[si].steps.iter().any(|p| p.state == StepState::Pending) {
+        return vec![];
+    }
+    let done = |n: &GraphNode| {
+        stages.iter().find(|s| s.id == n.stage).is_some_and(|s| {
+            s.state == StepState::Succeeded
+                || s.id == stages[si].id
+                    && match n.kind {
+                        NodeKind::Agent => s.steps.iter().any(|p| p.state == StepState::Succeeded && n.id == format!("{}:{}", s.id, p.id)),
+                        kind => matches!(kind, NodeKind::Fork | NodeKind::Join),
+                    }
+        })
+    };
+    graph::ready(&graph::graph_of(w), &done).into_iter().map(|n| n.id.clone()).collect()
 }
 
 /// Where a pass over one stage ended.
@@ -983,18 +1004,11 @@ impl Tasks {
             }
             let prev = if si == 0 { "(nothing: this is the first stage)".to_string() } else { self.prev_for(&stages[si - 1], ctx) };
             let mut going = stages[si].steps.iter().filter(|p| p.state == StepState::Running).count();
-            let parallel = def.arrangement == Arrangement::Parallel;
+            let may = may_start(&ctx.workflow, stages, si, going >= ctx.max_parallel);
             for pi in 0..stages[si].steps.len() {
-                if stages[si].steps[pi].state != StepState::Pending {
+                // which steps may start is the graph's to say; how many go at once is the run's
+                if stages[si].steps[pi].state != StepState::Pending || going >= ctx.max_parallel || !may.contains(&format!("{}:{}", stages[si].id, stages[si].steps[pi].id)) {
                     continue;
-                }
-                // in a sequence a step waits for every step before it; in parallel, for a free place
-                let may = if parallel { going < ctx.max_parallel } else { stages[si].steps[..pi].iter().all(|p| p.state == StepState::Succeeded) };
-                if !may {
-                    if parallel {
-                        continue;
-                    }
-                    break;
                 }
                 let Some(sdef) = def.steps.iter().find(|p| p.id == stages[si].steps[pi].id) else { continue };
                 let (sid, pid) = (stages[si].id.clone(), stages[si].steps[pi].id.clone());
@@ -1022,10 +1036,6 @@ impl Tasks {
                     }
                     // the stop holds the stage: no later step starts either, and nothing is counted as going
                     Launch::Wait => break,
-                }
-                if !parallel {
-                    // one step at a time: the next waits for this one to end
-                    break;
                 }
             }
         }

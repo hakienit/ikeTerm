@@ -1532,6 +1532,54 @@ fn a_fixer_that_failed_runs_again_when_the_run_goes_on() {
 }
 
 #[test]
+fn a_parallel_stage_that_goes_on_starts_only_the_steps_that_did_not_succeed() {
+    use StepState::{Failed, Running, Skipped, Succeeded};
+    let (t, seen, d) = flaky("resume-parallel");
+    save(&t, "wf-p", vec![stage("s1", Arrangement::Parallel, &[("a", "ok", "first"), ("b", "flaky", "second"), ("c", "hangs", "third"), ("d", "hangs", "fourth")])]);
+    let r = t.wfrun_start(&WfRunStart { workflow: "wf-p".into(), task: "Ship".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), max_parallel: Some(2), ..Default::default() }, "desktop").unwrap();
+    let states = || ["a", "b", "c", "d"].map(|s| step_of(&t, &r.id, "s1", s).state);
+    let runs = || ["a", "b", "c", "d"].map(|s| t.get(&task_of(&t, &r.id, "s1", s).id).unwrap().executions.len());
+    assert_eq!(ended(&t, &r.id).state, WfState::Failed);
+    assert_eq!((states(), seen.lock().unwrap().len()), ([Succeeded, Failed, Skipped, Skipped], 2));
+    // after the failure: b again, c and d for the first time
+    t.wfrun_resume(&r.id, "desktop").unwrap();
+    wait_for("c and d to run", || states() == [Succeeded, Succeeded, Running, Running]);
+    assert_eq!(runs(), [1, 2, 1, 1]);
+    // after a cancel: c and d alone
+    t.wfrun_cancel(&r.id).unwrap();
+    let stopped = |s: &str| t.get(&task_of(&t, &r.id, "s1", s).id).unwrap().executions.iter().all(|e| e.observed == ExecutionObserved::Exited);
+    wait_for("c and d to stop", || stopped("c") && stopped("d"));
+    t.wfrun_resume(&r.id, "desktop").unwrap();
+    let done = ended(&t, &r.id);
+    assert_eq!((done.state, states()), (WfState::Done, [Succeeded; 4]), "{done:?}");
+    assert_eq!((runs(), seen.lock().unwrap().len()), ([1, 2, 2, 2], 7), "a, b; then b, c, d; then c, d");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_run_kept_without_the_newer_keys_goes_on_to_its_end() {
+    let (t, seen, d) = flaky("resume-old-snapshot");
+    save(&t, "wf-o", vec![stage("s1", Arrangement::Sequence, &[("a", "ok", "first"), ("b", "flaky", "second"), ("c", "ok", "third")]), stage("s2", Arrangement::Parallel, &[("d", "ok", "fourth"), ("e", "ok", "fifth")])]);
+    let r = begin(&t, &d, "wf-o");
+    assert_eq!(ended(&t, &r.id).state, WfState::Failed);
+    // as a host of before could have kept it
+    let mut kept: Value = serde_json::from_str(&t.store.wfrun_snapshot(&r.id).unwrap()).unwrap();
+    for s in kept["workflow"]["stages"].as_array_mut().unwrap() {
+        for key in ["fixLoop", "gate", "push", "checks"] {
+            s.as_object_mut().unwrap().remove(key);
+        }
+    }
+    kept.as_object_mut().unwrap().remove("agents");
+    t.store.conn_for_tests().execute("UPDATE wf_runs SET snapshot = ?1 WHERE id = ?2", [kept.to_string(), r.id.clone()]).unwrap();
+    t.wfrun_resume(&r.id, "desktop").unwrap();
+    let done = ended(&t, &r.id);
+    assert_eq!(done.state, WfState::Done, "{done:?}");
+    assert!(done.stages.iter().all(|s| s.state == StepState::Succeeded && s.steps.iter().all(|p| p.state == StepState::Succeeded)), "{done:?}");
+    assert_eq!((seen.lock().unwrap().len(), t.gate_list(&GateList::default()).unwrap().len()), (6, 0), "a, b; then b, c, d, e");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_run_cannot_go_on_with_what_the_host_never_kept_or_with_defects_left() {
     let (t, _, d) = flaky("resume-refuse");
     save(&t, "wf-x", vec![stage("s1", Arrangement::Sequence, &[("a", "flaky", "work on {{task}}")])]);

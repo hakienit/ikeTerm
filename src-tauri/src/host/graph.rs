@@ -107,6 +107,42 @@ pub fn stages_of(g: &Graph) -> Result<Workflow, String> {
     Ok(Workflow { id: g.id.clone(), name: g.name.clone(), description: g.description.clone(), stages, builtin: None })
 }
 
+/// Whether the edge from node `a` to node `b` is the one back of a fix loop, to an earlier node of its own stage: it is not part of
+/// the way through.
+fn back_edge(g: &Graph, a: usize, b: usize) -> bool {
+    g.nodes[a].kind == NodeKind::Loop && b < a && g.nodes[a].stage == g.nodes[b].stage
+}
+
+/// The nodes that may go on: not done themselves, and every edge into them comes from a node that is done. In the order of
+/// `g.nodes`. A node counts as done only when `done` says so and every node with an edge into it counts as done. The edge back
+/// of a fix loop is left out. No error, no panic, on any graph.
+pub fn ready<'a>(g: &'a Graph, done: &dyn Fn(&GraphNode) -> bool) -> Vec<&'a GraphNode> {
+    let at: HashMap<&str, usize> = g.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+    // `None` for an edge from a node that is not in the graph
+    let mut into: Vec<Vec<Option<usize>>> = vec![vec![]; g.nodes.len()];
+    for e in &g.edges {
+        let from = at.get(e.from.as_str()).copied();
+        if let Some(&b) = at.get(e.to.as_str())
+            && !from.is_some_and(|a| back_edge(g, a, b))
+        {
+            into[b].push(from);
+        }
+    }
+    let mut counts = vec![false; g.nodes.len()];
+    let mut may = vec![];
+    // one walk in order: an edge from a later node finds it not counted, so a graph in a wrong order waits
+    for (b, node) in g.nodes.iter().enumerate() {
+        if into[b].iter().all(|a| a.is_some_and(|a| counts[a])) {
+            if done(node) {
+                counts[b] = true;
+            } else {
+                may.push(node);
+            }
+        }
+    }
+    may
+}
+
 /// Whether a graph may be saved: within the limits, every node reached, an end reached, no cycle but a fix loop's, the shape of
 /// stages, and then the rules of a workflow.
 pub fn validate_graph(g: &Graph, role_exists: &dyn Fn(&str) -> bool) -> Result<(), String> {
@@ -133,8 +169,7 @@ pub fn validate_graph(g: &Graph, role_exists: &dyn Fn(&str) -> bool) -> Result<(
         let (Some(&a), Some(&b)) = (at.get(e.from.as_str()), at.get(e.to.as_str())) else {
             return Err(format!("an edge goes from a node to a node of the graph (from {from:?} to {to:?})"));
         };
-        // the edge back of a fix loop, to an earlier node of its own stage, is not part of the way through
-        if !(g.nodes[a].kind == NodeKind::Loop && b < a && g.nodes[a].stage == g.nodes[b].stage) {
+        if !back_edge(g, a, b) {
             next[a].push(b);
             into[b] += 1;
         }
@@ -373,6 +408,55 @@ mod tests {
         let mut g = graph_of(&flow(vec![before, with(StageMode::Auto, Arrangement::Sequence, &["fix"]), after]));
         g.edges.iter_mut().find(|e| e.from == "s:.fix" && e.to == "s:a").unwrap().to = "r:a".into();
         assert!(validate_graph(&g, ANY).unwrap_err().contains("a cycle outside a fix loop"));
+    }
+
+    #[test]
+    fn a_node_may_go_on_when_all_that_leads_to_it_is_done() {
+        use Arrangement::{Parallel, Sequence};
+        let two = |arrangement| graph_of(&flow(vec![stage("s", arrangement, &[("a", "dev"), ("b", "qa"), ("c", "qa")]), stage("t", Sequence, &[("d", "dev")])]));
+        let (seq, par) = (two(Sequence), two(Parallel));
+        let looped = graph_of(&flow(vec![with(StageMode::Auto, Sequence, &["fix"])]));
+        let may = |g: &Graph, done: &str| {
+            let done: Vec<&str> = done.split(' ').collect();
+            ready(g, &|n| done.contains(&n.id.as_str())).iter().map(|n| n.id.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        for (g, done, then) in [
+            (&seq, "", "s:a"),
+            (&seq, "s:a", "s:b"),
+            (&seq, "s:a s:b s:c", "t:d"),
+            (&seq, "s:a s:b s:c t:d", ""),
+            // in a sequence, one that says done behind one that is not does not count
+            (&seq, "s:b s:c", "s:a"),
+            (&par, "", "s:.fork"),
+            (&par, "s:.fork", "s:a s:b s:c"),
+            // beside one that is not done, it does
+            (&par, "s:.fork s:b s:.join", "s:a s:c"),
+            (&par, "s:.fork s:a s:b s:c", "s:.join"),
+            (&par, "s:.fork s:a s:b s:c s:.join", "t:d"),
+            // the edge back of the loop holds nothing
+            (&looped, "", "s:a"),
+            (&looped, "s:a s:b", "s:.fix"),
+        ] {
+            assert_eq!(may(g, done), then, "done: {done:?}");
+        }
+        // an edge from a later node, or from a node that is not there, is waited for
+        for from in ["t:d", "s:none"] {
+            let mut g = two(Sequence);
+            g.edges.push(GraphEdge { from: from.into(), to: "s:a".into() });
+            assert_eq!(may(&g, "s:a s:b s:c t:d"), "", "from {from}");
+        }
+    }
+
+    #[test]
+    fn the_stages_of_a_graph_are_those_of_the_workflow_in_their_order() {
+        let stages = vec![stage("v", Arrangement::Sequence, &[("a", "dev")]), with(StageMode::Auto, Arrangement::Parallel, &["fix", "checks", "gate"]), stage("t", Arrangement::Parallel, &[("b", "qa")])];
+        let w = flow(stages);
+        let g = graph_of(&w);
+        let ids: Vec<&str> = w.stages.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(g.stages.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ids);
+        let mut reached: Vec<&str> = g.nodes.iter().map(|n| n.stage.as_str()).collect();
+        reached.dedup();
+        assert_eq!(reached, ids);
     }
 
     #[test]
