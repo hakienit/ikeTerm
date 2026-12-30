@@ -966,6 +966,23 @@ mod service {
         }
     }
 
+    /// IKE-496: a store that is owed a rewrite gets it once the host listens, and one owed later gets it too.
+    #[test]
+    fn a_host_rewrites_the_store_it_owes_once_it_accepts_connections() {
+        let d = dir("owed");
+        let file = crate::host::store::db_path(&d);
+        drop(crate::host::store::Store::open(&d).unwrap());
+        let db = rusqlite::Connection::open(&file).unwrap();
+        let mark = || db.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+        db.execute_batch("PRAGMA application_id = 0").unwrap();
+        let rt = running(&d, 60_000);
+        wait_until(30, "the rewrite", || mark() != 0);
+        db.execute_batch("PRAGMA application_id = 0").unwrap();
+        wait_until(30, "the next pass", || mark() != 0);
+        stop(rt);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// AC11c: with `host.db` unable to open the host still runs, and its first line and the next start have the id.
     #[test]
     fn a_host_whose_database_does_not_open_still_has_its_id_in_its_first_line_and_after_a_restart() {

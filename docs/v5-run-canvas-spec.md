@@ -226,7 +226,7 @@ A retry starts a run nobody pressed. The criteria hold the conditions of securit
 
 ### Across steps
 
-- **AC61.** After a run is deleted or pruned, no read of a node returns its input or output, and no row of the run or of its Tasks is left; V5 adds no copy anywhere. Check: a Rust test that deletes a run, then reads each of its nodes and Tasks. The clean-up of the store after a delete is IKE-496 (security, Đổi 2026-12-30).
+- **AC61.** After a run is deleted or pruned, no read of a node returns its input or output, and no row of the run or of its Tasks is left; V5 adds no copy anywhere. Check: a Rust test that deletes a run, then reads each of its nodes and Tasks. The clean-up of the store after a delete (IKE-496, 2026-12-31): the delete clears the space it frees and empties the store's log, and the file is rewritten later, when nothing runs or is about to start by itself: at the start of the host (a store up to 150 MB) and every hour while it is owed (up to 50 MB). A larger store is not rewritten; the host says so once per start in the event `store.not_rewritten {bytes}`. Task titles and reasons of failure stay in the event log for its 30 days, and the output of checks under its own age rule. Open for the PM: the text of decided proposals.
 - **AC62.** A client without the new cap receives the runs of graph workflows in the stage form it knows (`stages`, `steps`, `round`, `loopTasks`), with "Chờ thử lại" read as running and a node skipped by a condition read as skipped. Check: a protocol test with an old client's types.
 
 ### V5-8: compare two runs

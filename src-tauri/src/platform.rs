@@ -321,6 +321,34 @@ fn resume(process: u32) -> bool {
     resumed
 }
 
+/// Bytes this user may still write on the volume that holds `dir`; `None` when the system does not say.
+pub fn free_space(dir: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a plain struct of numbers
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a C string and a struct of this function
+        if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        // the two numbers have a different width on each system
+        #[allow(clippy::unnecessary_cast)]
+        let free = (st.f_bavail as u64).saturating_mul(st.f_frsize as u64);
+        Some(free)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut free = 0u64;
+        // SAFETY: a string that ends in zero, one number to write to and two that are not asked for
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(path.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+        (ok != 0).then_some(free)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,6 +368,13 @@ mod tests {
             let _ = child.wait();
             assert_eq!(answer, was_held);
         }
+    }
+
+    #[test]
+    fn free_space_is_told_for_a_folder_that_is_there_and_for_no_other() {
+        let here = std::env::temp_dir();
+        assert!(free_space(&here).is_some_and(|n| n > 0));
+        assert_eq!(free_space(&here.join(format!("iketerm-no-such-{}", std::process::id()))), None);
     }
 
     fn argv(command: &[&str], windows: bool, resolve: impl Fn(&str) -> PathBuf) -> Vec<String> {

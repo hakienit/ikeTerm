@@ -270,6 +270,12 @@ fn from_store(message: String) -> ErrorBody {
     }
 }
 
+/// How often a rewrite the store is still owed is tried again.
+#[cfg(not(test))]
+const REWRITE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+#[cfg(test)]
+const REWRITE_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Where a Task stands. A cancelled Task is cancelled. Otherwise the latest Execution decides: running while it runs, `succeeded` when it
 /// exited with code 0 (a run of a runtime: ended `succeeded`), `failed` for any other end (a cancelled run, a limit reached, another exit
 /// code, none) or when it was lost. No Execution: `new`.
@@ -1302,6 +1308,33 @@ impl Tasks {
             }
         });
         open.len()
+    }
+
+    /// Called once the host accepts connections: the rewrite a store is owed runs on a thread of its own, at once and then every hour
+    /// while it is still owed. What asks the store during a rewrite waits for it.
+    pub(super) fn rewrite_follow(&self) {
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new().name("store-rewrite".into()).spawn(move || {
+            if let Some(t) = me.upgrade() {
+                t.rewrite_at_start();
+            }
+            loop {
+                std::thread::sleep(REWRITE_EVERY);
+                match me.upgrade() {
+                    Some(t) if !t.host.is_stopping() => {
+                        let _ = t.store.scrub(false);
+                    }
+                    _ => break,
+                }
+            }
+        });
+    }
+
+    /// The rewrite the store is owed (`Store::scrub`), at start. A store too large for it is left as it is, and an event tells its size.
+    fn rewrite_at_start(&self) {
+        if let Some(bytes) = self.store.scrub(true) {
+            let _ = self.log.append(None, "store.not_rewritten", json!({ "bytes": bytes }));
+        }
     }
 
     /// A change to an Execution (its session started, ended, was lost): written, the Task's `observed` follows, both announced.

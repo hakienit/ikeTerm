@@ -316,6 +316,8 @@ impl Tasks {
                 }
                 t.webhook_refused_flush();
                 t.log_secret_moves();
+                // a log of the store that could not be emptied is asked again
+                t.store.empty_log_if_owed();
                 drop(t);
                 std::thread::sleep(TICK);
             }

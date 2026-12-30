@@ -4121,3 +4121,34 @@ fn a_gate_says_deciding_when_either_is_not_empty() {
     let gate = c.t.store.gate_stage_get(&r.id, "s1").unwrap().unwrap();
     assert_eq!(gate.check_fix.map(|f| f.deciding), Some(true));
 }
+
+/// IKE-496: the size a store may have for its rewrite, at start and at the hourly pass.
+#[test]
+fn a_store_above_the_ceiling_is_not_rewritten_and_at_start_an_event_says_so() {
+    let (t, log, d) = rig("rewrite-ceiling");
+    let mark = || t.store.conn_for_tests().query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).unwrap();
+    let said = || log.tail(0, 500).iter().filter(|l| l["type"] == "store.not_rewritten").count();
+    t.store.conn_for_tests().execute_batch("PRAGMA application_id = 0; PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    // only the length of the file grows: the store itself stays small
+    let file = std::fs::OpenOptions::new().write(true).open(crate::host::store::db_path(&d)).unwrap();
+    file.set_len(150_000_001).unwrap();
+    t.rewrite_at_start();
+    assert_eq!((mark(), said()), (0, 1));
+    file.set_len(60_000_000).unwrap();
+    assert!(t.store.scrub(false).is_some(), "above what the hourly pass rewrites");
+    assert_eq!(mark(), 0);
+    t.rewrite_at_start();
+    assert!(mark() != 0, "and within what a start rewrites");
+    assert_eq!(said(), 1);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// IKE-496: the rest of a host's start never waits for a rewrite of the store.
+#[test]
+fn the_rewrite_of_the_store_begins_after_the_host_listens() {
+    let (life, tasks) = (include_str!("../lifecycle.rs"), include_str!("../tasks.rs"));
+    assert!(life.find("Server::new(").unwrap() < life.find("rewrite_follow(").unwrap());
+    let reconcile = &tasks[tasks.find("pub fn reconcile(&self)").unwrap()..tasks.find("fn rewrite_follow(").unwrap()];
+    // the doc comment of the next function is the end of this text: the calls are what is looked for
+    assert!(!reconcile.contains(".scrub(") && !reconcile.contains(".rewrite_"));
+}

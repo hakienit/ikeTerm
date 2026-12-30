@@ -380,6 +380,41 @@ fn an_attempt_the_owner_stops_is_not_tried_again_when_it_then_ends_as_failed() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// IKE-496: what keeps the store's rewrite away, met in the rows the engine writes itself.
+#[test]
+fn a_rewrite_of_the_store_waits_for_a_step_that_runs_or_waits_to_be_tried_again_and_not_for_a_gate() {
+    // owes a rewrite, then is asked to make it: whether it did
+    let rewritten = |t: &Tasks| {
+        t.store.conn_for_tests().execute_batch("PRAGMA application_id = 0").unwrap();
+        let _ = t.store.scrub(true);
+        t.store.conn_for_tests().query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).unwrap() != 0
+    };
+    let (t, _, d) = rig("rewrite-rows");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let hangs = begin(&t, &d, "wf-hang");
+    wait_going(&t, &hangs.id);
+    assert!(!rewritten(&t), "a step that hangs");
+    t.wfrun_cancel(&hangs.id).unwrap();
+    wait_for("its Execution to end", || t.store.headless_going().unwrap() == 0);
+    wait_for("a rewrite with nothing left", || rewritten(&t));
+    let gated = begin(&t, &d, "wf-gate");
+    open_gate(&t, &gated.task_id);
+    wait_for("a rewrite with a run at its gate", || rewritten(&t));
+    let _ = std::fs::remove_dir_all(&d);
+
+    let (t, d, _, confirmed) = once("rewrite-retry", false);
+    with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 2, 0)]);
+    let run = begin(&t, &d, "wf-r");
+    wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
+    assert_eq!(t.store.headless_going().unwrap(), 0);
+    assert!(!rewritten(&t), "a step that waits to be tried again");
+    confirmed.store(true, Ordering::SeqCst);
+    ran_out(&t, &run.id);
+    wait_for("a rewrite after the run has ended", || rewritten(&t));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Starts the graph `wf-r` in the name of a rule, so it is not by hand.
 fn begin_by_rule(t: &Tasks, d: &std::path::Path) -> WorkflowRun {
     let start = WfRunStart { workflow: "wf-r".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };

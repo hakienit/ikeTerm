@@ -265,6 +265,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let stopped = tasks.as_ref().is_ok_and(|t| t.automatic_stopped());
     #[cfg(test)]
     let made = tasks.as_ref().map(Arc::downgrade).unwrap_or_default();
+    let rewrites = tasks.as_ref().ok().cloned();
     let server = Server::new(host.clone(), log.clone(), tasks, token, opts.version.clone(), dir.clone());
     // Sessions the last host died with are closed in the log before this one says it started.
     let reconciled = log.reconcile();
@@ -274,6 +275,10 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let s = server.clone();
     let main = std::thread::spawn(move || {
         let _lock = lock; // held until the host ends
+        // here, not earlier: nothing of the start waits for the store while it is rewritten
+        if let Some(t) = rewrites {
+            t.rewrite_follow();
+        }
         run(&opts, &s, &listener);
         // ending: tell, stop the watch, close the log, remove what a client would use to find this host
         let _ = s.log.append(None, "host.stopped", json!({}));
@@ -324,11 +329,14 @@ fn run(opts: &HostOptions, server: &Arc<Server>, listener: &transport::Listener)
             }
             None => {}
         }
-        let busy = server.connected.load(Ordering::Relaxed) > 0 || server.host.any_running() || server.phone_running();
-        if busy {
+        if server.connected.load(Ordering::Relaxed) > 0 || server.host.any_running() {
             idle_since = None;
         } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= opts.idle {
-            return end(server, "idle", false);
+            // asked last: it reads the store, and a store that is busy must not keep the first client waiting
+            if !server.phone_running() {
+                return end(server, "idle", false);
+            }
+            idle_since = None;
         }
     }
 }

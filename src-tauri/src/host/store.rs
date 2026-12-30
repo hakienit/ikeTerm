@@ -659,6 +659,8 @@ const TOOL_NAME_MAX: usize = 128;
 pub struct Store {
     conn: Mutex<Connection>,
     dir: std::path::PathBuf,
+    /// The log was not emptied, something was reading it: asked again within seconds (`empty_log_if_owed`).
+    log_owed: std::sync::atomic::AtomicBool,
     /// Tests: makes `guard_stopped` fail, as a store that cannot be read would (V1-7). The stop's own writes do not look at it.
     #[cfg(test)]
     guard_fails: std::sync::atomic::AtomicBool,
@@ -840,6 +842,32 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     })
 }
 
+/// `PRAGMA application_id` of a store whose files hold only current rows: it was made by a build that zeroes what it frees, or it was
+/// rewritten since. A delete of a run sets it back to 0: the store is then owed a rewrite.
+const SCRUBBED: i64 = 0x696B_5401;
+/// Above this the store is rewritten only at start: the rewrite holds the store, and a command-line stop waits 5 s for the file.
+/// 200 MB took 2 s on a fast disk: this size leaves room for a disk close to ten times as slow.
+const HOURLY_REWRITE_MOST: u64 = 50_000_000;
+/// Above this it is not rewritten at all: a call waits 20 s for its answer, and this size fits that on a disk ten times as slow. Past
+/// about 50 MB on such a disk, `stop-automatic` from the command line may get no answer within its 5 s while the rewrite at start goes
+/// on: nothing runs then, so it has nothing to stop.
+const START_REWRITE_MOST: u64 = 150_000_000;
+/// What runs, or will start by itself: an Execution, a check, a start that waits for a place, a step, and a run that goes on to its next
+/// step, and a Plan in the same way. A run or a Plan that waits for a person (a gate, a stage done by hand) with no step that runs is
+/// none of these.
+const BUSY: &str = "SELECT EXISTS (SELECT 1 FROM executions WHERE observed IN ('starting', 'running'))
+    OR EXISTS (SELECT 1 FROM check_runs WHERE state IN ('waiting', 'running'))
+    OR EXISTS (SELECT 1 FROM run_requests WHERE removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM wf_run_steps p JOIN wf_runs w ON w.id = p.run_id WHERE p.state = 'running' AND w.state = 'running')
+    OR EXISTS (SELECT 1 FROM wf_runs w WHERE w.state = 'running'
+        AND NOT EXISTS (SELECT 1 FROM gates g WHERE g.run_id = w.id AND g.state = 'pending')
+        AND NOT EXISTS (SELECT 1 FROM wf_run_stages t WHERE t.run_id = w.id AND t.manual AND t.state = 'running'))
+    OR EXISTS (SELECT 1 FROM plans p WHERE p.state IN ('approved', 'running')
+        AND NOT EXISTS (SELECT 1 FROM gates g JOIN tasks k ON k.id = g.task_id WHERE k.plan_id = p.id AND g.state = 'pending'))";
+/// How long a statement waits for the file (what the driver sets), and how long emptying the log does: it is asked again soon.
+const STORE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const LOG_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The body of `wfrun_delete`, in the caller's transaction. Children go first: the foreign keys are on and none cascades.
 fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
     let Some(root) = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1 AND state != 'running'", [id], |r| r.get::<_, String>(0)).optional().map_err(db_err)? else {
@@ -875,6 +903,8 @@ fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
     for t in &tasks {
         tx.execute("DELETE FROM tasks WHERE id = ?1", [t]).map_err(db_err)?;
     }
+    // in the same transaction: the store is owed a rewrite
+    tx.pragma_update(None, "application_id", 0).map_err(db_err)?;
     Ok(true)
 }
 
@@ -1258,7 +1288,7 @@ fn wf_role_upsert(c: &Connection, r: &Role, now: &str) -> Result<(), String> {
 impl Store {
     /// A store over an opened connection (the one place the test-only fields are set).
     fn from_conn(conn: Connection, dir: &Path) -> Store {
-        Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() }
+        Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), log_owed: Default::default(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() }
     }
 
     /// Opens `host.db` in `dir`, creating it and bringing it up to date. A database made by a newer host is refused, not touched, unless the floor it records is one this host meets (see above `MIGRATIONS`).
@@ -1274,6 +1304,7 @@ impl Store {
         super::owner_only::open(std::fs::OpenOptions::new().create(true).append(true), &path).map_err(|e| format!("host.db: {e}"))?;
         let mut conn = Connection::open(&path).map_err(db_err)?;
         conn.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
+        conn.pragma_update(None, "secure_delete", true).map_err(db_err)?;
         conn.pragma_update(None, "foreign_keys", true).map_err(db_err)?;
         let done: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db_err)?;
         let known = steps.len();
@@ -1288,7 +1319,12 @@ impl Store {
             tx.pragma_update(None, "user_version", known).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
         }
-        Ok(Store::from_conn(conn, dir))
+        if done == 0 {
+            conn.pragma_update(None, "application_id", SCRUBBED).map_err(db_err)?;
+        }
+        let store = Store::from_conn(conn, dir);
+        store.empty_log(&store.conn.lock().unwrap());
+        Ok(store)
     }
 
     /// V1-7 P4: `host.db` of `dir`, only when it exists and is a store of this build's version. It makes no file or folder, never migrates and
@@ -1322,6 +1358,7 @@ impl Store {
                 let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
                 let conn = Connection::open_with_flags(&path, flags).map_err(|_| OpenRefused::Failed)?;
                 conn.pragma_update(None, "foreign_keys", true).map_err(|_| OpenRefused::Failed)?;
+                conn.pragma_update(None, "secure_delete", true).map_err(|_| OpenRefused::Failed)?;
                 let now: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| OpenRefused::Failed)?;
                 match now.cmp(&steps.len()) {
                     std::cmp::Ordering::Less => Err(OpenRefused::Older),
@@ -1990,6 +2027,9 @@ impl Store {
             append(&tx, row, s)?;
         }
         commit(tx, s)?;
+        if done {
+            self.empty_log(&c);
+        }
         Ok(done)
     }
 
@@ -2029,7 +2069,55 @@ impl Store {
                 n += 1;
             }
         }
+        self.empty_log(&c);
         Ok(n)
+    }
+
+    /// Moves the write-ahead log into the database file and empties it. A connection that reads holds it back: then the log is owed.
+    fn empty_log(&self, c: &Connection) {
+        let _ = c.busy_timeout(LOG_WAIT);
+        let done = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)).is_ok_and(|busy| busy == 0);
+        let _ = c.busy_timeout(STORE_WAIT);
+        self.log_owed.store(!done, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Cheap to call often: it takes the store only when the log is owed.
+    pub fn empty_log_if_owed(&self) {
+        if self.log_owed.load(std::sync::atomic::Ordering::Relaxed) {
+            self.empty_log(&self.conn.lock().unwrap());
+        }
+    }
+
+    /// Rewrites a store that is owed it (`SCRUBBED`), so that its files hold only current rows. Not while anything runs or waits to
+    /// start: a start and a stop both need the store, and it is held from that look to the end of the rewrite. Where it cannot be done
+    /// now, the next hourly pass or start tries again. The size of the store when it is above what this pass rewrites.
+    pub fn scrub(&self, at_start: bool) -> Option<u64> {
+        self.scrub_with(crate::platform::free_space(&self.dir), if at_start { START_REWRITE_MOST } else { HOURLY_REWRITE_MOST })
+    }
+
+    /// `scrub` with `free` bytes on the store's volume (`None`, the system does not say, and it is tried), for a store up to `most` bytes.
+    fn scrub_with(&self, free: Option<u64>, most: u64) -> Option<u64> {
+        let c = self.conn.lock().unwrap();
+        if c.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).unwrap_or(SCRUBBED) == SCRUBBED {
+            return None;
+        }
+        let db = db_path(&self.dir);
+        let mut log = db.clone().into_os_string();
+        log.push("-wal");
+        let size: u64 = [db, log.into()].iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
+        if size > most {
+            return Some(size);
+        }
+        // room for twice the size: the rewrite makes a temporary copy, then writes it all to the log
+        if c.query_row(BUSY, [], |r| r.get(0)).unwrap_or(true) || free.is_some_and(|free| free < size.saturating_mul(2)) {
+            return None;
+        }
+        if c.execute_batch("VACUUM").is_ok() {
+            let _ = c.pragma_update(None, "application_id", SCRUBBED);
+        }
+        // also after a rewrite that failed: what it wrote does not stay in the log
+        self.empty_log(&c);
+        None
     }
 
     pub fn wfstage_set(&self, run: &str, stage: &str, state: StepState, note: Option<&str>) -> Result<(), String> {
@@ -5194,6 +5282,178 @@ mod tests {
         assert!(s.wfrun_get(&run.id).unwrap().is_some() && s.execution_get(&ids[2]).unwrap().is_some(), "all of it is still there");
         s.execution_update(&ids[2], &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-05T10:00:00Z".into()), ..Default::default() }).unwrap();
         assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Whether the text is anywhere in the bytes of the store's two files.
+    fn in_files(d: &Path, text: &str) -> bool {
+        ["host.db", "host.db-wal"].iter().any(|f| std::fs::read(d.join(f)).is_ok_and(|b| b.windows(text.len()).any(|w| w == text.as_bytes())))
+    }
+
+    /// A word no source file holds: put together when the test runs.
+    fn marker(of: &str) -> String {
+        format!("{of}-{}-{}", std::process::id(), "q".repeat(40))
+    }
+
+    /// A cancelled run whose Task has this title and prompt.
+    fn said_run(s: &Store, title: &str, prompt: &str) -> (WorkflowRun, Task) {
+        let task = s.task_create(&NewTask { title: title.into(), prompt: prompt.into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "n", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &Signer::test()).unwrap();
+        s.wfrun_cancel(&run.id, "desktop", &Signer::test()).unwrap();
+        (run, task)
+    }
+
+    fn mark(s: &Store) -> i64 {
+        s.conn.lock().unwrap().query_row("PRAGMA application_id", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_deleted_run_is_cleared_from_the_files_of_the_store() {
+        let d = dir("wf-scrub");
+        let s = Store::open(&d).unwrap();
+        // the prompt is long enough to lie on many pages
+        let (title, long, kept) = (marker("title"), marker("long"), marker("kept"));
+        let (run, _) = said_run(&s, &title, &long.repeat(2000));
+        said_run(&s, &kept, &kept);
+        assert!(in_files(&d, &title) && in_files(&d, &long));
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap());
+        assert!(!in_files(&d, &title) && !in_files(&d, &long), "text of the deleted run is still in a file");
+        assert_eq!(mark(&s), 0, "a delete owes a rewrite");
+        s.scrub(false);
+        assert_eq!(mark(&s), SCRUBBED);
+        assert!(!in_files(&d, &title) && !in_files(&d, &long));
+        assert!(in_files(&d, &kept), "another run stays");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_reader_does_not_hold_a_delete_for_long_and_the_log_is_emptied_once_it_has_gone() {
+        let d = dir("wf-scrub-busy");
+        let s = Store::open(&d).unwrap();
+        let said = marker("said");
+        let (run, _) = said_run(&s, &said, &said);
+        let reader = Connection::open(db_path(&d)).unwrap();
+        reader.execute_batch("BEGIN; SELECT COUNT(*) FROM tasks;").unwrap();
+        let asked = std::time::Instant::now();
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap(), "the delete is done all the same");
+        assert!(asked.elapsed() < std::time::Duration::from_secs(4), "it does not wait for the reader as a statement would");
+        assert!(in_files(&d, &said), "the reader holds the log");
+        reader.execute_batch("COMMIT").unwrap();
+        s.empty_log_if_owed();
+        assert!(!in_files(&d, &said), "text of the deleted run is still in a file");
+        assert!(!s.log_owed.load(std::sync::atomic::Ordering::Relaxed));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_store_from_an_older_build_is_rewritten_once_when_there_is_room_and_keeps_the_order_of_its_rows() {
+        let d = dir("wf-scrub-old");
+        // with the row numbers: pages are read by them
+        let order = |s: &Store| -> Vec<String> {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare("SELECT rowid || ':' || title FROM tasks ORDER BY rowid").unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let add = |s: &Store, title: &str, prompt: &str| s.task_create(&NewTask { title: title.into(), prompt: prompt.into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
+        let old = marker("old");
+        {
+            let s = Store::open(&d).unwrap();
+            assert_eq!(mark(&s), SCRUBBED, "a new store needs no rewrite");
+            // made as an older build made it; the gaps between rows are what a rewrite could number again
+            s.conn.lock().unwrap().execute_batch("PRAGMA secure_delete = OFF; PRAGMA application_id = 0;").unwrap();
+            for title in ["a", "b", "c", "d", "gone", "e"] {
+                add(&s, title, &if title == "gone" { old.repeat(2000) } else { title.to_string() });
+            }
+            s.conn.lock().unwrap().execute("DELETE FROM tasks WHERE title IN ('a', 'c', 'gone')", []).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        assert!(in_files(&d, &old), "the older build left it");
+        s.scrub_with(Some(0), u64::MAX);
+        assert_eq!(mark(&s), 0, "no room: not now");
+        assert!(s.scrub_with(None, 1).is_some(), "too large for this pass, and said");
+        assert_eq!(mark(&s), 0);
+        let other = Connection::open(db_path(&d)).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.conn.lock().unwrap().busy_timeout(std::time::Duration::from_millis(50)).unwrap();
+        s.scrub_with(None, u64::MAX);
+        assert_eq!(mark(&s), 0, "a rewrite that cannot be done is tried again");
+        assert!(s.log_owed.load(std::sync::atomic::Ordering::Relaxed), "the log is asked for after it too");
+        other.execute_batch("COMMIT").unwrap();
+        let before = order(&s);
+        s.scrub(true);
+        assert_eq!((mark(&s), order(&s)), (SCRUBBED, before));
+        assert!(!in_files(&d, &old), "old text is still in a file");
+        add(&s, "last", "last");
+        assert_eq!(order(&s), ["2:b", "4:d", "6:e", "7:last"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_store_is_not_rewritten_while_something_runs_or_waits_to_start() {
+        let d = dir("wf-scrub-live");
+        let s = Store::open(&d).unwrap();
+        let (run, task) = said_run(&s, "t", "p");
+        let sql = |q: &str| s.conn.lock().unwrap().execute_batch(q).unwrap();
+        // a run that goes on: its next step starts by itself
+        sql(&format!("UPDATE wf_runs SET state = 'running' WHERE id = '{id}'; INSERT INTO wf_run_stages (run_id, stage, ord, name, state) VALUES ('{id}', 's1', 0, 'n', 'running'); INSERT INTO wf_run_steps (run_id, stage, step, ord, role, state) VALUES ('{id}', 's1', 'a', 0, 'dev', 'pending'); PRAGMA application_id = 0;", id = run.id));
+        s.scrub(true);
+        assert_eq!(mark(&s), 0, "a run between two steps");
+        // from here it waits for a person, at a gate
+        sql(&format!("INSERT INTO gates (id, task_id, kind, state, created_at, run_id, run_stage) VALUES ('gt-1', '{}', 'stage', 'pending', 'x', '{}', 's1')", task.id, run.id));
+        let by_hand = ("UPDATE gates SET state = 'approved'; UPDATE wf_run_stages SET manual = 1".to_string(), "UPDATE wf_run_stages SET manual = 0; UPDATE gates SET state = 'pending'");
+        let cases = [
+            ("UPDATE wf_run_steps SET state = 'running'".to_string(), "UPDATE wf_run_steps SET state = 'pending'"),
+            ("UPDATE gates SET state = 'approved'".into(), "UPDATE gates SET state = 'pending'"),
+            ("INSERT INTO check_runs (id, repo, folder, name, command, approval, by, state, asked_at) VALUES ('ck-1', '/r', '/r', 'test', 'true', 'h', 'desktop', 'waiting', 'x')".into(), "DELETE FROM check_runs"),
+            ("INSERT INTO run_requests (id, task_id, settings, asked_at) VALUES ('rq-1', 'tk-1', '{}', 'x')".into(), "DELETE FROM run_requests"),
+        ];
+        for (busy, idle) in cases {
+            sql(&busy);
+            s.scrub(true);
+            assert_eq!(mark(&s), 0, "{busy}");
+            sql(idle);
+        }
+        sql(&format!("INSERT INTO plans (id, task_id, state, created_at) VALUES ('pl-1', '{}', 'running', 'x')", task.id));
+        s.scrub(true);
+        assert_eq!(mark(&s), 0, "a Plan between two steps");
+        sql("UPDATE tasks SET plan_id = 'pl-1'; UPDATE gates SET state = 'pending'");
+        s.scrub(true);
+        assert_eq!(mark(&s), SCRUBBED, "a Plan at a gate");
+        sql("UPDATE plans SET state = 'done'; PRAGMA application_id = 0;");
+        let execution = s.execution_create(&task.id, "s-1", None).unwrap();
+        s.scrub(true);
+        assert_eq!(mark(&s), 0, "an Execution that starts");
+        sql(&format!("UPDATE executions SET observed = 'exited' WHERE id = '{}'", execution.id));
+        s.scrub(true);
+        assert_eq!(mark(&s), SCRUBBED, "a run that waits at a gate keeps nothing away");
+        sql(&format!("{}; PRAGMA application_id = 0;", by_hand.0));
+        s.scrub(true);
+        assert_eq!(mark(&s), SCRUBBED, "nor does a stage done by hand");
+        sql(by_hand.1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Not a check: what a rewrite costs on a made-up store about the size a heavy user has (200 MB of made-up text, a quarter of
+    /// it deleted). Run by name with `--ignored --nocapture`; it needs about 700 MB of free disk.
+    #[test]
+    #[ignore = "a measurement, run by name"]
+    fn measure_the_rewrite_of_a_large_made_up_store() {
+        let d = dir("wf-scrub-measure");
+        let s = Store::open(&d).unwrap();
+        let text = "a made-up line of a report, no more than that.\n".repeat(360);
+        s.conn.lock().unwrap().execute_batch("PRAGMA secure_delete = OFF; PRAGMA application_id = 0; BEGIN;").unwrap();
+        for i in 0..12_000 {
+            s.conn.lock().unwrap().execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES (?1, 'made up', ?2, '/', 'active', 'succeeded', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')", params![format!("tk-{i}"), text]).unwrap();
+        }
+        s.conn.lock().unwrap().execute_batch("DELETE FROM tasks WHERE rowid % 4 = 0; COMMIT; PRAGMA secure_delete = ON; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        let size = std::fs::metadata(db_path(&d)).unwrap().len();
+        let asked = std::time::Instant::now();
+        // past the ceilings: what a rewrite costs is what is asked here
+        s.scrub_with(None, u64::MAX);
+        let took = asked.elapsed();
+        let after = std::fs::metadata(db_path(&d)).unwrap().len();
+        assert_eq!(mark(&s), SCRUBBED);
+        eprintln!("rewrite: {} MB to {} MB in {took:?}", size / 1_000_000, after / 1_000_000);
         let _ = std::fs::remove_dir_all(&d);
     }
 
