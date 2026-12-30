@@ -358,6 +358,10 @@ fn failed_step(t: &Tasks, d: &Path, extra: u32) -> (String, String) {
     (run, task)
 }
 
+fn sql_policy(t: &Tasks, run: &str, policy: &str) {
+    t.store.conn_for_tests().execute("UPDATE wf_runs SET snapshot = json_set(snapshot, '$.workflow.stages[0].steps[0].retry', json(?2)) WHERE id = ?1", [run, policy]).unwrap();
+}
+
 fn wait_of(attempt: u32) -> RetryWait {
     RetryWait { attempt, after: "failed".into(), at: "2027-01-01T00:00:00.000Z".into(), wait: 0 }
 }
@@ -410,10 +414,19 @@ fn a_retry_is_made_once_from_the_wait_that_fits_and_only_after_the_attempt_befor
     assert!(write(3));
     // the stop is read where the lần chạy is made: what nobody started by hand is not retried while it is on
     t.store.conn_for_tests().execute("UPDATE host_guard SET stopped_at = 'x' WHERE id = 1", []).unwrap();
-    let by_others = RetryStart { run: &run, stage: "s1", step: "a", number: 2, by: "restart:desktop", signer: &signer };
-    assert!(t.store.execution_create_as(&task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None, Some(&by_others)).is_err());
+    for by in ["rule:r1", "restart:desktop"] {
+        let by_others = RetryStart { run: &run, stage: "s1", step: "a", number: 2, by, signer: &signer };
+        assert!(t.store.execution_create_as(&task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None, Some(&by_others)).is_err(), "{by}");
+    }
     t.store.conn_for_tests().execute("UPDATE host_guard SET stopped_at = NULL WHERE id = 1", []).unwrap();
     assert_eq!(tries(), 2, "nothing was written");
+    // a policy outside its bounds in what is kept of the run is none
+    let policy = |extra: u32, wait: u32| sql_policy(&t, &run, &format!("{{\"extra\":{extra},\"wait\":{wait}}}"));
+    for (extra, wait) in [(9, 30), (2, 601), (0, 30)] {
+        policy(extra, wait);
+        assert_eq!(make(2).unwrap_err(), RETRY_SPENT, "{extra} {wait}");
+    }
+    policy(2, 30);
     make(2).unwrap();
     assert!(t.store.audit_rows().unwrap().iter().any(|r| r.kind == "wfrun.retried" && r.outcome.as_deref() == Some("restarted")));
     t.store.conn_for_tests().execute(end, [&task]).unwrap();

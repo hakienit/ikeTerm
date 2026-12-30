@@ -20,7 +20,7 @@
 //!
 //! Lock order: `sched` is taken before `starting`, always (the Plan engine's rule).
 use super::*;
-use crate::host::audit::Class;
+use crate::host::audit::{Class, Signer};
 use crate::host::graph;
 use crate::host::run_nodes::node_at;
 use crate::host::runtime::cut_text;
@@ -38,6 +38,7 @@ use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
 
 mod conditions;
+pub(super) mod retries;
 mod stage_checks;
 
 pub(super) const TASK_MAX: usize = 16 * 1024;
@@ -926,6 +927,8 @@ impl Tasks {
 
     /// One pass over a run. See the module.
     pub(super) fn engine_pass(&self, run_id: &str) {
+        // the record's key before `sched`, and only when a retry can start: its row is written inside this pass (17.5)
+        let key = self.retry_due(run_id).then(|| self.audit_signer(Class::Refused));
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         // Tests: a run a test is setting up by SQL is left alone by the engine until the test lets it go (no pass may read a half-made state)
         #[cfg(test)]
@@ -968,7 +971,7 @@ impl Tasks {
             if stages[si].state == StepState::Succeeded || stages[si].passed_over {
                 continue;
             }
-            match self.stage_pass(&root, &run, &ctx, &mut stages, si, &mut trace) {
+            match self.stage_pass(&root, &run, &ctx, &mut stages, si, &mut trace, key.as_ref()) {
                 Flow::Next => continue,
                 Flow::Wait => return,
                 Flow::Broken { going } => {
@@ -983,13 +986,18 @@ impl Tasks {
     }
 
     /// One pass over the first stage that has not succeeded.
-    fn stage_pass(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stages: &mut [RunStage], si: usize, trace: &mut RunTrace) -> Flow {
+    // the steps are walked by index: each turn writes the stage while `waited`, read before, is beside it
+    #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+    fn stage_pass(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stages: &mut [RunStage], si: usize, trace: &mut RunTrace, key: Option<&Result<Signer, ErrorBody>>) -> Flow {
         let Some(def) = ctx.workflow.stages.iter().find(|s| s.id == stages[si].id) else {
             return self.stage_fail(root, run, stages, si, StepState::Failed, "the stage is not in the workflow");
         };
-        // Where each step stands is what the Task made for it says. A step that has ended is not read again.
+        // the waits there were when the pass began: the one that writes a wait never starts it (17.5)
+        let waited: Vec<bool> = stages[si].steps.iter().map(|p| p.retry.is_some()).collect();
+        // Where each step stands is what the Task made for it says. A step that has ended is not read again, nor one that waits to be tried
+        // again: it stays `running`, whatever its Task says.
         for pi in 0..stages[si].steps.len() {
-            if ended(stages[si].steps[pi].state) {
+            if ended(stages[si].steps[pi].state) || waited[pi] {
                 continue;
             }
             let Some(t) = stages[si].steps[pi].task.as_deref().and_then(|id| self.task(id).ok()) else { continue };
@@ -999,9 +1007,7 @@ impl Tasks {
             }
             let now = of_task(&t);
             if now != stages[si].steps[pi].state {
-                let (sid, pid) = (stages[si].id.clone(), stages[si].steps[pi].id.clone());
-                self.set_at(root, run, &sid, Some(&pid), now, None);
-                stages[si].steps[pi].state = now;
+                self.step_now(root, run, ctx, &mut stages[si], pi, now, &t.id);
             }
         }
         if def.mode == StageMode::Manual {
@@ -1022,38 +1028,60 @@ impl Tasks {
                 }
             }
         }
+        // 17.6: a wait that no retry comes of
+        for pi in 0..stages[si].steps.len() {
+            if stages[si].steps[pi].retry.is_some()
+                && let retries::Clock::Over(note) = self.retry_now(&run.id, &stages[si].id, &stages[si].steps[pi].id)
+            {
+                self.end_wait(root, run, &mut stages[si], pi, &note);
+            }
+        }
         let mut broken = stages[si].steps.iter().any(|p| matches!(p.state, StepState::Failed | StepState::Cancelled | StepState::Skipped));
         if !broken {
             if let Err(flow) = self.enter_stage(root, run, stages, si, def) {
                 return flow;
             }
             let prev = conditions::ran_before(stages, si).map_or_else(|| "(nothing: this is the first stage)".to_string(), |before| self.prev_for(before, ctx));
-            let mut going = stages[si].steps.iter().filter(|p| p.state == StepState::Running).count();
+            // a step that waits holds no place (AC43)
+            let mut going = stages[si].steps.iter().filter(|p| p.state == StepState::Running && p.retry.is_none()).count();
             let may = may_start(&ctx.workflow, stages, si, going >= ctx.max_parallel);
             for pi in 0..stages[si].steps.len() {
-                // which steps may start is the graph's to say; how many go at once is the run's
-                if stages[si].steps[pi].state != StepState::Pending || going >= ctx.max_parallel || !may.contains(&format!("{}:{}", stages[si].id, stages[si].steps[pi].id)) {
+                if going >= ctx.max_parallel {
+                    break;
+                }
+                // a wait starts when its clock says so, in a pass that came with the record's key; which of the others may start is the
+                // graph's to say. How many go at once is the run's
+                let (again, ready) = match &stages[si].steps[pi] {
+                    p if p.retry.is_some() => (key, waited[pi] && key.is_some() && matches!(self.retry_now(&run.id, &stages[si].id, &p.id), retries::Clock::Start)),
+                    p => (None, p.state == StepState::Pending && may.contains(&format!("{}:{}", stages[si].id, p.id))),
+                };
+                if !ready {
                     continue;
                 }
                 let Some(sdef) = def.steps.iter().find(|p| p.id == stages[si].steps[pi].id) else { continue };
                 let (sid, pid) = (stages[si].id.clone(), stages[si].steps[pi].id.clone());
-                match self.launch_step(root, run, ctx, &stages[si], &stages[si].steps[pi], &sdef.task, &prev) {
+                match self.launch_step(root, run, ctx, &stages[si], &stages[si].steps[pi], &sdef.task, &prev, again) {
                     Launch::Started => {
                         going += 1;
+                        stages[si].steps[pi].retry = None;
+                        self.retry_forget(&run.id, &sid, &pid);
                         self.set_at(root, run, &sid, Some(&pid), StepState::Running, None);
                         stages[si].steps[pi].state = StepState::Running;
                         // a run that ended before this was read stops the pass as well: no new step after a failure
                         if let Ok(Some(t)) = self.store.task_of_run_step(&run.id, &sid, &pid, stages[si].round)
                             && matches!(t.observed, TaskObserved::Failed | TaskObserved::Cancelled)
                         {
-                            let now = of_task(&t);
-                            self.set_at(root, run, &sid, Some(&pid), now, None);
-                            stages[si].steps[pi].state = now;
-                            broken = true;
-                            break;
+                            self.step_now(root, run, ctx, &mut stages[si], pi, of_task(&t), &t.id);
+                            if stages[si].steps[pi].retry.is_none() {
+                                broken = true;
+                                break;
+                            }
+                            going -= 1;
                         }
                     }
                     Launch::Failed(why) => {
+                        stages[si].steps[pi].retry = None;
+                        self.retry_forget(&run.id, &sid, &pid);
                         self.set_at(root, run, &sid, Some(&pid), StepState::Failed, Some(&why));
                         stages[si].steps[pi].state = StepState::Failed;
                         broken = true;
@@ -1066,7 +1094,12 @@ impl Tasks {
         }
         if broken {
             let sid = stages[si].id.clone();
+            // AC64: a step beside one that has failed for good is not tried again
             for pi in 0..stages[si].steps.len() {
+                if stages[si].steps[pi].retry.is_some() {
+                    let note = tr("Không thử lại nữa: một bước khác của giai đoạn đã hỏng.", "Not tried again: another step of the stage has failed.");
+                    self.end_wait(root, run, &mut stages[si], pi, &note);
+                }
                 if stages[si].steps[pi].state == StepState::Pending {
                     let pid = stages[si].steps[pi].id.clone();
                     self.set_at(root, run, &sid, Some(&pid), StepState::Skipped, Some("an earlier step did not go through"));
@@ -1089,6 +1122,30 @@ impl Tasks {
         }
         let _ = self.store.wfrun_trace_set(&run.id, trace);
         Flow::Wait
+    }
+
+    /// The Task of a step says it stands elsewhere than the step does. One that failed may wait to be tried again in place of failing.
+    #[allow(clippy::too_many_arguments)]
+    fn step_now(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &mut RunStage, pi: usize, now: StepState, task: &str) {
+        let sid = stage.id.clone();
+        let mut note = None;
+        if now == StepState::Failed {
+            match self.wait_to_retry(root, run, ctx, &sid, &mut stage.steps[pi], task) {
+                Ok(()) => return,
+                Err(why) => note = why,
+            }
+        }
+        self.set_at(root, run, &sid, Some(&stage.steps[pi].id), now, note.as_deref());
+        stage.steps[pi].state = now;
+    }
+
+    /// A wait ends with no retry: the step has failed.
+    fn end_wait(&self, root: &Task, run: &WorkflowRun, stage: &mut RunStage, pi: usize, note: &str) {
+        let (sid, pid) = (stage.id.clone(), stage.steps[pi].id.clone());
+        self.retry_forget(&run.id, &sid, &pid);
+        self.set_at(root, run, &sid, Some(&pid), StepState::Failed, Some(note));
+        stage.steps[pi].state = StepState::Failed;
+        stage.steps[pi].retry = None;
     }
 
     /// The stage may start when the last stage that ran lets it (its `after_result` gates), and then its condition, if it has one: it is
@@ -1172,7 +1229,7 @@ impl Tasks {
             Some(t) if !ctx.retry.contains(&t.id) && t.observed != TaskObserved::New => t,
             _ => {
                 let text = steprun::fix_text(&stages[si].name, round, blocking, &ctx.task, &ctx.ticket);
-                return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "") {
+                return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "", None) {
                     Launch::Started | Launch::Wait => Flow::Wait,
                     Launch::Failed(why) => self.stage_fail(root, run, stages, si, StepState::Failed, &why),
                 };
@@ -1439,16 +1496,16 @@ impl Tasks {
 
     /// Starts a step: makes its Task (once for a round), with the prompt built here, and runs it.
     #[allow(clippy::too_many_arguments)]
-    fn launch_step(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step: &RunStep, task_text: &str, prev: &str) -> Launch {
+    fn launch_step(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step: &RunStep, task_text: &str, prev: &str, again: Option<&Result<Signer, ErrorBody>>) -> Launch {
         let filled = steprun::fill(task_text, &ctx.task, &ctx.ticket, prev);
         // after a fix the steps look again, and are told so
         let extra = if stage.round > 0 { format!("This is round {} of this stage. The fixer changed the work after the round before: check it again.", stage.round + 1) } else { String::new() };
-        self.launch_task(root, run, ctx, stage, &step.id, &step.role, &filled, &extra)
+        self.launch_task(root, run, ctx, stage, &step.id, &step.role, &filled, &extra, again)
     }
 
     /// Makes and runs the Task of a step, or of the fixer (`FIXER`), for the round the stage is in. A Task made already is not made again.
     #[allow(clippy::too_many_arguments)]
-    fn launch_task(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step_id: &str, role_id: &str, task_text: &str, extra: &str) -> Launch {
+    fn launch_task(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step_id: &str, role_id: &str, task_text: &str, extra: &str, again: Option<&Result<Signer, ErrorBody>>) -> Launch {
         // before a step's Task is made: a refused step makes no row of `tasks` or `executions` (G6)
         if let Err(e) = self.item_start_refusal(&root.id) {
             return Launch::Failed(cut_text(&e.message, NOTE_MAX));
@@ -1504,7 +1561,30 @@ impl Tasks {
         }
         let mut start = composed.unwrap_or_else(|| ctx.step_start(&child.id, role_id));
         start.task = child.id.clone();
-        let started = self.start_run(&start, &ctx.runtime, Purpose::Step, Some(pin));
+        // a step with a policy is followed from its first attempt; a retry says what it is (17.5)
+        let mut step = StepStart { track: retries::policy(&ctx.workflow, &stage.id, step_id).is_some(), retry: None };
+        // who a retry is made by; declared here, so the start below can borrow it
+        let by;
+        if let Some(key) = again {
+            // while the record cannot be kept a retry is refused, as "Chạy tiếp" is
+            let signer = match key {
+                Ok(s) => s,
+                Err(e) => return Launch::Failed(cut_text(&e.message, NOTE_MAX)),
+            };
+            let before = self.store.executions_of(&child.id).and_then(|mut all| all.pop().ok_or_else(|| "the step has no run to try again".to_string()));
+            let before = match before.and_then(|e| self.store.execution_retry(&e.id).map(|n| (e.fenced, n.unwrap_or(0)))) {
+                Ok(found) => found,
+                Err(e) => return Launch::Failed(cut_text(&e, NOTE_MAX)),
+            };
+            by = self.acts_by(&run.id, &run.decided_by);
+            let must_fence = match self.retry_fence(before.0, &by) {
+                Ok(must) => must,
+                Err(why) => return Launch::Failed(why),
+            };
+            let at = RetryStart { run: &run.id, stage: &stage.id, step: step_id, number: before.1.saturating_add(1), by: &by, signer };
+            step.retry = Some(Again { at, must_fence });
+        }
+        let started = self.start_step(&start, &ctx.runtime, Purpose::Step, Some(pin), step);
         // V1-7: the kill switch's refusal is a wait and not a failure (the sweep ends the run, or re-arm goes on with it); a refusal because the
         // state could not be read is a wait too, with a delayed kick. Read before the text is cut.
         let cause = started.as_ref().err().and_then(|e| stop_cause(&e.message));
@@ -1527,6 +1607,8 @@ impl Tasks {
                 self.kick_later(&run.id);
                 Launch::Wait
             }
+            (Err(e), None) if e.message == RETRY_UNSURE => Launch::Failed(retries::not_sure()),
+            (Err(e), None) if e.message == RETRY_SPENT => Launch::Failed(retries::run_spent()),
             (Err(e), None) => Launch::Failed(cut_text(&e.message, NOTE_MAX)),
         }
     }

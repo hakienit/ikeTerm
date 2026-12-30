@@ -1081,14 +1081,16 @@ mod tests {
         // purpose together with the stop check on its path. `host/runtime/mod.rs` is left out: its one `.start(` is the registry handing a
         // started run to its adapter, below the check (`registry.start(` in tasks.rs is the caller that counts).
         let at = |list: &[(&str, usize)]| list.iter().map(|(p, n)| (p.to_string(), *n)).collect::<Vec<_>>();
-        let pinned: [(&str, Vec<(String, usize)>); 17] = [
+        let pinned: [(&str, Vec<(String, usize)>); 18] = [
             ("wfrun_start_by", at(&[("host/tasks/api.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/phone_ops.rs", 1)])),
             ("wfrun_start_with", at(&[("host/tasks/engine.rs", 1), ("host/tasks/reactions.rs", 1)])),
             // V2-1 (AC36): the monitor rule's start calls `wfrun_start_in` itself, to pass the content it was approved on
             ("wfrun_start_in", at(&[("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2), ("host/tasks/monitors.rs", 1)])),
             ("wfrun_start_item", at(&[("host/server.rs", 1)])),
             // V3-4: a Plan's step calls the body itself, for the typed hold
-            ("start_run", at(&[("host/tasks.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/orchestrator.rs", 1), ("host/tasks/subtask.rs", 1)])),
+            ("start_run", at(&[("host/tasks.rs", 1), ("host/tasks/orchestrator.rs", 1), ("host/tasks/subtask.rs", 1)])),
+            // V5-7: `start_run`'s own body, and a step of a run, which says its retry: the stop is read again by the write that makes one
+            ("start_step", at(&[("host/tasks.rs", 1), ("host/tasks/engine.rs", 1)])),
             (".start", at(&[("host/tasks.rs", 1)])),
             // V3-4: the body of a start of a runtime, and the one way to a stored request. A request at its turn starts through the body too, and
             // the stop is read again by the write that takes it (below)

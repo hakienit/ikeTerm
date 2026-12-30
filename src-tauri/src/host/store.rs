@@ -930,7 +930,6 @@ pub(in crate::host) const RETRY_UNSURE: &str = "it is not confirmed that the att
 pub(in crate::host) const RETRY_SPENT: &str = "there is no retry left";
 
 /// What a retry is made with (17.3). `number`: which automatic retry of the step it is, from 1. `by`: who the start counts as.
-#[allow(dead_code)] // the engine's
 pub(in crate::host) struct RetryStart<'a> {
     pub run: &'a str,
     pub stage: &'a str,
@@ -946,7 +945,7 @@ fn policy_of(c: &Connection, run: &str, stage: &str, step: &str) -> Result<Optio
     let of = |text: String| {
         let mut kept: serde_json::Value = serde_json::from_str(&text).ok()?;
         let workflow: Workflow = serde_json::from_value(kept.get_mut("workflow")?.take()).ok()?;
-        workflow.stages.into_iter().find(|s| s.id == stage)?.steps.into_iter().find(|p| p.id == step)?.retry
+        workflow.stages.into_iter().find(|s| s.id == stage)?.steps.into_iter().find(|p| p.id == step)?.retry.filter(crate::host::workflow::retry_fits)
     };
     Ok(snapshot.and_then(of))
 }
@@ -2183,7 +2182,6 @@ impl Store {
 
     /// Writes the wait of a step, only while the run and the step are `running`, the newest lần chạy is the one before `w.attempt` and the
     /// run has a retry left, those that wait counted. `false`: nothing was written. `w.wait` is not kept: the policy has it.
-    #[allow(dead_code)] // the engine's
     pub(in crate::host) fn wfstep_wait(&self, run: &str, stage: &str, step: &str, w: &RetryWait) -> Result<bool, String> {
         let kept = serde_json::json!({ "attempt": w.attempt, "after": w.after, "at": w.at }).to_string();
         let sql = format!(
@@ -2196,8 +2194,18 @@ impl Store {
         self.conn.lock().unwrap().execute(&sql, params![run, stage, step, kept, w.attempt]).map(|n| n == 1).map_err(db_err)
     }
 
+    /// Which automatic retry this lần chạy is; `None` for a start that somebody or a run made.
+    /// Whether the run has gone on after a restart of the host (17.7).
+    pub(in crate::host) fn run_restarted(&self, run: &str) -> Result<bool, String> {
+        self.conn.lock().unwrap().query_row("SELECT restarted FROM wf_runs WHERE id = ?1", [run], |r| r.get(0)).map_err(db_err)
+    }
+
+    pub(in crate::host) fn execution_retry(&self, id: &str) -> Result<Option<u32>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT retry FROM executions WHERE id = ?1", [id], |r| r.get(0)).optional().map(Option::flatten).map_err(db_err)
+    }
+
     /// The host has confirmed that everything that descends from this lần chạy has ended.
-    #[allow(dead_code)] // the engine's
     pub(in crate::host) fn execution_gone_set(&self, id: &str) -> Result<(), String> {
         self.conn.lock().unwrap().execute("UPDATE executions SET gone = 1 WHERE id = ?1", [id]).map(drop).map_err(db_err)
     }

@@ -208,7 +208,7 @@ impl Tasks {
             Some(t) if t.observed != TaskObserved::New => t,
             none_or_new => {
                 let round = RunStage { round: number, ..stages[si].clone() };
-                let launched = self.launch_task(root, run, ctx, &round, CHECK_FIXER, role, text, "");
+                let launched = self.launch_task(root, run, ctx, &round, CHECK_FIXER, role, text, "", None);
                 // the stage has one check fixer more to show
                 if none_or_new.is_none() && matches!(self.store.task_of_run_step(&run.id, &sid, CHECK_FIXER, number), Ok(Some(_))) {
                     self.push_run(&run.id);

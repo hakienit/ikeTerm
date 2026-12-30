@@ -8,6 +8,7 @@ use crate::host::{NoObserver, RING_BYTES};
 mod condition_tests;
 mod node_tests;
 mod record_tests;
+mod retry_tests;
 
 const OWN: &str = "SECRET-ROLE-WORDS write code";
 

@@ -512,7 +512,7 @@ impl Tasks {
             *probed = true;
             sandbox::probe_again(self.store.dir());
         }
-        let Err(e) = self.start_run_for(&w.asked(), &w.set.runtime, Purpose::Plain, None, Some(&w), None) else { return };
+        let Err(e) = self.start_run_for(&w.asked(), &w.set.runtime, Purpose::Plain, None, Some(&w), None, StepStart::default()) else { return };
         // `hold` first: want of a place has the code of "already running". Once the row is taken an error is the run's own, and nothing of
         // what follows finds a row or an entry.
         match (e.hold, e.code) {

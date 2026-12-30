@@ -82,6 +82,8 @@ pub struct Host {
     /// not wait for them.
     asking: std::sync::atomic::AtomicUsize,
     checks_waiting: std::sync::atomic::AtomicBool,
+    /// The runs that wait to try a step again (`tasks/engine/retries.rs`).
+    retry_clocks: std::sync::atomic::AtomicUsize,
 }
 
 /// See `Host::asking`.
@@ -109,7 +111,7 @@ pub(in crate::host) fn runs_checks() -> bool {
 
 impl Host {
     pub fn new(observer: Arc<dyn Observer>, ring_cap: usize) -> Host {
-        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false), runs: std::sync::atomic::AtomicUsize::new(0), asking: Default::default(), checks_waiting: Default::default() }
+        Host { sessions: Mutex::new(HashMap::new()), observer, ring_cap, stopping: std::sync::atomic::AtomicBool::new(false), runs: std::sync::atomic::AtomicUsize::new(0), asking: Default::default(), checks_waiting: Default::default(), retry_clocks: Default::default() }
     }
 
     fn get(&self, id: &str) -> Result<Arc<Session>, ErrorBody> {
@@ -190,8 +192,8 @@ impl Host {
 
     /// True when some session is still running, or a run of a runtime is going.
     pub fn any_running(&self) -> bool {
-        // a waiting check holds an idle host, never one that is stopping: it starts none, and the row stays for the next one
-        let waiting = self.checks_waiting.load(std::sync::atomic::Ordering::Relaxed) && !self.is_stopping();
+        // a waiting check or retry holds an idle host, never one that is stopping: it starts none, and the row stays for the next one
+        let waiting = (self.checks_waiting.load(std::sync::atomic::Ordering::Relaxed) || self.retry_clocks.load(std::sync::atomic::Ordering::Relaxed) > 0) && !self.is_stopping();
         self.runs_going() > 0 || self.asking.load(std::sync::atomic::Ordering::Relaxed) > 0 || waiting || self.sessions.lock().unwrap().values().any(|s| s.observed() != Observed::Exited)
     }
 
@@ -207,6 +209,15 @@ impl Host {
     pub fn asking(self: &Arc<Self>) -> Asking {
         self.asking.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Asking(self.clone())
+    }
+
+    /// The clock of a run's retries started, or ended.
+    pub(crate) fn retry_clock(&self, started: bool) {
+        if started {
+            self.retry_clocks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            self.retry_clocks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub fn set_checks_waiting(&self, any: bool) {

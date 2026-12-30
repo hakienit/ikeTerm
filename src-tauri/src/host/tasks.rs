@@ -61,7 +61,7 @@ mod workflows;
 use agent_defs::{AgentNow, At, CtxError, KeptAgent, Reason, Refusal, StartError, StartRead};
 use engine::RunCtx;
 use orchestrator::PlanRun;
-use super::store::{AgentPin, Decider, ExecutionPatch, PinnedDef, Store};
+use super::store::{AgentPin, Decider, ExecutionPatch, PinnedDef, RetryStart, Store, RETRY_SPENT, RETRY_UNSURE, RETRY_VOID};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
 use crate::host_proto::*;
@@ -71,6 +71,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
+
+/// What the start of a step of a run adds (17.5). `track`: the step has a policy, so what its agent starts is followed, from its first
+/// attempt on. `retry`: this start is an automatic one.
+#[derive(Default)]
+struct StepStart<'a> {
+    track: bool,
+    retry: Option<Again<'a>>,
+}
+
+/// What makes a start a retry, and whether the attempt before ran behind a fence that this one needs too.
+struct Again<'a> {
+    at: RetryStart<'a>,
+    must_fence: bool,
+}
+
+/// What the agent of a retry is told beside its prompt (17.4). Nothing of the failure before is quoted: it can hold an agent's words.
+const RETRY_WORDS: &str = "An earlier attempt at this step ended before it was done. It may have changed files in this folder, made commits or sent something out. Look at what is there before you go on, and do not do again what is done.";
 
 /// What a run of a runtime is for (see `start_run`).
 #[derive(Clone, Copy, PartialEq)]
@@ -94,6 +111,8 @@ pub struct Tasks {
     starting: Mutex<()>,
     /// The runtimes an Execution can be run on (Phase 2).
     registry: Registry,
+    /// The steps that wait to be tried again, and their clocks (V5-7).
+    retries: engine::retries::Retries,
     /// The runs of a runtime that are going, by Execution id, to cancel them. A terminal run is a host session and is not here.
     runs: Mutex<HashMap<String, Arc<dyn RunHandle>>>,
     /// The Executions that are running to propose a Plan. Only memory: a host that restarts loses such a run, and with it the Plan.
@@ -276,7 +295,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), records: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), check_work: Default::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), records: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), check_work: Default::default(), retries: Default::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -523,7 +542,7 @@ impl Tasks {
         Self::session_fits(a)?;
         match a.runtime.as_deref() {
             None | Some("terminal") => self.start_terminal(a).map(|execution| Started::Run { execution: Box::new(execution) }),
-            Some(runtime) => self.start_run_for(a, runtime, Purpose::Plain, None, None, asker.filter(|_| a.can_wait)).map_err(ErrorBody::from),
+            Some(runtime) => self.start_run_for(a, runtime, Purpose::Plain, None, None, asker.filter(|_| a.can_wait), StepStart::default()).map_err(ErrorBody::from),
         }
     }
 
@@ -774,15 +793,21 @@ impl Tasks {
     /// The Task of a run step has a run link and must come with one (AC76); a start that names no Role passes none. With a definition, the Grant's
     /// own allowed tools are cut back to the request's (`ceiling::after_grant`), the Execution records the pair, and the process is built `pinned`.
     fn start_run(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>) -> Result<Execution, StartError> {
+        self.start_step(a, runtime, purpose, agent, StepStart::default())
+    }
+
+    /// `start_run` for a step of a run, which has its retry and its fence to say.
+    fn start_step(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>, step: StepStart) -> Result<Execution, StartError> {
         // a step, a proposal and an approved sub-task never wait (V3-4)
-        match self.start_run_for(a, runtime, purpose, agent, None, None)? {
+        match self.start_run_for(a, runtime, purpose, agent, None, None, step)? {
             Started::Run { execution } => Ok(*execution),
             Started::Waits { .. } => Err(StartError::no_place(self.store.run_limit().ok().flatten().unwrap_or_default())),
         }
     }
 
     /// The body of `start_run`. `request` is a stored start at its turn (`places.rs`); `asker` lets a start with no place be stored as one.
-    fn start_run_for(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>, request: Option<&places::Waited>, asker: Option<&ItemDecider>) -> Result<Started, StartError> {
+    #[allow(clippy::too_many_arguments)]
+    fn start_run_for(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>, request: Option<&places::Waited>, asker: Option<&ItemDecider>, step: StepStart) -> Result<Started, StartError> {
         let mode = a.mode.unwrap_or(RunMode::Headless);
         if mode == RunMode::Terminal {
             return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive").into());
@@ -820,7 +845,7 @@ impl Tasks {
             _ => None,
         };
         let _one_at_a_time = self.starting.lock().unwrap();
-        let must_fence = request.map(|w| self.request_check(w)).transpose()?.unwrap_or(false);
+        let must_fence = request.map(|w| self.request_check(w)).transpose()?.unwrap_or(false) || step.retry.as_ref().is_some_and(|r| r.must_fence);
         let taking = request.map(|w| w.row.id.as_str());
         let task = self.startable(&a.task, taking)?;
         // a step of a run is started with what the run was built from, and never without it
@@ -883,12 +908,14 @@ impl Tasks {
         if let Some(hook) = self.places.before_take.lock().unwrap_or_else(|e| e.into_inner()).take() {
             hook();
         }
-        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s)), taking, None) {
+        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s)), taking, step.retry.as_ref().map(|r| &r.at)) {
             Ok(e) => e,
             Err(m) if m == crate::host::store::places::TAKE_STOPPED => return Err(places::off("stopped")),
             Err(m) if m == crate::host::store::places::TAKE_GONE => return Err(places::off("gone")),
             // a hold: the pass of the run or Plan waits, and the one the end asks for says what becomes of the step
-            Err(m) if m == crate::host::store::places::STEP_UNREAD => return Err(places::later()),
+            // so is a wait that is not there any more: the pass that comes reads what stands there
+            Err(m) if m == crate::host::store::places::STEP_UNREAD || m == RETRY_VOID => return Err(places::later()),
+            Err(m) if m == RETRY_UNSURE || m == RETRY_SPENT => return Err(err(ErrorCode::InvalidArgs, m).into()),
             Err(m) if m == crate::host::store::DEF_CHANGED => {
                 let r = Refusal::changed(agent.map(|p| p.role.as_str()));
                 self.refusal_event(&r, "", Self::run_decider(&task).unwrap_or(""));
@@ -898,6 +925,9 @@ impl Tasks {
         };
         if let Some((_, s)) = &checked {
             self.audit_flush(s);
+        }
+        if let Some(r) = &step.retry {
+            self.audit_flush(r.at.signer);
         }
         if let Some(id) = taking {
             self.place_forget(&places::Of::Request(id.to_string()));
@@ -946,6 +976,7 @@ impl Tasks {
         req.mcp_config = a.mcp_config.clone();
         req.pinned = def.is_some();
         req.must_fence = must_fence;
+        req.track = step.track;
         // every headless run reads the notes kept for its repo (IKE-242)
         if mode == RunMode::Headless {
             req.notes = self.notes_for(&req.cwd);
@@ -975,6 +1006,11 @@ impl Tasks {
         if let Some((offer, words)) = offer {
             req.append_system_prompt = Some(words.into());
             self.offers.lock().unwrap().insert(e.id.clone(), offer);
+        }
+        // after the words for sub-tasks when there are any; never in the prompt, which the panel shows
+        if step.retry.is_some() {
+            let words = req.append_system_prompt.take().map_or_else(|| RETRY_WORDS.to_string(), |said| format!("{said}\n\n{RETRY_WORDS}"));
+            req.append_system_prompt = Some(words);
         }
         let bridge = Arc::new(Bridge { tasks: self.me.clone(), execution: e.id.clone(), done: AtomicBool::new(false), record: record.clone() });
         match self.registry.start(runtime, req, bridge.clone()) {

@@ -168,12 +168,17 @@ pub fn retries_ok(stages: &[Stage]) -> Result<(), String> {
             if s.mode == StageMode::Manual {
                 return refuse("giai đoạn làm tay không tự thử lại", "a manual stage tries nothing again");
             }
-            if !(1..=RETRY_EXTRA_MAX).contains(&retry.extra) || retry.wait > RETRY_WAIT_MAX {
+            if !retry_fits(&retry) {
                 return refuse("tự thử lại thêm từ 1 đến 3 lần, chờ từ 0 đến 600 giây", "a step is tried again 1 to 3 times more, after 0 to 600 seconds");
             }
         }
     }
     Ok(())
+}
+
+/// Whether a policy is inside its bounds. One read from what is kept of a run is asked this again: outside them it is no policy.
+pub(in crate::host) fn retry_fits(retry: &Retry) -> bool {
+    (1..=RETRY_EXTRA_MAX).contains(&retry.extra) && retry.wait <= RETRY_WAIT_MAX
 }
 
 const RETRY_EXTRA_MAX: u32 = 3;
