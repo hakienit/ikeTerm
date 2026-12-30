@@ -73,7 +73,21 @@ pub fn write_host_info(dir: &Path, info: &HostInfo) -> std::io::Result<()> {
     f.write_all(&text)?;
     f.sync_all()?;
     drop(f);
-    std::fs::rename(&tmp, host_info_path(dir))
+    rename_over(&tmp, &host_info_path(dir))
+}
+
+/// On Windows a file just written can be open in another program for a moment (a virus scanner, an indexer), and its rename is then refused:
+/// asked again for half a second, so that a host does not fail to start over it.
+pub(crate) fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION
+            Err(e) if cfg!(windows) && tries < 20 && matches!(e.raw_os_error(), Some(5 | 32)) => tries += 1,
+            done => return done,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
 }
 
 /// `None` when the file is missing or not a `HostInfo`: either way there is no host to trust.
