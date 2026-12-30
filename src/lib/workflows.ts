@@ -1,6 +1,6 @@
 // Workflows the ikeTerm host owns and runs (Phase 4, docs/p4-workflow-spec.md): their shapes on the page, what the Desktop sends the host
 // (its Framework, once; the arguments of a run), and what the page reads from a run. Pure code: src/lib/workflows.check.ts runs it under node.
-import { cleanRetry, hasRetry } from "./retry.ts";
+import { cleanRetry, hasRetry, type RetryWait } from "./retry.ts";
 import { clearName, nameKey, nameProblems, workflowProblems, type Binding, type Framework, type FrameworkWorkflow, type Role } from "./framework.ts";
 import { pushOpen } from "./pushGate.ts";
 import type { Tr } from "./automaticStop.ts";
@@ -23,7 +23,8 @@ export function stateLook<S extends string>(state: string, labels: Record<S, str
 export type RunTrace = { branch?: string; commit?: string; mr?: string; liveTest?: "pass" | "fail"; report?: string };
 
 /** `task` is the Task made for the step in the stage's current round, none until it starts (and none for a step of a manual stage). */
-export type RunStep = { id: string; role: string; task?: string; state: StepState; note?: string };
+/** `retry`: it failed and waits to run again; its `state` stays `running` (17.8). */
+export type RunStep = { id: string; role: string; task?: string; state: StepState; note?: string; retry?: RetryWait };
 
 /** A Task of a stage's fix loop that is not one of its `steps`: a step of a round before, or a fixer (`step` is `.fix`). `round` counts from 0. */
 export type LoopTask = { step: string; round: number; task: string };

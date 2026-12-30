@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { shownNote } from "@/lib/condition";
 import type { Extension, ExtPermissions } from "@/lib/extensions";
 import { ChevronRight, LoaderCircle, Plus } from "lucide-react";
+import { RetryCountdown } from "@/components/RetryCountdown";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -314,9 +315,17 @@ export function WorkflowRunsView({
           <div className="border-t px-2.5 py-1.5">
             {s.steps.map((p) => (
               <div key={p.id} className="flex items-baseline gap-2 py-1 text-xs">
-                <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[stepLook(p.state).tone])} />
+                <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[p.retry ? "outline" : stepLook(p.state).tone])} />
                 <span className="min-w-28 font-medium">{roleName(p.role)}</span>
-                <span className="flex-1 text-muted-foreground">{shownNote(p.note) ?? tr(stepLook(p.state).label)}</span>
+                <span className="flex-1 text-muted-foreground">
+                  {p.retry ? (
+                    <>
+                      {tr("Chờ thử lại")} · <RetryCountdown retry={p.retry} />
+                    </>
+                  ) : (
+                    (shownNote(p.note) ?? tr(stepLook(p.state).label))
+                  )}
+                </span>
                 {records && p.task && <RecordButton what={roleName(p.role)} id={p.task} onOpen={(el) => openRecord(p.task!, el)} />}
               </div>
             ))}

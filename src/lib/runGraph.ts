@@ -7,6 +7,7 @@
 import type { RunCondition } from "./condition.ts";
 import type { Tr } from "./automaticStop.ts";
 import { duration } from "./checks.ts";
+import type { RetryWait } from "./retry.ts";
 
 // The page's mirror of 14.2 (`host_proto/run_nodes.rs`). A node's task texts are not in the answer: `wfrun.node_text` reads one node's.
 export type NodeKind = "agent" | "fork" | "join" | "loop" | "wait" | "check" | "approval" | "push";
@@ -31,6 +32,8 @@ export type RunNode = {
   role?: string;
   label?: string;
   max?: number;
+  /** While the state is `retry` (17.8). */
+  retry?: RetryWait;
   checks?: string[];
   steps?: { id: string; role: string }[];
   state: NodeState;
@@ -375,7 +378,8 @@ export function nodeMeta(tr: Tr, node: RunNode, roles: Readonly<Record<string, s
     node.kind === "loop" && !!node.round && !!node.max && tr("Vòng {n}/{max}", { n: node.round, max: node.max }),
     node.kind === "check" && node.checks?.join(", "),
     // the newest lần chạy's own count: `attempts` adds up every fix round, and a new round starts again at 1
-    node.kind === "agent" && !!last && last.attempt > 1 && tr("Lần {n}/{m}", { n: last.attempt, m: node.max ?? last.attempt }),
+    // `max` is there for a step with a retry policy: it counts from the first lần chạy (17.8)
+    node.kind === "agent" && !!last && (last.attempt > 1 || node.max !== undefined) && tr("Lần {n}/{m}", { n: last.attempt, m: node.max ?? last.attempt }),
     last?.outcome === "lost" && node.state !== "succeeded" && outcomeWord(tr, "lost"),
     ENDED.includes(node.state) && last?.ms !== undefined && duration(tr, last.ms),
   ]

@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/retry.check.ts
-import { cleanRetry, DEFAULT_RETRY, hasRetry, retryProblem, type Retry } from "./retry.ts";
+import { cleanRetry, countdownWord, DEFAULT_RETRY, hasRetry, onSecond, retryLine, retryProblem, secondsLeft, type Retry } from "./retry.ts";
 import { workflowProblems, type Stage } from "./framework.ts";
 import { hostImport, importable, leftHere, stayedFrom } from "./workflows.ts";
 import { fillLook, hostLine, noRetries, putArgs, putChanges, sameWorkflow, tooBig } from "./workflowPut.ts";
@@ -76,5 +76,46 @@ eq(
   'Chưa chuyển lên host vì có tự thử lại: retried. Dùng "Lưu lên host" ở từng quy trình.',
   "said",
 );
+
+// the count down of a wait (AC43)
+const at = "2026-12-30T01:00:45Z";
+const now = Date.parse("2026-12-30T01:00:00Z");
+eq(
+  [0, 500, 44_000, 45_000, 90_000].map((ms) => secondsLeft({ at, wait: 45 }, now + ms)),
+  [45, 45, 1, 0, 0],
+  "left",
+);
+eq(secondsLeft({ at, wait: 30 }, now), 30, "a clock that is behind never shows more than the wait");
+eq(secondsLeft({ at: "?", wait: 30 }, now), 0, "a time nobody can read");
+eq(
+  [600, 65, 1, 0].map((s) => countdownWord(vi, s)),
+  ["còn 10:00", "còn 01:05", "còn 00:01", "chờ tới lượt"],
+  "words",
+);
+eq(
+  (["failed", "lost"] as const).map((after) => retryLine(vi, { attempt: 2, after, at, wait: 45 })),
+  ["Tự thử lại lần 2 sau khi hỏng", "Tự thử lại lần 2 sau khi mất liên lạc"],
+  "why",
+);
+
+// one timer for all that wait, and none while nothing does
+const real = { set: globalThis.setInterval, clear: globalThis.clearInterval };
+const running = new Map<number, () => void>();
+let made = 0;
+globalThis.setInterval = ((run: () => void) => (running.set(++made, run), made)) as unknown as typeof setInterval;
+globalThis.clearInterval = ((id: number) => void running.delete(id)) as unknown as typeof clearInterval;
+let told = 0;
+eq(running.size, 0, "none before");
+const [one, two] = [onSecond(() => told++), onSecond(() => told++)];
+running.forEach((run) => run());
+eq([running.size, told], [1, 2], "one timer for both");
+one();
+eq(running.size, 1, "while one waits");
+two();
+eq(running.size, 0, "none after");
+onSecond(() => {})();
+eq([made, running.size], [2, 0], "and again");
+globalThis.setInterval = real.set;
+globalThis.clearInterval = real.clear;
 
 console.log("retry: ok");

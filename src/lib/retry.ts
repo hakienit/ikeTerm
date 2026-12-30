@@ -2,6 +2,7 @@
  * The retry policy of a step (docs/v5-run-canvas-spec.md, section 17): how many more times it runs after it failed, and after how long.
  * The host judges and runs it; this is the page's mirror of its shape. Pure: src/lib/retry.check.ts runs it under node.
  */
+import type { Tr } from "./automaticStop.ts";
 import type { Stage } from "./framework.ts";
 
 /** `extra`: further attempts, 1 to 3. `wait`: seconds before each, 0 to 600. */
@@ -25,4 +26,40 @@ export function retryProblem(stage: Stage): string | undefined {
   if (held.some((r) => !whole(r.extra, 1, MAX_EXTRA))) return "Số lần thử lại từ 1 đến 3";
   if (held.some((r) => !whole(r.wait, 0, MAX_WAIT))) return "Thời gian chờ trước khi thử lại từ 0 đến 600 giây";
   return undefined;
+}
+
+// a step of a run that waits (17.8, 17.9)
+
+/** `attempt`: the lần chạy that comes; `at`: when it is due. */
+export type RetryWait = { attempt: number; after: "failed" | "lost"; at: string; wait: number };
+
+/** Whole seconds until it is due: never more than the policy's wait, whatever this computer's clock says, and 0 for a time that is over. */
+export function secondsLeft(r: Pick<RetryWait, "at" | "wait">, now: number): number {
+  const left = Math.ceil((Date.parse(r.at) - now) / 1000);
+  return left > 0 ? Math.min(left, r.wait) : 0;
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+/** "còn mm:ss"; once the time is over the step only waits for a place among the runs. */
+export const countdownWord = (tr: Tr, left: number): string =>
+  left > 0 ? tr("còn {time}", { time: `${two(Math.floor(left / 60))}:${two(left % 60)}` }) : tr("chờ tới lượt");
+
+export const retryLine = (tr: Tr, r: RetryWait): string =>
+  r.after === "lost"
+    ? tr("Tự thử lại lần {attempt} sau khi mất liên lạc", { attempt: r.attempt })
+    : tr("Tự thử lại lần {attempt} sau khi hỏng", { attempt: r.attempt });
+
+const listeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | undefined;
+
+/** Calls `listener` each second until the answer is called. One timer for all of them, and none when there is none. */
+export function onSecond(listener: () => void): () => void {
+  listeners.add(listener);
+  timer ??= setInterval(() => listeners.forEach((f) => f()), 1000);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size) return;
+    clearInterval(timer);
+    timer = undefined;
+  };
 }

@@ -4222,4 +4222,8 @@ export const en: Record<string, string> = {
     'Not moved to the host because of retries: {names}. Use "Save to host" on each of these workflows.',
   "Tab Claude không tự thử lại bước hỏng. Muốn tự thử lại, hãy chạy trên host.":
     "A Claude tab does not run a failed step again. To have it tried again, run it on the host.",
+  "còn {time}": "{time} left",
+  "chờ tới lượt": "waiting for its turn",
+  "Tự thử lại lần {attempt} sau khi hỏng": "Run {attempt} starts by itself after it failed",
+  "Tự thử lại lần {attempt} sau khi mất liên lạc": "Run {attempt} starts by itself after contact was lost",
 };

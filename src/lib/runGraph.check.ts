@@ -415,9 +415,17 @@ eq(inView({ ...box, x: 500 }, seen, 600, 400), { x: 300 - 600, y: 0, zoom: 1 }, 
 
 // the line under a node
 const said = (node: Partial<RunNode>) => nodeMeta((k, p) => `${k}${p ? JSON.stringify(p) : ""}`, { ...n("x"), ...node }, { fix: "Sửa lỗi" });
-const tried = (outcome: "succeeded" | "lost", ms?: number, attempt = 1, round = 0) => ({ execution: "e", round, attempt, outcome, startedAt: "", ms });
+const tried = (outcome: "succeeded" | "lost" | "failed", ms?: number, attempt = 1, round = 0) => ({
+  execution: "e",
+  round,
+  attempt,
+  outcome,
+  startedAt: "",
+  ms,
+});
 eq(said({ state: "succeeded", attempts: 1, tries: [tried("succeeded", 41000)] }), '{n} giây{"n":41}', "one attempt: its duration only");
 eq(said({ state: "running", attempts: 2, tries: [tried("lost"), tried("succeeded", 41000, 2)] }), 'Lần {n}/{m}{"n":2,"m":2}', "no duration until it ended");
+eq(said({ state: "retry", attempts: 1, max: 3, tries: [tried("failed", 41000)] }), 'Lần {n}/{m}{"n":1,"m":3}', "a step with a policy counts from the first");
 eq(said({ state: "failed", attempts: 2, max: 3, tries: [tried("lost", undefined, 2)] }), 'Lần {n}/{m}{"n":2,"m":3} · Mất liên lạc', "lost is said");
 eq(said({ state: "running", attempts: 2, tries: [tried("succeeded"), tried("succeeded", undefined, 1, 1)] }), "", "a new fix round counts from 1");
 eq(said({ kind: "loop", role: "fix", round: 1, max: 3 }), 'Sửa lỗi · Vòng {n}/{max}{"n":1,"max":3}', "a loop: its fixer and round");

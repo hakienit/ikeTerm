@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { callsTo, installTauri, type Fake } from "./mock";
 
-// V5-7 (IKE-506): the retry policy of a step on the page (docs/v5-run-canvas-spec.md, section 17: AC29, AC39 and P1). The mocked host
+// V5-7 (IKE-506): the retry policy of a step on the page (docs/v5-run-canvas-spec.md, section 17: AC29, AC39, AC43, AC52 and P1). The mocked host
 // answers in the shapes of 17.8; that it tries a step again, refuses a policy and counts the nodes are Rust's to test.
 
 const HINT =
@@ -193,4 +193,77 @@ test("17.9: the first hand-over of the Framework leaves a workflow with a policy
     'Chưa chuyển lên host vì có tự thử lại: Ship. Dùng "Lưu lên host" ở từng quy trình.',
   );
   expect((await callsTo(page, "framework_import")).map((c) => (c.args as any).import.workflows.map((w: any) => w.id))).toEqual([["wf-2"]]);
+});
+
+// the run
+
+const NOW = "2026-12-30T01:00:00Z";
+const later = (seconds: number) => new Date(Date.parse(NOW) + seconds * 1000).toISOString();
+const waiting = (seconds: number, more: Record<string, unknown> = {}) => ({ attempt: 2, after: "failed", at: later(seconds), wait: 45, ...more });
+const attempt = { execution: "e1", round: 0, attempt: 1, outcome: "failed", startedAt: NOW, endedAt: later(5), ms: 5000, costUsd: 0.42, turns: 3 };
+
+async function openRun(page: Page, retry: object) {
+  const stages = [{ id: "s1", name: "Soát", state: "running", round: 0, manual: false, steps: [{ id: "a", role: "dev", state: "running", retry }] }];
+  const run = {
+    id: "wr-1",
+    workflowId: "wf",
+    name: "Ship it",
+    taskId: "tk-1",
+    state: "running",
+    ticket: "",
+    createdAt: NOW,
+    decidedBy: "desktop",
+    settings: { runtime: "claude" },
+    trace: {},
+    stages,
+  };
+  const node = { id: "s1:a", kind: "agent", stage: "s1", role: "dev", state: "retry", retry, attempts: 1, max: 3, tries: [attempt] };
+  await page.clock.install({ time: new Date(NOW) });
+  await page.addInitScript(() => localStorage.setItem("iketerm.agentsLayout", "list"));
+  await open(page, {
+    hostWorkflows: true,
+    wfWorkflows: [],
+    wfRuns: [run],
+    wfNodes: { "wr-1": { run: "wr-1", roles: { dev: "Dev" }, nodes: [node], edges: [] } },
+  });
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+  await view.getByTestId("run-wr-1").click();
+  return view;
+}
+const diagram = (view: Locator) => view.getByRole("group", { name: "Cách xem lần chạy" }).getByRole("button", { name: "Sơ đồ", exact: true }).click();
+
+test("AC43: while a step waits the list and the node say so with the time left, and the run stays running", async ({ page }) => {
+  const view = await openRun(page, waiting(45));
+  const stage = view.getByTestId("run-stage-s1");
+  await expect(stage).toContainText(/Chờ thử lại · còn 00:[34]\d/);
+  await expect(stage.getByText("Đang chạy", { exact: true })).toBeVisible();
+  await diagram(view);
+  const node = view.locator('.react-flow__node[data-id="s1:a"]');
+  await expect(node).toContainText("Chờ thử lại");
+  await expect(node).toContainText(/Lần 1\/3 · còn 00:[34]\d/);
+  // it counts by itself, and once the time is over it only waits for a place
+  await page.clock.fastForward(20_000);
+  await expect(node).toContainText(/còn 00:[012]\d/);
+  await page.clock.fastForward(40_000);
+  await expect(node).toContainText("chờ tới lượt");
+  await expect(node).not.toContainText("còn");
+});
+
+test("AC43: a clock behind the host's never shows more than the policy's wait", async ({ page }) => {
+  const view = await openRun(page, waiting(3600));
+  await expect(view.getByTestId("run-stage-s1")).toContainText("còn 00:45");
+});
+
+test("AC52: the panel says which lần chạy comes and why, its wait, and the cost of each and of the node", async ({ page }) => {
+  const view = await openRun(page, waiting(45, { after: "lost" }));
+  await diagram(view);
+  await view.locator('.react-flow__node[data-id="s1:a"]').press("Enter");
+  const panel = view.getByTestId("run-node-panel");
+  await expect(panel).toContainText("Tự thử lại lần 2 sau khi mất liên lạc");
+  await expect(panel).toContainText(/còn 00:[34]\d/);
+  await expect(panel).toContainText("Lần 1");
+  // once for the lần chạy, once for the node
+  await expect(panel.getByText(/0[.,]42/)).toHaveCount(2);
 });

@@ -15,6 +15,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { ArrowUp, Hourglass, ListChecks, LoaderCircle, Merge, Repeat, ShieldCheck, Split, User, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { RunNodePanel } from "@/components/RunNodePanel";
+import { RetryCountdown } from "@/components/RetryCountdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,7 +102,15 @@ function RunBox({ data: { node, name, meta, open } }: NodeProps<Node<RunData>>) 
             {look.text}
           </Badge>
           {/* "skipped" alone would read as a failure before it */}
-          <span className="truncate">{node.why === "condition" ? whyWord(tr, node.why) : meta}</span>
+          <span className="truncate">
+            {node.why === "condition" ? whyWord(tr, node.why) : meta}
+            {node.state === "retry" && node.retry && (
+              <>
+                {meta && " · "}
+                <RetryCountdown retry={node.retry} />
+              </>
+            )}
+          </span>
         </span>
       )}
       {ends}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { usd } from "@/components/HostTimelineView";
+import { RetryCountdown } from "@/components/RetryCountdown";
 import { Kept } from "@/components/RunRecord";
 import { StageChecks } from "@/components/StageChecks";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { duration } from "@/lib/checks";
+import { retryLine } from "@/lib/retry";
 import { conditionText, namesOf, resultText, type RunCondition, shownNote } from "@/lib/condition";
 import { tr } from "@/lib/i18n";
 import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
@@ -151,6 +153,14 @@ export function RunNodePanel({ hostId, run, node, condition, roles, ids, history
         </Alert>
       )}
       {reason && <p className={muted}>{reason}</p>}
+      {node.state === "retry" && node.retry && (
+        <div>
+          <p className={muted}>{retryLine(tr, node.retry)}</p>
+          <p className={muted}>
+            <RetryCountdown retry={node.retry} />
+          </p>
+        </div>
+      )}
       {loop && <p className={muted}>{loop}</p>}
       {condition && judged && (
         <Part title={tr("Điều kiện")}>
