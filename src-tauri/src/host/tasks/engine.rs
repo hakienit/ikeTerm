@@ -14,6 +14,7 @@
 //! - A stage may have a fix loop (W3): when its steps have all succeeded and some finding is a blocker or high, the fixer (a Role) gets the
 //!   findings and fixes, and the steps run again in the next round, at most `max` times; blockers left after that end the stage as
 //!   `defects_left`. A step has one Task for each round, and the fixer's Task is the step `.fix`.
+//! - What follows the steps of a stage, and in which order, is the list the graph is drawn from (`graph::tail`).
 //! - A stage may end in a gate (W3): a `stage` Gate made for the root Task, decided by the Desktop. A stage that is `manual` runs nothing: it
 //!   waits for the Desktop to say it is done (`wfrun.stage_done`).
 //!
@@ -1170,49 +1171,58 @@ impl Tasks {
             }
         }
         let _ = self.store.wfrun_trace_set(&run.id, trace);
-        // before the approval and the push gate: neither is made until every required check passed
-        if !def.checks.is_empty()
-            && let Some(flow) = self.stage_checks_pass(root, run, stages, si, def)
-        {
-            return flow;
-        }
-        // a stage with `push` ends in a push gate, which the label names; built off the pass (IKE-273)
-        if def.push {
-            let note = match self.store.gate_stage_get(&run.id, &sid) {
-                Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
-                // a push is done when its commit is on origin and nothing is going or wrong (`push_done_now`), whether or not its address cleaned
-                Ok(Some(gate)) => match (gate.state, gate.push.filter(push::push_done_now)) {
-                    (GateState::Pending, _) | (GateState::Approved, None) => return Flow::Wait,
-                    // not pushing is a normal end: the run goes on
-                    (GateState::Rejected, _) => push::NOT_PUSHED.to_string(),
-                    // the note is the address, else the pushed commit
-                    (GateState::Approved, Some(p)) => p.url.or(p.pushed).unwrap_or_default(),
-                },
-                Ok(None) if self.push_nothing(&run.id, &sid) => push::NOTHING_TO_PUSH.to_string(),
-                Ok(None) => {
-                    let said: Vec<String> = results.iter().flatten().map(|r| r.summary.clone()).collect();
-                    let label = Some(def.gate.trim()).filter(|l| !l.is_empty()).unwrap_or("Push");
-                    self.push_build_later(root, &run.id, &sid, label, push::body_of(&said, &root.prompt));
-                    return Flow::Wait;
+        // what follows the steps, in the order the graph is drawn in: the checks come before the approval and the push gate, so
+        // neither is made until every required check passed
+        for node in graph::tail(def) {
+            match node.kind {
+                // the rounds were settled before the trace was merged (`after_steps`)
+                NodeKind::Loop => {}
+                NodeKind::Check => {
+                    if let Some(flow) = self.stage_checks_pass(root, run, stages, si, def) {
+                        return flow;
+                    }
                 }
-            };
-            self.set_at(root, run, &sid, None, StepState::Succeeded, Some(&cut_text(&note, NOTE_MAX)));
-            stages[si].state = StepState::Succeeded;
-            return Flow::Next;
-        }
-        if !def.gate.trim().is_empty() {
-            match self.store.gate_ensure_stage(&root.id, &run.id, &sid, def.gate.trim(), None) {
-                Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
-                Ok((gate, made)) => {
-                    if made {
-                        self.announce_gate("gate.created", root, &gate);
-                        self.reaction(json!({ "kind": "wfrun.gate", "task": root.id, "run": run.id, "workflow": run.workflow_id, "state": run.state, "stage": sid }));
+                // a stage with `push` ends in a push gate, which the label names; built off the pass (IKE-273). The last there is
+                NodeKind::Push => {
+                    let note = match self.store.gate_stage_get(&run.id, &sid) {
+                        Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
+                        // a push is done when its commit is on origin and nothing is going or wrong (`push_done_now`), whether or not its address cleaned
+                        Ok(Some(gate)) => match (gate.state, gate.push.filter(push::push_done_now)) {
+                            (GateState::Pending, _) | (GateState::Approved, None) => return Flow::Wait,
+                            // not pushing is a normal end: the run goes on
+                            (GateState::Rejected, _) => push::NOT_PUSHED.to_string(),
+                            // the note is the address, else the pushed commit
+                            (GateState::Approved, Some(p)) => p.url.or(p.pushed).unwrap_or_default(),
+                        },
+                        Ok(None) if self.push_nothing(&run.id, &sid) => push::NOTHING_TO_PUSH.to_string(),
+                        Ok(None) => {
+                            let said: Vec<String> = results.iter().flatten().map(|r| r.summary.clone()).collect();
+                            let label = node.label.as_deref().unwrap_or("Push");
+                            self.push_build_later(root, &run.id, &sid, label, push::body_of(&said, &root.prompt));
+                            return Flow::Wait;
+                        }
+                    };
+                    self.set_at(root, run, &sid, None, StepState::Succeeded, Some(&cut_text(&note, NOTE_MAX)));
+                    stages[si].state = StepState::Succeeded;
+                    return Flow::Next;
+                }
+                NodeKind::Approval => match self.store.gate_ensure_stage(&root.id, &run.id, &sid, node.label.as_deref().unwrap_or_default(), None) {
+                    Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
+                    Ok((gate, made)) => {
+                        if made {
+                            self.announce_gate("gate.created", root, &gate);
+                            self.reaction(json!({ "kind": "wfrun.gate", "task": root.id, "run": run.id, "workflow": run.workflow_id, "state": run.state, "stage": sid }));
+                        }
+                        match gate.state {
+                            GateState::Pending => return Flow::Wait,
+                            GateState::Rejected => return self.stage_fail(root, run, stages, si, StepState::Failed, GATE_REJECTED),
+                            GateState::Approved => {}
+                        }
                     }
-                    match gate.state {
-                        GateState::Pending => return Flow::Wait,
-                        GateState::Rejected => return self.stage_fail(root, run, stages, si, StepState::Failed, GATE_REJECTED),
-                        GateState::Approved => {}
-                    }
+                },
+                // never in the list: a stage is not ended past what this code does not know
+                NodeKind::Agent | NodeKind::Fork | NodeKind::Join | NodeKind::Wait => {
+                    return self.stage_fail(root, run, stages, si, StepState::Failed, "this host cannot do what follows the steps of this stage");
                 }
             }
         }

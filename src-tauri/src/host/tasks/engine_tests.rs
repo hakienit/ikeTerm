@@ -3206,6 +3206,33 @@ fn the_rounds_for_findings_and_the_check_fixers_share_one_budget() {
 }
 
 #[test]
+fn a_stage_with_a_fix_loop_checks_and_a_push_does_them_in_that_order_and_ends_at_one_gate() {
+    let c = checked("fix-checks-push", &["test"], false);
+    let mut s = stage("s1", Arrangement::Sequence, &[("a", "dev", "work")]);
+    s.checks = vec!["test".into()];
+    s.fix_loop = Some(FixLoop { fixer: "fixer".into(), max: 2 });
+    s.gate = "Ship it?".into();
+    s.push = true;
+    c.t.store.wf_apply(&[], &[Workflow { id: "wf".into(), name: "Flow wf".into(), description: String::new(), stages: vec![s], builtin: None }]).unwrap();
+    c.findings.store(1, Ordering::SeqCst);
+    c.codes.lock().unwrap().push_back(1);
+    c.hold_checks.store(true, Ordering::SeqCst);
+    let r = c.begin("wf", "desktop");
+    // the findings are fixed before the checks are asked, and no gate is made while a check runs
+    c.wait_states(&r.id, &[("test", "running")]);
+    assert_eq!((c.step_runs(), c.seen.lock().unwrap().len(), c.t.gate_list(&GateList::default()).unwrap().len()), (2, 3, 0), "a, the fixer, a again");
+    c.hold_checks.store(false, Ordering::SeqCst);
+    // the check that did not pass goes to its fixer first; the one gate is the push's, under the stage's label
+    let gate = open_gate(&c.t, &r.task_id);
+    assert_eq!((gate.push.is_some(), gate.label.as_deref(), c.check_fixers().len()), (true, Some("Ship it?"), 1));
+    c.wait_states(&r.id, &[("test", "passed")]);
+    c.t.gate_decide(&GateDecide { id: gate.id, approve: false, ..Default::default() }, "desktop").unwrap();
+    assert_eq!(ended(&c.t, &r.id).state, WfState::Done);
+    let st = c.stage(&r.id);
+    assert_eq!((st.round, st.check_fixes.len(), st.note.as_deref(), c.t.gate_list(&GateList::default()).unwrap().len()), (1, 1, Some("not pushed"), 1));
+}
+
+#[test]
 fn what_cannot_be_fixed_fails_the_stage_with_no_fixer() {
     let c = checked("unfixable", &["test"], false);
     // a check the approved list does not have

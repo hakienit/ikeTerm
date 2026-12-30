@@ -15,7 +15,6 @@ pub fn graph_of(w: &Workflow) -> Graph {
     let mut g = Graph { id: w.id.clone(), name: w.name.clone(), description: w.description.clone(), stages, nodes: vec![], edges: vec![] };
     let mut last: Option<String> = None;
     for s in w.stages.iter().filter(|s| !s.steps.is_empty()) {
-        let node = |id: &str, kind| GraphNode { id: format!("{}:{id}", s.id), kind, stage: s.id.clone(), role: None, task: None, max: None, label: None, checks: vec![], steps: vec![] };
         let edge = |g: &mut Graph, from: &str, to: &str| g.edges.push(GraphEdge { from: from.into(), to: to.into() });
         // a node after the last one, with the edge between the two
         let then = |g: &mut Graph, last: &mut Option<String>, n: GraphNode| {
@@ -26,13 +25,13 @@ pub fn graph_of(w: &Workflow) -> Graph {
             g.nodes.push(n);
         };
         let entry = g.nodes.len();
-        let agent = |p: &WorkflowStep| GraphNode { role: Some(p.role.clone()), task: Some(p.task.clone()), ..node(&p.id, NodeKind::Agent) };
+        let agent = |p: &WorkflowStep| GraphNode { role: Some(p.role.clone()), task: Some(p.task.clone()), ..node(s, &p.id, NodeKind::Agent) };
         match (s.mode, s.arrangement) {
             // the engine reads neither the arrangement nor the fix loop of a manual stage
-            (StageMode::Manual, _) => then(&mut g, &mut last, GraphNode { steps: s.steps.clone(), ..node(".wait", NodeKind::Wait) }),
+            (StageMode::Manual, _) => then(&mut g, &mut last, GraphNode { steps: s.steps.clone(), ..node(s, ".wait", NodeKind::Wait) }),
             (StageMode::Auto, Arrangement::Sequence) => s.steps.iter().for_each(|p| then(&mut g, &mut last, agent(p))),
             (StageMode::Auto, Arrangement::Parallel) => {
-                let (fork, join) = (node(".fork", NodeKind::Fork), node(".join", NodeKind::Join));
+                let (fork, join) = (node(s, ".fork", NodeKind::Fork), node(s, ".join", NodeKind::Join));
                 then(&mut g, &mut last, fork.clone());
                 let steps: Vec<_> = s.steps.iter().map(agent).collect();
                 steps.iter().for_each(|n| edge(&mut g, &fork.id, &n.id));
@@ -42,25 +41,41 @@ pub fn graph_of(w: &Workflow) -> Graph {
                 g.nodes.push(join);
             }
         }
-        if let Some(f) = s.fix_loop.as_ref().filter(|_| s.mode == StageMode::Auto) {
-            let fix = GraphNode { role: Some(f.fixer.clone()), max: Some(f.max), ..node(".fix", NodeKind::Loop) };
-            let (from, back) = (fix.id.clone(), g.nodes.get(entry).map(|n| n.id.clone()));
-            then(&mut g, &mut last, fix);
-            if let Some(back) = back {
-                edge(&mut g, &from, &back);
+        for n in tail(s) {
+            // a fix loop goes back to where its stage begins
+            let back = g.nodes.get(entry).filter(|_| n.kind == NodeKind::Loop).map(|to| (n.id.clone(), to.id.clone()));
+            then(&mut g, &mut last, n);
+            if let Some((from, to)) = back {
+                edge(&mut g, &from, &to);
             }
-        }
-        if !s.checks.is_empty() {
-            then(&mut g, &mut last, GraphNode { checks: s.checks.clone(), ..node(".checks", NodeKind::Check) });
-        }
-        let label = Some(s.gate.trim().to_string()).filter(|l| !l.is_empty());
-        if s.push {
-            then(&mut g, &mut last, GraphNode { label, ..node(".push", NodeKind::Push) });
-        } else if label.is_some() {
-            then(&mut g, &mut last, GraphNode { label, ..node(".gate", NodeKind::Approval) });
         }
     }
     g
+}
+
+/// A node of stage `s` that holds nothing yet.
+fn node(s: &Stage, id: &str, kind: NodeKind) -> GraphNode {
+    GraphNode { id: format!("{}:{id}", s.id), kind, stage: s.id.clone(), role: None, task: None, max: None, label: None, checks: vec![], steps: vec![] }
+}
+
+/// What follows the steps of a stage, in order: its fix loop (not in a manual stage), its checks, then a push approval or an
+/// approval. The graph is drawn from this list and the engine ends a stage by it. Of the stage alone: a stage with no steps has
+/// these too, though `graph_of` draws no node for it.
+pub fn tail(s: &Stage) -> Vec<GraphNode> {
+    let mut after = vec![];
+    if let Some(f) = s.fix_loop.as_ref().filter(|_| s.mode == StageMode::Auto) {
+        after.push(GraphNode { role: Some(f.fixer.clone()), max: Some(f.max), ..node(s, ".fix", NodeKind::Loop) });
+    }
+    if !s.checks.is_empty() {
+        after.push(GraphNode { checks: s.checks.clone(), ..node(s, ".checks", NodeKind::Check) });
+    }
+    let label = Some(s.gate.trim().to_string()).filter(|l| !l.is_empty());
+    if s.push {
+        after.push(GraphNode { label, ..node(s, ".push", NodeKind::Push) });
+    } else if label.is_some() {
+        after.push(GraphNode { label, ..node(s, ".gate", NodeKind::Approval) });
+    }
+    after
 }
 
 fn short(s: &str) -> String {
@@ -408,6 +423,14 @@ mod tests {
         let mut g = graph_of(&flow(vec![before, with(StageMode::Auto, Arrangement::Sequence, &["fix"]), after]));
         g.edges.iter_mut().find(|e| e.from == "s:.fix" && e.to == "s:a").unwrap().to = "r:a".into();
         assert!(validate_graph(&g, ANY).unwrap_err().contains("a cycle outside a fix loop"));
+    }
+
+    #[test]
+    fn what_follows_the_steps_is_there_for_a_stage_with_no_step_too() {
+        let mut s = with(StageMode::Auto, Arrangement::Sequence, &["checks", "gate"]);
+        s.steps.clear();
+        let after: Vec<_> = tail(&s).into_iter().map(|n| (n.kind, n.label)).collect();
+        assert_eq!(after, [(NodeKind::Check, None), (NodeKind::Approval, Some("OK?".into()))]);
     }
 
     #[test]
