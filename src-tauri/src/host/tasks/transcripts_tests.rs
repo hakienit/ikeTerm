@@ -61,7 +61,7 @@ impl Rig {
     fn execution(&self, mode: RunMode) -> String {
         let new = NewTask { title: "a run".into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None };
         let task = self.t.store.task_create(&new, &Decider::desktop()).unwrap().id;
-        self.t.store.execution_create_as(&task, "", "fake", mode, None, None, None, None).unwrap().id
+        self.t.store.execution_create_as(&task, "", "fake", mode, None, None, None, None, None).unwrap().id
     }
 
     /// A headless run whose row says `state`; `ended`: days ago, `None` while it goes.

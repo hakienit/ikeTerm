@@ -883,7 +883,7 @@ impl Tasks {
         if let Some(hook) = self.places.before_take.lock().unwrap_or_else(|e| e.into_inner()).take() {
             hook();
         }
-        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s)), taking) {
+        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s)), taking, None) {
             Ok(e) => e,
             Err(m) if m == crate::host::store::places::TAKE_STOPPED => return Err(places::off("stopped")),
             Err(m) if m == crate::host::store::places::TAKE_GONE => return Err(places::off("gone")),

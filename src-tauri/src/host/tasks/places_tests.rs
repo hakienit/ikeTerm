@@ -1087,8 +1087,8 @@ fn a_host_that_restarts_starts_what_waits_once_and_never_sends_a_taken_request_a
     let (second, _) = r.asks("second");
     let (third, third_request) = r.asks("third");
     // the write of D5 and nothing after it
-    r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first)).unwrap();
-    let again = r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first));
+    r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first), None).unwrap();
+    let again = r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first), None);
     assert_eq!((again.unwrap_err().as_str(), r.runs_of(&taken).len()), (crate::host::store::places::TAKE_GONE, 1));
 
     let (next, held, _) = open(&r.d, "events2");
@@ -1564,7 +1564,7 @@ fn only_a_sibling_that_ended_or_was_cancelled_while_its_row_runs_holds_a_step_ba
         r.t.store.task_create_for(&new, Some(&PlanLink { plan: plan.clone(), step: key.into() }), None, &Decider::by("desktop".to_string())).unwrap().id
     };
     let (a, c) = (of("a"), of("c"));
-    let write = |task: &str| r.t.store.execution_create_as(task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None);
+    let write = |task: &str| r.t.store.execution_create_as(task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None, None);
     let held = |task: &str| write(task).err().is_some_and(|e| e == crate::host::store::places::STEP_UNREAD);
     r.t.store.step_set(&plan, "a", StepState::Running, None).unwrap();
     assert!(!held(&c), "a's row runs before its run is written");

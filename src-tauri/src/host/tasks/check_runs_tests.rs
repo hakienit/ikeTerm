@@ -1450,11 +1450,11 @@ fn a_run_whose_folder_cannot_be_read_counts_as_one_that_may_be_here() {
     let elsewhere = r.d.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     let run = hang_in(&r.t, elsewhere.to_str().unwrap());
-    sql(&r, "ALTER TABLE executions RENAME COLUMN cwd TO gone");
+    sql(&r, "ALTER TABLE executions RENAME COLUMN cwd TO cwd_away");
     let id = press(&r).id;
     r.t.checks_pass();
     assert_eq!((row(&r, &id).state.as_str(), last(&r).waits_for.as_deref(), ran(&r).len()), ("waiting", Some("run"), 0));
-    sql(&r, "ALTER TABLE executions RENAME COLUMN gone TO cwd");
+    sql(&r, "ALTER TABLE executions RENAME COLUMN cwd_away TO cwd");
     r.t.checks_pass();
     assert_eq!(row(&r, &id).state, "passed");
     over(&r, &run);

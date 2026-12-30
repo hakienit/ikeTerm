@@ -108,16 +108,7 @@ mod tests {
             (tables, before)
         };
         for opened in ["once", "again"] {
-            let s = Store::open_steps(&d, &MIGRATIONS[..44]).unwrap();
-            let run = s.wfrun_get("wr-old").unwrap().unwrap();
-            assert_eq!(run.stages.iter().map(|s| (s.condition.is_none(), s.passed_over, s.checks.len())).collect::<Vec<_>>(), vec![(true, false, 0), (true, false, 1)], "{opened}: a run from before has no condition");
-            assert_eq!(run.progress.map(|p| (p.done, p.total)), Some((1, 2)), "{opened}");
-            let flows = s.wf_workflows().unwrap();
-            assert_eq!(flows[0].stages.iter().map(|s| (s.gate.as_str(), s.checks.len(), s.condition.is_none())).collect::<Vec<_>>(), vec![("OK?", 0, true), ("", 1, true)], "{opened}");
-            let gate = s.gate_get("gt-old").unwrap().unwrap();
-            assert_eq!((gate.stage.as_deref(), gate.passed_over.len()), (Some("s1"), 0), "{opened}");
-            assert!(s.graphs().unwrap().is_empty(), "{opened}");
-            drop(s);
+            drop(Store::open_steps(&d, &MIGRATIONS[..44]).unwrap());
             let c = Connection::open(db_path(&d)).unwrap();
             assert_eq!(version(&c), (44, 44), "{opened}");
             assert_eq!(c.query_row::<i64, _, _>("SELECT COUNT(*) FROM store_floor WHERE step = 44", [], |r| r.get(0)).unwrap(), 1, "{opened}: the step ran once");
@@ -127,6 +118,16 @@ mod tests {
         assert_eq!(refused, "host.db is version 44, newer than this host knows (43): it needs a host that knows 44 steps; update ikeTerm");
         let c = Connection::open(db_path(&d)).unwrap();
         assert_eq!((version(&c), kept(&c, &tables)), ((44, 44), before), "and leaves it as it was");
+        // read as this host reads it: what it asks of a run holds the columns of every step
+        let s = Store::open(&d).unwrap();
+        let run = s.wfrun_get("wr-old").unwrap().unwrap();
+        assert_eq!(run.stages.iter().map(|s| (s.condition.is_none(), s.passed_over, s.checks.len())).collect::<Vec<_>>(), vec![(true, false, 0), (true, false, 1)], "a run from before has no condition");
+        assert_eq!(run.progress.map(|p| (p.done, p.total)), Some((1, 2)));
+        let flows = s.wf_workflows().unwrap();
+        assert_eq!(flows[0].stages.iter().map(|s| (s.gate.as_str(), s.checks.len(), s.condition.is_none())).collect::<Vec<_>>(), vec![("OK?", 0, true), ("", 1, true)]);
+        let gate = s.gate_get("gt-old").unwrap().unwrap();
+        assert_eq!((gate.stage.as_deref(), gate.passed_over.len()), (Some("s1"), 0));
+        assert!(s.graphs().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

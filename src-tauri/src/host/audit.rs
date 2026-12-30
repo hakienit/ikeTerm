@@ -27,7 +27,7 @@ const TEXT_MAX: usize = 256;
 /// The kinds of the decisions of groups A and B (9.2), and of the audit's own rows.
 pub const DECISION_KINDS: &[&str] = &[
     "item.created", "item.moved", "item.cancelled", "item.reopened", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "gate.decided",
-    "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
+    "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.retried", "wfrun.deleted", "wfrun.stage_done",
     "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided", "check_list.approved", "check_list.removed", "check_list.voided",
     "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
     "team.saved", "team.deleted", "department.saved", "department.deleted",

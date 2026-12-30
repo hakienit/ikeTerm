@@ -5,7 +5,7 @@ use super::*;
 use crate::host::audit::{KeySource, MemKeys};
 use crate::host::graph::graph_of;
 use crate::host::runtime::claude::sandbox::allow_unfenced_for_tests;
-use crate::host::store::Decider;
+use crate::host::store::{Decider, RetryStart, RETRY_SPENT, RETRY_UNSURE, RETRY_VOID};
 use crate::host::{NoObserver, RING_BYTES};
 use serde_json::json;
 use std::path::Path;
@@ -308,6 +308,192 @@ fn rules_approved_on_a_store_of_0_0_22_still_hold_after_step_44() {
     let start = WfRunStart { workflow: "wf-rule".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
     let run = t.wfrun_start_in(&start, &Decider::by(format!("rule:{}", m.id)), None, None, Some(&content)).map_err(ErrorBody::from).expect("it may start");
     wait_for("the run to end", || run_state(&t, &run.id) != crate::host_proto::RunState::Running);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 17.3: what a store made by step 44 holds reads and holds as before over step 45, and a host of 44 steps then refuses it.
+#[test]
+fn a_store_of_step_44_opens_as_it_was_and_the_host_of_44_steps_then_refuses_it() {
+    let d = std::env::temp_dir().join(format!("iketerm-graphs-step45-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    {
+        let c = rusqlite::Connection::open(crate::host::store::db_path(&d)).unwrap();
+        c.execute_batch(include_str!("../testdata/v0-0-22-store.sql")).unwrap();
+        c.execute_batch(include_str!("../testdata/v0-0-22-rules.sql")).unwrap();
+    }
+    let steps = crate::host::store::migrations();
+    drop(Store::open_steps(&d, &steps[..44]).unwrap());
+    let db = || rusqlite::Connection::open(crate::host::store::db_path(&d)).unwrap();
+    let count = |sql: &str| db().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    let (runs, tries) = (count("SELECT COUNT(*) FROM wf_runs"), count("SELECT COUNT(*) FROM executions"));
+    let s = Store::open(&d).unwrap();
+    let old = s.wfrun_get("wr-old").unwrap().unwrap();
+    assert!(old.stages.iter().flat_map(|s| &s.steps).all(|p| p.state == StepState::Succeeded && p.retry.is_none()), "{old:?}");
+    assert_eq!((count("SELECT COUNT(*) FROM wf_runs"), count("SELECT COUNT(*) FROM executions")), (runs, tries));
+    assert_eq!(count("SELECT COUNT(*) FROM wf_runs WHERE restarted != 0") + count("SELECT COUNT(*) FROM executions WHERE retry IS NOT NULL OR gone IS NOT NULL"), 0);
+    assert_eq!(count("SELECT floor FROM store_floor WHERE step = 45"), 45);
+    drop(s);
+    let err = Store::open_steps(&d, &steps[..44]).err().expect("a host of 44 steps is refused");
+    assert!(err.contains("version 45, newer than this host knows (44)"), "{err}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A run of `two` whose first step failed, set back to a step that runs under the policy `{extra, wait: 30}`: what the engine finds when it asks
+/// for a retry. Answers the run and the Task of the step.
+fn failed_step(t: &Tasks, d: &Path, extra: u32) -> (String, String) {
+    t.workflow_save(&two("wf-t", None)).unwrap();
+    let start = WfRunStart { workflow: "wf-t".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let run = t.wfrun_start(&start, "desktop").unwrap().id;
+    wait_for("the run to end", || run_state(t, &run) == crate::host_proto::RunState::Failed);
+    // the test writes its own state by SQL from here: no late pass of the engine may act on it
+    super::engine::PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).push(run.clone());
+    drop(t.sched.lock().unwrap_or_else(|e| e.into_inner()));
+    let policy = json!({ "extra": extra, "wait": 30 }).to_string();
+    let c = t.store.conn_for_tests();
+    c.execute("UPDATE wf_runs SET state = 'running', snapshot = json_set(snapshot, '$.workflow.stages[0].steps[0].retry', json(?2)) WHERE id = ?1", [&run, &policy]).unwrap();
+    c.execute("UPDATE wf_run_steps SET state = 'running' WHERE run_id = ?1 AND stage = 's1'", [&run]).unwrap();
+    drop(c);
+    let task = t.store.wfrun_get(&run).unwrap().unwrap().stages[0].steps[0].task.clone().unwrap();
+    (run, task)
+}
+
+fn wait_of(attempt: u32) -> RetryWait {
+    RetryWait { attempt, after: "failed".into(), at: "2027-01-01T00:00:00.000Z".into(), wait: 0 }
+}
+
+/// 17.3: a wait is written for the lần chạy that comes and no other; a retry is made only from it, once, after the confirmation and within the
+/// policy, with its row in the record.
+#[test]
+fn a_retry_is_made_once_from_the_wait_that_fits_and_only_after_the_attempt_before_is_confirmed_ended() {
+    let (t, _, d) = rig("graph-retry-writes");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    let (run, task) = failed_step(&t, &d, 2);
+    let signer = t.audit_signer(crate::host::audit::Class::Refused).unwrap();
+    let step = || t.store.wfrun_get(&run).unwrap().unwrap().stages[0].steps[0].clone();
+    let tries = || t.store.executions_of(&task).unwrap().len();
+    let make = |number: u32| {
+        let retry = RetryStart { run: &run, stage: "s1", step: "a", number, by: "desktop", signer: &signer };
+        t.store.execution_create_as(&task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None, Some(&retry))
+    };
+    let write = |attempt: u32| t.store.wfstep_wait(&run, "s1", "a", &wait_of(attempt)).unwrap();
+    assert_eq!(make(1).unwrap_err(), RETRY_VOID, "no wait");
+    assert_eq!((write(3), write(1), step().retry), (false, false, None), "not the lần chạy that comes");
+    assert!(t.store.step_unread(&run, false).unwrap(), "a step whose lần chạy ended is unread");
+    assert!(write(2));
+    // the policy's seconds, not those handed in
+    assert_eq!((step().state, step().retry), (StepState::Running, Some(RetryWait { wait: 30, ..wait_of(2) })));
+    assert!(!t.store.step_unread(&run, false).unwrap(), "a step that waits is not");
+    assert_eq!(make(1).unwrap_err(), RETRY_UNSURE);
+    let first = t.store.executions_of(&task).unwrap()[0].id.clone();
+    t.store.execution_gone_set(&first).unwrap();
+    assert_eq!(make(2).unwrap_err(), RETRY_VOID, "not the number of this retry");
+    // no record, no retry
+    t.store.fail_audit_kind_for_tests(Some("wfrun.retried"));
+    assert!(make(1).is_err());
+    assert_eq!((tries(), step().retry.map(|w| w.attempt)), (1, Some(2)), "nothing was written");
+    t.store.fail_audit_kind_for_tests(None);
+    let second = make(1).unwrap();
+    assert_eq!((second.attempt, step().retry), (2, None));
+    let kept: Option<String> = t.store.conn_for_tests().query_row("SELECT retry_wait FROM wf_run_steps WHERE run_id = ?1 AND stage = 's1' AND step = 'a'", [&run], |r| r.get(0)).unwrap();
+    assert_eq!(kept, None, "the wait the retry was made from is gone, so it is not counted twice");
+    let row = t.store.audit_rows().unwrap().into_iter().find(|r| r.kind == "wfrun.retried").unwrap();
+    assert_eq!((row.target_kind.as_str(), row.target_id, row.rev_before, row.rev_after), ("run_node", format!("{run}:s1:a"), Some(1), Some(2)));
+    assert_eq!((row.from_state.as_deref(), row.to_state.as_deref(), row.outcome), (Some("failed"), Some("running"), None));
+    assert_eq!(make(1).unwrap_err(), RETRY_VOID, "once");
+    // the second retry, after a restart, is the last the policy has
+    let c = t.store.conn_for_tests();
+    let end = "UPDATE executions SET observed = 'exited', outcome = 'failed', gone = 1 WHERE task_id = ?1";
+    c.execute(end, [&task]).unwrap();
+    c.execute("UPDATE wf_runs SET restarted = 1 WHERE id = ?1", [&run]).unwrap();
+    drop(c);
+    assert!(write(3));
+    // the stop is read where the lần chạy is made: what nobody started by hand is not retried while it is on
+    t.store.conn_for_tests().execute("UPDATE host_guard SET stopped_at = 'x' WHERE id = 1", []).unwrap();
+    let by_others = RetryStart { run: &run, stage: "s1", step: "a", number: 2, by: "restart:desktop", signer: &signer };
+    assert!(t.store.execution_create_as(&task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None, Some(&by_others)).is_err());
+    t.store.conn_for_tests().execute("UPDATE host_guard SET stopped_at = NULL WHERE id = 1", []).unwrap();
+    assert_eq!(tries(), 2, "nothing was written");
+    make(2).unwrap();
+    assert!(t.store.audit_rows().unwrap().iter().any(|r| r.kind == "wfrun.retried" && r.outcome.as_deref() == Some("restarted")));
+    t.store.conn_for_tests().execute(end, [&task]).unwrap();
+    assert!(write(4), "the run has retries left");
+    assert_eq!((make(3).unwrap_err().as_str(), tries()), (RETRY_SPENT, 3));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC49: ten for a run over its whole life, those that wait counted.
+#[test]
+fn a_run_has_ten_retries_and_those_that_wait_are_counted() {
+    let (t, _, d) = rig("graph-retry-cap");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    let (run, task) = failed_step(&t, &d, 3);
+    let signer = t.audit_signer(crate::host::audit::Class::Refused).unwrap();
+    // eight retries that other steps of the run made, and one that waits
+    let other = t.store.task_create(&NewTask { title: "other".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap().id;
+    let c = t.store.conn_for_tests();
+    c.execute("UPDATE tasks SET run_id = ?2 WHERE id = ?1", [&other, &run]).unwrap();
+    let made = |n: u32| {
+        c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, retry) VALUES ('ex-' || ?2, ?1, ?2, 's' || ?2, 'running', 'exited', 'x', 1)", rusqlite::params![other, n]).unwrap();
+    };
+    (1..=8).for_each(&made);
+    c.execute("UPDATE wf_run_steps SET retry_wait = '{}' WHERE run_id = ?1 AND stage = 's2'", [&run]).unwrap();
+    c.execute("UPDATE executions SET gone = 1 WHERE task_id = ?1", [&task]).unwrap();
+    drop(c);
+    let write = || t.store.wfstep_wait(&run, "s1", "a", &wait_of(2)).unwrap();
+    assert!(write(), "nine taken");
+    assert!(write(), "its own wait is not counted against it");
+    t.store.conn_for_tests().execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, retry) VALUES ('ex-9', ?1, 9, 's9', 'running', 'exited', 'x', 1)", [&other]).unwrap();
+    assert!(!write(), "ten taken");
+    let retry = RetryStart { run: &run, stage: "s1", step: "a", number: 1, by: "desktop", signer: &signer };
+    let refused = t.store.execution_create_as(&task, "", "fake", RunMode::Headless, Some("desktop"), None, None, None, Some(&retry)).unwrap_err();
+    assert_eq!(refused, RETRY_SPENT, "counted again where the lần chạy is made");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 17.3: only a step that runs holds a wait, whoever writes its state.
+#[test]
+fn a_wait_is_cleared_by_every_write_that_leaves_the_step_not_running() {
+    let (t, _, d) = rig("graph-retry-clear");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    let (run, _) = failed_step(&t, &d, 1);
+    let signer = t.audit_signer(crate::host::audit::Class::Refused).unwrap();
+    let held = || t.store.conn_for_tests().query_row("SELECT COUNT(retry_wait) FROM wf_run_steps WHERE run_id = ?1", [&run], |r| r.get::<_, i64>(0)).unwrap();
+    let wait = |run_state: &str, stage_state: &str| {
+        let c = t.store.conn_for_tests();
+        c.execute("UPDATE wf_runs SET state = ?2 WHERE id = ?1", [run.as_str(), run_state]).unwrap();
+        c.execute("UPDATE wf_run_stages SET state = ?2, condition = NULL WHERE run_id = ?1 AND stage = 's1'", [run.as_str(), stage_state]).unwrap();
+        c.execute("UPDATE wf_run_steps SET state = 'running', retry_wait = '{\"attempt\":2}' WHERE run_id = ?1 AND stage = 's1'", [&run]).unwrap();
+    };
+    // a wait for a lần chạy that has come is void: it is not read
+    wait("running", "running");
+    let read_of = |attempt: u32| {
+        let kept = format!("{{\"attempt\":{attempt},\"after\":\"failed\",\"at\":\"x\"}}");
+        t.store.conn_for_tests().execute("UPDATE wf_run_steps SET retry_wait = ?2 WHERE run_id = ?1 AND stage = 's1'", [&run, &kept]).unwrap();
+        t.store.wfrun_get(&run).unwrap().unwrap().stages[0].steps[0].retry.is_some()
+    };
+    assert_eq!((read_of(2), read_of(1)), (true, false));
+    wait("running", "running");
+    t.store.wfstep_set(&run, "s1", "a", StepState::Running, Some("note")).unwrap();
+    assert_eq!(held(), 1, "it still runs");
+    for state in [StepState::Succeeded, StepState::Failed, StepState::Cancelled, StepState::Skipped, StepState::Pending] {
+        wait("running", "running");
+        t.store.wfstep_set(&run, "s1", "a", state, None).unwrap();
+        assert_eq!(held(), 0, "{state:?}");
+    }
+    wait("running", "running");
+    t.store.wfstage_end(&run, "s1", StepState::Failed, None, "desktop", &signer).unwrap();
+    assert_eq!(held(), 0, "a stage said to have failed");
+    wait("running", "running");
+    t.store.wfstage_next_round(&run, "s1").unwrap();
+    assert_eq!(held(), 0, "the next round");
+    wait("running", "pending");
+    let passed = ConditionResult { holds: false, count: Some(0), word: None, missing: false };
+    assert!(t.store.wfstage_condition(&run, "s1", &passed).unwrap());
+    assert_eq!(held(), 0, "a stage passed over");
+    wait("failed", "failed");
+    assert!(t.store.wfrun_resume(&run, &[crate::host_proto::RunState::Failed], &["s1".to_string()], "desktop", &[], &signer).unwrap());
+    assert_eq!(held(), 0, "gone on with");
     let _ = std::fs::remove_dir_all(&d);
 }
 

@@ -431,6 +431,20 @@ pub struct RunStep {
     pub state: StepState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// While the step waits to be tried again (17.8); its state stays `running`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RetryWait>,
+}
+
+/// The wait of a step: which lần chạy comes, after what (`failed`, `lost`), when it is due, and the seconds of the policy.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetryWait {
+    pub attempt: u32,
+    pub after: String,
+    pub at: String,
+    #[serde(default)]
+    pub wait: u32,
 }
 
 /// What a condition came to when the run reached its stage (16.3): numbers and words of closed sets, never a text of an agent.

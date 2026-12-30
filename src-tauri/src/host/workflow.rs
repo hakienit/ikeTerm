@@ -177,7 +177,7 @@ pub fn retries_ok(stages: &[Stage]) -> Result<(), String> {
 }
 
 const RETRY_EXTRA_MAX: u32 = 3;
-const RETRY_WAIT_MAX: u32 = 600;
+pub(in crate::host) const RETRY_WAIT_MAX: u32 = 600;
 
 /// A check of a check list by its name, as a stage names it (11.3).
 fn check_name_ok(n: &str) -> bool {

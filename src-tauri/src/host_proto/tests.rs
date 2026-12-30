@@ -719,7 +719,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
         progress: Some(RunProgress { done: 0, total: 1 }),
-        stages: vec![RunStage { condition: None, passed_over: false, checks: Default::default(), check_fixes: Default::default(), id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }], loop_tasks: vec![] }],
+        stages: vec![RunStage { condition: None, passed_over: false, checks: Default::default(), check_fixes: Default::default(), id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None, retry: None }], loop_tasks: vec![] }],
     };
     let w = serde_json::to_value(&run).unwrap();
     assert_eq!((w["workflowId"].as_str(), w["state"].as_str(), w["trace"]["liveTest"].as_str(), w["trace"].get("commit").is_none(), w.get("endedAt").is_none()), (Some("wf-1"), Some("running"), Some("pass"), true, true));

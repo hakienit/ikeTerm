@@ -81,3 +81,18 @@ pub struct GraphNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<Retry>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hash an approval is bound to is made of this text (AC65): a graph with no policy reads and hashes as it did before there was one.
+    #[test]
+    fn a_node_without_a_policy_has_no_retry_key_and_its_graph_hashes_as_before() {
+        let graph: Graph = serde_json::from_str(r#"{"id":"wf-a","name":"A","stages":[{"id":"s1","name":"One"}],"nodes":[{"id":"s1:a","kind":"agent","stage":"s1","role":"dev","task":"work"}],"edges":[]}"#).unwrap();
+        let json = serde_json::to_string(&graph).unwrap();
+        assert!(!json.contains("retry"), "{json}");
+        let hash: String = <sha2::Sha256 as sha2::Digest>::digest(json.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hash, "8f5bda63006d27f1afe12e03310162d8d9633761da27b77708133486d00912ae");
+    }
+}

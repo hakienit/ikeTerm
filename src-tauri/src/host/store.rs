@@ -608,7 +608,16 @@ CREATE TABLE phone_web (
    json TEXT NOT NULL,
    updated_at TEXT NOT NULL);
  ALTER TABLE wf_run_stages ADD COLUMN condition TEXT;
- INSERT INTO store_floor VALUES (44, 44);"];
+ INSERT INTO store_floor VALUES (44, 44);",
+// 45: a step that is tried again (V5-7, docs/v5-run-canvas-spec.md 17.3). The floor rises, one way: an older host would not count the
+// retries, nor read a step that waits. `retry`: which automatic retry a lần chạy is, NULL for a start somebody or a run made. `gone`: 1 once
+// the host has confirmed that all that descends from it has ended. `retry_wait`: the wait of a step that is `running`. `restarted`: the run
+// went on by itself after a restart.
+"ALTER TABLE executions ADD COLUMN retry INTEGER;
+ ALTER TABLE executions ADD COLUMN gone INTEGER;
+ ALTER TABLE wf_run_steps ADD COLUMN retry_wait TEXT;
+ ALTER TABLE wf_runs ADD COLUMN restarted INTEGER NOT NULL DEFAULT 0;
+ INSERT INTO store_floor VALUES (45, 45);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -892,14 +901,100 @@ fn gate_audit(tx: &rusqlite::Transaction, id: &str, state: GateState, by: &str, 
     append(tx, &row, s)
 }
 
+/// The Task of the step row `step` (a name of `wf_run_steps` in the statement) in the round its stage is in.
+fn step_task(step: &str) -> String {
+    format!(
+        "(SELECT id FROM tasks WHERE run_id = {step}.run_id AND run_stage = {step}.stage AND run_step = {step}.step
+              AND run_round = (SELECT round FROM wf_run_stages WHERE run_id = {step}.run_id AND stage = {step}.stage))"
+    )
+}
+
+/// Whether the wait of the step row `step` fits: it is for the lần chạy after the newest one of the Task `task`. One that does not is void.
+fn wait_fits(step: &str, task: &str) -> String {
+    format!(
+        "COALESCE(CASE WHEN json_valid({step}.retry_wait) THEN json_extract({step}.retry_wait, '$.attempt') END
+              = (SELECT MAX(attempt) FROM executions WHERE task_id = {task}) + 1, 0)"
+    )
+}
+
+/// The automatic retries of the run `?1`: those made, and those the steps other than (`?2`, `?3`) wait for.
+const RETRIES_TAKEN: &str = "((SELECT COUNT(*) FROM executions e JOIN tasks t ON t.id = e.task_id WHERE t.run_id = ?1 AND e.retry IS NOT NULL)
+    + (SELECT COUNT(*) FROM wf_run_steps w WHERE w.run_id = ?1 AND w.retry_wait IS NOT NULL AND NOT (w.stage = ?2 AND w.step = ?3)))";
+/// The most automatic retries of one run over its whole life (17.2).
+pub(in crate::host) const RETRIES_PER_RUN: u32 = 10;
+
+/// Why `execution_create_as` did not make a retry. `VOID`: the wait is not there or no longer fits, so the pass reads what stands there now.
+/// `UNSURE`: it is not confirmed that the attempt before has ended with all it started. `SPENT`: the step or the run has no retry left.
+pub(in crate::host) const RETRY_VOID: &str = "the wait of this step is not there any more";
+pub(in crate::host) const RETRY_UNSURE: &str = "it is not confirmed that the attempt before has ended";
+pub(in crate::host) const RETRY_SPENT: &str = "there is no retry left";
+
+/// What a retry is made with (17.3). `number`: which automatic retry of the step it is, from 1. `by`: who the start counts as.
+#[allow(dead_code)] // the engine's
+pub(in crate::host) struct RetryStart<'a> {
+    pub run: &'a str,
+    pub stage: &'a str,
+    pub step: &'a str,
+    pub number: u32,
+    pub by: &'a str,
+    pub signer: &'a Signer,
+}
+
+/// The policy of a step as the run's snapshot holds it; `None`: it has none, or the snapshot cannot be read.
+fn policy_of(c: &Connection, run: &str, stage: &str, step: &str) -> Result<Option<Retry>, String> {
+    let snapshot: Option<String> = c.query_row("SELECT snapshot FROM wf_runs WHERE id = ?1", [run], |r| Ok(cell_text(r, 0).flatten())).optional().map_err(db_err)?.flatten();
+    let of = |text: String| {
+        let mut kept: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let workflow: Workflow = serde_json::from_value(kept.get_mut("workflow")?.take()).ok()?;
+        workflow.stages.into_iter().find(|s| s.id == stage)?.steps.into_iter().find(|p| p.id == step)?.retry
+    };
+    Ok(snapshot.and_then(of))
+}
+
+/// In the transaction that makes the lần chạy: whether the retry `r` may be made for `task`, asked of what the store holds now. Answers the
+/// number of the newest lần chạy and how it ended.
+fn retry_due(c: &Connection, r: &RetryStart, task: &str) -> Result<(u32, String), String> {
+    let wait: Option<u32> = c
+        .query_row(
+            &format!(
+                "SELECT json_extract(p.retry_wait, '$.attempt') FROM wf_run_steps p JOIN wf_runs w ON w.id = p.run_id
+                  WHERE p.run_id = ?1 AND p.stage = ?2 AND p.step = ?3 AND p.state = 'running' AND w.state = 'running' AND {} = ?4 AND {}",
+                step_task("p"),
+                wait_fits("p", "?4"),
+            ),
+            params![r.run, r.stage, r.step, task],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db_err)?;
+    let newest: Option<(u32, String, Option<i64>, Option<u32>)> = c
+        .query_row("SELECT attempt, COALESCE(outcome, observed), gone, retry FROM executions WHERE task_id = ?1 ORDER BY attempt DESC LIMIT 1", [task], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        .optional()
+        .map_err(db_err)?;
+    let (Some(_), Some((attempt, ended, gone, done))) = (wait, newest) else { return Err(RETRY_VOID.into()) };
+    if r.number != done.unwrap_or(0).saturating_add(1) {
+        return Err(RETRY_VOID.into());
+    }
+    if gone != Some(1) {
+        return Err(RETRY_UNSURE.into());
+    }
+    let taken: u32 = c.query_row(&format!("SELECT {RETRIES_TAKEN}"), params![r.run, r.stage, r.step], |row| row.get(0)).map_err(db_err)?;
+    if taken >= RETRIES_PER_RUN || policy_of(c, r.run, r.stage, r.step)?.is_none_or(|p| r.number > p.extra) {
+        return Err(RETRY_SPENT.into());
+    }
+    switch::refuse_in(c, r.by)?;
+    Ok((attempt, ended))
+}
+
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     let Some(mut run) = c.query_row(&format!("{RUN_SELECT} WHERE id = ?1"), [id], run_row).optional().map_err(db_err)? else { return Ok(None) };
     let mut stages = c.prepare("SELECT stage, name, state, note, round, manual, checks, condition FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
     let mut steps = c
         .prepare(
-            "SELECT step, role, state, note, (SELECT id FROM tasks WHERE run_id = wf_run_steps.run_id AND run_stage = wf_run_steps.stage AND run_step = wf_run_steps.step
-                     AND run_round = (SELECT round FROM wf_run_stages WHERE run_id = wf_run_steps.run_id AND stage = wf_run_steps.stage))
-             FROM wf_run_steps WHERE run_id = ?1 AND stage = ?2 ORDER BY ord",
+            &format!(
+                "SELECT step, role, state, note, {task}, retry_wait FROM wf_run_steps WHERE run_id = ?1 AND stage = ?2 ORDER BY ord",
+                task = step_task("wf_run_steps"),
+            ),
         )
         .map_err(db_err)?;
     // the rest of the stage's fix loop (IKE-389): the steps of the rounds before, and every fixer (`engine::FIXER`), which is no step
@@ -913,10 +1008,24 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
         .map_err(db_err)?;
     for (stage, name, state, note, round, manual, asked, condition) in heads {
         let list = steps
-            .query_map(params![id, stage], |r| Ok(RunStep { id: r.get(0)?, role: r.get(1)?, state: word(r, 2, StepState::parse)?, note: r.get(3)?, task: r.get(4)? }))
+            .query_map(params![id, stage], |r| Ok(RunStep { id: r.get(0)?, role: r.get(1)?, state: word(r, 2, StepState::parse)?, note: r.get(3)?, task: r.get(4)?, retry: cell_text(r, 5).flatten().and_then(|kept| serde_json::from_str(&kept).ok()) }))
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
+        let mut list = list;
+        for step in &mut list {
+            // a wait that no longer fits is void. Asked only of a step that has one.
+            if step.retry.is_some() {
+                let fits = format!("SELECT {} FROM wf_run_steps WHERE run_id = ?1 AND stage = ?2 AND step = ?3", wait_fits("wf_run_steps", &step_task("wf_run_steps")));
+                if !c.query_row(&fits, params![id, stage, step.id], |r| r.get::<_, bool>(0)).map_err(db_err)? {
+                    step.retry = None;
+                }
+            }
+            if let Some(wait) = &mut step.retry {
+                // the row keeps no number of seconds: it is the policy's, or the most there is when that cannot be read
+                wait.wait = policy_of(c, id, &stage, &step.id)?.map_or(crate::host::workflow::RETRY_WAIT_MAX, |p| p.wait);
+            }
+        }
         let loop_tasks = loops
             .query_map(params![id, stage, round], |r| Ok(LoopTask { step: r.get(0)?, round: r.get(1)?, task: r.get(2)? }))
             .map_err(db_err)?
@@ -1384,7 +1493,7 @@ impl Store {
 
     /// The same for a run of `runtime` in `mode`. An empty `session` is the run's own name, `run:<id>`.
     pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>) -> Result<Execution, String> {
-        self.execution_create_as(task_id, session, runtime, mode, by, None, None, None)
+        self.execution_create_as(task_id, session, runtime, mode, by, None, None, None, None)
     }
 
     /// The same, for a run made under a definition: `agent` is the Role and the version the run ran under (V2-2, 14.2), written by the INSERT itself.
@@ -1399,7 +1508,7 @@ impl Store {
     /// The run of a step is not made while a step beside it has ended unread (`STEP_UNREAD`, IKE-380): the pass that asks for it read the
     /// steps earlier.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::host) fn execution_create_as(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>, agent: Option<(&str, u32)>, check: Option<(&AgentPin, &Signer)>, take: Option<&str>) -> Result<Execution, String> {
+    pub(in crate::host) fn execution_create_as(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>, agent: Option<(&str, u32)>, check: Option<(&AgentPin, &Signer)>, take: Option<&str>, retry: Option<&RetryStart>) -> Result<Execution, String> {
         if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(format!("a runtime is 1 to {RUNTIME_MAX} letters, digits, - or _"));
         }
@@ -1409,6 +1518,7 @@ impl Store {
         if !exists {
             return Err(format!("no task {task_id}"));
         }
+        let due = retry.map(|r| retry_due(&tx, r, task_id)).transpose()?;
         if places::sibling_unread(&tx, task_id)? {
             return Err(places::STEP_UNREAD.into());
         }
@@ -1462,10 +1572,26 @@ impl Store {
         if mode == RunMode::Headless {
             tx.execute("INSERT INTO transcripts (execution_id, state) SELECT ?1, CASE WHEN keep = 1 THEN 'kept' ELSE 'off' END FROM transcript_keep WHERE id = 1", [&e.id]).map_err(db_err)?;
         }
-        // a row of the definition was appended in this transaction: `commit` settles it in the `Signer`, as every other writer of an audit row does
-        match check {
-            Some((_, s)) => commit(tx, s)?,
-            None => tx.commit().map_err(db_err)?,
+        if let (Some(r), Some((before, ended))) = (retry, due) {
+            tx.execute("UPDATE executions SET retry = ?2 WHERE id = ?1", params![e.id, r.number]).map_err(db_err)?;
+            tx.execute("UPDATE wf_run_steps SET retry_wait = NULL WHERE run_id = ?1 AND stage = ?2 AND step = ?3", params![r.run, r.stage, r.step]).map_err(db_err)?;
+            let restarted: bool = tx.query_row("SELECT restarted FROM wf_runs WHERE id = ?1", [r.run], |row| row.get(0)).map_err(db_err)?;
+            let node = format!("{}:{}:{}", r.run, r.stage, r.step);
+            let row = NewRow {
+                execution_id: Some(e.id.clone()),
+                from_state: Some(ended),
+                to_state: Some("running".into()),
+                rev_before: Some(before.into()),
+                rev_after: Some(e.attempt.into()),
+                outcome: restarted.then(|| "restarted".into()),
+                ..b_row(&tx, "wfrun.retried", by.unwrap_or(r.by), "run_node", &node, Some(task_id))?
+            };
+            append(&tx, &row, r.signer)?;
+        }
+        // a row of the definition or of a retry was appended in this transaction: each `Signer` settles, as for every writer of an audit row
+        tx.commit().map_err(db_err)?;
+        for s in check.map(|c| c.1).into_iter().chain(retry.map(|r| r.signer)) {
+            s.settle();
         }
         Ok(e)
     }
@@ -1876,7 +2002,7 @@ impl Store {
     pub fn wfstage_end(&self, run: &str, stage: &str, state: StepState, note: Option<&str>, by: &str, s: &Signer) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
-        tx.execute("UPDATE wf_run_steps SET state = ?3, note = COALESCE(?4, note) WHERE run_id = ?1 AND stage = ?2", params![run, stage, state.as_str(), note]).map_err(db_err)?;
+        tx.execute("UPDATE wf_run_steps SET state = ?3, note = COALESCE(?4, note), retry_wait = CASE WHEN ?3 = 'running' THEN retry_wait END WHERE run_id = ?1 AND stage = ?2", params![run, stage, state.as_str(), note]).map_err(db_err)?;
         let task: String = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1", [run], |r| r.get(0)).map_err(db_err)?;
         let outcome = if state == StepState::Succeeded { "succeeded" } else { "failed" };
         append(&tx, &NewRow { from_state: Some("running".into()), to_state: Some(state.as_str().into()), outcome: Some(outcome.into()), ..b_row(&tx, "wfrun.stage_done", by, "run", run, Some(&task))? }, s)?;
@@ -1939,7 +2065,7 @@ impl Store {
         }
         if !r.holds {
             tx.execute("UPDATE wf_run_stages SET state = 'skipped', note = ?3 WHERE run_id = ?1 AND stage = ?2", params![run, stage, NOTE]).map_err(db_err)?;
-            tx.execute("UPDATE wf_run_steps SET state = 'skipped', note = ?3 WHERE run_id = ?1 AND stage = ?2", params![run, stage, NOTE]).map_err(db_err)?;
+            tx.execute("UPDATE wf_run_steps SET state = 'skipped', note = ?3, retry_wait = NULL WHERE run_id = ?1 AND stage = ?2", params![run, stage, NOTE]).map_err(db_err)?;
         }
         tx.commit().map_err(db_err)?;
         Ok(true)
@@ -1949,7 +2075,7 @@ impl Store {
         self.conn
             .lock()
             .unwrap()
-            .execute("UPDATE wf_run_steps SET state = ?4, note = COALESCE(?5, note) WHERE run_id = ?1 AND stage = ?2 AND step = ?3", params![run, stage, step, state.as_str(), note])
+            .execute("UPDATE wf_run_steps SET state = ?4, note = COALESCE(?5, note), retry_wait = CASE WHEN ?4 = 'running' THEN retry_wait END WHERE run_id = ?1 AND stage = ?2 AND step = ?3", params![run, stage, step, state.as_str(), note])
             .map(|_| ())
             .map_err(db_err)
     }
@@ -1976,7 +2102,7 @@ impl Store {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         tx.execute("UPDATE wf_run_stages SET round = round + 1 WHERE run_id = ?1 AND stage = ?2", params![run, stage]).map_err(db_err)?;
-        tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2", params![run, stage]).map_err(db_err)?;
+        tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL, retry_wait = NULL WHERE run_id = ?1 AND stage = ?2", params![run, stage]).map_err(db_err)?;
         tx.commit().map_err(db_err)
     }
 
@@ -2053,6 +2179,27 @@ impl Store {
     pub fn execution_env_dropped_set(&self, id: &str, names: &[String]) -> Result<(), String> {
         let json = serde_json::to_string(names).map_err(|e| e.to_string())?;
         self.conn.lock().unwrap().execute("UPDATE executions SET env_dropped = ?2 WHERE id = ?1", params![id, json]).map(|_| ()).map_err(db_err)
+    }
+
+    /// Writes the wait of a step, only while the run and the step are `running`, the newest lần chạy is the one before `w.attempt` and the
+    /// run has a retry left, those that wait counted. `false`: nothing was written. `w.wait` is not kept: the policy has it.
+    #[allow(dead_code)] // the engine's
+    pub(in crate::host) fn wfstep_wait(&self, run: &str, stage: &str, step: &str, w: &RetryWait) -> Result<bool, String> {
+        let kept = serde_json::json!({ "attempt": w.attempt, "after": w.after, "at": w.at }).to_string();
+        let sql = format!(
+            "UPDATE wf_run_steps SET retry_wait = ?4 WHERE run_id = ?1 AND stage = ?2 AND step = ?3 AND state = 'running'
+                 AND EXISTS (SELECT 1 FROM wf_runs WHERE id = ?1 AND state = 'running')
+                 AND (SELECT MAX(attempt) FROM executions WHERE task_id = {task}) = ?5 - 1
+                 AND {RETRIES_TAKEN} < {RETRIES_PER_RUN}",
+            task = step_task("wf_run_steps"),
+        );
+        self.conn.lock().unwrap().execute(&sql, params![run, stage, step, kept, w.attempt]).map(|n| n == 1).map_err(db_err)
+    }
+
+    /// The host has confirmed that everything that descends from this lần chạy has ended.
+    #[allow(dead_code)] // the engine's
+    pub(in crate::host) fn execution_gone_set(&self, id: &str) -> Result<(), String> {
+        self.conn.lock().unwrap().execute("UPDATE executions SET gone = 1 WHERE id = ?1", [id]).map(drop).map_err(db_err)
     }
 
     /// Whether a fence held when the run started, as the host knew it then (IKE-271).
@@ -2163,7 +2310,7 @@ impl Store {
                 )
                 .map_err(db_err)?;
             }
-            tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2 AND state != 'succeeded'", params![id, st]).map_err(db_err)?;
+            tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL, retry_wait = NULL WHERE run_id = ?1 AND stage = ?2 AND state != 'succeeded'", params![id, st]).map_err(db_err)?;
         }
         tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
         let (state, task) = was.ok_or("host.db: the run just resumed is not there")?;
@@ -2988,6 +3135,7 @@ mod tests {
         ("host/store.rs", "wfrun_trace_set", "what a run shows: no state"),
         ("host/store.rs", "wfstage_set", "the engine's and the host's own moves of a stage; the Desktop's S8 is `wfstage_end`"),
         ("host/store.rs", "wfstep_set", "the engine's and the host's own moves of a step; the Desktop's S8 is `wfstage_end`"),
+        ("host/store.rs", "wfstep_wait", "the engine notes when a step that runs is tried again: no state, decider or approval changes, and the retry itself is audited"),
         ("host/store.rs", "wfstage_condition", "the engine passes a stage over by the condition the run was started with: it approves and starts nothing"),
         ("host/store.rs", "wfstage_next_round", "the fix loop of a stage goes on: the engine's"),
         ("host/store.rs", "delete_run", "W6 body, built on a table name (`format!`): the audited `wfrun_delete` and the host's retention `wfruns_prune` (kind O) share it"),
@@ -3008,6 +3156,8 @@ mod tests {
         ("host/store/switch.rs", "wfrun_cancel_marked"),
         ("host/store.rs", "wfrun_resume"),
         ("host/store.rs", "wfstage_end"),
+        // a retry: its row `wfrun.retried`
+        ("host/store.rs", "execution_create_as"),
         ("host/store/items.rs", "item_create"),
         ("host/store/items.rs", "item_status_write"),
         ("host/store/items.rs", "item_edit"),
@@ -4147,7 +4297,7 @@ mod tests {
         let settings: Option<String> = c.query_row("SELECT settings FROM run_requests WHERE id = ?1", [&first.id], |r| r.get(0)).unwrap();
         assert_eq!(settings, None);
         assert!(c.execute("UPDATE run_requests SET settings = '{}' WHERE id = ?1", [&first.id]).is_err(), "the CHECK holds it");
-        let gone = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, Some(&first.id)).unwrap_err();
+        let gone = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, Some(&first.id), None).unwrap_err();
         assert_eq!((gone.as_str(), s.executions_of(&task).unwrap().len()), (TAKE_GONE, 0), "a removed request makes no run");
         // listed for 24 hours, newest first, then deleted
         let RequestAdd::Added(second) = s.waiting_add("tk-other", "{}").unwrap() else { panic!("not added") };
@@ -4183,7 +4333,7 @@ mod tests {
         assert_eq!((s.task_list(None, 10, None).unwrap().len(), s.run_limit().unwrap()), (1, Some(2)));
         assert_eq!((s.transcript_keep().unwrap(), s.token_names().unwrap().len()), (true, 0), "on by default, no name");
         let task = s.task_list(None, 10, None).unwrap().remove(0).id;
-        let run = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, None).unwrap().id;
+        let run = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, None, None).unwrap().id;
         assert_eq!(s.transcript_looks(&[&run, "ex-0"]).unwrap().iter().map(|l| l.as_ref().map(|l| (l.headless, l.ended, l.row))).collect::<Vec<_>>(), [Some((true, false, Some(RecordRow::Kept))), None], "a headless run makes its row");
         {
             let c = Connection::open(db_path(&d)).unwrap();

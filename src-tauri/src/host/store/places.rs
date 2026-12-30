@@ -19,12 +19,17 @@ pub(in crate::host) const TAKE_GONE: &str = "the waiting start is gone";
 pub(in crate::host) const STEP_UNREAD: &str = "a step beside this one has ended or was cancelled and no pass has read it";
 
 /// The step rows still `running` of the run (or Plan) `?1`, each with the Task made for it (for a run: of the stage's current round).
-fn running_rows(plan: bool) -> &'static str {
+/// A step that waits to be tried again stays `running` and is none of these.
+fn running_rows(plan: bool) -> String {
     if plan {
-        "plan_steps p JOIN tasks t ON t.plan_id = p.plan_id AND t.step_key = p.key WHERE p.plan_id = ?1 AND p.state = 'running'"
+        "plan_steps p JOIN tasks t ON t.plan_id = p.plan_id AND t.step_key = p.key WHERE p.plan_id = ?1 AND p.state = 'running'".to_string()
     } else {
-        "wf_run_steps p JOIN wf_run_stages s ON s.run_id = p.run_id AND s.stage = p.stage
-         JOIN tasks t ON t.run_id = p.run_id AND t.run_stage = p.stage AND t.run_step = p.step AND t.run_round = s.round WHERE p.run_id = ?1 AND p.state = 'running'"
+        format!(
+            "wf_run_steps p JOIN wf_run_stages s ON s.run_id = p.run_id AND s.stage = p.stage
+             JOIN tasks t ON t.run_id = p.run_id AND t.run_stage = p.stage AND t.run_step = p.step AND t.run_round = s.round WHERE p.run_id = ?1 AND p.state = 'running'
+             AND NOT {}",
+            wait_fits("p", "t.id")
+        )
     }
 }
 

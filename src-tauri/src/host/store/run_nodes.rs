@@ -62,7 +62,7 @@ impl Store {
         // a left join: a fixer that waits for a place has a Task and no run yet
         let mut st = c
             .prepare(
-                "SELECT t.id, t.run_stage, t.run_step, t.run_round, e.id, e.attempt, e.observed, e.outcome, e.exit_code, e.started_at, e.ended_at, e.cost_usd, e.turns
+                "SELECT t.id, t.run_stage, t.run_step, t.run_round, e.id, e.attempt, e.observed, e.outcome, e.exit_code, e.started_at, e.ended_at, e.cost_usd, e.turns, e.retry
                  FROM tasks t LEFT JOIN executions e ON e.task_id = t.id WHERE t.run_id = ?1 AND t.run_stage IS NOT NULL ORDER BY t.id, e.attempt",
             )
             .map_err(db_err)?;
@@ -84,6 +84,7 @@ impl Store {
                 ended_at: r.get(10).map_err(db_err)?,
                 cost_usd: r.get(11).map_err(db_err)?,
                 turns: r.get(12).map_err(db_err)?,
+                retry: r.get(13).map_err(db_err)?,
             };
             if let Some(t) = tasks.last_mut() {
                 t.tries.push(one);

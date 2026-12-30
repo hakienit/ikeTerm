@@ -61,7 +61,7 @@ fn run_stage(state: StepState, steps: &[(&str, StepState)]) -> RunStage {
         round: 0,
         manual: false,
         note: None,
-        steps: steps.iter().map(|(id, state)| RunStep { id: (*id).into(), role: "dev".into(), task: None, state: *state, note: None }).collect(),
+        steps: steps.iter().map(|(id, state)| RunStep { id: (*id).into(), role: "dev".into(), task: None, state: *state, note: None, retry: None }).collect(),
         loop_tasks: vec![],
         checks: vec![],
         check_fixes: vec![],
@@ -189,6 +189,7 @@ fn attempts_of_all_rounds_are_listed_in_order_and_a_lost_one_has_no_end() {
         ended_at: ended.map(Into::into),
         cost_usd: None,
         turns: None,
+        retry: None,
     };
     let task = |id: &str, step: &str, round, tries| TaskFacts { id: id.into(), stage: "s".into(), step: step.into(), round, tries };
     let end = Some("2026-01-01T00:00:02.500Z");
@@ -245,6 +246,7 @@ fn a_run_too_large_for_a_frame_keeps_the_newest_attempt_of_every_node_and_says_c
         ended_at: None,
         cost_usd: None,
         turns: None,
+        retry: None,
     };
     f.tasks = ["a", "b"].map(|s| TaskFacts { id: s.into(), stage: "s".into(), step: s.into(), round: 0, tries: (1..=300).map(|i| one(s, i)).collect() }).into();
     let whole = RunNodesOk { run: "wr".into(), roles: Default::default(), nodes: views(&g, &f), edges: g.edges.clone(), cut: false, conditions: vec![] };

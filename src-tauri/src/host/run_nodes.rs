@@ -54,6 +54,9 @@ pub struct TryFacts {
     pub ended_at: Option<String>,
     pub cost_usd: Option<f64>,
     pub turns: Option<u32>,
+    /// Which automatic retry it is (17.3); `None` for a start somebody or a run made.
+    #[allow(dead_code)] // the numbers of a node with a policy
+    pub retry: Option<u32>,
 }
 
 /// The node an event line or a push of `kind` is about; `None`: it is about a stage or the whole run.
