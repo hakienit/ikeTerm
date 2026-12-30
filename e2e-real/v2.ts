@@ -50,7 +50,7 @@ export function tempFolder(name: string): string {
 
 /** Removes the folders `tempFolder` made (call it in an `after`). */
 export function removeTempFolders() {
-  rmSync(join(homedir(), "ikt-e2e-v2"), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(join(homedir(), "ikt-e2e-v2"), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }
 
 /**
