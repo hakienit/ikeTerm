@@ -383,6 +383,18 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Khung nút cho biết trạng thái và lý do, giờ, từng lần chạy, chi phí, lượt, đầu vào, đầu ra, lỗi, ghi chú và lịch sử. Chữ chỉ đọc khi mở khung, hiện đúng như chữ thuần; "Xem toàn bộ" mới đọc cả prompt. Duyệt, Từ chối, Đã xong và xem push là đúng các nút của "Danh sách"; phía trên nút duyệt và push là các kiểm tra của giai đoạn cùng cảnh báo của chúng. Cửa sổ rộng thì khung đứng cạnh sơ đồ, hẹp hơn thì đứng dưới, hẹp nữa thì thay chỗ sơ đồ.
 - Test e2e: `AC20: the panel of an agent says its state, its times, each lần chạy and its text as plain text`; `AC21: text is read when a panel opens, for its node, the whole prompt when pressed, and nothing is kept`; `AC24: Duyệt and Từ chối in the panel are the list's own command`; `AC59: the history of a node, in the order of the log, read once for the run and then what came since`; `AC60: the panel of a check: name, command, state, exit code, duration and kept output`; `AC24: beside the buttons of ${kind === "push" ? "a push" : "an approval"} the panel shows the stage's checks and their warnings`
 
+**W11. Giai đoạn bị bỏ qua vì điều kiện**
+
+- Khi: Agents › Quy trình, một lần chạy của quy trình có điều kiện
+- Kết quả: Khi host xét được điều kiện: "Danh sách" ghi "Đã bỏ qua (điều kiện không đúng)" ở giai đoạn đó và vẫn tính nó là xong trong số giai đoạn. Trong sơ đồ, nút ghi "Đã bỏ qua" kèm "Điều kiện không đúng.". Khung của mọi nút thuộc giai đoạn có điều kiện nói điều kiện thành câu, rồi "Đúng" hay "Không đúng" và số đã đọc, hoặc "Chưa xét", hoặc vì sao không có số liệu nên giai đoạn vẫn chạy. "Chạy tiếp" không chạy lại giai đoạn đã bỏ qua. So sánh hai lần chạy nói lần nào bỏ qua, và không đưa số liệu cho lần đó.
+- Test e2e: `AC31: the panel of a node says its stage's condition, whether it held and what was read`; `AC31: a condition with nothing to judge says why and that the stage ran, never that it held and never a count`; `AC32: a passed-over stage reads as skipped by its condition, and one skipped after a failure does not`; `AC32: the comparison of two runs says which run passed the stage over, and gives that run no figure for it`
+
+**W12. Duyệt sau một giai đoạn bị bỏ qua**
+
+- Khi: Nút Duyệt ở "Danh sách", khung của sơ đồ, hộp duyệt push hoặc danh sách Lượt giao
+- Kết quả: Khi host xét được điều kiện: chỗ duyệt ghi "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)", mỗi giai đoạn một dòng, để người duyệt biết giai đoạn nào không chạy trước khi đồng ý. Không có giai đoạn nào bị bỏ qua thì không thêm gì.
+- Test e2e: `AC69: an approval names each passed-over stage, in the list and in the panel of the diagram`; `AC69: an approval before which nothing was passed over says nothing about it`; `AC69: the dialog of a push approval names each passed-over stage`; `AC69: the approval of a step's result, in the list of Lượt giao, names each passed-over stage`
+
 ### FR-T. Việc: ticket và Bảng việc
 
 **T1. Danh sách hoặc Bảng**

@@ -286,6 +286,18 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Ô "Dừng duyệt sau giai đoạn (để trống nếu không dừng)" của workflow ikeTerm; phần E đổi tên thành "Luật gate của repo".
 - Test e2e: `a stage's stop for approval and a repo's gate rules are named apart`
 
+**D10. Điều kiện chạy của giai đoạn**
+
+- Khi: "Điều kiện chạy" dưới mỗi giai đoạn, ở Biểu mẫu và Sơ đồ
+- Kết quả: Ô chỉ hiện khi host trên máy này nói là xét được điều kiện. Chọn "Luôn chạy" hoặc "Chỉ chạy khi…", rồi một trong ba: một giai đoạn đứng trước đã chạy hay đã bị bỏ qua; số lỗi agent báo ở một giai đoạn hoặc một bước đứng trước, từ một mức lỗi trở lên, có ít nhất hay ít hơn một số; một kiểm tra đang đạt hay chưa đạt. Giai đoạn đầu chỉ chọn được kiểm tra. Giai đoạn có duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc thì luôn chạy; điều kiện đã đặt từ trước vẫn hiện, chỉ gỡ được, và quy trình chưa lưu được. Giai đoạn được nêu bị đổi chỗ hay xoá thì báo lỗi theo tên, không tự sửa. "Nhân đôi" giữ điều kiện trỏ đúng vào bản chép. Host đang đọc, chưa sẵn sàng, đọc lỗi hay đời cũ thì câu dưới giai đoạn nói đúng như vậy.
+- Test e2e: `AC29: a stage that ends in an approval, a push, a person or a required check says why it always runs, and has no field`; `AC29: a condition of a stage that gets an approval stays in view, can only be taken away, and blocks the save until then`; `16.8: a condition whose stage was moved after it, or deleted, is said with the stage's name, not repaired, and blocks the save`; `AC29: the conditions of a copied workflow name the stages and steps of the copy`; `a stage condition: the only step left is still named, a suggested check keeps the focus, a failed read is not an old host`
+
+**D11. Lưu quy trình có điều kiện lên host**
+
+- Khi: "Lưu lên host" dưới trình sửa
+- Kết quả: Lần đầu đưa một quy trình có điều kiện lên host, hộp xác nhận nói trước: bản ikeTerm cũ sẽ không hiện quy trình này, và quy tắc đã duyệt cho nó phải duyệt lại. Nếu giai đoạn chờ người có cách sắp xếp hay vòng sửa thì hộp nói là host không giữ. Quy trình quá 200 nút thì trình sửa nói số nút và "Lưu lên host" tắt; bản trên host đã là sơ đồ thì giới hạn vẫn giữ sau khi gỡ điều kiện cuối. Host không nhận điều kiện, kể cả host từ xa, thì không đưa lên. Lần chuyển cả Framework đầu tiên để quy trình có điều kiện ở lại và nói tên. Hộp Chạy quy trình nói rằng tab Claude không xét điều kiện.
+- Test e2e: `AC29: a condition chosen in the editor reaches the host after the question that says what it costs, which is asked once`; `P1: over 200 nodes the editor names the number, and a workflow with a condition is not put`; `P1: a workflow the host holds as a graph keeps the limit after its last condition goes`; `AC29: a remote host that takes no condition is not put a workflow with one, though this machine takes them`
+
 ### FR-E. Luật gate (workflow của repo)
 
 **E1. Thêm luật gate**
