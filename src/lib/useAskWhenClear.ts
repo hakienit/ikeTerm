@@ -1,6 +1,6 @@
 // What asks the owner something on its own, after a wait, opens over nothing: not a dialog, a menu or a list opened meanwhile, and not over a
 // field being typed in, where its first key would answer it unread. Read off the page, so what is mounted anywhere in the app counts.
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** The roles of what opens over the app and takes the keys: also what covers a native webview (`useOverlayOpen`). */
 export const OVERLAY_ROLES = '[role="dialog"], [role="menu"], [role="listbox"]';
@@ -8,6 +8,8 @@ const OPEN = `${OVERLAY_ROLES}, [role="alertdialog"]`;
 /** Focused, it is being typed in; a terminal's hidden textarea is one. */
 const TYPING =
   'textarea, [contenteditable]:not([contenteditable="false"]), input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="file"], [type="range"], [type="color"])';
+
+const MODIFIERS = ["Shift", "Control", "Alt", "Meta"];
 
 /** Where the keys were as a question opened: they go back there when it closes. Null when that was nowhere, or cannot take them now. */
 export const heldFocus = (el: Element | null): HTMLElement | null =>
@@ -24,13 +26,33 @@ export function useAskWhenClear(want: boolean, also = ""): { now: boolean; held:
     setClear(false);
     setHeld(false);
   }
+  // macOS tells the page of no release when the system's menu closes, so the page stays `:active`. The menu takes the keys while it is open: a key
+  // that reaches the page after `contextmenu` says it is gone. A modifier alone does not count: the question would come under the second key of a
+  // chord. Heard whether or not anything is asked: the menu may be older than the question.
+  const menu = useRef<"none" | "open" | "gone">("none");
+  useEffect(() => {
+    // at the end of the event, on `window`: a menu the app has prevented (main.tsx) is no menu
+    const opened = (e: Event) => void (e.defaultPrevented || (menu.current = "open"));
+    const pressed = () => void (menu.current = "none");
+    const key = (e: KeyboardEvent) => void (menu.current === "open" && !MODIFIERS.includes(e.key) && (menu.current = "gone"));
+    // the mouse events too: a button pressed while the page thinks another is held sends no `pointerdown`
+    const presses = ["pointerdown", "pointerup", "mousedown", "mouseup"];
+    window.addEventListener("contextmenu", opened);
+    for (const event of presses) document.addEventListener(event, pressed, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("contextmenu", opened);
+      for (const event of presses) document.removeEventListener(event, pressed, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, []);
   // before the paint: with nothing in the way, "waiting" is never seen
   useLayoutEffect(() => {
     if (!want || clear) return;
     let timer = 0;
     const look = () => {
       // nothing opens under a press or a drag, which would take the click or the drop: the page is `:active` through both
-      if (document.documentElement.matches(":active")) return;
+      if (menu.current !== "gone" && document.documentElement.matches(":active")) return;
       const typing = !!document.activeElement?.matches(TYPING);
       const over = [...document.querySelectorAll(also ? `${OPEN}, ${also}` : OPEN)];
       if (!typing && !over.length) return setClear(true);
@@ -49,6 +71,7 @@ export function useAskWhenClear(want: boolean, also = ""): { now: boolean; held:
     const heard = [
       ["focusout", later],
       ["pointerup", later],
+      ["keydown", later],
       ["dragend", later],
       ["pointermove", look],
     ] as const;

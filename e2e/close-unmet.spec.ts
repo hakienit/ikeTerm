@@ -256,6 +256,78 @@ for (const [what, html, typed] of [
     await expect(question(page)).toBeVisible();
   });
 
+// IKE-478: macOS tells the page of no release when a field's own menu closes. A held button and a `contextmenu` on the field is what the page has
+// then. The button is held on the page itself, not on the field: a pressed element that is taken off takes `:active` with it in some runs.
+async function fieldMenu(page: Page) {
+  await page.evaluate(() =>
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div style="position:fixed;top:0;left:100px;z-index:99"><textarea id="probe"></textarea><button>next</button></div>',
+    ),
+  );
+  await page.mouse.move(2, 2);
+  await page.mouse.down();
+  await page.locator("#probe").focus();
+  await page.locator("#probe").dispatchEvent("contextmenu");
+}
+for (const [what, leave] of [
+  ["the field is left by the keyboard", (page: Page) => page.keyboard.press("Tab")],
+  [
+    "a key is pressed after the field is gone",
+    async (page: Page) => {
+      await page.evaluate(() => document.getElementById("probe")!.remove());
+      await page.waitForTimeout(200);
+      await expect(question(page)).toHaveCount(0); // the menu may still be open: no key yet
+      await page.keyboard.press("Meta"); // alone it may be the start of a chord
+      await page.waitForTimeout(200);
+      await expect(question(page)).toHaveCount(0);
+      await page.keyboard.press("ArrowDown");
+    },
+  ],
+] as const)
+  test(`IKE-478: after a field's own menu the question comes when ${what}, with no move of the mouse`, async ({ page }) => {
+    await boot(page);
+    await pressSlowDone(page);
+    await fieldMenu(page);
+    await answered(page);
+    await expect(question(page)).toHaveCount(0);
+    await leave(page);
+    await expect(question(page)).toBeVisible();
+  });
+
+for (const [what, asked] of [
+  ["an ordinary press", false],
+  ["a press on empty app space, where the app shows no menu", true],
+] as const)
+  test(`IKE-478: a key pressed during ${what} opens nothing under it`, async ({ page }) => {
+    await boot(page);
+    await pressSlowDone(page);
+    await page.mouse.move(2, 2);
+    await page.mouse.down();
+    if (asked) await page.locator("body").dispatchEvent("contextmenu");
+    await answered(page);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(200);
+    await expect(question(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(question(page)).toBeVisible();
+  });
+
+test("IKE-478: a second button pressed after the field's menu is a press again", async ({ page }) => {
+  await boot(page);
+  await pressSlowDone(page);
+  await fieldMenu(page);
+  await answered(page);
+  await page.keyboard.press("ArrowDown"); // the menu is gone, and the field is still typed in
+  await page.mouse.down({ button: "middle" }); // the left is held: no `pointerdown`
+  await page.locator("#probe").blur(); // not taken off: an engine may then drop `:active`
+  await page.waitForTimeout(200);
+  await expect(question(page)).toHaveCount(0);
+  await page.mouse.up({ button: "middle" });
+  await page.mouse.up();
+  await expect(question(page)).toBeVisible();
+});
+
 /** A second Việc beside VIEC-A, with nothing unmet. */
 const twoCards = () => {
   const one = world();
