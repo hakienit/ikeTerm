@@ -265,7 +265,7 @@ impl Tasks {
         let listener = TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| err(ErrorCode::Internal, format!("the API cannot listen: {e}")))?;
         let bound = listener.local_addr().map_err(|e| err(ErrorCode::Internal, e.to_string()))?.port();
         listener.set_nonblocking(true).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-        std::fs::write(self.store.dir().join("api.json"), json!({ "port": bound }).to_string()).map_err(|e| err(ErrorCode::Internal, format!("api.json: {e}")))?;
+        crate::host::owner_only::write(&self.store.dir().join("api.json"), json!({ "port": bound }).to_string()).map_err(|e| err(ErrorCode::Internal, format!("api.json: {e}")))?;
         *port = Some(bound);
         let _ = self.log.append(None, "api.listening", json!({ "port": bound }));
         let (me, stop) = (self.me.clone(), self.api.stop.clone());

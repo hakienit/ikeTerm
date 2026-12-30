@@ -37,6 +37,11 @@ impl DesktopKey {
 
     /// The key for `host_id`, made and saved (mode 600) when there is none. Only the Desktop's start calls it, never a connection.
     pub fn ensure(dir: &Path, host_id: &str) -> Result<DesktopKey, String> {
+        // mode 0700 for the folder, an existing one too
+        if let Some(folder) = key_path(dir, host_id)?.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            crate::host::owner_only::dir(folder);
+        }
         if let Some(k) = Self::load(dir, host_id)? {
             return Ok(k);
         }

@@ -18,6 +18,7 @@ pub mod desktops;
 pub mod detach;
 /// The exact values a run's record is filtered with (V3-6, 4F.9 D4).
 pub mod known;
+pub(crate) mod owner_only;
 pub mod lifecycle;
 pub mod server;
 pub mod stop_cli;

@@ -84,14 +84,7 @@ fn folder_to_write(data_dir: &Path) -> Result<PathBuf> {
         _ => {}
     }
     let folder = folder(data_dir)?.ok_or_else(|| Error::from(ErrorKind::NotFound))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::symlink_metadata(&folder)?.permissions().mode();
-        if mode & 0o077 != 0 {
-            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode & 0o700))?;
-        }
-    }
+    crate::host::owner_only::narrow_dir(&folder)?;
     Ok(folder)
 }
 

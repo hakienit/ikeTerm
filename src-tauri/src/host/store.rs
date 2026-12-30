@@ -1128,13 +1128,7 @@ impl Store {
     pub(crate) fn open_steps(dir: &Path, steps: &[&str]) -> Result<Store, String> {
         let path = db_path(dir);
         // The file is made before SQLite opens it, so that it is private from the first byte.
-        {
-            let mut o = std::fs::OpenOptions::new();
-            o.create(true).append(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-            o.open(&path).map_err(|e| format!("host.db: {e}"))?;
-        }
+        super::owner_only::open(std::fs::OpenOptions::new().create(true).append(true), &path).map_err(|e| format!("host.db: {e}"))?;
         let mut conn = Connection::open(&path).map_err(db_err)?;
         conn.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
         conn.pragma_update(None, "foreign_keys", true).map_err(db_err)?;

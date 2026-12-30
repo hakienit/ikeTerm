@@ -1915,6 +1915,8 @@ pub fn init(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
     *link.context.lock().unwrap() = Some((dir.to_path_buf(), emit.clone()));
     // the Desktop's key for the host of this machine (IKE-203); a damaged one is not replaced: the connection says it failed to prove
     let _ = crate::host_proto::proof::DesktopKey::ensure(dir, "local");
+    // a host that was running before this app started is joined as it is, so the folder gets its mode here too
+    crate::host::owner_only::dir(dir);
     match ensure_host(dir, exe) {
         Ok(client) => {
             let core = LinkCore::start(client, emit, true);
@@ -3722,6 +3724,23 @@ mod tests {
         let before = link.connected().unwrap();
         assert!(recover(&link, &d, Path::new("/no/such/iketerm"), page).is_ok());
         assert!(Arc::ptr_eq(&before, &link.connected().unwrap()), "the same link");
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_of_a_host_that_is_joined_gets_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("joinmode");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        // as a host from before leaves it
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = HostLink::default();
+        init(&link, &d, std::path::Path::new("/no/such/iketerm"), Arc::new(Page::default()));
+        assert!(link.connected().is_ok(), "the running host was joined: no other can be started");
+        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

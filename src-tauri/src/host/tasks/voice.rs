@@ -160,6 +160,7 @@ pub(super) fn transcribe(v: &PhoneVoice, decode: &Decode, root: &Path, clip: &[u
     getrandom::fill(&mut b).map_err(|e| e.to_string())?;
     let dir = root.join(b.iter().map(|x| format!("{x:02x}")).collect::<String>());
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    crate::host::owner_only::dir(root);
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
     let scratch = Scratch(dir);
     let (ogg, wav) = (scratch.0.join("in.ogg"), scratch.0.join("in.wav"));

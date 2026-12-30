@@ -199,9 +199,9 @@ pub fn log_event(dir: &Path, host_id: &str, what: &str, detail: &str) {
     if let Some(text) = big.then(|| std::fs::read_to_string(&file).ok()).flatten() {
         let keep = text.char_indices().map(|(i, _)| i).find(|i| *i >= text.len() / 2).unwrap_or(0);
         let tail = text[keep..].split_once('\n').map_or("", |x| x.1);
-        let _ = std::fs::write(&file, tail);
+        let _ = super::owner_only::write(&file, tail);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+    if let Ok(mut f) = super::owner_only::open(std::fs::OpenOptions::new().create(true).append(true), &file) {
         let _ = f.write_all(line.as_bytes());
     }
 }

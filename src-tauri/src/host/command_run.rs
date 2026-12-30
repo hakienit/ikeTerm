@@ -670,7 +670,7 @@ fn note_down(at: &Path, leader: u32, mut more: serde_json::Value) -> bool {
     // one with no start time still holds the next host's checks: the group is then not known, and waited for
     let started = processes().and_then(|all| all.into_iter().find(|p| p.pid == leader)).map(|p| p.started).unwrap_or_default();
     (more["pid"], more["startedAt"], more["boot"]) = (leader.into(), started.into(), boot_id().into());
-    let written = at.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(at, more.to_string()));
+    let written = at.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| crate::host::owner_only::write(at, more.to_string()));
     if let Err(e) = &written {
         eprintln!("checks: the note of what runs could not be written: {}", e.kind());
     }

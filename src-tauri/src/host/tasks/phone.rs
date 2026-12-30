@@ -898,11 +898,12 @@ impl Conversation {
         dir.join(format!("phone-chat-{}.json", key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>()))
     }
     pub(super) fn load(dir: &std::path::Path, key: &str) -> Conversation {
-        Conversation(std::fs::read_to_string(Self::file(dir, key)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+        let kept = crate::host::owner_only::open(std::fs::OpenOptions::new().read(true), &Self::file(dir, key)).and_then(std::io::read_to_string);
+        Conversation(kept.ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
     }
     pub(super) fn save(&self, dir: &std::path::Path, key: &str) {
         if let Ok(j) = serde_json::to_string(&self.0) {
-            let _ = std::fs::write(Self::file(dir, key), j);
+            let _ = crate::host::owner_only::write(&Self::file(dir, key), j);
         }
     }
     pub(super) fn forget(dir: &std::path::Path, key: &str) {

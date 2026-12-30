@@ -143,7 +143,7 @@ pub(super) struct HostLock(std::fs::File);
 impl HostLock {
     /// `WouldBlock`: another holds it.
     pub(super) fn take(dir: &Path) -> Result<HostLock, std::fs::TryLockError> {
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("host.lock")).map_err(std::fs::TryLockError::Error)?;
+        let file = super::owner_only::open(std::fs::OpenOptions::new().create(true).truncate(false).write(true), &dir.join("host.lock")).map_err(std::fs::TryLockError::Error)?;
         file.try_lock()?;
         Ok(HostLock(file))
     }
@@ -205,6 +205,9 @@ impl HostRuntime {
 pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     let dir = opts.dir.clone();
     std::fs::create_dir_all(&dir)?;
+    super::owner_only::dir(&dir);
+    let _ = std::fs::create_dir_all(dir.join("runs"));
+    super::owner_only::dir(&dir.join("runs"));
     // The lock is the proof that no other host is alive here; what an earlier one left behind is stale.
     let lock = match HostLock::take(&dir) {
         Ok(lock) => lock,

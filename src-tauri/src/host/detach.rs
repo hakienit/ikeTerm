@@ -10,7 +10,8 @@ use std::sync::mpsc::{Receiver, channel};
 /// `exe --host --data-dir <dir>`, with no input and its output appended to `<dir>/host.log`.
 pub fn host_command(exe: &Path, dir: &Path) -> io::Result<Command> {
     std::fs::create_dir_all(dir)?;
-    let log = OpenOptions::new().create(true).append(true).open(dir.join("host.log"))?;
+    super::owner_only::dir(dir);
+    let log = super::owner_only::open(OpenOptions::new().create(true).append(true), &dir.join("host.log"))?;
     let mut cmd = Command::new(exe);
     // a host started from inside a run must not pass the run's hook variables on to the terminals it opens (IKE-277)
     cmd.env_remove(HOOK_CREDENTIAL_ENV).env_remove(HOST_DIR_ENV);

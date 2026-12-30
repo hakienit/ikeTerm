@@ -378,7 +378,7 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
     let mut body = serde_json::to_value(SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced, env_extra: Some(env_extra), read_extra: Some(read_extra) }).map_err(|e| e.to_string())?;
     body[DOMAINS_V] = json!(1);
     let body = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
+    crate::host::owner_only::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
 }
 

@@ -3727,6 +3727,53 @@ mod service {
         c.call::<ItemEventsOk>(Command::ItemEvents(ItemEvents { item: item.into(), limit: None, before: None }))
     }
 
+    /// A data folder with the usual modes: once a host has run over it, each folder is 0700 and no file has a group or other bit.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_sets_the_modes_of_its_data_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("modes");
+        let set = |p: &std::path::Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        std::fs::create_dir_all(d.join("events")).unwrap();
+        std::fs::create_dir_all(d.join("runs")).unwrap();
+        let yesterday = (chrono::Local::now() - chrono::Duration::days(1)).format("events/%Y-%m-%d.jsonl").to_string();
+        for name in [yesterday.as_str(), "host.log", "host.lock"] {
+            std::fs::write(d.join(name), "").unwrap();
+            set(&d.join(name), 0o644);
+        }
+        for folder in ["", "events", "runs"] {
+            set(&d.join(folder), 0o755);
+        }
+        super::super::detach::host_command(std::path::Path::new("iketerm-host"), &d).unwrap();
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        viec_on(&c, "Modes");
+        let mut wrong = vec![];
+        let mut folders = vec![d.clone()];
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            // the host is running: what went away meanwhile is passed over
+            let Ok(meta) = std::fs::metadata(&folder) else { continue };
+            let mode = meta.permissions().mode() & 0o777;
+            if mode != 0o700 {
+                wrong.push(format!("{} {mode:o}", folder.display()));
+            }
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let Ok(meta) = entry.metadata() else { continue };
+                seen += 1;
+                if meta.is_dir() {
+                    folders.push(entry.path());
+                } else if meta.permissions().mode() & 0o077 != 0 {
+                    wrong.push(format!("{} {:o}", entry.path().display(), meta.permissions().mode() & 0o777));
+                }
+            }
+        }
+        assert!(seen > 5 && wrong.is_empty(), "{seen} seen, other modes: {wrong:?}");
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// AC21 (a): a terminal command of a connection is answered at once while an events read of the same connection runs: the read is off the
     /// connection's thread. The read is held at a test hook, so nothing here is a sleep.
     #[test]

@@ -6,7 +6,7 @@
 //! before `id` and `hostUid` existed has neither and is read as it is. `seq` runs on across files and restarts. What the
 //! log holds is the life of hosts and sessions and the status of agents; never the contents of a terminal, an environment
 //! variable, a token or a full command line.
-use super::Observer;
+use super::{owner_only, Observer};
 use crate::host_proto::auth::{is_uuid, new_uuid};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde_json::{json, Value};
@@ -138,6 +138,11 @@ impl EventLog {
     /// `open_with` for a host whose stable id is `host_uid`.
     pub fn open_with_uid(dir: &Path, host: u32, host_uid: &str, limits: Limits, clock: Clock) -> std::io::Result<Arc<EventLog>> {
         std::fs::create_dir_all(dir)?;
+        owner_only::dir(dir);
+        // only today's file is opened again, so the files of earlier days are seen to here
+        for (_, path) in files(dir) {
+            let _ = owner_only::open(OpenOptions::new().read(true), &path);
+        }
         let log = Arc::new(EventLog {
             dir: dir.to_path_buf(),
             host,
@@ -166,7 +171,7 @@ impl EventLog {
     /// Opens the file of `day`; a last line cut by a crash gets its newline first, so the next event does not join it.
     fn open_day(&self, day: NaiveDate) -> std::io::Result<File> {
         let path = self.dir.join(format!("{}.jsonl", day.format("%Y-%m-%d")));
-        let mut f = OpenOptions::new().create(true).read(true).append(true).open(path)?;
+        let mut f = owner_only::open(OpenOptions::new().create(true).read(true).append(true), &path)?;
         let len = f.metadata()?.len();
         if len > 0 {
             f.seek(SeekFrom::Start(len - 1))?;

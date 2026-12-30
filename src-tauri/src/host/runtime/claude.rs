@@ -793,6 +793,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     let pid = child.id();
     if let Some(dir) = &state_dir {
         let _ = std::fs::create_dir_all(dir);
+        crate::host::owner_only::dir(dir);
         #[cfg(unix)]
         crate::host::command_run::write_run_note(&note_path(dir, &execution), pid, &execution);
     }
