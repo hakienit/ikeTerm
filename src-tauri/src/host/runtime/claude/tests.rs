@@ -1094,6 +1094,32 @@ mod process {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The process ends, and a child of it, in a group of its own so the end of the run's group leaves it, has stderr and nothing else.
+    fn leaves_a_writer(after: &str) -> String {
+        format!(r#"cat >/dev/null; perl -e 'setpgrp(0,0); exit 0 if fork; close STDOUT; {after}'; exit 1"#)
+    }
+
+    #[test]
+    fn what_is_written_on_stderr_after_the_process_has_ended_still_tells_why() {
+        let d = dir("late-stderr");
+        let script = leaves_a_writer(r#"select(undef,undef,undef,0.3); print STDERR "Please run /login\n""#);
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
+        let events = sink.wait(20);
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Failed(r), .. }) if r == "claude is not signed in (exit code 1)"), "{events:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_child_that_holds_stderr_does_not_hold_the_end_of_the_run_past_the_limit() {
+        let d = dir("held-stderr");
+        let begun = std::time::Instant::now();
+        let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&leaves_a_writer("sleep 12")), None).with_timing(quick()), req_in(&d, "p"));
+        let events = sink.wait(20);
+        assert!(begun.elapsed() < Duration::from_secs(9), "{:?}", begun.elapsed());
+        assert!(matches!(events.last(), Some(RunEvent::Finished { outcome: Outcome::Failed(r), .. }) if r == "claude exited with code 1 before it answered"), "{events:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn pid_of(file: &Path) -> Option<u32> {
         std::fs::read_to_string(file).ok()?.trim().parse().ok()
     }

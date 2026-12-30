@@ -26,6 +26,9 @@ const LINE_MAX: usize = 8 * 1024 * 1024;
 /// A run that takes longer than this is stopped, unless the request says another time.
 pub const DEFAULT_MAX_SECONDS: u64 = 2 * 60 * 60;
 
+/// After a process that did not answer has ended, the longest the reader of its stderr is waited for.
+const STDERR_WAIT: Duration = Duration::from_secs(2);
+
 /// The waits of the supervisor; tests make them short.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -839,7 +842,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     }
     // What it wrote on stderr is read so that it never fills the pipe, and the end of it kept to tell an exit apart; it is not shown.
     let stderr_tail = Arc::new(Mutex::new(String::new()));
-    if let Some(mut err) = child.stderr.take() {
+    let stderr_reader = child.stderr.take().map(|mut err| {
         let tail = stderr_tail.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 2048];
@@ -858,8 +861,8 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
                     t.drain(..cut);
                 }
             }
-        });
-    }
+        })
+    });
     drop(tx);
 
     let begun = Instant::now();
@@ -942,6 +945,11 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
         (None, Stopping::Cancel) => (Outcome::Cancelled, None),
         (None, Stopping::Timeout) => (Outcome::Failed(format!("the run took longer than the maximum time ({} seconds)", max.as_secs())), None),
         (None, Stopping::No) => {
+            // the exit and the end of stdout do not say that stderr is read, and it is what tells why. A child may hold that pipe: not for ever
+            let until = Instant::now() + STDERR_WAIT;
+            while stderr_reader.as_ref().is_some_and(|r| !r.is_finished()) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let said = stderr_tail.lock().unwrap().to_ascii_lowercase();
             let why = match code {
                 Some(c) if said.contains("not logged in") || said.contains("please run /login") || said.contains("invalid api key") => format!("claude is not signed in (exit code {c})"),
