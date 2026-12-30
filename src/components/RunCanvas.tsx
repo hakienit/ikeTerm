@@ -188,6 +188,8 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
   const { data, error, old, down, refresh } = useRunNodes(hostId, run);
   const box = useRef<HTMLDivElement>(null);
   const rf = useRef<ReactFlowInstance | null>(null);
+  // React Flow hands itself over (`onInit`) a moment after the drawing is there: the view is placed again then
+  const [ready, setReady] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const drawn = !!data?.nodes.length;
   // "Làm mới" above no drawing goes when the drawing comes: the focus it had goes to the drawing
@@ -251,14 +253,16 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
   const wide = useRef(0);
   const drawnBefore = useRef(layout);
   useEffect(() => {
-    const before = wide.current;
-    wide.current = size.w;
     const flow = rf.current;
     if (!flow || !layout) return;
+    const before = wide.current;
+    wide.current = size.w;
     const at = flow.getViewport();
+    const held = box.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
     let next = at;
-    if (before && before < NARROW !== narrow && drawnBefore.current) {
-      const held = box.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
+    // the first time here: a panel opened, a node focused or a narrower window may have come before React Flow was ready
+    if (!before) next = firstView(layout, held ?? open ?? startNode(layout, data!.nodes), size.w, size.h);
+    else if (before < NARROW !== narrow && drawnBefore.current) {
       next = keptView(drawnBefore.current, layout, at, size.w, size.h, held ?? open ?? undefined);
     } else {
       if (before && size.w !== before) next = { ...at, x: at.x + (size.w - before) / 2 };
@@ -266,7 +270,7 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
       if (b) next = inView(b, next, size.w, size.h);
     }
     if (next !== at) void flow.setViewport(next);
-  }, [open, size.w]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, size.w, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // after the effect above, which reads the drawing as it was
   useEffect(() => void (drawnBefore.current = layout), [layout]);
 
@@ -407,7 +411,10 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               defaultViewport={view()}
-              onInit={(flow) => (rf.current = flow)}
+              onInit={(flow) => {
+                rf.current = flow;
+                setReady(true);
+              }}
               onNodeClick={(_, n) => n.type === "run" && setOpen(n.id)}
               minZoom={0.3}
               maxZoom={1.5}

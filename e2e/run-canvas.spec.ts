@@ -894,3 +894,19 @@ test("AC20: Enter on a node as soon as it is drawn opens its panel", async ({ pa
   await pick(view, "Sơ đồ").click();
   await expect(panel(view)).toBeVisible();
 });
+
+for (const how of ["focused", "opened"] as const)
+  test(`AC18: a node ${how} before React Flow is ready is in sight once it is`, async ({ page }) => {
+    const { stages, graph: far } = long(8);
+    const view = await openRun(page, { wfRuns: [run(stages)], wfNodes: { "wr-1": far } });
+    // React Flow's own `setTimeout(…, 1)` comes late, as on a busy machine
+    await page.evaluate(() => {
+      const real = window.setTimeout.bind(window);
+      window.setTimeout = ((f: TimerHandler, ms?: number, ...rest: unknown[]) => real(f, ms === 1 ? 700 : ms, ...rest)) as typeof window.setTimeout;
+    });
+    await pick(view, "Sơ đồ").click();
+    const node = view.locator('.react-flow__node[data-id="s7:e"]');
+    if (how === "focused") await node.focus();
+    else await node.press("Enter");
+    await expect.poll(() => inside(node, view.getByTestId("run-canvas"))).toBe(true);
+  });
