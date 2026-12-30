@@ -2189,6 +2189,12 @@ pub fn workflow_save(link: State<HostLink>, host_id: Option<String>, workflow: W
     link.core_for(host_id.as_deref())?.workflow_save(workflow)
 }
 
+/// How many nodes the graph of `workflow` has, for the editor's limit (docs/v5-run-canvas-spec.md 16.4). Asks no host.
+#[tauri::command]
+pub fn workflow_nodes(workflow: Workflow) -> u32 {
+    crate::host::graph::graph_of(&workflow).nodes.len() as u32
+}
+
 #[tauri::command(async)]
 pub fn workflow_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Workflow, String> {
     link.core_for(host_id.as_deref())?.workflow_get(&id)
@@ -2992,6 +2998,20 @@ pub fn host_audit_verify(link: State<HostLink>, host_id: Option<String>) -> Resu
 
 #[cfg(test)]
 mod tests {
+    /// The page hands the draft as a host would take it; each step and the gate of its stage are a node.
+    #[test]
+    fn the_nodes_of_a_draft_are_those_of_its_graph() {
+        let count = |stages: serde_json::Value| {
+            let draft = serde_json::json!({"id": "wf-a", "name": "A", "stages": stages});
+            super::workflow_nodes(serde_json::from_value(draft).unwrap())
+        };
+        let step = |id: &str| serde_json::json!({"id": id, "role": "dev", "task": "work"});
+        let stage = serde_json::json!({"id": "s1", "name": "One", "arrangement": "sequence", "mode": "auto", "gate": "Read it", "steps": [step("a"), step("b")]});
+        assert_eq!((count(serde_json::json!([])), count(serde_json::json!([stage]))), (0, 3));
+        // what is no workflow does not reach it
+        assert!(serde_json::from_value::<crate::host_proto::Workflow>(serde_json::json!({"id": "wf-a"})).is_err());
+    }
+
     use super::*;
     use crate::host::lifecycle::{start, HostOptions};
 

@@ -356,6 +356,7 @@ pub fn run() {
             pty_host::role_list,
             pty_host::role_delete,
             pty_host::workflow_save,
+            pty_host::workflow_nodes,
             pty_host::workflow_get,
             pty_host::workflow_list,
             pty_host::wfrun_delete,
