@@ -408,8 +408,8 @@ const twice = {
     { execution: "b", round: 0, attempt: 2, outcome: "running" as const, startedAt: "s2" },
   ],
 };
-eq(nodeFacts(twice), { left: 0, startedAt: "s1", costUsd: 0.25, turns: 3 }, "first start, the last has no end yet, totals");
-eq(nodeFacts({ ...twice, attempts: 3 }), { left: 1 }, "one left out: no start, no total");
+eq(nodeFacts(twice), { left: 0, startedAt: "s1" }, "first start, the last has no end yet");
+eq(nodeFacts({ ...twice, attempts: 3 }), { left: 1 }, "one left out: no start");
 eq(nodeFacts(n("x")), { left: 0 }, "no lần chạy");
 ok(textStamp(twice) !== textStamp({ ...twice, state: "succeeded" }), "a new state: read again");
 ok(textStamp(twice) === textStamp({ ...twice }), "nothing new: not");

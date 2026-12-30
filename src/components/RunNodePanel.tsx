@@ -10,7 +10,8 @@ import { Card } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
 import { duration } from "@/lib/checks";
 import { tr } from "@/lib/i18n";
-import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type RunNode } from "@/lib/runGraph";
+import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
+import { figure, nodeSum } from "@/lib/runCompare";
 import { visible } from "@/lib/transcript";
 import { useNodeText, type useRunLines } from "@/lib/useRunNodes";
 import type { WorkflowRun } from "@/lib/workflows";
@@ -97,6 +98,8 @@ export function RunNodePanel({ hostId, run, node, roles, ids, history, narrow, o
       .filter(Boolean)
       .join(" · ");
   const missing = node.state === "running" ? tr("Chưa xong") : tr("Không rõ");
+  /** A figure of all its lần chạy, as the comparison adds it up (15.3). */
+  const total = (of: (t: NodeTry) => number | undefined, show: (v: number) => string) => figure(tr, nodeSum(node, of) ?? { atLeast: false }, show, missing);
   const agent = node.kind === "agent" || node.kind === "loop";
   const answer = read.answer?.state === "ok" ? read.answer : null;
   const input = read.whole ?? answer?.input;
@@ -149,9 +152,16 @@ export function RunNodePanel({ hostId, run, node, roles, ids, history, narrow, o
           {[
             [tr("Bắt đầu"), facts.startedAt ? when(facts.startedAt) : tr("Không rõ")],
             [tr("Kết thúc"), facts.endedAt ? when(facts.endedAt) : missing],
-            [tr("Thời lượng"), facts.ms === undefined ? missing : duration(tr, facts.ms)],
-            [tr("Chi phí"), facts.costUsd === undefined ? missing : usd(facts.costUsd)],
-            [tr("Lượt"), facts.turns ?? missing],
+            [
+              // the node in the diagram says its last lần chạy's time: a sum of several says it is one
+              node.attempts > 1 ? tr("Tổng thời lượng") : tr("Thời lượng"),
+              total(
+                (t) => t.ms,
+                (ms) => duration(tr, ms),
+              ),
+            ],
+            [tr("Chi phí"), total((t) => t.costUsd, usd)],
+            [tr("Lượt"), total((t) => t.turns, String)],
           ].map(([term, value]) => (
             <div key={term} className="contents">
               <dt className="text-muted-foreground">{term}</dt>

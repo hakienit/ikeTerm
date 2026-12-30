@@ -121,7 +121,7 @@ Ngoài phạm vi:
 
 - Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
-- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `gate.push_edit`, `gate.push_retry`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `wfrun.nodes`, `wfrun.node_text`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`, `host.load`.
+- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `gate.push_edit`, `gate.push_retry`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `wfrun.nodes`, `wfrun.node_text`, `wfrun.compare`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`, `host.load`.
 - Nhật ký ghi người quyết trong sự kiện.
 - AC:
   - Chỉ Desktop được duyệt cổng: `a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_the_run`.
@@ -166,6 +166,7 @@ Ngoài phạm vi:
 - `wfrun.resume` — cho lần chạy hỏng hay đã hủy chạy tiếp từ bước hỏng (Desktop only, cap `wfrun.resume`).
 - `wfrun.nodes` — các nút và cạnh của sơ đồ một lần chạy: trạng thái, lý do, từng lần chạy của nút, giờ và chi phí, không có chữ của agent (Desktop only, cap `wfrun.nodes`). Quá 900 KiB thì bỏ các lần chạy cũ và `cut` là true.
 - `wfrun.node_text` — đầu vào, đầu ra, lỗi và ghi chú của một nút, đọc khi mở khung nút và đã qua bộ lọc mã bí mật; `whole` để đọc cả prompt (Desktop only, cap `wfrun.nodes`).
+- `wfrun.compare` — so hai lần chạy của cùng một quy trình: có được dựng từ cùng quy trình, Role và định nghĩa agent không, và số lỗi theo mức của mỗi lần qua mọi vòng sửa; không có chữ của task hay của agent (Desktop only, cap `wfrun.compare`).
 - `eval.stats` — số liệu các lần chạy headless host còn giữ, theo quy trình, vai hay model (Desktop only, cap `eval.stats`, FR-RT16).
 - `note.list`, `note.add`, `note.update`, `note.delete` — ghi chú host giữ cho mỗi repo (Desktop only, cap `notes`, FR-RT17).
 - `host.load` — số lần chạy headless đang chạy, và thư mục có trên host không (Desktop only, cap `host.load`, FR-RT18).

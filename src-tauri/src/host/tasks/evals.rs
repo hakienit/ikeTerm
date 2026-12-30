@@ -4,7 +4,7 @@ use crate::host::evals::{self, By, Kept};
 use std::time::SystemTime;
 
 /// Results read for findings at a time: each may be 16 KiB, and the database is held while they are read.
-const RESULTS_AT_ONCE: usize = 50;
+pub(super) const RESULTS_AT_ONCE: usize = 50;
 
 impl Tasks {
     /// Desktop only. The runs that started in the last 7, 30 or 90 days; a host keeps the newest workflow runs only, so `oldest` says how far

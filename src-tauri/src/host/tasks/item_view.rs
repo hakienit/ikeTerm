@@ -29,7 +29,7 @@ fn not_found() -> ErrorBody {
     err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))
 }
 
-/// Test hook: a read of the events of a Việc waits here while a test holds it, so a test can see what the host does meanwhile without a sleep.
+/// Test hook: a read of the events of a Việc (or a comparison of two runs) waits here while a test holds it, so a test can see what the host does meanwhile without a sleep.
 /// Keyed by the data folder of the host, because the tests of one process run side by side.
 #[cfg(test)]
 pub(in crate::host) mod hold {

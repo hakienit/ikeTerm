@@ -3,6 +3,7 @@
 //! Desktop shows the word it does not know.
 
 use super::graph::{GraphEdge, NodeKind};
+use super::workflow::EvalFindings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -90,6 +91,26 @@ pub struct NodeGate {
     pub decided_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+}
+
+/// `wfrun.compare` (15.1): two runs of one workflow.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RunPair {
+    /// The run.
+    pub id: String,
+    pub with: String,
+}
+
+/// What `wfrun.nodes` of two runs does not tell apart. No word of a task or of an answer is in it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCompareOk {
+    /// The runs were not built from the same workflow, Roles and agent definitions.
+    pub changed: bool,
+    /// Of `id`, every round counted.
+    pub findings: EvalFindings,
+    /// Of `with`.
+    pub with_findings: EvalFindings,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

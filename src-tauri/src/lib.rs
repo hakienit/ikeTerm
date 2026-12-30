@@ -409,6 +409,7 @@ pub fn run() {
             pty_host::host_place_cancel,
             pty_host::host_wfrun_nodes,
             pty_host::host_wfrun_node_text,
+            pty_host::host_wfrun_compare,
             pty_host::host_transcript_get,
             pty_host::host_transcript_keep,
             pty_host::host_agent_def_list,

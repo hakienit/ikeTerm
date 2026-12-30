@@ -76,6 +76,7 @@ pub fn need(cmd: &Command) -> Need {
         | Command::WfRunGet(_)
         | Command::WfRunNodes(_)
         | Command::WfRunNodeText(_)
+        | Command::WfRunCompare(_)
         | Command::WfRunCancel(_)
         | Command::WfRunResume(_)
         | Command::WfRunStageDone(_)
@@ -345,6 +346,17 @@ mod tests {
         for c in [cmd(serde_json::json!({ "cmd": "wfrun.nodes", "args": { "id": "wr-1" } })), cmd(serde_json::json!({ "cmd": "wfrun.node_text", "args": { "id": "wr-1", "node": "s:a" } }))] {
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
         }
+    }
+
+    /// V5-8 (AC55).
+    #[test]
+    fn the_comparison_of_two_runs_is_the_desktops_only() {
+        let c = cmd(serde_json::json!({ "cmd": "wfrun.compare", "args": { "id": "wr-1", "with": "wr-2" } }));
+        assert_eq!(need(&c), Need::Desktop);
+        assert_eq!(refusal(&Role::Desktop, &c), None);
+        assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
+        assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
+        assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
     }
 
     /// V3-6 (AC188, AC195): the record of a run is read, and its switch read and set, by the proven Desktop alone.

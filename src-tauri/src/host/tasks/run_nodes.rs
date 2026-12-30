@@ -1,7 +1,10 @@
 //! A run read as the nodes of its graph, and the text of one node (docs/v5-run-canvas-spec.md 14.2 and 14.3). It starts nothing.
 
 use super::*;
+use super::evals::RESULTS_AT_ONCE;
+use crate::host::evals::add_findings;
 use crate::host::graph::graph_of;
+use crate::host::workflow::roles_used;
 use crate::host::run_nodes::{fit, views, Facts, ANSWER_MAX};
 use crate::host::runtime::drop_cut_words;
 use crate::host::steprun::task_part;
@@ -14,6 +17,39 @@ struct Kept {
     workflow: Workflow,
     #[serde(default)]
     roles: Vec<Role>,
+    /// Role id to the definition the run was built from; absent in a run made before, or with none. Read by the comparison alone,
+    /// so that a shape this host does not know does not take the drawing of a run with it.
+    #[serde(default)]
+    agents: BTreeMap<String, Value>,
+}
+
+#[derive(serde::Deserialize, PartialEq)]
+struct Pin {
+    version: u32,
+    limits: AgentLimits,
+}
+
+/// A workflow, and of each Role it names that Role and its definition.
+type Built<'a> = (&'a Workflow, BTreeMap<String, (Option<&'a Role>, Option<&'a Pin>)>);
+
+fn unread() -> ErrorBody {
+    err(ErrorCode::Internal, crate::lang::tr("Không đọc được quy trình mà lần chạy này đã giữ.", "The workflow this run kept cannot be read."))
+}
+
+impl Kept {
+    /// The definitions as values: an update of ikeTerm that writes one more default is no difference.
+    fn pins(&self) -> Result<BTreeMap<String, Pin>, ErrorBody> {
+        self.agents.iter().map(|(role, pin)| serde_json::from_value(pin.clone()).map(|p| (role.clone(), p))).collect::<Result<_, _>>().map_err(|_| unread())
+    }
+
+    /// What the run was built from: the order of the Roles, and a Role no step names, are no difference.
+    fn built<'a>(&'a self, pins: &'a BTreeMap<String, Pin>) -> Built<'a> {
+        let of = |id: String| {
+            let used = (self.roles.iter().find(|r| r.id == id), pins.get(&id));
+            (id, used)
+        };
+        (&self.workflow, roles_used(&self.workflow).into_iter().map(of).collect())
+    }
 }
 
 // The most bytes of each text of a node; a longer one keeps its first and last half.
@@ -42,8 +78,7 @@ impl Raw {
 impl Tasks {
     fn kept_run(&self, id: &str) -> Result<(Kept, Facts), ErrorBody> {
         let (snapshot, facts) = self.store.run_node_facts(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no run {id}")))?;
-        let kept: Kept = serde_json::from_str(&snapshot)
-            .map_err(|_| err(ErrorCode::Internal, crate::lang::tr("Không đọc được quy trình mà lần chạy này đã giữ.", "The workflow this run kept cannot be read.")))?;
+        let kept: Kept = serde_json::from_str(&snapshot).map_err(|_| unread())?;
         Ok((kept, facts))
     }
 
@@ -54,6 +89,40 @@ impl Tasks {
         let named: HashSet<&str> = nodes.iter().flat_map(|n| n.role.iter().chain(n.steps.iter().map(|s| &s.role))).map(String::as_str).collect();
         let roles: BTreeMap<String, String> = kept.roles.into_iter().filter(|r| named.contains(r.id.as_str())).map(|r| (r.id, r.name)).collect();
         Ok(fit(RunNodesOk { run: id.into(), roles, nodes, edges: graph.edges, cut: false }, ANSWER_MAX))
+    }
+
+    /// Two runs of one workflow (15.1): what `wfrun.nodes` of each does not say. No text of either leaves: only whether they were built
+    /// from the same, and their findings as numbers.
+    pub fn wfrun_compare(&self, a: &RunPair) -> Result<RunCompareOk, ErrorBody> {
+        let (kept, facts) = self.kept_run(&a.id)?;
+        let (other, others) = self.kept_run(&a.with)?;
+        if kept.workflow.id != other.workflow.id {
+            return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("Hai lần chạy thuộc hai quy trình khác nhau.", "The two runs are of two workflows.")));
+        }
+        let (pins, others_pins) = (kept.pins()?, other.pins()?);
+        #[cfg(test)]
+        super::item_view::hold::wait(self.store.dir());
+        let (findings, with_findings) = (self.findings_of(&facts)?, self.findings_of(&others)?);
+        // a run deleted meanwhile has lost answers: a count short of them is no count of it
+        for id in [&a.id, &a.with] {
+            if self.store.wfrun_get(id).map_err(from_store)?.is_none() {
+                return Err(err(ErrorCode::NotFound, format!("no run {id}")));
+            }
+        }
+        Ok(RunCompareOk { changed: kept.built(&pins) != other.built(&others_pins), findings, with_findings })
+    }
+
+    /// The findings of a run as `eval.stats` counts them: in the answers of its lần chạy that succeeded, every round, a few at a time so
+    /// that the store is let go between.
+    fn findings_of(&self, facts: &Facts) -> Result<EvalFindings, ErrorBody> {
+        let ids: Vec<String> = facts.tasks.iter().flat_map(|t| &t.tries).filter(|x| x.outcome == Some(RunOutcome::Succeeded)).map(|x| x.execution.clone()).collect();
+        let mut sum = EvalGroup::default();
+        for some in ids.chunks(RESULTS_AT_ONCE) {
+            for (_, text) in self.store.execution_results(some).map_err(from_store)? {
+                add_findings(&mut sum, &text);
+            }
+        }
+        Ok(sum.findings)
     }
 
     /// Which texts a node has (the table of 14.3): of several Tasks the one of the newest round, of its lần chạy the last. `words`: also

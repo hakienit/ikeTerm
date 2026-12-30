@@ -357,23 +357,11 @@ export function nodeMeta(tr: Tr, node: RunNode, roles: Readonly<Record<string, s
     .join(" · ");
 }
 
-/** What the panel says of a node as a whole. `left`: older lần chạy the host did not send; then nothing is added up and no start is claimed. */
-export function nodeFacts(node: RunNode): { left: number; startedAt?: string; endedAt?: string; ms?: number; costUsd?: number; turns?: number } {
+/** When the node started and ended. `left`: older lần chạy the host did not send; then no start is claimed. Sums are `nodeSum`'s. */
+export function nodeFacts(node: RunNode): { left: number; startedAt?: string; endedAt?: string } {
   const tries = node.tries ?? [];
   const left = Math.max(0, node.attempts - tries.length);
-  const last = tries.at(-1);
-  const sum = (of: (t: NodeTry) => number | undefined) => {
-    const all = tries.map(of).filter((v) => v !== undefined);
-    return !left && all.length ? all.reduce((a, b) => a + b, 0) : undefined;
-  };
-  return {
-    left,
-    startedAt: left ? undefined : tries[0]?.startedAt,
-    endedAt: last?.endedAt,
-    ms: last?.ms,
-    costUsd: sum((t) => t.costUsd),
-    turns: sum((t) => t.turns),
-  };
+  return { left, startedAt: left ? undefined : tries[0]?.startedAt, endedAt: tries.at(-1)?.endedAt };
 }
 
 /** Changes when the node has something new to read: another lần chạy, or the end of one. */

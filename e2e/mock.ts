@@ -33,7 +33,15 @@ export type Fake = {
   /** What each remote host holds, by host id (the `hostId` the page sends): its workflows, runs and pending gates. */
   remote?: Record<
     string,
-    { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[]; nodes?: Record<string, unknown>; texts?: Record<string, Record<string, unknown>> }
+    {
+      workflows: any[];
+      runs: any[];
+      gates: any[];
+      tasks?: any[];
+      nodes?: Record<string, unknown>;
+      texts?: Record<string, Record<string, unknown>>;
+      compare?: Record<string, unknown>;
+    }
   >;
   /** The Tasks of this machine's host (`task_list`); a remote host's are in `remote[id].tasks`. `task_get` answers with `executions[taskId]`. */
   hostTasks?: any[];
@@ -294,6 +302,8 @@ export type Fake = {
   wfRuns?: any[];
   /** The graph of a run (V5-3, `wfrun.nodes`), by run id. None for a run: a host that cannot draw one. */
   wfNodes?: Record<string, unknown>;
+  /** What `host_wfrun_compare` answers with, by the run asked `with` (15.1); unset: the host has no `wfrun.compare`. */
+  wfCompare?: Record<string, unknown>;
   /** What `gate_list` returns. */
   /** What `host_wfrun_node_text` answers with, by run id and node id (14.2). `whole` is the prompt it gives when asked for all of it. */
   wfTexts?: Record<string, Record<string, unknown>>;
@@ -3141,11 +3151,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         },
         // like the host: a list has no stages, but says how far each run got
         wfrun_list: (a) =>
-          (runsOf(a) ?? []).map((r: any) => ({
-            ...r,
-            stages: [],
-            ...(r.stages?.length ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded").length, total: r.stages.length } } : {}),
-          })),
+          (runsOf(a) ?? [])
+            .filter((r: any) => !a.workflow || r.workflowId === a.workflow)
+            .map((r: any) => ({
+              ...r,
+              stages: [],
+              ...(r.stages?.length ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded").length, total: r.stages.length } } : {}),
+            })),
         // a Task's pull request (IKE-199): `review` is what the host reads; a create answers with `reviewMade` or fails with `reviewFail`
         host_review_read: (a) => {
           if (state.reviewFail === "read") throw new Error("not a git repo");
@@ -3188,6 +3200,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           if (answer.state !== "ok") return { state: answer.state };
           const { execution, round, attempt } = answer;
           return clone(a.whole ? { state: "ok", execution, round, attempt, input: whole } : answer);
+        },
+        // V5-8 (15.1): what `wfrun.compare` answers, by the run asked `with`; unset is a host without it
+        host_wfrun_compare: (a) => {
+          if (![a.id, a.with].every((id) => (runsOf(a) ?? []).some((r: any) => r.id === id))) throw err("not_found", `no run ${a.with}`);
+          const answer = (a.hostId ? state.remote?.[a.hostId]?.compare : state.wfCompare)?.[a.with];
+          if (!answer) throw err("host_too_old", "this host cannot compare runs");
+          return clone(answer);
         },
         host_wfrun_nodes: (a) => {
           const graph = (a.hostId ? state.remote?.[a.hostId]?.nodes : state.wfNodes)?.[a.id];

@@ -456,3 +456,144 @@ fn a_run_deleted_while_the_saved_values_are_read_is_not_found() {
     assert!(tasks.iter().all(|id| t.task(id).is_err()), "a Task of a deleted run is read");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ---- two runs compared (15.1)
+
+fn compare(t: &Tasks, id: &str, with: &str) -> Result<RunCompareOk, ErrorBody> {
+    t.wfrun_compare(&RunPair { id: id.into(), with: with.into() })
+}
+
+/// A run that only holds `snapshot`: nothing of it was started.
+fn kept_only(t: &Tasks, task: &str, workflow: &str, snapshot: &str) -> String {
+    t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: workflow, name: "W", snapshot, task_id: task, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap().id
+}
+
+#[test]
+fn the_findings_of_a_run_with_a_fix_round_are_counted_over_all_rounds_as_the_eval_page_counts_them() {
+    let (t, _, d) = looped("compare-rounds", 2);
+    t.workflow_save(&fixing("wf-l", "fx", 2)).unwrap();
+    let r = begin(&t, &d, "wf-l");
+    until(&t, &r.id, "s1:a succeeded, s1:.fix succeeded, s2:b succeeded");
+    wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+    let nothing = kept_only(&t, &r.task_id, "wf-l", &t.store.wfrun_snapshot(&r.id).unwrap());
+    let got = compare(&t, &r.id, &nothing).unwrap();
+    // round 0 of `a`, its second round, and `b`
+    assert_eq!(got.findings, EvalFindings { blocker: 0, high: 2, medium: 0, low: 3 });
+    assert_eq!((got.changed, &got.with_findings), (false, &EvalFindings::default()));
+    assert_eq!(compare(&t, &nothing, &r.id).unwrap().with_findings, got.findings, "each side its own");
+    let stats = t.eval_stats(&EvalStatsArgs { days: 30, by: "workflow".into() }, "desktop").unwrap();
+    assert_eq!(stats.groups.iter().find(|g| g.key == "wf-l").unwrap().findings, got.findings);
+    // AC55: numbers only
+    assert!(!serde_json::to_string(&got).unwrap().contains("SECRET-FINDING"), "a word of an answer is in the comparison");
+    // AC57: the events of a run are not what is compared
+    settle(&t);
+    std::fs::remove_dir_all(d.join("events")).unwrap();
+    assert_eq!(compare(&t, &r.id, &nothing).unwrap(), got);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_run_built_from_another_text_instruction_or_limit_says_changed_and_order_does_not() {
+    let (t, _, d) = rig("compare-changed");
+    let root = t.create(&NewTask { title: "kept".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let base = json!({
+        "workflow": { "id": "w", "name": "W", "stages": [{ "id": "s1", "name": "S", "arrangement": "sequence", "mode": "auto",
+            "steps": [{ "id": "a", "role": "qa", "task": "x" }, { "id": "b", "role": "dev", "task": "y" }] }] },
+        "roles": [{ "id": "qa", "name": "QA", "instruction": "test" }, { "id": "dev", "name": "Dev" }],
+        "agents": { "qa": { "version": 1, "limits": { "runtime": "claude" } } },
+    });
+    let first = kept_only(&t, &root.id, "w", &base.to_string());
+    let changed = |edit: &dyn Fn(&mut Value)| {
+        let mut other = base.clone();
+        edit(&mut other);
+        compare(&t, &first, &kept_only(&t, &root.id, "w", &other.to_string())).unwrap().changed
+    };
+    assert!(!changed(&|_| {}));
+    assert!(!changed(&|s| s["roles"].as_array_mut().unwrap().reverse()), "the order of the Roles");
+    assert!(!changed(&|s| s["roles"].as_array_mut().unwrap().push(json!({ "id": "other", "name": "Other" }))), "a Role no step names");
+    assert!(!changed(&|s| s["roles"][0]["summary"] = json!("")), "a value written out and the same left out");
+    assert!(changed(&|s| s["workflow"]["stages"][0]["steps"][0]["task"] = json!("z")), "another task text");
+    assert!(changed(&|s| s["roles"][0]["instruction"] = json!("test more")), "another instruction");
+    assert!(changed(&|s| s["agents"]["qa"]["limits"]["runtime"] = json!("fake")), "another limit");
+    assert!(changed(&|s| s["agents"]["qa"]["version"] = json!(2)), "another definition");
+    assert!(changed(&|s| drop(s.as_object_mut().unwrap().remove("agents"))), "no definition");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_comparison_that_cannot_be_made_says_why_and_no_word_of_a_run() {
+    let (t, _, d) = rig("compare-refused");
+    let mark = ["compare", "canary", "37"].join("-");
+    let root = t.create(&NewTask { title: "kept".into(), prompt: mark.clone(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let of = |workflow: &str| json!({ "workflow": { "id": workflow, "name": mark, "stages": [] }, "roles": [] }).to_string();
+    let (one, two) = (kept_only(&t, &root.id, "w1", &of("w1")), kept_only(&t, &root.id, "w2", &of("w2")));
+    let broken = kept_only(&t, &root.id, "w1", &json!({ "workflow": mark }).to_string());
+    let answer = compare(&t, &one, &one).unwrap();
+    assert!(!serde_json::to_string(&answer).unwrap().contains(&mark));
+    for (id, with, code) in [(&one, &two, ErrorCode::InvalidArgs), (&one, &broken, ErrorCode::Internal), (&broken, &one, ErrorCode::Internal), (&one, &"wr-none".to_owned(), ErrorCode::NotFound), (&"wr-none".to_owned(), &one, ErrorCode::NotFound)] {
+        let e = compare(&t, id, with).unwrap_err();
+        assert_eq!(e.code, code, "{}", e.message);
+        assert!(!e.message.contains(&mark), "a text of the run is in the error");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_run_deleted_while_its_findings_are_counted_is_not_found() {
+    let (t, _, d) = looped("compare-gone", 2);
+    t.workflow_save(&fixing("wf-l", "fx", 2)).unwrap();
+    let r = begin(&t, &d, "wf-l");
+    wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+    settle(&t);
+    let held = crate::host::tasks::events_in(&d);
+    std::thread::scope(|s| {
+        let asked = s.spawn(|| compare(&t, &r.id, &r.id));
+        held.wait_started(1);
+        t.wfrun_delete(&r.id).unwrap();
+        held.release();
+        assert_eq!(asked.join().unwrap().unwrap_err().code, ErrorCode::NotFound);
+    });
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 15.5: the time the read takes for the largest run of 14.2 is printed (`--nocapture`). Both sides are that run: as many answers are
+/// read as for two of them.
+#[test]
+fn the_largest_run_is_compared_with_every_finding_counted() {
+    use crate::host::store::{db_path, NewRun, RunStageSeed};
+    let (t, _, d) = rig("compare-largest");
+    let root = t.create(&NewTask { title: "large".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let stages: Vec<RunStageSeed> = (0..30).map(|i| RunStageSeed { id: format!("s{i}"), name: format!("S{i}"), manual: false, steps: (0..20).map(|j| (format!("p{j}"), "qa".into())).collect() }).collect();
+    let snapshot = json!({ "workflow": { "id": "w", "name": "W", "stages": [] }, "roles": [] }).to_string();
+    let run = t.store.wfrun_create(&NewRun { workflow_id: "w", name: "W", snapshot: &snapshot, task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &crate::host::audit::Signer::test()).unwrap();
+    // an answer about as large as the store keeps
+    let finding = "a".repeat(700);
+    let text = answer("looked", &[("low", finding.as_str()); 20], json!({}));
+    assert!(text.len() > RESULT_MAX * 3 / 4 && text.len() <= RESULT_MAX, "{}", text.len());
+    let mut of_one = EvalGroup::default();
+    crate::host::evals::add_findings(&mut of_one, &text);
+    assert_eq!(of_one.findings.low, 20);
+    let mut tasks = 0u32;
+    {
+        let db = rusqlite::Connection::open(db_path(&d)).unwrap();
+        db.busy_timeout(Duration::from_secs(60)).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        for stage in &stages {
+            // 5 fix rounds: the steps ran in rounds 0 to 5, a fixer after each of the first five
+            for round in 0..=5u32 {
+                for step in stage.steps.iter().map(|p| p.0.as_str()).chain((round < 5).then_some(".fix")) {
+                    tasks += 1;
+                    let (task, execution) = (format!("tk-{tasks:012}"), format!("ex-{tasks:012}"));
+                    tx.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, run_id, run_stage, run_step, run_round) VALUES (?1, 't', 'p', '/', 'active', 'succeeded', 'x', 'x', ?2, ?3, ?4, ?5)", rusqlite::params![task, run.id, stage.id, step, round]).unwrap();
+                    tx.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, outcome, started_at, mode, result) VALUES (?1, ?2, 1, ?1, 'running', 'exited', 'succeeded', 'x', 'headless', ?3)", rusqlite::params![execution, task, text]).unwrap();
+                }
+            }
+        }
+        tx.commit().unwrap();
+    }
+    let from = Instant::now();
+    let got = compare(&t, &run.id, &run.id).unwrap();
+    println!("wfrun.compare: {tasks} answers of {} bytes a side, both sides in {:?}", text.len(), from.elapsed());
+    assert_eq!((got.findings.low, got.with_findings.low), (tasks * 20, tasks * 20));
+    let _ = std::fs::remove_dir_all(&d);
+}

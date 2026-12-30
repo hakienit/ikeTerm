@@ -943,6 +943,18 @@ impl LinkCore {
         self.client.call::<RunNodesOk>(Command::WfRunNodes(IdRef { id })).map_err(coded)
     }
 
+    /// Two runs of one workflow compared (V5-8): the cap first, `host_too_old` with no frame without it. A remote host too.
+    pub fn wfrun_compare(&self, id: String, with: String) -> Result<RunCompareOk, HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if !self.lists(CAP_WFRUN_COMPARE) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr("Host này chưa đếm được lỗi và chưa biết quy trình có bị sửa hay không. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.", "This host cannot count findings yet, or say whether the workflow was edited. Stop its terminals, then open ikeTerm again to use the new host."),
+            ));
+        }
+        self.client.call::<RunCompareOk>(Command::WfRunCompare(RunPair { id, with })).map_err(coded)
+    }
+
     /// The first read may wait on saved keys (up to 45 s), as `check_run` does.
     pub fn wfrun_node_text(&self, a: RunNodeGet) -> Result<RunNodeTextOk, HostError> {
         self.nodes_ready()?;
@@ -2832,6 +2844,11 @@ pub fn host_wfrun_nodes(link: State<HostLink>, host_id: Option<String>, id: Stri
 }
 
 #[tauri::command(async)]
+pub fn host_wfrun_compare(link: State<HostLink>, host_id: Option<String>, id: String, with: String) -> Result<RunCompareOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.wfrun_compare(id, with)
+}
+
+#[tauri::command(async)]
 pub fn host_wfrun_node_text(link: State<HostLink>, host_id: Option<String>, id: String, node: String, whole: Option<bool>) -> Result<RunNodeTextOk, HostError> {
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.wfrun_node_text(RunNodeGet { id, node, whole: whole.unwrap_or(false) })
 }
@@ -4558,6 +4575,31 @@ mod tests {
         for e in [old.wfrun_nodes("wr-1".into()).unwrap_err(), old.wfrun_node_text(asked(false)).unwrap_err()] {
             assert!(e.code == "host_too_old" && (e.message.contains("chưa vẽ được") || e.message.contains("cannot draw a run yet")), "{}", e.message);
         }
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame");
+        assert!(!old.is_lost());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V5-8: two runs are compared by the host of the link, a remote one too; a host without the cap gets no frame.
+    #[test]
+    fn the_comparison_of_two_runs_reaches_a_remote_host_and_sends_nothing_without_the_cap() {
+        assert!(include_str!("lib.rs").contains("pty_host::host_wfrun_compare,"), "host_wfrun_compare is not in generate_handler!");
+        let answer = |_: &str, _: &Value| -> Result<Value, ErrorBody> {
+            let none = json!({ "blocker": 0, "high": 1, "medium": 0, "low": 0 });
+            Ok(json!({ "changed": true, "findings": none, "withFindings": none }))
+        };
+        let (d, heard) = fake_host("compare-remote", &[CAP_TASKS, CAP_WFRUN_COMPARE], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        assert_eq!(remote.wfrun_compare("wr-1".into(), "wr-2".into()).unwrap().with_findings.high, 1);
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "wfrun.compare", "args": { "id": "wr-1", "with": "wr-2" } }));
+        let _ = std::fs::remove_dir_all(&d);
+
+        // a host that draws runs and does not compare them
+        let (d, heard) = fake_host("compare-old", &[CAP_TASKS, CAP_WFRUN_NODES], answer);
+        let old = linked_to(&d);
+        let before = heard.lock().unwrap().len();
+        let e = old.wfrun_compare("wr-1".into(), "wr-2".into()).unwrap_err();
+        assert!(e.code == "host_too_old" && (e.message.contains("chưa đếm được lỗi") || e.message.contains("cannot count findings")), "{}", e.message);
         assert_eq!(heard.lock().unwrap().len(), before, "no frame");
         assert!(!old.is_lost());
         let _ = std::fs::remove_dir_all(&d);

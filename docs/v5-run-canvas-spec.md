@@ -1272,7 +1272,7 @@ By node id (AC54), in one pure function `pairNodes(a, b)`:
 | - | ----- | ---- |
 | Node | state | the word of 14.2 |
 | | attempts | `attempts`: all rounds. A lost one is named |
-| | duration | the time of **all** its attempts added up, as cost and turns are: with the last one only, a node that failed twice before it went through would look as quick as one that did not. The panel of the canvas shows the last attempt, and each one below it |
+| | duration | the time of **all** its attempts added up, as cost and turns are: with the last one only, a node that failed twice before it went through would look as quick as one that did not. The panel of the canvas shows the same sum, and each attempt below it (since IKE-502) |
 | | cost, turns | `nodeFacts`, as the panel |
 | Run | end state, branch, commit | from the run |
 | | duration | from its start to its end; the waits for the owner are in it, and the page says so |
@@ -1334,7 +1334,6 @@ Checks: `scripts/rust-test.sh --lib <node_tests|roles|host_proto|host::tests|pty
 | Risk | Control |
 | ---- | ------- |
 | A long run has thousands of answers of up to 16 KiB | read off the connection's thread, 50 at a time, the store let go between them, once for a pair. Not measured; C1 prints the time for the largest run of 14.2 |
-| Two totals for the time of one node, here and in its panel | the column says that it is the time of all attempts |
 
 **Wording to correct with the answers:** AC53, that the run the page shows has ended too, and that a node's duration is that of all its attempts.
 

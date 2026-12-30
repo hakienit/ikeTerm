@@ -31,7 +31,7 @@ export function PickSelect({
 }) {
   const picked = options.find(([v]) => v === value);
   return (
-    <Select value={value === "" ? EMPTY : value} onValueChange={(v) => onChange(v === EMPTY ? "" : v)} disabled={disabled}>
+    <Select value={value === "" && options.some(([v]) => v === "") ? EMPTY : value} onValueChange={(v) => onChange(v === EMPTY ? "" : v)} disabled={disabled}>
       <SelectTrigger
         aria-label={label}
         size={size}

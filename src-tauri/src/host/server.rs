@@ -25,6 +25,8 @@ pub struct Server {
     version: String,
     conns: Mutex<Vec<Conn>>,
     next_client: AtomicU64,
+    /// A `wfrun.compare` is running: one at a time for the whole host, as the largest pair reads about 120 MB of answers.
+    comparing: Arc<AtomicBool>,
     /// Connections past their `hello`.
     pub connected: AtomicUsize,
     /// Set by the `shutdown` command; the host's loop acts on it.
@@ -88,10 +90,10 @@ impl Standing {
     }
 }
 
-/// The flag of a running events read; clears it when dropped.
-struct EventsBusy(Arc<AtomicBool>);
+/// The flag of a running read there is one of at a time; clears it when dropped.
+struct Busy(Arc<AtomicBool>);
 
-impl Drop for EventsBusy {
+impl Drop for Busy {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
@@ -144,6 +146,7 @@ impl Server {
             version,
             conns: Mutex::new(Vec::new()),
             next_client: AtomicU64::new(1),
+            comparing: Arc::default(),
             connected: AtomicUsize::new(0),
             shutdown: Mutex::new(None),
             dir,
@@ -338,6 +341,7 @@ impl Server {
                         CAP_SANDBOX.to_string(),
                         CAP_WFRUN_RESUME.to_string(),
                         CAP_WFRUN_NODES.to_string(),
+                        CAP_WFRUN_COMPARE.to_string(),
                         CAP_EVAL_STATS.to_string(),
                         CAP_NOTES.to_string(),
                         CAP_HOST_LOAD.to_string(),
@@ -599,6 +603,21 @@ impl Server {
                 None => return,
                 Some(r) => r,
             },
+            // reads every answer of two runs, so off the connection's thread
+            Command::WfRunCompare(a) => {
+                if self.comparing.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                    Response::from_error(id, invalid(&crate::lang::tr("một lần so sánh đang chạy; thử lại sau", "a comparison is already running; try again")))
+                } else {
+                    let busy = Busy(self.comparing.clone());
+                    match self.item_off(out, id, key, name, move |t, _| {
+                        let _busy = busy;
+                        t.wfrun_compare(&a)
+                    }) {
+                        None => return,
+                        Some(r) => r,
+                    }
+                }
+            }
             // may wait for the key store (45 s), so never on the connection's thread
             Command::WfRunNodeText(a) => match self.item_off(out, id, key, name, move |t, _| t.wfrun_node_text(&a)) {
                 None => return,
@@ -765,7 +784,7 @@ impl Server {
                 if events.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
                     Response::from_error(id, invalid(&crate::lang::tr("một lần đọc sự kiện đang chạy; thử lại sau", "an events read is already running; try again")))
                 } else {
-                    let busy = EventsBusy(events.clone());
+                    let busy = Busy(events.clone());
                     match self.item_off(out, id, key, name, move |t, d| {
                         let _busy = busy;
                         t.item_events(&a, d)

@@ -1740,6 +1740,9 @@ mod service {
         assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
     assert_eq!(code_of(hook.call::<RunNodesOk>(Command::WfRunNodes(IdRef { id: "wr-none".into() }))), ErrorCode::Forbidden);
     assert_eq!(code_of(desktop.call::<RunNodesOk>(Command::WfRunNodes(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
+    let pair = || Command::WfRunCompare(RunPair { id: "wr-none".into(), with: "wr-none".into() });
+    assert_eq!(code_of(hook.call::<RunCompareOk>(pair())), ErrorCode::Forbidden);
+    assert_eq!(code_of(desktop.call::<RunCompareOk>(pair())), ErrorCode::NotFound);
     let of_node = || Command::WfRunNodeText(RunNodeGet { id: "wr-none".into(), node: "s1:a".into(), whole: false });
     assert_eq!(code_of(hook.call::<RunNodeTextOk>(of_node())), ErrorCode::Forbidden);
     assert_eq!(code_of(desktop.call::<RunNodeTextOk>(of_node())), ErrorCode::NotFound);
@@ -2133,7 +2136,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2778,6 +2781,7 @@ mod service {
             ("wfrun.resume", id.clone()),
             ("wfrun.nodes", id.clone()),
             ("wfrun.node_text", serde_json::json!({ "id": "x-1", "node": "s:a" })),
+            ("wfrun.compare", serde_json::json!({ "id": "x-1", "with": "x-2" })),
             ("wfrun.stage_done", serde_json::json!({ "id": "x-1", "stage": "s", "ok": true })),
             ("WfRunDelete", id.clone()),
             ("eval.stats", serde_json::json!({ "days": 7, "by": "workflow" })),
@@ -3525,6 +3529,7 @@ mod service {
         before.push(CAP_ITEM_CLOSE_UNMET);
         before.push(CAP_CHECKS_RUN);
         before.push(CAP_WFRUN_NODES);
+        before.push(CAP_WFRUN_COMPARE);
         before.push(CAP_WORKFLOW_CHECKS);
         before.push(CAP_LANGUAGE);
         before.sort();
@@ -3740,6 +3745,39 @@ mod service {
         held.release();
         assert!(reader.join().unwrap().is_ok(), "and ends with its answer");
         let _: Empty = c.call(Command::Kill(SessionRef { session: "ev-1".into() })).unwrap_or(Empty {});
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        drop(held);
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One comparison at a time for the whole host: a second one, from any connection, is refused while one runs.
+    #[test]
+    fn a_second_comparison_of_runs_is_refused_while_one_runs_on_the_host() {
+        let d = dir("compare-two");
+        let run = {
+            let store = super::super::store::Store::open(&d).unwrap();
+            let root = store.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }, &super::super::store::Decider::desktop()).unwrap();
+            let snapshot = r#"{"workflow":{"id":"w","name":"W","stages":[]},"roles":[]}"#;
+            store.wfrun_create(&super::super::store::NewRun { workflow_id: "w", name: "W", snapshot, task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &super::super::audit::Signer::test()).unwrap().id
+        };
+        let rt = running(&d, 60_000);
+        let c = Arc::new(HostClient::connect(&d).unwrap());
+        let other = HostClient::connect(&d).unwrap();
+        let pair = || Command::WfRunCompare(RunPair { id: run.clone(), with: run.clone() });
+        let held = super::super::tasks::events_in(&d);
+        let first = {
+            let (c, pair) = (c.clone(), pair());
+            std::thread::spawn(move || c.call::<RunCompareOk>(pair))
+        };
+        held.wait_started(1);
+        match other.call::<RunCompareOk>(pair()) {
+            Err(ClientError::Failed(e)) => assert_eq!((e.code, e.message.contains("so sánh") || e.message.contains("comparison")), (ErrorCode::InvalidArgs, true), "{e:?}"),
+            answered => panic!("not refused: {answered:?}"),
+        }
+        held.release();
+        assert!(first.join().unwrap().is_ok(), "the first ends with its answer");
+        assert!(other.call::<RunCompareOk>(pair()).is_ok(), "and the next is taken");
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         drop(held);
         rt.wait();

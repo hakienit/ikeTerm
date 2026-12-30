@@ -11,7 +11,7 @@ use super::team::{DepartmentSave, RecordDelete, TeamSave};
 use super::workflow_use::WorkflowUseSave;
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::places::PlaceLimit;
-use super::run_nodes::RunNodeGet;
+use super::run_nodes::{RunNodeGet, RunPair};
 use super::transcripts::{TranscriptGet, TranscriptKeep};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
@@ -162,6 +162,9 @@ pub enum Command {
     /// The input, output, failure and note of one node, each through the filter of the run record. The Desktop's.
     #[serde(rename = "wfrun.node_text")]
     WfRunNodeText(RunNodeGet),
+    /// Two runs of one workflow (15.1): whether they were built from the same, and the findings of each as numbers. The Desktop's.
+    #[serde(rename = "wfrun.compare")]
+    WfRunCompare(RunPair),
     #[serde(rename = "wfrun.list")]
     WfRunList(WfRunList),
     /// Stops a run: the steps that have not started will not, and the runs that are going are cancelled.
@@ -559,6 +562,8 @@ pub const CAP_SECRETS: &str = "secrets";
 pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
 /// `wfrun.nodes` and `wfrun.node_text` (V5-3): the run read as the nodes of its graph.
 pub const CAP_WFRUN_NODES: &str = "wfrun.nodes";
+/// `wfrun.compare` (V5-8): two runs of one workflow side by side.
+pub const CAP_WFRUN_COMPARE: &str = "wfrun.compare";
 /// `wfrun.item` (IKE-311): `wfrun.start` takes a Việc id, checks the Việc and links the run's root to it in the same command. A host without it
 /// refuses a start that carries one (it does not know the field).
 pub const CAP_WFRUN_ITEM: &str = "wfrun.item";

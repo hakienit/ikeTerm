@@ -695,7 +695,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
     roundtrip(req(c));
     // a field it does not know is refused, not dropped: a start cannot carry what the shape does not have
     assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/r", "steps": [] } })).is_err());
-    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.nodes", json!({ "id": "wr-1" })), ("wfrun.node_text", json!({ "id": "wr-1", "node": "s:a" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.resume", json!({ "id": "wr-1" })), ("eval.stats", json!({ "days": 30, "by": "role" })), ("note.list", json!({ "repo": "/r" })), ("note.add", json!({ "repo": "/r", "text": "t" })), ("note.update", json!({ "id": "nt-1", "text": "t" })), ("note.delete", json!({ "id": "nt-1" })), ("host.load", json!({ "cwd": "/r" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
+    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.nodes", json!({ "id": "wr-1" })), ("wfrun.node_text", json!({ "id": "wr-1", "node": "s:a" })), ("wfrun.compare", json!({ "id": "wr-1", "with": "wr-2" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.resume", json!({ "id": "wr-1" })), ("eval.stats", json!({ "days": 30, "by": "role" })), ("note.list", json!({ "repo": "/r" })), ("note.add", json!({ "repo": "/r", "text": "t" })), ("note.update", json!({ "id": "nt-1", "text": "t" })), ("note.delete", json!({ "id": "nt-1" })), ("host.load", json!({ "cwd": "/r" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
         let c: Command = serde_json::from_value(json!({ "cmd": cmd, "args": args })).unwrap();
         assert_eq!(wire(&req(c.clone()))["cmd"], cmd);
         roundtrip(req(c));
@@ -2237,6 +2237,9 @@ fn the_reads_of_a_run_as_nodes_have_the_wire_shape_of_the_spec() {
         {"id": "b:.push", "kind": "push", "stage": "b", "label": "Push", "state": "succeeded", "attempts": 0,
             "gate": {"id": "gt-1", "askedAt": "a", "decidedAt": "d", "by": "desktop"}}]}));
     same::<RunNodeGet>(serde_json::json!({"id": "wr-1", "node": "b:ui"}));
+    same::<RunPair>(serde_json::json!({"id": "wr-1", "with": "wr-2"}));
+    let found = |n: u32| serde_json::json!({"blocker": 0, "high": n, "medium": 0, "low": 0});
+    same::<RunCompareOk>(serde_json::json!({"changed": false, "findings": found(1), "withFindings": found(2)}));
     same::<RunNodeGet>(serde_json::json!({"id": "wr-1", "node": "b:ui", "whole": true}));
     same::<RunNodeTextOk>(serde_json::json!({"state": "secrets_unread"}));
     same::<RunNodeTextOk>(serde_json::json!({"state": "ok", "execution": "ex-2", "round": 0, "attempt": 2, "input": {"text": "t"},

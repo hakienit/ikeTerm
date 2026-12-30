@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PushGateDialog } from "@/components/PushGateDialog";
 import { PickSelect } from "@/components/PickSelect";
 import { RunCanvas } from "@/components/RunCanvas";
+import { RunCompare } from "@/components/RunCompare";
 import { Segmented } from "@/components/ui/segmented";
 import { SandboxWarning } from "@/components/SandboxGuard";
 import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
@@ -142,6 +143,10 @@ export function WorkflowRunsView({
   // what it was opened with stays: a fix loop gives a step a new Task under an open dialog
   const [record, setRecord] = useState<RecordAt | null>(null);
   const [view, setView] = useState<"list" | "graph">("list");
+  /** The run whose comparison is open, by its key. */
+  const [comparing, setComparing] = useState<string | null>(null);
+  // set when the comparison is left: the keyboard goes back to the button that opens it
+  const toCompare = useRef(false);
   /** The stage box the record was opened from: the focus stays in it when the button is gone at the close. */
   const recordStage = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -176,6 +181,9 @@ export function WorkflowRunsView({
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const roleName = (id: string) => fw.roles.find((r) => r.id === id)?.name ?? id;
   const run = w.detail;
+  // another run was picked, or this one runs again: the comparison starts closed
+  if (comparing && run && (comparing !== runKey(run.hostId, run.id) || run.state === "running")) setComparing(null);
+  const compareOn = !!run && comparing === runKey(run.hostId, run.id) && run.state !== "running";
   const openRecord = (task: string, el: HTMLElement) => {
     recordStage.current = el.closest("[data-stage]");
     setRecord({ hostId: recordHost, hostName: hostName(recordHost), task, back: el });
@@ -456,15 +464,32 @@ export function WorkflowRunsView({
                       </p>
                     )}
                   </div>
-                  <Segmented
-                    label={tr("Cách xem lần chạy")}
-                    value={view}
-                    onChange={setView}
-                    options={[
-                      ["list", tr("Danh sách")],
-                      ["graph", tr("Sơ đồ")],
-                    ]}
-                  />
+                  {!compareOn && run.state !== "running" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      ref={(el) => {
+                        if (el && toCompare.current) {
+                          toCompare.current = false;
+                          el.focus();
+                        }
+                      }}
+                      onClick={() => setComparing(runKey(run.hostId, run.id))}
+                    >
+                      {tr("So sánh với…")}
+                    </Button>
+                  )}
+                  {!compareOn && (
+                    <Segmented
+                      label={tr("Cách xem lần chạy")}
+                      value={view}
+                      onChange={setView}
+                      options={[
+                        ["list", tr("Danh sách")],
+                        ["graph", tr("Sơ đồ")],
+                      ]}
+                    />
+                  )}
                   {run.state === "running" && (
                     <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => void w.cancel(run)}>
                       {tr("Hủy lần chạy")}
@@ -488,60 +513,81 @@ export function WorkflowRunsView({
                     </span>
                   )}
                 </div>
-                <HowRan s={run.settings} />
-                {(() => {
-                  const ext = w.workflowsOf(run.hostId).find((x) => x.id === run.workflowId)?.extension;
-                  return ext ? (
-                    <RunExtensionPanels
-                      hostId={run.hostId}
-                      extension={ext}
-                      run={run.id}
-                      stamp={`${run.state}/${JSON.stringify(run.stages.map((x) => x.steps.map((p) => p.state)))}`}
-                    />
-                  ) : null;
-                })()}
-                <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-                  {run.trace.branch && (
-                    <span className="rounded-lg border px-2">
-                      {tr("nhánh")} <b className="font-mono font-medium text-foreground">{run.trace.branch}</b>
-                    </span>
-                  )}
-                  {run.trace.commit && (
-                    <span className="rounded-lg border px-2">
-                      commit <b className="font-mono font-medium text-foreground">{run.trace.commit}</b>
-                    </span>
-                  )}
-                  {run.trace.mr && (
-                    <span className="rounded-lg border px-2">
-                      MR <b className="font-mono font-medium text-foreground">{run.trace.mr}</b>
-                    </span>
-                  )}
-                  {run.trace.liveTest && (
-                    <span className="rounded-lg border px-2">
-                      live test <b className="font-medium text-foreground">{run.trace.liveTest}</b>
-                    </span>
-                  )}
-                </div>
-                {run.trace.report && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{run.trace.report}</p>}
-                {view === "list" ? (
-                  run.stages.map((s, i) => stage(s, i + 1))
+                {compareOn ? (
+                  <RunCompare
+                    key={runKey(run.hostId, run.id)}
+                    hostId={run.hostId}
+                    run={run}
+                    connected={w.hosts.find((h) => h.id === run.hostId)?.state.state === "connected"}
+                    look={runLook}
+                    onOpen={(id) => {
+                      toCompare.current = true;
+                      setComparing(null);
+                      w.select(run.hostId, id);
+                    }}
+                    onClose={() => {
+                      toCompare.current = true;
+                      setComparing(null);
+                    }}
+                  />
                 ) : (
-                  <div className="mt-2.5">
-                    <RunCanvas
-                      key={runKey(run.hostId, run.id)}
-                      hostId={run.hostId}
-                      run={run}
-                      off={w.hosts.find((h) => h.id === run.hostId)?.state.state !== "connected"}
-                      actions={(node) => {
-                        const s = run.stages.find((x) => x.id === node.stage);
-                        const at = s && stageActions(s);
-                        // a node answers for its own gate only: a stage can have had another
-                        if (node.kind === "approval") return node.gate && node.gate.id === at?.gateId ? at.gate : null;
-                        if (node.kind === "push") return node.gate && node.gate.id === at?.pushId ? at.push : null;
-                        return node.kind === "wait" ? at?.manual : null;
-                      }}
-                    />
-                  </div>
+                  <>
+                    <HowRan s={run.settings} />
+                    {(() => {
+                      const ext = w.workflowsOf(run.hostId).find((x) => x.id === run.workflowId)?.extension;
+                      return ext ? (
+                        <RunExtensionPanels
+                          hostId={run.hostId}
+                          extension={ext}
+                          run={run.id}
+                          stamp={`${run.state}/${JSON.stringify(run.stages.map((x) => x.steps.map((p) => p.state)))}`}
+                        />
+                      ) : null;
+                    })()}
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+                      {run.trace.branch && (
+                        <span className="rounded-lg border px-2">
+                          {tr("nhánh")} <b className="font-mono font-medium text-foreground">{run.trace.branch}</b>
+                        </span>
+                      )}
+                      {run.trace.commit && (
+                        <span className="rounded-lg border px-2">
+                          commit <b className="font-mono font-medium text-foreground">{run.trace.commit}</b>
+                        </span>
+                      )}
+                      {run.trace.mr && (
+                        <span className="rounded-lg border px-2">
+                          MR <b className="font-mono font-medium text-foreground">{run.trace.mr}</b>
+                        </span>
+                      )}
+                      {run.trace.liveTest && (
+                        <span className="rounded-lg border px-2">
+                          live test <b className="font-medium text-foreground">{run.trace.liveTest}</b>
+                        </span>
+                      )}
+                    </div>
+                    {run.trace.report && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{run.trace.report}</p>}
+                    {view === "list" ? (
+                      run.stages.map((s, i) => stage(s, i + 1))
+                    ) : (
+                      <div className="mt-2.5">
+                        <RunCanvas
+                          key={runKey(run.hostId, run.id)}
+                          hostId={run.hostId}
+                          run={run}
+                          off={w.hosts.find((h) => h.id === run.hostId)?.state.state !== "connected"}
+                          actions={(node) => {
+                            const s = run.stages.find((x) => x.id === node.stage);
+                            const at = s && stageActions(s);
+                            // a node answers for its own gate only: a stage can have had another
+                            if (node.kind === "approval") return node.gate && node.gate.id === at?.gateId ? at.gate : null;
+                            if (node.kind === "push") return node.gate && node.gate.id === at?.pushId ? at.push : null;
+                            return node.kind === "wait" ? at?.manual : null;
+                          }}
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}
