@@ -620,7 +620,7 @@ describe("ikeTerm checks in the real app", function () {
     const first = await ended(await startFlow(repo, { "flow-compare": [review] }, { ticket: "CMP-A" }), "done");
     const same = await ended(await runFlow(repo, "flow-compare", { ticket: "CMP-B" }), "done");
     // the step now finds a blocker every time, so the quy trình is another one and this run has a fix round; the fixer works from the
-    // task of the run, and of a stage that is never done only the fixer's branch and commit are kept
+    // task of the run, and names the branch and commit that the run keeps (the step names none)
     const workflow = await invoke(browser, "workflow_get", { id: "flow-compare" });
     workflow.stages[0].steps[0].task = says(["blocker", "low"]);
     await invoke(browser, "workflow_save", { workflow });
