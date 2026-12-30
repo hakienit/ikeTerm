@@ -822,6 +822,33 @@ test("A repo taken off the sidebar is no longer asked for its status, though its
   await expect.poll(asked).not.toContain("/r/other");
 });
 
+test("The worktrees a removed repo had listed are no longer asked for their status or their size", async ({ page }) => {
+  await boot(page, {
+    recent: ["/r/app", "/r/other"],
+    worktreesOf: {
+      "/r/other": [
+        { path: "/r/other", head: "a1b2c3d", branch: "main", isMain: true, prunable: false },
+        { path: "/w/other/t9", head: "a1b2c3d", branch: "t9", isMain: false, prunable: false },
+      ],
+    },
+  });
+  const asked = async (cmd: string) => (await callsTo(page, cmd)).map((c) => c.args.paths as string[]);
+  const last = async (cmd: string) => (await asked(cmd)).at(-1);
+  await expect.poll(() => last("worktree_status")).toContain("/w/other/t9");
+  await expect.poll(() => last("worktree_disk")).toContain("/w/other/t9");
+  await aside(page).getByRole("button", { name: "other", exact: true }).hover();
+  await aside(page).getByRole("button", { name: "Tùy chọn repo other" }).click();
+  await page.getByRole("menuitem", { name: "Gỡ khỏi sidebar" }).click();
+  await expect.poll(() => last("worktree_status")).not.toContain("/w/other/t9");
+  await expect.poll(() => last("worktree_disk")).not.toContain("/w/other/t9");
+  // the next turns of the poll, and the focus that lists the repos again
+  const from = (await asked("worktree_status")).length;
+  await focus(page);
+  await expect.poll(async () => (await asked("worktree_status")).length, { timeout: 15_000 }).toBeGreaterThan(from + 1);
+  expect((await asked("worktree_status")).slice(from).flat()).not.toContain("/w/other/t9");
+  expect((await last("worktree_disk"))!).not.toContain("/w/other/t9");
+});
+
 test("Refresh by hand in Changes: once at the top, shared with the sidebar, and the list and the open file are read again", async ({ page }) => {
   await page.clock.install();
   const fake = {

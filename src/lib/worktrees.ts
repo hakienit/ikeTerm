@@ -101,3 +101,8 @@ export function removal(s: WorktreeState, tr: Tr): { warning: string; force: boo
     force: s.dirty || !!s.submodules,
   };
 }
+
+/** The worktree lists that are given out: of a repo of the sidebar, or of one an open tab belongs to. The list of any other is not given, so
+ * nothing asks about its folders: a repo taken off the sidebar goes quiet at once. */
+export const listedOf = <T>(all: Record<string, T>, recent: string[], tabRepos: (string | null)[]): Record<string, T> =>
+  Object.fromEntries(Object.entries(all).filter(([repo]) => recent.includes(repo) || tabRepos.includes(repo)));

@@ -8977,6 +8977,31 @@ test("the background-tasks panel and Jump-to open a background session as a tab 
   await expect.poll(async () => (await callsTo(page, "pty_write")).map((c) => c.args.data)).toContain("claude attach 9a8b7c6d\r");
 });
 
+test("a background session in a worktree of a repo taken off the sidebar brings the repo back and opens under it", async ({ page }) => {
+  const wt = (path: string, branch: string, isMain: boolean) => ({ path, head: "a1b2c3d", branch, isMain, prunable: false });
+  await boot(page, {
+    recent: ["/r/app", "/r/other"],
+    worktreesOf: { "/r/other": [wt("/r/other", "main", true), wt("/w/other/t9", "t9", false)] },
+    background: [bgSession({ cwd: "/w/other/t9" })],
+  });
+  const sidebar = page.locator("aside");
+  const repo = sidebar.getByRole("button", { name: "other", exact: true });
+  await expect.poll(async () => (await callsTo(page, "worktree_status")).at(-1)?.args.paths).toContain("/w/other/t9");
+  await repo.hover();
+  await sidebar.getByRole("button", { name: "Tùy chọn repo other" }).click();
+  await page.getByRole("menuitem", { name: "Gỡ khỏi sidebar" }).click();
+  await expect(repo).toHaveCount(0);
+  await page.getByRole("button", { name: /^Tác vụ nền/ }).click({ timeout: 15000 });
+  await page.getByRole("complementary", { name: "Tác vụ nền" }).getByRole("button", { name: "Mở phiên probe trong tab" }).click();
+  await expect(repo).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: /↗ probe/ })).toBeVisible();
+  // the session's tab is one of that repo's: it now keeps the repo from being taken off
+  await repo.hover();
+  await sidebar.getByRole("button", { name: "Tùy chọn repo other" }).click();
+  await expect(page.getByRole("menuitem", { name: "Gỡ khỏi sidebar (còn 1 tab)" })).toBeVisible();
+  expect((await callsTo(page, "add_recent_repo")).map((c) => c.args)).toEqual([{ path: "/r/other" }]);
+});
+
 // ---------- Item 6: giving tickets to agents ----------
 const ghTasks = {
   "git remote get-url": "git@github.com:o/r.git",
@@ -9145,6 +9170,25 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   await expect(page.getByRole("button", { name: "Monitor, 1 việc cần xem" })).toBeVisible({ timeout: 8000 });
   // an empty tab was asked for: nothing is typed, the prompt is on the clipboard
   expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
+});
+
+test("a ticket for a repo that is off the sidebar takes a branch name its worktrees do not have", async ({ page }) => {
+  const assign = { on: true, how: "empty", choice: { source: "lead" }, max: 1 };
+  const issue = { number: 12, title: "Crash khi tải file lớn", url: "https://github.com/o/r/issues/12", labels: [], comments: [], author: { login: "x" } };
+  const taken = "issue-12-crash-khi-tai-file-lon";
+  await boot(page, {
+    exec: { ...ghTasks, "issue list": [issue] },
+    worktreesOf: { "/r/other": [{ path: `/w/other/${taken}`, head: "a1b2c3d", branch: taken, isMain: false, prunable: false }] },
+    monitorsJson: JSON.stringify({
+      monitors: [issueMonitor({ assign, repo: "/r/other" })],
+      snapshots: { m1: {} },
+      lastRun: {},
+      errors: {},
+      events: [],
+      inbox: [],
+    }),
+  });
+  await expect.poll(async () => (await callsTo(page, "worktree_add")).map((c) => c.args.name), { timeout: 15000 }).toEqual([`${taken}-2`]);
 });
 
 // IKE-402: a monitor gives with no press too, so the install command guessed from the repo does not run for it either

@@ -1,19 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { usePrimarySync, useWorktreeDisk, useWorktreeStatus } from "@/lib/tracking";
 import { primarySyncOn } from "@/lib/workspaceName";
 import { releaseRefreshes, settleRefreshes, useGitRefresh } from "@/lib/useGitRefresh";
-import { basename, primaryOf } from "@/lib/worktrees";
+import { repoOfCwd } from "@/lib/attach";
+import { basename, listedOf, primaryOf } from "@/lib/worktrees";
 import type { Worktree } from "@/types";
 
 /**
  * The worktrees of every repo in the sidebar, by repo: reloaded when the repo list changes and on window focus (they
- * can change outside the app), with their git status and disk use, and each repo's primary kept at its upstream.
+ * can change outside the app), with their git status and disk use, and each repo's primary kept at its upstream. `tabRepos`: the repos of the
+ * open tabs, watched though the sidebar does not list them (a monitor or a job can open one).
  */
-export function useWorktrees(recent: string[]) {
-  const [worktrees, setWorktrees] = useState<Record<string, Worktree[]>>({});
+export function useWorktrees(recent: string[], tabRepos: (string | null)[]) {
+  const [held, setWorktrees] = useState<Record<string, Worktree[]>>({});
+  // the one way out of what is held, for every reader below and above: filtered as it is read, so an answer that comes late adds nothing
+  const tabKey = [...new Set(tabRepos)].join("\n");
+  const worktrees = useMemo(() => listedOf(held, recent, tabKey.split("\n")), [held, recent, tabKey]);
   /** Why git would not list a repo's worktrees, by repo, as Rust said it; a list that answers clears it. */
   const [listErrors, setListErrors] = useState<Record<string, string>>({});
   async function refreshWorktrees(path: string) {
@@ -79,7 +84,10 @@ export function useWorktrees(recent: string[]) {
   );
   const worktreeDisk = useWorktreeDisk(Object.values(worktrees).flatMap((list) => list.filter((w) => !w.prunable).map((w) => w.path)));
   usePrimaryFollow(worktrees, refreshWorktrees);
-  return { worktrees, listErrors, refreshWorktrees, worktreeStatus, worktreeDisk };
+  // from every list held, that of a repo since taken off included: for what is opened in one of its folders, never for what is watched
+  // (the watched lists first: a folder may have gone to another repo since)
+  const repoOf = (cwd: string) => repoOfCwd(cwd, recent, { ...worktrees, ...held });
+  return { worktrees, listErrors, refreshWorktrees, worktreeStatus, worktreeDisk, repoOf };
 }
 
 /**

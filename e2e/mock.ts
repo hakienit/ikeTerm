@@ -162,6 +162,8 @@ export type Fake = {
   repoScripts?: { install: string | null; test: string | null };
   /** The folder the open dialog returns when the page asks for a folder other than a repo. */
   pickFolder?: string | null; // `null`: the owner cancels the dialog
+  /** `worktree_list` of one repo; a repo it does not name answers `worktrees`. */
+  worktreesOf?: Record<string, unknown[]>;
   /** The sidebar's repos (`recent_repos`); absent: `repo` alone. */
   recent?: string[];
   /** V3-2b: overrides `host_status.itemAssignee`, which else follows `viec.typedOff`. `true` with `typedOff` is the host that refuses only at the write. */
@@ -2102,7 +2104,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         },
         remove_recent_repo: (a) => (state.recent = (state.recent ?? []).filter((r: string) => r !== a.path)),
         repo_root: (a) => (gitReject("repo_root", a.path), a.path),
-        worktree_list: (a) => (gitReject("worktree_list", a.repo), state.worktrees),
+        worktree_list: (a) => (gitReject("worktree_list", a.repo), state.worktreesOf?.[a.repo] ?? state.worktrees),
         // the primary worktree caught up with its upstream: two commits, as Rust's fast-forward reports
         primary_sync: (a) => ((state.synced = [...(state.synced ?? []), a.path]), { branch: "main", pulled: 2 }),
         worktree_add: (a) => {

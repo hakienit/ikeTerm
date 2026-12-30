@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/worktrees.check.ts
 // @ts-expect-error The project has no @types/node. Node runs this file.
 import { readdirSync, readFileSync } from "node:fs";
-import { countsText, removal, gitNote, statusOf, toReview } from "./worktrees.ts";
+import { countsText, removal, gitNote, statusOf, toReview, listedOf } from "./worktrees.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -50,3 +50,10 @@ eq(
 eq(removal(state(false, true), tr), { warning: "Cảnh báo: có commit chưa push.\n", force: false }, "unpushed alone");
 
 console.log("worktrees.check: ok");
+
+// a repo off the sidebar is not given out, unless a tab of it is open
+{
+  const all = { "/r/a": 1, "/r/gone": 2, "/r/tab": 3 };
+  const got = JSON.stringify(listedOf(all, ["/r/a"], [null, "/r/tab"]));
+  if (got !== JSON.stringify({ "/r/a": 1, "/r/tab": 3 })) throw new Error(`listedOf: ${got}`);
+}

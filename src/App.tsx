@@ -84,7 +84,7 @@ import { useTickets } from "@/lib/useTickets";
 import type { Line, Monitor } from "@/lib/monitor";
 import { workflowProblems } from "@/lib/framework";
 import { useAssignments } from "@/lib/useAssignments";
-import { agentPid, attachCommand, attachTabFor, attachTitle, attachable, repoOfCwd, tabCwd } from "@/lib/attach";
+import { agentPid, attachCommand, attachTabFor, attachTitle, attachable, tabCwd } from "@/lib/attach";
 import { jobInTab, jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
@@ -175,7 +175,10 @@ export default function App() {
   useEffect(() => {
     if (view !== "agents") setAgentsTarget(null);
   }, [view]);
-  const { worktrees, listErrors, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
+  const { worktrees, listErrors, refreshWorktrees, worktreeStatus, worktreeDisk, repoOf } = useWorktrees(
+    recent,
+    rawTabs.map((t) => t.repo),
+  );
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
   const [settingsSection, setSettingsSection] = useState<Section>("appearance");
@@ -391,7 +394,7 @@ export default function App() {
     if (!attachable(b)) return setError(tr("Phiên này không có id để attach (chạy bằng --exec)."));
     const shell = presets.find((p) => p.command.length === 0);
     if (!shell) return setError(tr("Không có preset Shell để mở phiên nền."));
-    const repoOf = repoOfCwd(b.cwd, recent, worktrees);
+    const owner = repoOf(b.cwd);
     const tab: Tab = {
       account: claudeAccountNow(),
       configDir: claudeAccountNow(),
@@ -399,15 +402,22 @@ export default function App() {
       seq: nextSeq.current++,
       title: attachTitle(b),
       command: [],
-      repo: repoOf,
-      cwd: tabCwd(b.cwd, repoOf),
+      repo: owner,
+      cwd: tabCwd(b.cwd, owner),
       pid: null,
       exited: false,
       run: 0,
       attach: { id: b.id!, pid: b.pid, sessionId: b.sessionId },
     };
     setTabs((prev) => [...prev, tab]);
-    setRepo(repoOf);
+    setRepo(owner);
+    // a tab shows under its repo in the sidebar: one that was taken off comes back with its session, or the tab goes under no repo
+    if (owner && !recent.includes(owner))
+      void invoke<string[]>("add_recent_repo", { path: owner }).then(setRecent, (e) => {
+        setError(String(e));
+        setTabs((prev) => prev.map((x) => (x.id === tab.id ? { ...x, repo: null, cwd: b.cwd } : x)));
+        setRepo(null);
+      });
     setActiveId(tab.id);
     setView("terminal");
     if (gridRef.current) setPanes((p) => [...(p.length ? p : visibleRef.current), tab.id].slice(-MAX_PANES));
@@ -963,7 +973,7 @@ export default function App() {
     return true;
   }
 
-  function deliver(r: WorkflowRun) {
+  async function deliver(r: WorkflowRun) {
     if (r.where.kind === "tab") {
       const id = r.where.tabId;
       const tab = tabs.find((t) => t.id === id);
@@ -986,7 +996,9 @@ export default function App() {
       }
       return;
     }
-    const used = (worktrees[r.repo] ?? []).flatMap((w) => [basename(w.path), w.branch ?? ""]);
+    // asked now: what is held is only of the repos watched, and a monitor gives to one that was taken off too
+    const there = await invoke<Worktree[]>("worktree_list", { repo: r.repo }).catch(() => worktrees[r.repo] ?? []);
+    const used = there.flatMap((w) => [basename(w.path), w.branch ?? ""]);
     // A ticket names its own worktree and branch; ikeTerm must not rename it after the session's title later.
     const name = r.assign?.branch ? uniqueName(r.assign.branch, used) : autoName(used);
     setNotice(tr("Đang tạo workspace {name}…", { name }));
@@ -1518,7 +1530,7 @@ export default function App() {
                   monitorBadge={monitorBadge}
                   requests={apiRequests.pending}
                   requestReads={apiRequests.reads}
-                  repoOf={(cwd) => repoOfCwd(cwd, recent, worktrees)}
+                  repoOf={repoOf}
                   onStop={stopAgent}
                   onTab={selectTab}
                   onMonitor={() => !monitorOpen && toggleMonitor()}
