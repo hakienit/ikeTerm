@@ -2194,12 +2194,12 @@ impl Store {
         self.conn.lock().unwrap().execute(&sql, params![run, stage, step, kept, w.attempt]).map(|n| n == 1).map_err(db_err)
     }
 
-    /// Which automatic retry this lần chạy is; `None` for a start that somebody or a run made.
     /// Whether the run has gone on after a restart of the host (17.7).
     pub(in crate::host) fn run_restarted(&self, run: &str) -> Result<bool, String> {
         self.conn.lock().unwrap().query_row("SELECT restarted FROM wf_runs WHERE id = ?1", [run], |r| r.get(0)).map_err(db_err)
     }
 
+    /// Which automatic retry this lần chạy is; `None` for a start that somebody or a run made.
     pub(in crate::host) fn execution_retry(&self, id: &str) -> Result<Option<u32>, String> {
         let c = self.conn.lock().unwrap();
         c.query_row("SELECT retry FROM executions WHERE id = ?1", [id], |r| r.get(0)).optional().map(Option::flatten).map_err(db_err)

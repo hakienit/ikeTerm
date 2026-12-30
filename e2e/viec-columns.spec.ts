@@ -433,6 +433,84 @@ test("the rule box turns the old timer off before it sends the approval, shows t
   expect((await calls(page, RULE_WRITES)).length).toBe(writes);
 });
 
+test("the approval of a rule says what a run can cost only when a step of its workflow tries again", async ({ page }) => {
+  const step = (retry?: object) => ({ id: "code", role: "dev", task: "t", ...(retry && { retry }) });
+  const copy = (id: string, ...steps: object[]) => ({
+    id,
+    name: id,
+    description: "",
+    stages: steps.map((s, i) => ({ id: `s${i}`, name: `S${i}`, arrangement: "sequence", mode: "auto", steps: [s], fixLoop: null, gate: "" })),
+  });
+  await openViec(page, {
+    columnRules: true,
+    hostWorkflows: true,
+    wfWorkflows: WORKFLOWS,
+    mainWorktrees: { [FOLDER]: MAIN },
+    hostCopies: {
+      local: {
+        retries: true,
+        workflows: { fix: copy("fix", step({ extra: 2, wait: 0 }), step({ extra: 1, wait: 0 })), plain: copy("plain", step()) },
+      },
+    },
+    rules: [rule(MAIN, "doing"), rule(MAIN, "review", { workflow: "plain" })],
+    viec: { cards: [card("wi-a", "todo", { repo: MAIN })] },
+  } as any);
+  await pick(repoPicker(page), /main-app/);
+
+  let box = await openRuleBox(page, "doing");
+  await box.getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(box.getByTestId("retry-cost")).toHaveText("Có bước tự thử lại: một lần chạy có thể tốn gấp tới 3 lần.");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+
+  box = await openRuleBox(page, "review");
+  await box.getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(box.getByTestId("viec-rule-confirm-note")).toBeVisible();
+  await expect.poll(async () => (await calls(page, /^host_workflow_look$/)).map((c) => c.args.args.id)).toContain("plain");
+  await expect(box.getByTestId("retry-cost")).toHaveCount(0);
+});
+
+test("an approval of a rule says it does not know the retries while the workflow is not read, and reads again when the rules do", async ({ page }) => {
+  const step = { id: "code", role: "dev", task: "t", retry: { extra: 1, wait: 0 } };
+  const stage = { id: "s", name: "S", arrangement: "sequence", mode: "auto", steps: [step], fixLoop: null, gate: "" };
+  await openViec(page, {
+    columnRules: true,
+    hostWorkflows: true,
+    wfWorkflows: WORKFLOWS,
+    mainWorktrees: { [FOLDER]: MAIN },
+    hostCopies: { local: { slow: true } },
+    rules: [rule(MAIN, "doing")],
+    viec: { cards: [card("wi-a", "todo", { repo: MAIN })] },
+  } as any);
+  await pick(repoPicker(page), /main-app/);
+  const unknown = "Chưa biết quy trình có bước tự thử lại hay không.";
+  const approve = async () => {
+    const box = await openRuleBox(page, "doing");
+    await box.getByRole("button", { name: "Duyệt", exact: true }).click();
+    return box;
+  };
+
+  // being read: said, and approving stays possible
+  let box = await approve();
+  await expect(box.getByTestId("retry-cost")).toHaveText(unknown);
+  await expect(page.getByTestId("viec-rule-approve-confirm")).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+
+  // could not be read: the same words, until the rules are read again
+  await setFake(page, { hostCopies: { local: { fail: { code: "internal", message: "no" } } } });
+  const reads = async () => (await calls(page, /^host_workflow_look$/)).length;
+  const before = await reads();
+  box = await approve();
+  await expect.poll(reads).toBeGreaterThan(before); // this one was refused at once
+  await expect(box.getByTestId("retry-cost")).toHaveText(unknown);
+  await setFake(page, { hostCopies: { local: { workflows: { fix: { id: "fix", name: "fix", description: "", stages: [stage] } } } } });
+  await refocus(page);
+  await expect(box.getByTestId("retry-cost")).toHaveText("Có bước tự thử lại: một lần chạy có thể tốn gấp tới 2 lần.");
+});
+
 // ---------- AC23 and AC32: the conversion ----------
 
 test("the conversion dialog opens on the owner's action, changes nothing when closed, and on confirm saves the rules, the set and auto off in one file save before it approves", async ({
@@ -466,6 +544,28 @@ test("the conversion dialog opens on the owner's action, changes nothing when cl
     rules: [],
     viec: { cards: [card("wi-a", "todo", { repo: MAIN }), card("wi-o", "todo", { repo: MAIN2 })] },
     framework: text,
+    hostCopies: {
+      local: {
+        workflows: {
+          fix: {
+            id: "fix",
+            name: "fix",
+            description: "",
+            stages: [
+              {
+                id: "s",
+                name: "S",
+                arrangement: "sequence",
+                mode: "auto",
+                steps: [{ id: "a", role: "dev", task: "t", retry: { extra: 1, wait: 0 } }],
+                fixLoop: null,
+                gate: "",
+              },
+            ],
+          },
+        },
+      },
+    },
   } as any);
   await pick(repoPicker(page), /main-app/);
 
@@ -503,6 +603,7 @@ test("the conversion dialog opens on the owner's action, changes nothing when cl
   await expect(confirmBtn).toBeDisabled(); // the time limit is still missing
   await dialog.getByTestId("conv-seconds-0").fill("600");
   await expect(confirmBtn).toBeEnabled();
+  await expect(dialog.getByTestId("retry-cost").first()).toHaveText("Có bước tự thử lại: một lần chạy có thể tốn gấp tới 2 lần.");
   await setFake(page, { frameworkSaveFails: "disk full" });
   await confirmBtn.click();
   await expect(dialog).toContainText("disk full");

@@ -47,8 +47,12 @@ pub struct RunNode {
     pub role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// `loop`: the rounds there may be. `agent` with a retry policy: the attempts there may be of the round it is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u32>,
+    /// `agent` only, while its step waits to be tried again; `state` is then `retry`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<super::RetryWait>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
     /// `wait` only.

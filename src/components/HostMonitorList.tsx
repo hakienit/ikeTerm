@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { KindIcon, ToolTag } from "@/components/MonitorPanel";
 import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
+import { RetryCostLine } from "@/components/RetryCostLine";
 import { residualShown, words as stopWords } from "@/lib/automaticStop";
 import type { HostMonitorRow, HostMonitors } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
@@ -159,6 +160,9 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
                   {tr("Duyệt quy tắc")}
                 </Button>
               </div>
+            )}
+            {(rule === "waiting" || rule === "void") && (
+              <RetryCostLine key={m.approvalHash} hostId={row.hostId} workflow={m.workflow} seen={m} className="col-span-2 mt-1 text-xs text-state-waiting" />
             )}
             {(rule === "waiting" || rule === "void") && auto?.phase === "ready" && residualShown(auto.state) && (
               <p role="note" data-testid="residual-risk" className="col-span-2 mt-1 text-xs text-muted-foreground">

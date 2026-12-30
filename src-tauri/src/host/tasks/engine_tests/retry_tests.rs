@@ -30,8 +30,8 @@ fn fails_and_leaves(gone: &str, n: u32) -> String {
     Value::Array(steps).to_string()
 }
 
-/// A graph whose steps of the first stage have `policy` (step, extra, wait). Written to the store past `workflow.put`, which takes none
-/// until the host offers it.
+/// A graph whose steps of the first stage have `policy` (step, extra, wait). Written to the store past `workflow.put`, so that these
+/// tests are of the engine alone.
 fn with_policy(t: &Tasks, id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)], policy: &[(usize, u32, u32)]) {
     let mut stages = vec![stage("s1", arrangement, steps)];
     for (step, extra, wait) in policy {
@@ -75,6 +75,7 @@ fn a_failed_step_waits_then_is_tried_again_and_the_run_goes_on() {
 #[test]
 fn a_retry_of_a_run_that_went_on_after_a_restart_is_not_by_hand() {
     let (t, d, asked, confirmed) = once("retry-by", false);
+    unfenced(&d);
     with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 1, 0)]);
     let run = begin(&t, &d, "wf-r");
     wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
@@ -82,13 +83,15 @@ fn a_retry_of_a_run_that_went_on_after_a_restart_is_not_by_hand() {
     sql(&t, "UPDATE host_guard SET stopped_at = 'x' WHERE id = 1", &[]);
     confirmed.store(true, Ordering::SeqCst);
     let task = step_of(&t, &run.id, "s1", "a").task.unwrap();
-    let gone = || t.store.conn_for_tests().query_row("SELECT COUNT(gone) FROM executions WHERE task_id = ?1", [&task], |r| r.get::<_, i64>(0)).unwrap();
-    wait_for("the end of the attempt before", || gone() == 1);
+    wait_for("the retry to be due", || t.retry_due(&run.id) || tries(&t, &task).len() > 1);
     t.engine_pass(&run.id);
     let step = step_of(&t, &run.id, "s1", "a");
     assert_eq!((tries(&t, &task).len(), asked.lock().unwrap().len()), (1, 1), "nothing started");
     assert!(step.state == StepState::Running && step.retry.is_some(), "the stop holds the step, it has not failed: {:?}", step.note);
-    t.wfrun_cancel(&run.id).unwrap();
+    // the clock asks again while it stays due, so it starts once the stop is gone, also when nothing else wakes the run
+    sql(&t, "UPDATE host_guard SET stopped_at = NULL WHERE id = 1", &[]);
+    assert_eq!(ran_out(&t, &run.id).0, WfState::Done);
+    assert_eq!(tries(&t, &task).len(), 2);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -182,6 +185,8 @@ struct FailsOnce {
     asked: Arc<Mutex<Vec<RunRequest>>>,
     confirmed: Arc<AtomicBool>,
     fenced: bool,
+    /// `Yes` is said once, and `confirmed` then reads false.
+    yes_once: bool,
 }
 
 struct Ended;
@@ -210,7 +215,11 @@ impl RuntimeAdapter for FailsOnce {
         Ok(Arc::new(Ended))
     }
     fn gone(&self, _execution: &str) -> Gone {
-        match self.confirmed.load(Ordering::SeqCst) {
+        let said = match self.yes_once {
+            true => self.confirmed.swap(false, Ordering::SeqCst),
+            false => self.confirmed.load(Ordering::SeqCst),
+        };
+        match said {
             true => Gone::Yes,
             false => Gone::NotYet { other: None },
         }
@@ -231,12 +240,17 @@ fn once_fenced(name: &str, confirmed: bool, fenced: bool) -> Once {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     let (asked, confirmed) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(confirmed)));
-    let mut registry = Registry::new();
-    registry.register(Arc::new(FailsOnce { asked: asked.clone(), confirmed: confirmed.clone(), fenced }));
-    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
-    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    let t = host_on(&d, FailsOnce { asked: asked.clone(), confirmed: confirmed.clone(), fenced, yes_once: false }, "events");
     seed(&t);
     (t, d, asked, confirmed)
+}
+
+fn host_on(d: &std::path::Path, adapter: FailsOnce, events: &str) -> Arc<Tasks> {
+    let mut registry = Registry::new();
+    registry.register(Arc::new(adapter));
+    let t = Tasks::with_registry(Store::open(d).unwrap(), EventLog::open(&d.join(events), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    t
 }
 
 /// 17.4 and 17.5: the runs of a step with a policy are followed, and the one that tries again is told that an earlier one may have acted.
@@ -315,6 +329,8 @@ impl RuntimeAdapter for FailsAsItStops {
         AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true, transcript: false }
     }
     fn start(&self, _req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        // said, so that on a host with no fence too it is the stop that refuses, not a fence nobody told of
+        sink.event(RunEvent::Fence { held: false });
         sink.event(RunEvent::Started { runtime_session: None, version: None });
         *self.0.lock().unwrap() = Some(sink.clone());
         Ok(Arc::new(Stops(sink)))
@@ -344,5 +360,191 @@ fn an_attempt_the_owner_stops_is_not_tried_again_when_it_then_ends_as_failed() {
     t.cancel_execution(&run_of(&t, &task).id).unwrap();
     let (state, step) = ran_out(&t, &run.id);
     assert_eq!((state, step.state, tries(&t, &task).len()), (WfState::Failed, StepState::Failed, 1));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Starts the graph `wf-r` in the name of a rule, so it is not by hand.
+fn begin_by_rule(t: &Tasks, d: &std::path::Path) -> WorkflowRun {
+    let start = WfRunStart { workflow: "wf-r".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    t.wfrun_start_by(&start, &crate::host::store::Decider::by("rule:r1")).unwrap()
+}
+
+/// 17.6: the stop ends a run that is not by hand, and the wait with it; a run started by hand goes on.
+#[test]
+fn the_stop_ends_the_wait_of_a_run_that_is_not_by_hand_and_of_no_other() {
+    for by_rule in [true, false] {
+        let (t, d, asked, confirmed) = once(if by_rule { "retry-stop-rule" } else { "retry-stop-hand" }, false);
+        unfenced(&d);
+        with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 1, 0)]);
+        let run = if by_rule { begin_by_rule(&t, &d) } else { begin(&t, &d, "wf-r") };
+        wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
+        let task = step_of(&t, &run.id, "s1", "a").task.unwrap();
+        t.automatic_stop_and_wait(&super::super::switch::Stopper::Desktop).unwrap();
+        confirmed.store(true, Ordering::SeqCst);
+        let (state, step) = ran_out(&t, &run.id);
+        let (want, attempts) = if by_rule { (WfState::Cancelled, 1) } else { (WfState::Done, 2) };
+        assert_eq!((state, step.retry, tries(&t, &task).len(), asked.lock().unwrap().len()), (want, None, attempts, attempts), "by a rule: {by_rule}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[test]
+fn a_cancel_of_the_run_or_of_the_task_of_a_step_that_waits_starts_no_retry() {
+    for of_task in [false, true] {
+        let (t, d, asked, confirmed) = once(if of_task { "retry-cancel-task" } else { "retry-cancel-run" }, false);
+        with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 1, 0)]);
+        let run = begin(&t, &d, "wf-r");
+        wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
+        let task = step_of(&t, &run.id, "s1", "a").task.unwrap();
+        match of_task {
+            true => assert!(t.cancel_task(&task).unwrap()),
+            false => drop(t.wfrun_cancel(&run.id).unwrap()),
+        }
+        confirmed.store(true, Ordering::SeqCst);
+        let (state, step) = ran_out(&t, &run.id);
+        t.engine_pass(&run.id);
+        assert_eq!((step.retry, tries(&t, &task).len(), asked.lock().unwrap().len()), (None, 1, 1), "of the task: {of_task}, {state:?} {:?}", step.note);
+        assert_eq!(state == WfState::Cancelled, !of_task, "{state:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// 17.7, block A, and AC50: a wait a new host finds ends as the run of one that restarted, and "Chạy tiếp" gives the step its attempts again.
+#[test]
+fn a_wait_that_a_new_host_finds_ends_the_run_and_it_can_be_run_again() {
+    let (t, d, asked, confirmed) = once("retry-restart", false);
+    with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 1, 600)]);
+    let run = begin(&t, &d, "wf-r");
+    wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
+    let task = step_of(&t, &run.id, "s1", "a").task.unwrap();
+    drop(t);
+    let next = host_on(&d, FailsOnce { asked: asked.clone(), confirmed, fenced: false, yes_once: false }, "events2");
+    next.reconcile();
+    let (state, step) = ran_out(&next, &run.id);
+    assert_eq!((state, step.state, step.retry, step.note.as_deref()), (WfState::Failed, StepState::Failed, None, Some("the host restarted")));
+    next.wfrun_resume(&run.id, "desktop").unwrap();
+    assert_eq!(ran_out(&next, &run.id).0, WfState::Done);
+    assert_eq!(tries(&next, &task), [(1, None), (2, None)]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 17.5: the adapter may say `Yes` once only, so an answer whose write failed is kept and written later, not asked for anew.
+#[test]
+fn an_answer_is_kept_until_it_can_be_written() {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-retry-yes-once-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let confirmed = Arc::new(AtomicBool::new(true));
+    let t = host_on(&d, FailsOnce { asked: Default::default(), confirmed: confirmed.clone(), fenced: false, yes_once: true }, "events");
+    seed(&t);
+    t.store.conn_for_tests().execute_batch("CREATE TRIGGER no_gone BEFORE UPDATE OF gone ON executions BEGIN SELECT RAISE(ABORT, 'x'); END").unwrap();
+    with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 1, 0)]);
+    let run = begin(&t, &d, "wf-r");
+    wait_for("the one `Yes`", || !confirmed.load(Ordering::SeqCst));
+    t.store.conn_for_tests().execute_batch("DROP TRIGGER no_gone").unwrap();
+    let (state, step) = ran_out(&t, &run.id);
+    assert_eq!((state, tries(&t, &step.task.unwrap()).len()), (WfState::Done, 2));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn an_end_that_cannot_be_kept_is_no_confirmation() {
+    let (t, d) = tried("retry-unkept");
+    t.store.conn_for_tests().execute_batch("CREATE TRIGGER no_gone BEFORE UPDATE OF gone ON executions BEGIN SELECT RAISE(ABORT, 'x'); END").unwrap();
+    *t.retries.give_up.lock().unwrap() = Some(Duration::from_millis(50));
+    with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", &fails())], &[(0, 2, 0)]);
+    let run = begin(&t, &d, "wf-r");
+    let (state, step) = ran_out(&t, &run.id);
+    assert_eq!((state, step.note, tries(&t, &step.task.unwrap()).len()), (WfState::Failed, Some(super::super::engine::retries::not_sure()), 1));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The stand-in's line for the tests of the app: it fails while its file holds no more lines than it says.
+#[test]
+fn the_stand_in_fails_as_often_as_its_file_says_and_writes_nothing_outside_the_folder() {
+    for (name, file, state, attempts) in [("retry-first", "tried.txt", WfState::Done, 2), ("retry-outside", "../tried.txt", WfState::Failed, 1)] {
+        let (t, d) = tried(name);
+        let script = json!([{ "event": "started" }, { "event": "fail_first", "n": 1, "file": file }, { "event": "finished", "outcome": "succeeded", "result": answer("done", &[], json!({})) }]).to_string();
+        with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", &script)], &[(0, 2, 0)]);
+        let run = begin(&t, &d, "wf-r");
+        let (got, step) = ran_out(&t, &run.id);
+        assert_eq!((got, tries(&t, &step.task.unwrap()).len()), (state, attempts), "{file}");
+        assert_eq!(std::fs::read_to_string(d.join("tried.txt")).map(|t| t.lines().count()).ok(), (state == WfState::Done).then_some(2), "{file}");
+        assert!(!d.parent().unwrap().join("tried.txt").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// 17.10: two steps side by side that both wait both start again, with a place for each and with one place for all.
+#[test]
+fn two_steps_that_wait_side_by_side_are_both_tried_again() {
+    for limit in [None, Some(1)] {
+        let (t, d) = tried(&format!("retry-both-{}", limit.unwrap_or(0)));
+        t.place_limit(limit, &super::super::items::test_desktop(&d)).unwrap();
+        let script = |file: &str| json!([{ "event": "started" }, { "event": "fail_first", "n": 1, "file": file }, { "event": "finished", "outcome": "succeeded", "result": answer("done", &[], json!({})) }]).to_string();
+        with_policy(&t, "wf-r", Arrangement::Parallel, &[("a", "dev", &script("a.txt")), ("b", "qa", &script("b.txt"))], &[(0, 1, 0), (1, 1, 0)]);
+        let run = begin(&t, &d, "wf-r");
+        wait_for("the run to end", || run_state(&t, &run.id) != WfState::Running);
+        assert_eq!(run_state(&t, &run.id), WfState::Done, "{limit:?}");
+        for step in ["a", "b"] {
+            assert_eq!(tries(&t, &step_of(&t, &run.id, "s1", step).task.unwrap()), [(1, None), (2, Some(1))], "{limit:?} {step}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// 17.5: the pass that ends a step whose attempt was not confirmed ended may not be able to read the store: it is asked for again.
+#[test]
+fn a_wait_that_was_given_up_is_asked_for_until_a_pass_ends_it() {
+    let (t, d, _, _) = once("retry-given-up", false);
+    with_policy(&t, "wf-r", Arrangement::Sequence, &[("a", "dev", "do it")], &[(0, 1, 0)]);
+    let run = begin(&t, &d, "wf-r");
+    wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
+    // as if no pass could read the store: the one asked for at the give up does nothing
+    pause_run(&t, &run.id);
+    *t.retries.give_up.lock().unwrap() = Some(Duration::ZERO);
+    wait_for("a pass that did nothing", || super::super::engine::SKIPPED_RUNS.lock().unwrap().contains(&run.id));
+    resume_run(&run.id);
+    let (state, step) = ran_out(&t, &run.id);
+    assert_eq!((state, step.state, step.retry), (WfState::Failed, StepState::Failed, None));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 17.8: from the put of a policy to the end of a run that needed it.
+#[test]
+fn a_policy_saved_by_a_put_is_what_the_run_goes_by() {
+    let (t, d) = tried("retry-put");
+    t.registry.set_confirms_ends(true);
+    let script = json!([{ "event": "started" }, { "event": "fail_first", "n": 1, "file": "tried.txt" }, { "event": "finished", "outcome": "succeeded", "result": answer("done", &[], json!({})) }]).to_string();
+    let mut w = Workflow { id: "wf-r".into(), name: "Flow".into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", "dev", &script)])], builtin: None };
+    w.stages[0].steps[0].retry = Some(Retry { extra: 1, wait: 0 });
+    t.workflow_put(&WorkflowPut { workflow: w, roles: vec![], seen: None }, None).unwrap();
+    let run = begin(&t, &d, "wf-r");
+    let (state, step) = ran_out(&t, &run.id);
+    assert_eq!(state, WfState::Done);
+    assert_eq!(tries(&t, &step.task.unwrap()), [(1, None), (2, Some(1))]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 17.8: every other writer of a workflow writes stage chains, and none of them keeps a policy.
+#[test]
+fn nothing_but_a_put_keeps_a_retry() {
+    let (t, _, d) = rig("retry-writers");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    t.registry.set_confirms_ends(true);
+    let mut b = bundle("Tried", "ext-role");
+    b.workflow.stages[0].steps[0].retry = Some(Retry { extra: 1, wait: 0 });
+    let refused = |what: &str, e: ErrorBody| assert!(e.message.contains("no retry") || e.message.contains("tự thử lại"), "{what}: {e:?}");
+    refused("workflow.import", t.workflow_import(&b).unwrap_err());
+    let install = ExtInstall { manifest: manifest("acme.tried", "1", "edit", &[], 1), bundles: vec![b.clone()], source: "/src/acme".into(), module: None };
+    refused("an extension", t.extension_install(&install).unwrap_err());
+    // the Framework is not refused for it: that one stays out and is named, the rest is taken
+    let plain = bundle("Plain", "ext-role").workflow;
+    let plain = Workflow { id: "wf-plain".into(), ..plain };
+    let took = t.framework_import(&FrameworkImport { roles: b.roles.clone(), workflows: vec![b.workflow.clone(), plain.clone()] }).unwrap();
+    assert_eq!((took.workflows, took.left), (1, vec![b.workflow.id.clone()]));
+    assert_eq!(t.workflow_list().unwrap().iter().map(|w| w.id.clone()).collect::<Vec<_>>(), [plain.id]);
+    refused("workflow.save", t.workflow_save(&b.workflow).unwrap_err());
+    assert!(t.graph_list().unwrap().is_empty() && t.extension_list().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&d);
 }

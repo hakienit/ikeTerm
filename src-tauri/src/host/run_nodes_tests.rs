@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::host::graph::graph_of;
-use crate::host_proto::{Arrangement, FixLoop, RunNodesOk, RunStep, Stage, StageCheck, StageMode, Workflow, WorkflowStep};
+use crate::host_proto::{Arrangement, FixLoop, Retry, RetryWait, RunNodesOk, RunStep, Stage, StageCheck, StageMode, Workflow, WorkflowStep};
 use StepState::{Cancelled, DefectsLeft, Failed, Pending, Running, Skipped, Succeeded};
 
 #[test]
@@ -259,4 +259,41 @@ fn a_run_too_large_for_a_frame_keeps_the_newest_attempt_of_every_node_and_says_c
         // the ones kept are the newest, in order
         assert_eq!(n.tries.iter().map(|t| t.attempt).collect::<Vec<_>>(), (301 - n.tries.len() as u32..=300).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn a_step_that_waits_to_be_tried_again_says_so_and_counts_its_attempts() {
+    let mut s = stage("s", Arrangement::Sequence, &["a"]);
+    s.steps[0].retry = Some(Retry { extra: 2, wait: 30 });
+    let g = graph(vec![s]);
+    let x = |attempt, retry| TryFacts {
+        execution: format!("ex-{attempt}"),
+        attempt,
+        observed: ExecutionObserved::Exited,
+        outcome: Some(RunOutcome::Failed),
+        exit_code: None,
+        started_at: "2026-01-01T00:00:00.000Z".into(),
+        ended_at: None,
+        cost_usd: None,
+        turns: None,
+        retry,
+    };
+    let shown = |tries: Vec<TryFacts>, wait: Option<RetryWait>| {
+        let mut running = run_stage(Running, &[("a", Running)]);
+        running.steps[0].retry = wait;
+        let mut f = facts(running);
+        f.tasks = vec![TaskFacts { id: "t".into(), stage: "s".into(), step: "a".into(), round: 0, tries }];
+        let node = views(&g, &f).into_iter().find(|n| n.id == "s:a").unwrap();
+        (node.state, node.max, node.retry)
+    };
+    let wait = RetryWait { attempt: 2, after: "failed".into(), at: "2026-01-01T00:00:30.000Z".into(), wait: 30 };
+    assert_eq!(shown(vec![], None), ("running".into(), Some(3), None), "before the first attempt");
+    assert_eq!(shown(vec![x(1, None)], Some(wait.clone())), ("retry".into(), Some(3), Some(wait)));
+    assert_eq!(shown(vec![x(1, None), x(2, Some(1)), x(3, Some(2))], None).1, Some(3), "3 of 3");
+    assert_eq!(shown(vec![x(1, None), x(2, Some(1)), x(3, Some(2)), x(4, None)], None).1, Some(6), "after it was run again, 4 of 6");
+    // one that is out of bounds in what is kept is no policy
+    let mut s = stage("s", Arrangement::Sequence, &["a"]);
+    s.steps[0].retry = Some(Retry { extra: 9, wait: 30 });
+    let node = views(&graph(vec![s]), &facts(run_stage(Running, &[("a", Running)]))).into_iter().find(|n| n.id == "s:a").unwrap();
+    assert_eq!(node.max, None);
 }

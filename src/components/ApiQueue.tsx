@@ -214,6 +214,7 @@ export function ApiQueue({
       {running && (
         <StartDialog
           fixed={running.fixed}
+          seen={api.pending}
           fw={fw}
           repos={repos}
           hosts={[{ id: running.r.hostId, name: running.r.hostName, state: { state: "connected" } }]}

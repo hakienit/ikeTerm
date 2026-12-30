@@ -23,12 +23,12 @@ struct Wait {
     /// The adapter and the lần chạy that failed: what it left is asked for.
     runtime: String,
     execution: String,
-    /// The host has confirmed that all that descends from it has ended.
+    /// The adapter has said `Yes`: it may not say it twice, so what is left is to keep the answer.
+    ended: bool,
+    /// The host has confirmed that all that descends from it has ended, and the answer is on the lần chạy.
     confirmed: bool,
     /// It was not confirmed in time; the number of one process that stands in the way, when the adapter has one.
     gave_up: Option<Option<u32>>,
-    /// A pass has been asked for since it could start.
-    asked: bool,
 }
 
 #[derive(Default)]
@@ -117,7 +117,7 @@ impl Tasks {
             return Err(Some(run_spent()));
         }
         step.retry = Some(wait);
-        let held = Wait { due: Instant::now() + pause, runtime: ctx.runtime.clone(), execution: last.id, confirmed: false, gave_up: None, asked: false };
+        let held = Wait { due: Instant::now() + pause, runtime: ctx.runtime.clone(), execution: last.id, ended: false, confirmed: false, gave_up: None };
         self.retry_clock((run.id.clone(), stage.to_string(), step.id.clone()), held);
         self.announce_run("wfrun.step", root, run, Some((stage, Some(&step.id), StepState::Running)), None);
         Ok(())
@@ -144,7 +144,7 @@ impl Tasks {
     }
 
     /// Whether a wait of the run can start now: a pass that may start one needs the record's key.
-    pub(super) fn retry_due(&self, run: &str) -> bool {
+    pub(in crate::host::tasks) fn retry_due(&self, run: &str) -> bool {
         let now = Instant::now();
         self.retries.held().waits.iter().any(|(k, w)| k.0 == run && w.confirmed && w.due <= now)
     }
@@ -209,24 +209,27 @@ impl Tasks {
         let (mut sleep, mut pass) = (ASK, false);
         for (key, mut w) in waits {
             if !w.confirmed && w.gave_up.is_none() {
-                match self.registry.gone(&w.runtime, &w.execution) {
-                    // the answer is kept on the lần chạy: the write that makes the retry asks for it
-                    Gone::Yes => w.confirmed = self.store.execution_gone_set(&w.execution).is_ok(),
-                    said => {
-                        if Instant::now() >= w.due + self.retries.give_up() {
-                            w.gave_up = Some(match said {
-                                Gone::NotYet { other } => other,
-                                _ => None,
-                            });
-                            pass = true;
-                        }
+                let mut other = None;
+                if !w.ended {
+                    match self.registry.gone(&w.runtime, &w.execution) {
+                        Gone::Yes => w.ended = true,
+                        Gone::NotYet { other: n } => other = n,
+                        Gone::NotSure => {}
                     }
                 }
+                // the answer is kept on the lần chạy: the write that makes the retry asks for it
+                w.confirmed = w.ended && self.store.execution_gone_set(&w.execution).is_ok();
+                if !w.confirmed && Instant::now() >= w.due + self.retries.give_up() {
+                    w.gave_up = Some(other);
+                }
             }
-            if w.confirmed && !w.asked {
+            // the pass ends the step: asked on every look, since one that could not read the store ended nothing
+            pass |= w.gave_up.is_some();
+            if w.confirmed {
+                // asked for again for as long as it stays due: a pass that could not start it (the store, the stop) left it standing
                 match w.due.checked_duration_since(Instant::now()) {
                     Some(left) if !left.is_zero() => sleep = sleep.min(left),
-                    _ => (w.asked, pass) = (true, true),
+                    _ => pass = true,
                 }
             } else if !w.confirmed && w.gave_up.is_none() {
                 // every `ASK`, and at the moment it is due and the moment the host stops asking

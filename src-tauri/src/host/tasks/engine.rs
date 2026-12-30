@@ -162,6 +162,10 @@ fn of_task(t: &Task) -> StepState {
 #[cfg(test)]
 pub(super) static PAUSED_RUNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Tests: a line for each pass that left a paused run alone.
+#[cfg(test)]
+pub(super) static SKIPPED_RUNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// Who a start that names a Việc is for (V1-5, V1-8): the Desktop that gave it, or the column rule whose trigger it is (`column_rules.rs` makes the
 /// second, nothing else does). The first is what `wfrun_start_item` passes; the second links under a compare of its own, not the Desktop's check.
 pub(super) enum StartLink<'a> {
@@ -933,6 +937,7 @@ impl Tasks {
         // Tests: a run a test is setting up by SQL is left alone by the engine until the test lets it go (no pass may read a half-made state)
         #[cfg(test)]
         if PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r == run_id) {
+            SKIPPED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).push(run_id.to_string());
             return;
         }
         // A host that is going down leaves its runs as they are: the next host fails them (`reconcile_runs`).

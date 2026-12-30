@@ -1023,7 +1023,7 @@ impl LinkCore {
     /// not a broken link.
     pub fn workflow_look(&self, id: &str) -> Result<HostWorkflow, HostError> {
         let copy = self.host_copy(id)?;
-        Ok(HostWorkflow { stage_checks: self.lists(CAP_WORKFLOW_CHECKS), conditions: self.lists(CAP_GRAPHS), ..copy })
+        Ok(HostWorkflow { stage_checks: self.lists(CAP_WORKFLOW_CHECKS), conditions: self.lists(CAP_GRAPHS), retries: self.lists(CAP_RETRIES), ..copy })
     }
 
     fn host_copy(&self, id: &str) -> Result<HostWorkflow, HostError> {
@@ -1052,6 +1052,16 @@ impl LinkCore {
         // a host before conditions reads the stages without them, or refuses the frame: neither is this workflow
         if !self.lists(CAP_GRAPHS) && a.workflow.stages.iter().any(|s| s.condition.is_some()) {
             return Err(host_error("host_too_old", crate::lang::tr("host này chưa nhận điều kiện", "this host does not take conditions yet")));
+        }
+        // a host that lists no `retries` is older, or cannot confirm that what a run started has ended: nothing of a policy goes to it
+        if !self.lists(CAP_RETRIES) && a.workflow.stages.iter().any(|s| s.steps.iter().any(|p| p.retry.is_some())) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr(
+                    "Máy này không xác nhận được chương trình cũ đã dừng nên không tự thử lại được. Nếu ikeTerm trên máy đó còn cũ, hãy cập nhật.",
+                    "This machine cannot confirm that the programs of an attempt have ended, so nothing is tried again. If ikeTerm on it is old, update it.",
+                ),
+            ));
         }
         client.call::<WorkflowPutOk>(Command::WorkflowPut(a)).map_err(coded)
     }
@@ -1323,9 +1333,15 @@ impl LinkCore {
         if !self.lists(CAP_WORKFLOW_CHECKS) {
             fi.workflows.retain(|w| w.stages.iter().all(|s| s.checks.is_empty()));
         }
-        // `framework.import` writes stage chains, and a stage chain takes no condition: a workflow with one stays here, whatever the host
-        fi.workflows.retain(|w| w.stages.iter().all(|s| s.condition.is_none()));
-        self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)
+        // `framework.import` writes stage chains, and a stage chain takes no condition and no retry: a workflow with one stays here,
+        // whatever the host
+        // those with a retry are named in the answer, as a host names the ones it leaves (17.8)
+        let (left, mut taken): (Vec<_>, Vec<_>) = fi.workflows.into_iter().partition(|w| crate::host::workflow::has_retry(&w.stages));
+        taken.retain(|w| w.stages.iter().all(|s| s.condition.is_none()));
+        fi.workflows = taken;
+        let mut took = self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)?;
+        took.left.extend(left.into_iter().map(|w| w.id));
+        Ok(took)
     }
 
     /// Starts a workflow; the host takes the start from this link only (it said `desktop`). The runtime the steps run on must be one the host has.
@@ -5075,6 +5091,25 @@ mod tests {
         assert_eq!(sent(&heard, "workflow.put")[0]["workflow"]["stages"][0]["condition"]["fact"], "stage");
         new.framework_import(import()).unwrap();
         assert_eq!(sent(&heard, "framework.import")[0]["workflows"].as_array().unwrap().len(), 1, "a stage chain takes no condition");
+        // a retry policy: refused before a frame on a host with no `retries`, left out of the Framework, and there on one that lists it
+        let mut tried = graph.clone();
+        tried["stages"][0]["steps"] = json!([{ "id": "a", "role": "dev", "task": "do", "retry": { "extra": 1, "wait": 0 } }]);
+        assert_eq!(new.workflow_put(put(&tried)).unwrap_err().code, "host_too_old");
+        assert_eq!(sent(&heard, "workflow.put").len(), 1, "no frame for it");
+        let mut chain = flow.clone();
+        chain["stages"] = tried["stages"].clone();
+        chain["stages"][0].as_object_mut().unwrap().remove("condition");
+        chain["id"] = json!("wf-tried");
+        let took = new.framework_import(serde_json::from_value(json!({ "roles": [], "workflows": [flow, chain] })).unwrap()).unwrap();
+        assert_eq!(took.left, ["wf-tried"]);
+        assert_eq!(sent(&heard, "framework.import")[1]["workflows"].as_array().unwrap().len(), 1, "a stage chain takes no retry");
+        let all = [CAP_TASKS, CAP_WORKFLOWS, CAP_WORKFLOW_PUT, CAP_GRAPHS, CAP_RETRIES];
+        let (d, heard_all) = fake_host("retries-new", &all, answer(Ok(rows.clone())));
+        let offered = linked_to(&d);
+        offered.workflow_put(put(&tried)).unwrap();
+        assert_eq!(sent(&heard_all, "workflow.put")[0]["workflow"]["stages"][0]["steps"][0]["retry"]["extra"], 1);
+        assert_eq!(serde_json::to_value(offered.workflow_look("wf-none").unwrap()).unwrap()["retries"], true);
+        assert_eq!(serde_json::to_value(new.workflow_look("wf-none").unwrap()).unwrap().get("retries"), None);
 
         let (d, heard) = fake_host("graphs-old", &caps[..3], answer(Ok(rows)));
         let old = linked_to(&d);

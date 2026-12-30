@@ -612,6 +612,8 @@ pub const CAP_CHECKS_RUN: &str = "checks.run";
 pub const CAP_WORKFLOW_PUT: &str = "workflow.put";
 /// `graph.list` and `graph.get` are there, and `workflow.put` takes conditions (V5-6).
 pub const CAP_GRAPHS: &str = "graphs";
+/// `workflow.put` takes a retry policy on a step (V5-7). Listed only where the host can confirm that all a run of Claude started has ended.
+pub const CAP_RETRIES: &str = "retries";
 /// A workflow with stage checks is taken (V4-4). List it once the engine runs them.
 pub const CAP_WORKFLOW_CHECKS: &str = "workflow.checks";
 /// `check.unmet` and the refusal of "Xong".

@@ -11,6 +11,7 @@
 //! | `usage` | `cost_usd`, `turns` | `Usage` |
 //! | `limit` | `kind`, `resets_at` | `Limit` |
 //! | `said` | `kind`: `text`, `call`, `result`, `picture`, `long`; `text`, `input`, `tool`, `call`, `sub`, `error`, `count` | `Said` |
+//! | `fail_first` | `n`, `file` | adds a line to `file` (a plain name, in the run's folder); while the file holds `n` lines or fewer, `Finished` failed and no more |
 //! | `finished` | `outcome`: `succeeded`, `failed`, `cancelled`, `limit_reached`; `reason`, `result`, `exit_code` | `Finished` |
 //! | `die` | | nothing: the run ends without saying how (what a vanished process looks like) |
 //! | `hang` | | nothing, until the run is cancelled |
@@ -32,6 +33,8 @@ enum Step {
     Say(RunEvent),
     Die,
     Hang,
+    /// A file, not memory, so that the count lasts over a restart of the host.
+    FailFirst(u32, String),
     /// Not steps: what the run is from its start.
     Fence(bool),
     Gone(Answer),
@@ -129,6 +132,12 @@ fn parse_step(v: &Value, resume: &Option<String>) -> Result<(u64, Step), Runtime
         }
         "die" => Step::Die,
         "hang" => Step::Hang,
+        "fail_first" => {
+            let n = v.get("n").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad("fail_first has no n".into()))?;
+            // a name alone: nothing is written outside the run's folder
+            let file = text(v, "file").filter(|f| std::path::Path::new(f).file_name() == Some(f.as_ref())).ok_or_else(|| bad("fail_first takes a plain file name".into()))?;
+            Step::FailFirst(n, file)
+        }
         other => return Err(bad(format!("unknown event {other:?}"))),
     };
     Ok((after, step))
@@ -149,6 +158,13 @@ impl RunHandle for Cancel {
     fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
+}
+
+/// Adds a line to `path` and answers how many it holds.
+fn lines_with_one_more(path: &std::path::Path) -> std::io::Result<usize> {
+    use std::io::Write;
+    writeln!(std::fs::OpenOptions::new().create(true).append(true).open(path)?, "tried")?;
+    Ok(std::fs::read_to_string(path)?.lines().count())
 }
 
 /// Waits `ms`, in short slices; false when the run was cancelled meanwhile.
@@ -212,6 +228,7 @@ impl RuntimeAdapter for FakeAdapter {
         } else {
             followed().remove(&execution);
         }
+        let folder = std::path::PathBuf::from(&req.cwd);
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         std::thread::Builder::new()
@@ -235,6 +252,14 @@ impl RuntimeAdapter for FakeAdapter {
                         Step::Say(e) => end(e),
                         Step::Die => return,
                         Step::Fence(_) | Step::Gone(_) => {}
+                        Step::FailFirst(n, file) => {
+                            let failed = |why: &str| RunEvent::Finished { outcome: Outcome::Failed(why.into()), result: None, exit_code: None };
+                            match lines_with_one_more(&folder.join(file)) {
+                                Ok(lines) if lines > n as usize => {}
+                                Ok(_) => return end(failed("failed")),
+                                Err(e) => return end(failed(&format!("fail_first: {e}"))),
+                            }
+                        }
                         Step::Hang => {
                             while wait(50, &flag) {}
                             return cancel();

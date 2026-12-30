@@ -33,8 +33,9 @@ import {
 } from "@/lib/columnRules";
 import type { ColumnRulesApi } from "@/lib/useColumnRules";
 import { tr } from "@/lib/i18n";
+import { RetryCostLine } from "@/components/RetryCostLine";
 import { asHostError } from "@/lib/viec";
-import { settingsErrors } from "@/lib/workflows";
+import { LOCAL_HOST, settingsErrors } from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
 import { flowOptions, readable, unreadable } from "@/lib/framework";
 
@@ -292,6 +293,7 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
                 <AlertDescription className="grid gap-1">
                   <b>{tr("Duyệt quy tắc của cột {name}?", { name })}</b>
                   <ApproveLines repo={repo} retiring={!!retire} budget={budgetOf(rule)} />
+                  <RetryCostLine key={rule?.approvalHash} hostId={LOCAL_HOST} workflow={rule?.workflow ?? ""} seen={rule} />
                 </AlertDescription>
               </Alert>
             )}

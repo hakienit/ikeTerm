@@ -254,6 +254,9 @@ pub struct BundleOk {
 pub struct ImportedOk {
     pub roles: u32,
     pub workflows: u32,
+    /// The ids of the workflows that were not taken: one with a retry policy, which `workflow.put` alone saves (17.8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
 }
 
 /// What an extension may do, as its manifest says and the user approved (Phase 6, `docs/p6-extensions-spec.md`). `level` is `read`, `edit`
@@ -860,4 +863,7 @@ pub struct HostWorkflow {
     /// That host takes a workflow with conditions (`graphs`). Filled as `stage_checks` is; no key where it does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conditions: bool,
+    /// That host takes a retry policy on a step (`retries`). Filled as `stage_checks` is; no key where it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retries: bool,
 }

@@ -39,7 +39,8 @@ import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { STATUS_WORD, asHostError } from "@/lib/viec";
 import { convLineText, convertColumns, withSet } from "@/lib/viecColumns";
-import { settingsErrors } from "@/lib/workflows";
+import { LOCAL_HOST, settingsErrors } from "@/lib/workflows";
+import { RetryCostLine } from "@/components/RetryCostLine";
 import { basename } from "@/lib/worktrees";
 import { readable, unreadable } from "@/lib/framework";
 
@@ -249,6 +250,7 @@ function Inner({ repo, api, off, saveFramework, onClose, returnTo }: Props) {
                                 ))}
                               </ul>
                             )}
+                            <RetryCostLine hostId={LOCAL_HOST} workflow={c.form.workflow} seen={api.rules} className="text-state-waiting" />
                           </>
                         )}
                       </div>

@@ -188,10 +188,10 @@ fn a_put_with_a_condition_makes_a_graph_that_only_the_new_reads_show() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// AC39 at the put, and at a start and "Chạy tiếp" with what is kept changed under the host. Nothing saves a retry until the engine reads
-/// one (17.10).
+/// AC39 at the put, and at a start and "Chạy tiếp" with what is kept changed under the host. `workflow.put` alone takes a retry, and only
+/// where the ends of a run can be confirmed (17.5, 17.8).
 #[test]
-fn a_retry_is_not_saved_and_one_out_of_bounds_in_what_is_kept_starts_nothing() {
+fn a_retry_is_saved_by_a_put_alone_and_one_out_of_bounds_in_what_is_kept_starts_nothing() {
     let (t, _, d) = rig("graph-retry");
     t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
     let said = |e: ErrorBody, en: &str, vi: &str| assert!(e.code == ErrorCode::InvalidArgs && (e.message.contains(en) || e.message.contains(vi)), "{en}: {e:?}");
@@ -201,21 +201,26 @@ fn a_retry_is_not_saved_and_one_out_of_bounds_in_what_is_kept_starts_nothing() {
         w
     };
     let chain = t.workflow_save(&two("wf-r", None)).unwrap();
+    t.registry.set_confirms_ends(false);
     for (what, w) in [("alone", with(None, 1)), ("with a condition", with(after_s1(StageIs::Ran), 1))] {
-        said(put(&t, w, Some(&chain)).expect_err(what), "does not take a retry yet", "chưa nhận tự thử lại");
+        said(put(&t, w, Some(&chain)).expect_err(what), "cannot confirm", "không xác nhận được");
         said(put(&t, with(None, 4), Some(&chain)).unwrap_err(), "1 to 3", "từ 1 đến 3");
     }
+    t.registry.set_confirms_ends(true);
     said(t.workflow_save(&with(None, 1)).unwrap_err(), "no retry", "tự thử lại");
     // the Framework is taken by a host with no workflow yet
     let (empty, _, d2) = rig("graph-retry-empty");
-    said(empty.framework_import(&FrameworkImport { roles: vec![], workflows: vec![with(None, 1)] }).unwrap_err(), "no retry", "tự thử lại");
+    let took = empty.framework_import(&FrameworkImport { roles: vec![], workflows: vec![with(None, 1)] }).unwrap();
+    assert_eq!((took.workflows, took.left), (0, vec!["wf-r".to_string()]));
+    assert!(empty.workflow_list().unwrap().is_empty() && empty.graph_list().unwrap().is_empty());
     said(t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: with(None, 1), roles: vec![] }).unwrap_err(), "no retry", "tự thử lại");
     assert_eq!(t.workflow_get("wf-r").unwrap(), chain, "nothing was written");
     assert!(t.graph_list().unwrap().is_empty());
-    // a graph that is there stays without one
-    let graph = put(&t, two("wf-r", after_s1(StageIs::Ran)), Some(&chain)).unwrap();
-    said(put(&t, with(after_s1(StageIs::Ran), 1), Some(&graph)).unwrap_err(), "does not take a retry yet", "chưa nhận tự thử lại");
-    assert_eq!(t.graph_get("wf-r").unwrap(), graph);
+    // a put makes a graph of it, and the policy is there
+    let kept = put(&t, with(after_s1(StageIs::Ran), 1), Some(&chain)).unwrap();
+    assert_eq!(kept.stages[0].steps[0].retry, Some(Retry { extra: 1, wait: 0 }));
+    assert_eq!(t.graph_get("wf-r").unwrap().stages[0].steps[0].retry, Some(Retry { extra: 1, wait: 0 }));
+    put(&t, two("wf-r", after_s1(StageIs::Ran)), Some(&kept)).unwrap();
     // changed under the host
     let start = WfRunStart { workflow: "wf-r".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
     let r = t.wfrun_start(&start, "desktop").unwrap();
@@ -507,6 +512,40 @@ fn a_wait_is_cleared_by_every_write_that_leaves_the_step_not_running() {
     wait("failed", "failed");
     assert!(t.store.wfrun_resume(&run, &[crate::host_proto::RunState::Failed], &["s1".to_string()], "desktop", &[], &signer).unwrap());
     assert_eq!(held(), 0, "gone on with");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC65: a retry policy that comes, changes or goes is another content, so what was approved for the one before is void.
+#[test]
+fn a_retry_that_comes_changes_and_goes_voids_each_approved_rule() {
+    let (t, _, d) = rig("graph-retry-rules");
+    t.audit_source_for_tests(KeySource::Mem(MemKeys::new()));
+    t.registry.set_confirms_ends(true);
+    allow_unfenced_for_tests(&d);
+    let desk = test_desktop(&d);
+    let chain = t.workflow_save(&two("wf-r", None)).unwrap();
+    let (monitor, column) = rules(&t, &d, &desk, "wf-r");
+    let state = || {
+        let m = t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|m| m.id == monitor).unwrap();
+        let c = t.column_rule_list(&ColumnRuleList::default(), &desk).unwrap().rules.into_iter().find(|c| c.id == column).unwrap();
+        (m.rule_on, m.rule_void, c.state, c.void, c.approval_hash)
+    };
+    let approve = || {
+        t.monitor_rule_approve(&monitor, None, CLIENT_DESKTOP).unwrap();
+        let shown = state().4;
+        t.column_rule_approve(&ColumnRuleApprove { id: column.clone(), approval_hash: shown }, &desk).unwrap();
+        assert_eq!((state().0, state().2.as_str()), (true, "armed"));
+    };
+    approve();
+    let mut seen = chain;
+    for (what, retry) in [("comes", Some(Retry { extra: 1, wait: 0 })), ("changes its tries", Some(Retry { extra: 2, wait: 0 })), ("changes its wait", Some(Retry { extra: 2, wait: 30 })), ("goes", None)] {
+        let mut w = two("wf-r", None);
+        w.stages[0].steps[0].retry = retry;
+        seen = put(&t, w, Some(&seen)).unwrap();
+        let got = state();
+        assert_eq!((got.0, got.1.as_deref(), got.2.as_str(), got.3.as_deref()), (false, Some("workflow"), "void", Some("workflow")), "a policy that {what}: {got:?}");
+        approve();
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 

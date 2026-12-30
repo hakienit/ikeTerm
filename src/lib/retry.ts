@@ -4,6 +4,7 @@
  */
 import type { Tr } from "./automaticStop.ts";
 import type { Stage } from "./framework.ts";
+import type { HostLook } from "./workflowPut.ts";
 
 /** `extra`: further attempts, 1 to 3. `wait`: seconds before each, 0 to 600. */
 export type Retry = { extra: number; wait: number };
@@ -12,6 +13,26 @@ export const MAX_WAIT = 600;
 export const DEFAULT_RETRY: Retry = { extra: 1, wait: 30 };
 
 export const hasRetry = (w: { stages: readonly Stage[] }): boolean => w.stages.some((s) => s.steps.some((p) => p.retry !== undefined));
+
+/**
+ * The most a run can cost, as a multiple of itself without retries: every step runs at most as often as the one with the most tries. The run's
+ * cap of 10 more tries only lowers it. 0: no step has a policy.
+ */
+export function costTimes(stages: readonly Stage[] = []): number {
+  const extra = Math.max(0, ...stages.flatMap((s) => s.steps.map((p) => p.retry?.extra ?? 0)));
+  return extra && extra + 1;
+}
+
+/**
+ * What an approval says of that cost. "unknown": the host's copy is being read or could not be, which must not read as "no retry". null:
+ * nothing to say, also of a workflow the host has not and of a host that keeps none.
+ */
+export function approvalCost(read: HostLook): number | "unknown" | null {
+  if (!read) return "unknown";
+  if (!("look" in read)) return read.code === "host_too_old" ? null : "unknown";
+  if (read.look.state === "unreadable") return "unknown";
+  return costTimes(read.look.workflow?.stages) || null;
+}
 
 /** The two fields the host knows: it refuses any other. */
 export const cleanRetry = (r: Retry): Retry => ({ extra: r.extra, wait: r.wait });

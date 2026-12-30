@@ -2356,6 +2356,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         // V4-5: a host's copy of a workflow, as the test wrote it or a put left it
         host_workflow_look: (a) => {
           const c = copiesOf(a);
+          if (c.slow) return new Promise(() => {});
           if (c.fail) throw c.fail;
           const roles = c.roles ?? [];
           // the keys a host that lacks them does not send

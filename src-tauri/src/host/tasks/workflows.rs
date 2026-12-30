@@ -186,9 +186,11 @@ impl Tasks {
         } else {
             wf::validate_workflow(w, &exists).map_err(bad)?;
         }
-        // nothing reads a retry yet, so none is kept (17.10)
-        if wf::has_retry(&w.stages) {
-            return Err(bad(tr("host này chưa nhận tự thử lại", "this host does not take a retry yet")));
+        if wf::has_retry(&w.stages) && !self.retries_offered() {
+            return Err(bad(tr(
+                "Máy này không xác nhận được chương trình cũ đã dừng nên không tự thử lại được.",
+                "This machine cannot confirm that the programs of an attempt have ended, so nothing is tried again.",
+            )));
         }
         let all = self.workflows_held()?;
         let name = w.name.trim();
@@ -482,17 +484,20 @@ impl Tasks {
             return Err(bad(format!("there are at most {WORKFLOWS_MAX} workflows")));
         }
         let exists = |id: &str| have.iter().chain(new_roles.iter()).any(|r| r.id == id);
+        // a stage chain takes no retry (17.8): such a workflow stays out and is named, and the rest is taken
+        let (left, taken): (Vec<&Workflow>, Vec<&Workflow>) = fi.workflows.iter().partition(|w| wf::has_retry(&w.stages));
         let mut wids = HashSet::new();
-        for w in &fi.workflows {
+        for w in &taken {
             wf::validate_workflow(w, &exists).map_err(|e| bad(format!("workflow {}: {e}", w.id)))?;
             if !wids.insert(w.id.as_str()) || !names.insert(name_key(&w.name)) {
                 return Err(bad(format!("the workflow {} has an id or a name that another has", w.id)));
             }
         }
-        let flows: Vec<Workflow> = fi.workflows.iter().map(|w| Workflow { name: w.name.trim().to_string(), ..w.clone() }).collect();
+        let flows: Vec<Workflow> = taken.into_iter().map(|w| Workflow { name: w.name.trim().to_string(), ..w.clone() }).collect();
         self.store.wf_apply(&new_roles, &flows).map_err(from_store)?;
         self.logged("framework.imported", json!({ "roles": new_roles.len(), "workflows": flows.len() }));
-        Ok(ImportedOk { roles: new_roles.len() as u32, workflows: flows.len() as u32 })
+        let left = left.into_iter().map(|w| w.id.clone()).collect();
+        Ok(ImportedOk { roles: new_roles.len() as u32, workflows: flows.len() as u32, left })
     }
 }
 

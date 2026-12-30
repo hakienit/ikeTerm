@@ -5204,6 +5204,28 @@ test("a monitor run by this machine's host is saved there with its workflow and 
       { id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false },
     ],
     hostMonitorTest: [{ id: "A", state: "open", title: "Alpha" }],
+    hostCopies: {
+      local: {
+        workflows: {
+          "wf-fix": {
+            id: "wf-fix",
+            name: "Fix",
+            description: "",
+            stages: [
+              {
+                id: "s",
+                name: "S",
+                arrangement: "sequence",
+                mode: "auto",
+                steps: [{ id: "a", role: "dev", task: "t", retry: { extra: 2, wait: 0 } }],
+                fixLoop: null,
+                gate: "",
+              },
+            ],
+          },
+        },
+      },
+    },
   } as any);
   await page.getByRole("button", { name: "Monitor", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Monitor" });
@@ -5264,6 +5286,8 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   await expect(row).toContainText("Máy này");
   await expect(row).toContainText("Quy tắc chờ duyệt");
   await expect(row).toContainText("quyền đọc và sửa file, model haiku.");
+  // a step of the host's copy tries again: the approval says what that may cost
+  await expect(row.getByTestId("retry-cost")).toHaveText("Có bước tự thử lại: một lần chạy có thể tốn gấp tới 3 lần.");
   await row.getByRole("button", { name: "Duyệt quy tắc" }).click();
   expect((await callsTo(page, "host_monitor_rule_approve"))[0].args).toEqual({ id: "hm-1" });
   await expect(row).toContainText("Tự chạy, tối đa 2/giờ, model haiku");
@@ -11190,6 +11214,7 @@ test("Agents, Task: requests from the API wait in a queue, a Task is approved at
     hostWorkflows: true,
     wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 1, steps: 1, builtin: false }],
     wfRuns: [],
+    hostCopies: { local: { fail: { code: "internal", message: "no" } } },
     api: {
       tokens: [],
       requests: [
@@ -11218,6 +11243,13 @@ test("Agents, Task: requests from the API wait in a queue, a Task is approved at
   await expect(dialog.getByTestId("fixed-workflow")).toHaveText("Ship");
   await expect(dialog.getByTestId("fixed-cwd")).toContainText("/elsewhere");
   await expect(dialog.getByLabel("Việc cần làm")).toHaveValue("Ship the login fix");
+  // the workflow could not be read: said, and read again when the queue is, then what the run may cost
+  await expect(dialog.getByTestId("retry-cost")).toHaveText("Chưa biết quy trình có bước tự thử lại hay không.");
+  const step = { id: "a", role: "dev", task: "t", retry: { extra: 1, wait: 0 } };
+  const stages = [{ id: "s", name: "S", arrangement: "sequence", mode: "auto", steps: [step], fixLoop: null, gate: "" }];
+  await setFake(page, { hostCopies: { local: { workflows: { "wf-ship": { id: "wf-ship", name: "Ship", description: "", stages } } } } });
+  await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+  await expect(dialog.getByTestId("retry-cost")).toHaveText("Có bước tự thử lại: một lần chạy có thể tốn gấp tới 2 lần.");
   await dialog.getByRole("button", { name: "Duyệt và chạy" }).click();
   const run = (await callsTo(page, "api_request_approve"))[1].args;
   expect(run.id).toBe("req-2");

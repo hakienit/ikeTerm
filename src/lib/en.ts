@@ -4210,6 +4210,8 @@ export const en: Record<string, string> = {
   "Mỗi lần thử lại chạy lại cả bước với giới hạn như cũ, nên bước có thể tốn gấp {times}. Thư mục giữ nguyên như lần trước để lại. Khi bước hỏng, ikeTerm tắt agent và mọi chương trình nó mở ra rồi mới thử lại; việc agent đã giao cho chương trình chạy sẵn (máy chủ build, tmux, dịch vụ) thì không tính. Không chắc đã tắt hết thì không thử lại.":
     "Each retry runs the whole step again with the same limits, so the step can cost {times} times as much. The folder stays as the attempt before left it. When the step fails, ikeTerm ends the agent and every program it started before it tries again; work the agent handed to a program that ran already (a build server, tmux, a service) does not count. If it is not certain that all of them ended, it does not try again.",
   "Giai đoạn chờ người không tự thử lại": "A stage that waits for a person does not try again by itself",
+  "Chưa biết quy trình có bước tự thử lại hay không.": "It is not known whether the workflow has a step that tries again by itself.",
+  "Có bước tự thử lại: một lần chạy có thể tốn gấp tới {n} lần.": "A step here tries again by itself: one run can cost up to {n} times as much.",
   "Giai đoạn chờ người không tự thử lại.": "A stage that waits for a person does not try again by itself.",
   "Số lần thử lại từ 1 đến 3": "The retries are 1 to 3",
   "Thời gian chờ trước khi thử lại từ 0 đến 600 giây": "The wait before a retry is 0 to 600 seconds",

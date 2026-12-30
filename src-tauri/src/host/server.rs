@@ -383,6 +383,10 @@ impl Server {
                         // the engine runs the checks of a stage: only then may a workflow with them be sent here (13.6)
                         caps.push(CAP_WORKFLOW_CHECKS.to_string());
                     }
+                    // a retry policy is taken only where the end of what a run started can be confirmed (V5-7)
+                    if self.tasks.as_ref().is_ok_and(|t| t.retries_offered()) {
+                        caps.push(CAP_RETRIES.to_string());
+                    }
                     // every host has it: the last of the list
                     caps.push(CAP_LANGUAGE.to_string());
                     // a hook is told nothing about the host's sessions or runtimes

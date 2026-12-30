@@ -1698,6 +1698,10 @@ mod service {
         assert_eq!(code_of(hook.call::<Empty>(Command::RoleDelete(IdRef { id: "dev".into() }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<Empty>(Command::WorkflowDelete(IdRef { id: "wf-1".into() }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<ImportedOk>(Command::FrameworkImport(FrameworkImport::default()))), ErrorCode::Forbidden);
+        let mut tried = Workflow { id: "wf-2".into(), name: "Tried".into(), description: String::new(), stages: vec![stage("s1", vec![step("a")])], builtin: None };
+        tried.stages[0].steps[0].retry = Some(Retry { extra: 1, wait: 0 });
+        assert_eq!(code_of(hook.call::<WorkflowPutOk>(Command::WorkflowPut(WorkflowPut { workflow: tried.clone(), roles: vec![], seen: None }))), ErrorCode::Forbidden);
+        assert_eq!(code_of(hook.call::<WorkflowOk>(Command::WorkflowSave(tried))), ErrorCode::Forbidden);
         // what a task folder would push (IKE-199) is read from the Desktop only
         assert_eq!(code_of(hook.call::<ReviewOk>(Command::ReviewRead(ReviewRead { task: "t".into(), base: None }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<ReviewDiffOk>(Command::ReviewDiff(ReviewDiff { task: "t".into(), base: "origin/main".into(), file: "a".into() }))), ErrorCode::Forbidden);
@@ -2138,7 +2142,12 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_GRAPHS, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE]);
+        let mut all = vec![CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_GRAPHS, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_LANGUAGE];
+        // a retry policy is taken only where this system confirms the ends of a run
+        if crate::host::runtime::Registry::standard(Default::default()).confirms_ends("claude") {
+            all.insert(all.len() - 1, CAP_RETRIES);
+        }
+        assert_eq!(c.hello.caps, all);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -3602,6 +3611,9 @@ mod service {
         before.push(CAP_WFRUN_COMPARE);
         before.push(CAP_WORKFLOW_CHECKS);
         before.push(CAP_LANGUAGE);
+        if crate::host::runtime::Registry::standard(Default::default()).confirms_ends("claude") {
+            before.push(CAP_RETRIES);
+        }
         before.sort();
         assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4), `transcripts` (V3-6), `checks` (V4-1), `checks.run` (V4-2) and `language`");
         let nonce = data["nonce"].as_str().unwrap().to_string();

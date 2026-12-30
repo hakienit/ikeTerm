@@ -1,5 +1,18 @@
 // Run: node --experimental-strip-types src/lib/retry.check.ts
-import { cleanRetry, countdownWord, DEFAULT_RETRY, hasRetry, onSecond, retryLine, retryProblem, secondsLeft, untilDue, type Retry } from "./retry.ts";
+import {
+  cleanRetry,
+  approvalCost,
+  costTimes,
+  countdownWord,
+  DEFAULT_RETRY,
+  hasRetry,
+  onSecond,
+  retryLine,
+  retryProblem,
+  secondsLeft,
+  untilDue,
+  type Retry,
+} from "./retry.ts";
 import { workflowProblems, type Stage } from "./framework.ts";
 import { hostImport, importable, leftHere, stayedFrom } from "./workflows.ts";
 import { fillLook, hostLine, noRetries, putArgs, putChanges, sameWorkflow, tooBig } from "./workflowPut.ts";
@@ -27,6 +40,24 @@ const retried = flow("retried", [stage("s1", DEFAULT_RETRY)]);
 
 // the bounds (AC39, AC51)
 eq([hasRetry(plain), hasRetry(retried)], [false, true], "has");
+// what an approval says of the cost: the step with the most tries, never less; nothing without a policy
+const tried = (extra: number) => stage(`s${extra}`, { extra, wait: 0 });
+eq([costTimes(), costTimes(plain.stages), costTimes(retried.stages), costTimes([tried(3), stage("p"), tried(1)])], [0, 0, 2, 4], "cost");
+// not read is never "no retry"
+const copy = (state: "there" | "absent" | "unreadable", stages?: Stage[]) => ({
+  look: { state, roles: [], ...(stages && { workflow: flow("f", stages) }) },
+});
+const refused = (code: string) => ({ code, message: "m" });
+eq(
+  [null, refused("internal"), copy("unreadable")].map((r) => approvalCost(r)),
+  ["unknown", "unknown", "unknown"],
+  "unread",
+);
+eq(
+  [refused("host_too_old"), copy("absent"), copy("there", plain.stages), copy("there", retried.stages)].map((r) => approvalCost(r)),
+  [null, null, null, 2],
+  "read",
+);
 eq(
   [1, 3].map((extra) => retryProblem(stage("a", { extra, wait: 0 }))),
   [undefined, undefined],

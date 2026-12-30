@@ -55,7 +55,6 @@ pub struct TryFacts {
     pub cost_usd: Option<f64>,
     pub turns: Option<u32>,
     /// Which automatic retry it is (17.3); `None` for a start somebody or a run made.
-    #[allow(dead_code)] // the numbers of a node with a policy
     pub retry: Option<u32>,
 }
 
@@ -279,6 +278,20 @@ fn one_try(round: u32, x: &TryFacts) -> NodeTry {
     }
 }
 
+/// The `max` of a node (17.8). An agent with a policy: the number of the newest attempt, less the automatic retries it counts, and
+/// those the policy has; so "Chạy tiếp" raises it, and before the first attempt it is one and the policy's.
+fn max_of(node: &GraphNode, facts: &Facts) -> Option<u32> {
+    let Some(policy) = node.retry.filter(crate::host::workflow::retry_fits) else { return node.max };
+    let step = node.id.strip_prefix(&format!("{}:", node.stage));
+    let newest = facts
+        .tasks
+        .iter()
+        .filter(|t| t.stage == node.stage && Some(t.step.as_str()) == step)
+        .flat_map(|t| t.tries.iter().map(|x| (t.round, x.attempt, x.retry.unwrap_or(0))))
+        .max();
+    Some(newest.map_or(1, |(_, attempt, retried)| attempt.saturating_sub(retried)).saturating_add(policy.extra))
+}
+
 /// The nodes of `graph` (of `graph_of`), in its order. A node of a stage the facts do not have is `pending`.
 pub fn views(graph: &Graph, facts: &Facts) -> Vec<RunNode> {
     let is_end = |n: &GraphNode| matches!(n.kind, NodeKind::Loop | NodeKind::Check | NodeKind::Approval | NodeKind::Push);
@@ -298,6 +311,9 @@ pub fn views(graph: &Graph, facts: &Facts) -> Vec<RunNode> {
                 }
                 Some(stage) => around_steps(node, stage, facts),
             };
+            // only a step that runs keeps a wait, so it says what the node is doing
+            let waits = stage.and_then(|s| s.steps.iter().find(|p| node.id == format!("{}:{}", s.id, p.id))).and_then(|p| p.retry.clone());
+            let (state, why) = if waits.is_some() { ("retry", None) } else { (state, why) };
             let tries = tries(node, &node.stage, facts);
             let gate = matches!(node.kind, NodeKind::Approval | NodeKind::Push).then(|| stage_gate(facts, &node.stage)).flatten();
             RunNode {
@@ -306,7 +322,8 @@ pub fn views(graph: &Graph, facts: &Facts) -> Vec<RunNode> {
                 stage: node.stage.clone(),
                 role: node.role.clone(),
                 label: node.label.clone(),
-                max: node.max,
+                max: max_of(node, facts),
+                retry: waits,
                 checks: node.checks.clone(),
                 steps: node.steps.iter().map(|s| RunNodeStep { id: s.id.clone(), role: s.role.clone() }).collect(),
                 state: state.into(),

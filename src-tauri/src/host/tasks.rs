@@ -1207,6 +1207,11 @@ impl Tasks {
         self.checks_wake();
     }
 
+    /// Whether a retry policy is taken here (17.5): the runtime of Claude can confirm that all a run started has ended.
+    pub(in crate::host) fn retries_offered(&self) -> bool {
+        self.registry.confirms_ends("claude")
+    }
+
     /// Asks every run of a runtime to stop and waits a few seconds for them, and then for the writers of their records: what a host does
     /// before it ends and takes its terminals down.
     pub fn cancel_all_runs(&self) {

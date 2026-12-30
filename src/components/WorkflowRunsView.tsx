@@ -26,6 +26,7 @@ import { stoppedBySwitch, stoppedCount, words as stopWords } from "@/lib/automat
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
+import { RetryCostLine } from "@/components/RetryCostLine";
 import { CheckFixNote, PassedOverNote, StageChecks } from "@/components/StageChecks";
 import { PUSH_FOOT, pushOpen, pushStatus } from "@/lib/pushGate";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
@@ -913,6 +914,7 @@ export type FixedRun = { workflow: string; task: string; ticket: string; cwd: st
 
 export function StartDialog({
   fixed,
+  seen,
   again,
   fw,
   repos,
@@ -925,6 +927,8 @@ export function StartDialog({
   onStart,
 }: {
   fixed?: FixedRun;
+  /** What `fixed` came in, as last read: a failed read of its workflow's retries is asked again when this changes. */
+  seen?: unknown;
   /** A run started again from the start: every field is filled from it, and stays the user's to change. */
   again?: AgainRun;
   fw: Framework;
@@ -1084,6 +1088,7 @@ export function StartDialog({
                   : tr("Quy trình của lần chạy cũ không còn trên host này: chọn một quy trình khác.")}
               </span>
             )}
+            {fixed && <RetryCostLine hostId={hostId} workflow={fixed.workflow} seen={seen} className="text-xs text-state-waiting" />}
             {fixed && cannot && <span className="text-xs text-state-waiting">{tr("Phiên bản này chưa đọc được quy trình này nên không chạy được.")}</span>}
           </div>
           <div className="grid gap-1.5">

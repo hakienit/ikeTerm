@@ -529,6 +529,11 @@ impl Registry {
         if let Some(said) = *self.confirms.lock().unwrap_or_else(|e| e.into_inner()) {
             return said;
         }
+        // the stand-in's switch (debug builds): a host that says it can confirm nothing, so it offers no retry and tries nothing again
+        #[cfg(debug_assertions)]
+        if std::env::var_os("IKETERM_TEST_NO_RETRIES").is_some() {
+            return false;
+        }
         self.adapters.get(kind).is_some_and(|a| a.confirms_ends())
     }
 
