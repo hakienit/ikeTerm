@@ -3,13 +3,15 @@
 //! look at and that is not on disk has `absent` in place of its mode.
 //!
 //! The blobs of what differs from the index are computed by git itself, in an index of the host's own: that is what `git add` would write,
-//! also for line ends, which depend on what the index already holds. No object is written and the real index is only read.
+//! also for line ends, which depend on what the index already holds. No object is written and the real index is only read. The LFS filter
+//! is not run: what it would commit is the pointer of the file's bytes, which is made here.
 
 use super::guard::{self, Who};
-use super::hardened;
+use super::{hardened, lfs};
 use crate::lang::tr;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -40,6 +42,29 @@ fn odd() -> String {
     cannot("git trả lời không đúng dạng", "git's answer is not in the expected form")
 }
 
+fn late() -> String {
+    cannot("quá 30 giây", "it took over 30 seconds")
+}
+
+/// The pointer the LFS filter commits for the file at `at`; `None` where it commits the file as it is (empty, or a pointer already) and
+/// where there is no file to read, so that git's own id stands. No link is followed.
+fn pointer_for(at: &Path, until: Instant) -> Result<Option<String>, String> {
+    let Some((mut file, meta)) = hardened::open_regular(at, false) else { return Ok(None) };
+    if meta.len() == 0 {
+        return Ok(None);
+    }
+    let mut start = Vec::new();
+    (&mut file).take(1024).read_to_end(&mut start).map_err(|e| cannot(&e, &e))?;
+    if lfs::is_pointer(&start, meta.len()) {
+        return Ok(None);
+    }
+    match lfs::digest(start.as_slice().chain(file), Some(until)) {
+        Some((size, oid)) => Ok(Some(lfs::pointer_of(size, &oid))),
+        None if Instant::now() >= until => Err(late()),
+        None => Err(cannot("không đọc được tệp", "a file cannot be read")),
+    }
+}
+
 /// One measurement: its data folder, when it has to be done, and the environment a test puts on its git.
 struct Measure<'a> {
     data: &'a Path,
@@ -50,7 +75,6 @@ struct Measure<'a> {
 impl Measure<'_> {
     /// What `git args` in `dir` answers, started through the guard. `index` takes the place of the repo's own.
     fn git(&self, dir: &Path, args: &[&str], index: Option<&Path>, input: Option<String>) -> Result<String, String> {
-        let late = || cannot("quá 30 giây", "it took over 30 seconds");
         let left = self.until.checked_duration_since(Instant::now()).ok_or_else(late)?;
         let mut cmd = guard::at(dir, args, Who::Auto)?;
         cmd.envs(self.env.iter().copied());
@@ -78,7 +102,7 @@ impl Measure<'_> {
             return Err(cannot("danh sách file quá lớn", "the list of files is too long"));
         }
         // a name that is not text would be handed back to git as another name
-        if out.stdout.contains('\u{fffd}') {
+        if !args.contains(&"cat-file") && out.stdout.contains('\u{fffd}') {
             return Err(cannot("có tên file không phải UTF-8", "a file name is not UTF-8"));
         }
         Ok(out.stdout)
@@ -157,12 +181,25 @@ fn read_with(data: &Path, folder: &str, env: &[(&str, &Path)]) -> Result<Content
     // what differs from the index, and what is new
     let status = m.git(&top, &["--no-optional-locks", "status", "--porcelain=v2", "-uall", "-z"], None, None)?;
     let (mut tracked, mut new) = (Vec::new(), Vec::new());
+    // changed in the working tree, and those of them with nothing staged
+    let (mut edited, mut alone) = (Vec::new(), HashSet::new());
     let mut parts = status.split_terminator('\0');
     while let Some(entry) = parts.next() {
         match entry.as_bytes().first() {
-            Some(b'1') => tracked.push(entry.splitn(9, ' ').nth(8).ok_or_else(odd)?),
-            Some(b'2') => {
-                tracked.push(entry.splitn(10, ' ').nth(9).ok_or_else(odd)?);
+            Some(&kind @ (b'1' | b'2')) => {
+                let fields = if kind == b'1' { 9 } else { 10 };
+                let path = entry.splitn(fields, ' ').nth(fields - 1).ok_or_else(odd)?;
+                tracked.push(path);
+                // `<kind> <index><working tree> …`
+                if entry.as_bytes().get(3) == Some(&b'M') {
+                    edited.push(path);
+                    if entry.as_bytes().get(2) == Some(&b'.') {
+                        alone.insert(path);
+                    }
+                }
+                if kind == b'1' {
+                    continue;
+                }
                 // the name it had
                 tracked.extend(parts.next());
             }
@@ -179,6 +216,17 @@ fn read_with(data: &Path, folder: &str, env: &[(&str, &Path)]) -> Result<Content
             _ => {}
         }
     }
+    // with no LFS filter set git takes every file as it is
+    let filtered = m.git(&top, &lfs::IS_SET, None, None).is_ok();
+    let run = |args: &[&str], input: Option<String>| m.git(&top, args, None, input);
+    // a file that only reads as changed, for no filter ran: its id in the index stands. One not told in time is fed, and git says so
+    let same = if filtered {
+        let mut limit = lfs::Limit { bytes: u64::MAX, first: false, until: Some(m.until) };
+        lfs::held(&run, &top, &edited, Some("lfs"), &mut limit, false)?
+    } else {
+        HashSet::new()
+    };
+    tracked.retain(|path| !(same.contains(*path) && alone.contains(path)));
     let mut named: BTreeSet<&str> = tracked.iter().chain(&new).copied().collect();
     if named.len() > CHANGED_MAX {
         return Err(cannot(format!("hơn {CHANGED_MAX} file thay đổi"), format!("more than {CHANGED_MAX} files changed")));
@@ -196,7 +244,7 @@ fn read_with(data: &Path, folder: &str, env: &[(&str, &Path)]) -> Result<Content
     // tracked before new: a file that became a folder, or the reverse, is taken out before the new one comes in
     let (mut feed, mut fed) = (Vec::new(), HashSet::new());
     // `status` also names what is staged: a path the index no longer has is nothing to compute
-    for path in tracked.into_iter().filter(|p| rows.contains_key(p) && !gone.contains(p)) {
+    for path in tracked.into_iter().filter(|p| rows.contains_key(p) && !gone.contains(p) && !same.contains(*p)) {
         if link_on_the_way(&top, path).is_some() {
             all.remove(path);
         } else if fed.insert(path) {
@@ -207,7 +255,7 @@ fn read_with(data: &Path, folder: &str, env: &[(&str, &Path)]) -> Result<Content
     feed.extend(new.into_iter().filter(|path| fed.insert(path)));
 
     // the blobs `git add` would write for them
-    let computed;
+    let (computed, pointers);
     if !feed.is_empty() {
         let own = OwnIndex::new(m.data)?;
         let file = own.file();
@@ -225,6 +273,31 @@ fn read_with(data: &Path, folder: &str, env: &[(&str, &Path)]) -> Result<Content
             let (Some(mode), Some(id)) = (fields.next(), fields.next()) else { return Err(odd()) };
             if fed.contains(path) {
                 all.insert(path, (mode, id));
+            }
+        }
+        if filtered {
+            // under the filter git was given the file's own bytes: a commit holds their pointer
+            let (mut under, mut written) = (Vec::new(), String::new());
+            for (path, driver) in lfs::with_filter(&run, &feed)? {
+                if driver != "lfs" || !all.contains_key(path) {
+                    continue;
+                }
+                let Some(pointer) = pointer_for(&top.join(path), m.until)? else { continue };
+                let at = own.0.join(under.len().to_string());
+                std::fs::write(&at, pointer).map_err(|e| cannot(&e, &e))?;
+                written.push_str(&format!("{}\n", at.display()));
+                under.push(path);
+            }
+            if !under.is_empty() {
+                pointers = m.git(&top, &["hash-object", "--no-filters", "--stdin-paths"], None, Some(written))?;
+                if pointers.lines().count() != under.len() {
+                    return Err(odd());
+                }
+                for (path, id) in under.into_iter().zip(pointers.lines()) {
+                    if let Some(entry) = all.get_mut(path) {
+                        entry.1 = id;
+                    }
+                }
             }
         }
         // `update-index` leaves out a name git refuses and still ends with 0: the stamp would not see that file

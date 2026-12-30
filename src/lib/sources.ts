@@ -260,3 +260,13 @@ export function folderStyle(name: string): { color: string; dim: boolean } {
   };
   return { color: special[lower] ?? "#a5b4c8", dim: false };
 }
+
+/**
+ * What the source view says above a file: why git gave no change marks or no blame, each sentence once, since both can be refused in
+ * the same words. `status` is the file's letter in the list of changes. Git has no blame for a new file (`?`), and a repo with no
+ * commit has nothing to set an added one (`A`) against; neither is a failure. The latter is told by the ref's name, which git does
+ * not translate as it does the words around it.
+ */
+export const refusals = (marks: string | null, blame: string | null, status?: string): string[] => [
+  ...new Set([marks, status === "?" ? null : blame].filter((said): said is string => !!said && !(status === "A" && /\bHEAD\b/.test(said)))),
+];

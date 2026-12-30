@@ -1,14 +1,15 @@
 /** The open files: their tabs, the file as source with change marks or as a diff with comments, and sending the comments. */
-import { History, ScanText, WrapText, MessageSquarePlus, Send, X } from "lucide-react";
+import { History, ScanText, WrapText, MessageSquarePlus, Send, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { elapsed, useNow } from "@/components/AgentStatus";
 import { basename } from "@/lib/worktrees";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
 import { reviewPrompt, sideBySide } from "@/lib/review";
-import { fileType } from "@/lib/sources";
+import { fileType, refusals } from "@/lib/sources";
 import { cn } from "@/lib/utils";
 
 import type { ChangesState } from "@/components/changes/ChangesPanel";
@@ -60,18 +61,28 @@ export function OpenFile({ c }: { c: ChangesState }) {
   // Blame: who last changed each line, shown beside the line numbers while on.
   const [blameOn, setBlameOn] = useState(false);
   const [blame, setBlame] = useState<Blame | null>(null);
+  // kept with the file it is of, so the sentence for one file never stands over another
+  const [blameError, setBlameError] = useState<{ of: string; said: string } | null>(null);
   const now = useNow();
+  // the marks are polled and the blame is not: what they are refused with can change (it may name a size), and the blame is asked again
+  const marksRefused = source?.file === file ? source?.refused : null;
   useEffect(() => {
     if (!blameOn || !file || !c.path || shown !== "source") return setBlame(null);
     let live = true;
+    const of = `${c.path}/${file}`;
     invoke<Blame>("git_blame", { path: c.path, file }).then(
-      (b) => live && setBlame(b),
-      () => live && setBlame({ lines: [], commits: {} }),
+      (b) => live && (setBlame(b), setBlameError(null)),
+      (e) => live && (setBlame({ lines: [], commits: {} }), setBlameError({ of, said: String(e) })),
     );
     return () => {
       live = false;
     };
-  }, [blameOn, file, c.path, shown, c.reload]);
+  }, [blameOn, file, c.path, shown, c.reload, marksRefused]);
+  const blameRefused = blameOn && blameError?.of === `${c.path}/${file}` ? blameError.said : null;
+  // what the panel already says of the whole folder is not said a second time over the file
+  const notes = file && source?.file === file ? refusals(source.refused, blameRefused, status(file)).filter((said) => said !== c.readError) : [];
+  // no empty column stands beside the lines of a file whose blame was refused
+  const blameColumn = blameOn && !refusals(null, blameRefused, status(file ?? "")).length;
   const blameAt = (i: number) => {
     const h = blame?.lines[i];
     if (!blame || h === undefined || (i > 0 && blame.lines[i - 1] === h)) return null;
@@ -192,6 +203,20 @@ export function OpenFile({ c }: { c: ChangesState }) {
               </>
             )}
           </div>
+          {shown === "source" && notes.length > 0 && (
+            <Alert
+              variant="warning"
+              tabIndex={0}
+              className="m-2 max-h-32 w-auto shrink-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <TriangleAlert />
+              {notes.map((said) => (
+                <AlertDescription key={said} className="[overflow-wrap:anywhere]">
+                  {said}
+                </AlertDescription>
+              ))}
+            </Alert>
+          )}
           {shown === "source" &&
             (source?.file !== file ? (
               <p className="p-3 text-xs text-muted-foreground">{tr("Đang tải…")}</p>
@@ -204,7 +229,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
               <pre aria-label={`Source ${file}`} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-xs leading-[1.6]">
                 {lines!.map((tokens, i) => (
                   <div key={i} className="flex hover:bg-white/[0.03]">
-                    {blameOn && (
+                    {blameColumn && (
                       <BlameCell
                         at={blameAt(i)}
                         onOpen={(hash) => {

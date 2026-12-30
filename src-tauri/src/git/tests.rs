@@ -76,6 +76,11 @@ fn run_check_reports_exit_status_output_and_timeout() {
 }
 
 #[test]
+fn numstat_rows_reads_a_renamed_file_by_its_new_name() {
+    assert_eq!(numstat_rows("3\t1\ta.txt\x000\t0\t\x00old.txt\x00new.txt\x00-\t-\timg.png\x00"), [("3", "1", "a.txt"), ("0", "0", "new.txt"), ("-", "-", "img.png")]);
+}
+
+#[test]
 fn parse_changes_maps_status_and_skips_rename_source() {
     let sample = " M a.txt\0?? new file.txt\0A  b.txt\0 D gone.txt\0R  new.txt\0old.txt\0UU c.txt\0";
     let got: Vec<_> = parse_changes(sample).into_iter().map(|c| (c.path, c.status, c.staged, c.unstaged)).collect();

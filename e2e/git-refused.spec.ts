@@ -324,6 +324,103 @@ test("AC18 sidebar, list rejected later: the last known worktrees stay, with the
 
 const CHANGED = { changes: [{ path: "src/a.ts", status: "M" }], diffs: { "src/a.ts": "@@ -1 +1 @@\n-old line\n+added line" } };
 
+// a file that goes through a filter of git: its diff and its blame are refused with a sentence, the staged diff is not
+const SAID = "a file that goes through a filter of git";
+const FILTERED = { ...CHANGED, filtered: { "src/a.ts": SAID }, sources: { "src/a.ts": "new line\n" } };
+const openFile = async (page: Page) => {
+  await openChanges(page);
+  await page.getByRole("button", { name: "src/a.ts", exact: true }).click();
+};
+
+test("Changes, a filtered file: the diff is the sentence with no hunk to stage; staging the whole file shows the staged diff", async ({ page }) => {
+  await boot(page, FILTERED);
+  await openFile(page);
+  await expect(page.getByRole("alert").filter({ hasText: SAID })).toBeVisible();
+  await expect(page.getByLabel("Diff src/a.ts")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stage hunk" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Stage src/a.ts", exact: true }).click({ force: true });
+  await expect(page.getByLabel("Diff src/a.ts")).toContainText("added line");
+  await expect(page.getByRole("button", { name: "Bỏ stage hunk" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: SAID })).toHaveCount(0);
+  expect((await callsTo(page, "git_stage"))[0].args.files).toEqual(["src/a.ts"]);
+});
+
+test("Changes, a filtered file as source: no change mark, the sentence once, also with blame on, and nothing says unchanged", async ({ page }) => {
+  await boot(page, FILTERED);
+  await openFile(page);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Source src/a.ts");
+  await expect(source).toContainText("new line");
+  const said = page.getByRole("alert").filter({ hasText: SAID });
+  await expect(said).toHaveText(SAID);
+  await expect(source.locator("[data-mark]")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "a.ts M" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Diff", exact: true })).toBeEnabled();
+  await expect(page.getByTitle("File chưa đổi")).toHaveCount(0);
+  await page.getByRole("button", { name: "Blame" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_blame")).length).toBeGreaterThan(0);
+  await expect(source.locator("[data-blame]")).toHaveCount(0);
+  await expect(said).toHaveCount(1);
+  await expect(said).toHaveText(SAID);
+});
+
+test("Changes, blame of a filtered file: a new sentence of the change marks takes the old one of the blame with it", async ({ page }) => {
+  await boot(page, FILTERED);
+  await openFile(page);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByRole("button", { name: "Blame" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_blame")).length).toBeGreaterThan(0);
+  const said = page.getByRole("alert").filter({ hasText: SAID });
+  await expect(said).toHaveText(SAID);
+  // the file was edited: the sentence names another size now
+  await setFake(page, { filtered: { "src/a.ts": `${SAID}, 2 kB` } });
+  await expect(said).toHaveText(`${SAID}, 2 kB`, { timeout: 10_000 });
+});
+
+test("Changes, a filtered file then another: its sentence does not stand over the next diff while that one is read", async ({ page }) => {
+  const changes = [...CHANGED.changes, { path: "src/b.ts", status: "M" }];
+  await boot(page, { ...FILTERED, changes });
+  await openFile(page);
+  await expect(page.getByRole("alert").filter({ hasText: SAID })).toBeVisible();
+  await setFake(page, { hostFault: { local: { file_diff: { never: true } } } } as never);
+  await page.getByRole("button", { name: "src/b.ts", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "b.ts M" })).toBeVisible();
+  await expect(page.getByText("Đang tải…")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: SAID })).toHaveCount(0);
+});
+
+test("Changes, blame in a folder whose changes are refused: the sentence of the panel is not said again over the file", async ({ page }) => {
+  const gitRejects = { "worktree_changes /r/app": MACHINE, "git_blame /r/app": MACHINE };
+  await boot(page, { gitRejects, sources: { "src/a.ts": "new line\n" } });
+  await openChanges(page);
+  await page.getByRole("button", { name: "Sources" }).click();
+  await page.getByRole("button", { name: "src", exact: true }).click();
+  await page.getByRole("button", { name: "a.ts", exact: true }).click();
+  await expect(page.getByLabel("Source src/a.ts")).toContainText("new line");
+  await page.getByRole("button", { name: "Blame" }).click();
+  await expect.poll(async () => (await callsTo(page, "git_blame")).length).toBeGreaterThan(0);
+  await expect(page.getByLabel("Source src/a.ts").locator("[data-blame]")).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: MACHINE })).toHaveCount(1);
+});
+
+for (const [name, status, said] of [
+  ["another failure of the blame is said above the file too", "M", "fatal: unable to read the object"],
+  ["a new file has no blame, and nothing is said of it", "?", ""],
+] as const)
+  test(`Changes, blame: ${name}`, async ({ page }) => {
+    const gitRejects = { "git_blame /r/app": said || "fatal: no such path 'src/a.ts' in HEAD" };
+    await boot(page, { changes: [{ path: "src/a.ts", status }], sources: { "src/a.ts": "new line\n" }, gitRejects });
+    await openFile(page);
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await page.getByRole("button", { name: "Blame" }).click();
+    await expect.poll(async () => (await callsTo(page, "git_blame")).length).toBeGreaterThan(0);
+    const source = page.getByLabel("Source src/a.ts");
+    // the empty column of before stays for a new file, one cell a line
+    await expect(source.locator("[data-blame]")).toHaveCount(said ? 0 : 2);
+    await expect(page.getByRole("alert")).toHaveCount(said ? 1 : 0);
+    if (said) await expect(page.getByRole("alert")).toHaveText(said);
+  });
+
 test("AC18 Changes: a rejection stands in place of the list and the diff, the branch bar stays; a good poll clears it", async ({ page }) => {
   await boot(page, CHANGED);
   await openChanges(page);

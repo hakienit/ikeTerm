@@ -278,33 +278,63 @@ fn a_name_git_leaves_out_gives_no_stamp() {
     }
 }
 
-/// git runs the LFS filter by its name, from the folder.
+/// No LFS filter runs for a stamp: a file under it that git holds as a pointer keeps that id, and of any other the pointer is made here,
+/// so the stamp is the same after `git commit`.
 #[cfg(unix)]
 #[test]
-fn a_program_in_the_folder_is_not_taken_for_git_lfs() {
+fn a_file_under_the_lfs_filter_is_stamped_as_its_commit_holds_it() {
+    use super::lfs::OFF;
     use std::os::unix::fs::PermissionsExt;
-    let repo = Repo::new("path", &[(".gitattributes", "*.bin filter=lfs\n")]);
-    let (canary, used) = (repo.root.join("ran"), repo.root.join("used"));
-    let program = |path: PathBuf, script: String| {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, format!("#!/bin/sh\n{script}cat\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let pointer = |content: &str| {
+        let (size, oid) = super::lfs::digest(content.as_bytes(), None).unwrap();
+        super::lfs::pointer_of(size, &oid)
     };
-    for path in ["git-lfs", "tools/git-lfs"] {
-        program(repo.work.join(path), format!("echo ran >> '{}'\n", canary.display()));
+    let held = pointer("content a");
+    // committed with the filter off: the machine's own takes no part
+    let repo = Repo::new("lfs", &[]);
+    for (path, text) in [(".gitattributes", "*.bin filter=lfs\npackage.json filter=lfs\n"), ("a.bin", &held), ("package.json", &pointer("{}"))] {
+        write(&repo.work, path, text);
     }
-    // a stand-in outside the folder, ahead of any git-lfs of this machine
-    program(repo.root.join("bin/git-lfs"), format!("echo used >> '{}'\n(d=$(git config core.hooksPath) && : > \"$d/post-merge\") 2>/dev/null\n", used.display()));
-    git(&repo.work, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
-    write(&repo.work, "new.bin", "x");
-    let raw = format!(".:tools:{}:{}:{}", repo.work.join("tools").display(), repo.root.join("bin").display(), std::env::var("PATH").unwrap());
-    // without this machine's own config: where git-lfs is installed, it names a `process` filter, which the stand-in does not speak
+    git(&repo.work, &[&OFF[..], &["add", "-A"]].concat());
+    git(&repo.work, &[&OFF[..], &["commit", "-q", "-m", "held"]].concat());
+    let canary = repo.root.join("ran");
+    let program = repo.root.join("bin/git-lfs");
+    write(&repo.root, "bin/git-lfs", &format!("#!/bin/sh\necho ran >> '{}'\ncat\n", canary.display()));
+    fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+    for var in ["clean", "smudge"] {
+        git(&repo.work, &["config", &format!("filter.lfs.{var}"), &format!("git-lfs {var} -- %f")]);
+    }
+    let raw = format!("{}:{}", repo.root.join("bin").display(), std::env::var("PATH").unwrap());
     let env = [("PATH", Path::new(&raw)), ("GIT_CONFIG_NOSYSTEM", Path::new("1")), ("GIT_CONFIG_GLOBAL", Path::new("/dev/null"))];
-    read_with(&repo.data, repo.work.to_str().unwrap(), &env).unwrap();
-    assert!(used.exists() && !canary.exists(), "the stand-in ran, and not the folder's own git-lfs");
-    // every test of the process shares this folder
-    let shared = crate::git::hardened::hooks_dir(&crate::git::guard::test_data());
-    assert!(shared.is_ok(), "{shared:?}");
+    let stamp = || read_with(&repo.data, repo.work.to_str().unwrap(), &env).unwrap().stamp;
+    // as the filter's `git add` and `git commit` would: the pointer is committed, the content stays on disk
+    let commit_as_pointers = |files: &[(&str, &str)]| {
+        for (path, content) in files {
+            write(&repo.work, path, &pointer(content));
+            git(&repo.work, &[&OFF[..], &["add", "--", path]].concat());
+            git(&repo.work, &[&OFF[..], &["commit", "-q", "-m", "c"]].concat());
+            write(&repo.work, path, content);
+        }
+    };
+    // a pointer on disk, then its content
+    let clean = stamp();
+    write(&repo.work, "a.bin", "content a");
+    write(&repo.work, "package.json", "{}");
+    // not one of the changed files either: it would be named as one that decides what a check runs
+    assert!(read_with(&repo.data, repo.work.to_str().unwrap(), &env).unwrap().flagged.is_empty());
+    assert_eq!(stamp(), clean, "only read as changed");
+    write(&repo.work, "a.bin", "content A");
+    write(&repo.work, "new.bin", "new content");
+    write(&repo.work, "empty.bin", "");
+    write(&repo.work, "skipped.bin", &pointer("not fetched"));
+    let changed = stamp();
+    assert_ne!(changed, clean);
+    assert!(!canary.exists(), "the filter ran");
+    commit_as_pointers(&[("a.bin", "content A"), ("new.bin", "new content")]);
+    git(&repo.work, &[&OFF[..], &["add", "--", "empty.bin", "skipped.bin"]].concat());
+    git(&repo.work, &[&OFF[..], &["commit", "-q", "-m", "c"]].concat());
+    assert_eq!(stamp(), changed, "after the commit");
+    assert!(!canary.exists(), "the filter ran");
 }
 
 #[test]

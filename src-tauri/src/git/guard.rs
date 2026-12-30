@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -139,6 +139,8 @@ pub(crate) struct Guard {
     sections: OnceLock<HashSet<String>>,
     /// The submodules an index names, by the index file as it was listed; `None` for an index that gives no paths of the worktree.
     indexes: Mutex<HashMap<PathBuf, (Stamp, Subs)>>,
+    /// The filter drivers of a folder, and when git was asked for them.
+    drivers: Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>,
     #[cfg(test)]
     listed: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -184,6 +186,16 @@ fn guard() -> Result<&'static Guard, No> {
 /// `git -C dir <fixed settings> args…`, or why git is not started there.
 pub(crate) fn at(dir: &Path, args: &[&str], who: Who) -> Result<Command, No> {
     guard()?.at(dir, args, who)
+}
+
+/// `at` of a command nobody pressed that writes files and runs no LFS filter for them: for one that has looked at what it writes.
+pub(crate) fn at_unfiltered(dir: &Path, args: &[&str]) -> Result<Command, No> {
+    guard()?.checked(dir, args, Who::Auto, Some(false))
+}
+
+/// The filter drivers git's config names in `dir`.
+pub(crate) fn drivers(dir: &Path) -> Result<Vec<String>, No> {
+    guard()?.drivers(dir)
 }
 
 /// The sentence that takes the place of git's error when an `Auto` command failed in a partial clone that may not fetch by itself.
@@ -519,12 +531,19 @@ fn far_path(address: &str) -> Option<String> {
 
 /// Whether a command may open where the other worktrees lie: all but those that never do.
 fn reads_others(args: &[&str]) -> bool {
-    match word(args).map(|i| args[i]) {
-        Some("status" | "diff" | "add") => false,
-        Some("log") => args.iter().any(|a| matches!(*a, "--all" | "--reflog" | "--indexed-objects")),
+    let Some(i) = word(args) else { return true };
+    match args[i] {
+        // and what a compare of the files asks besides
+        "status" | "diff" | "add" | "diff-files" | "check-attr" | "cat-file" => false,
+        // where the top of the folder is; a name given to `rev-parse` may be one of another worktree
+        "rev-parse" => args[i + 1..] != ["--show-toplevel"],
+        "log" => args.iter().any(|a| matches!(*a, "--all" | "--reflog" | "--indexed-objects")),
         _ => true,
     }
 }
+
+/// The words that write files of the folder.
+const WRITES: [&str; 7] = ["merge", "pull", "checkout", "switch", "reset", "restore", "rebase"];
 
 /// In place of a key: something in the repo has the name of a remote.
 const BESIDE: &str = "";
@@ -745,6 +764,7 @@ impl Guard {
             kept: Mutex::default(),
             sections: OnceLock::new(),
             indexes: Mutex::default(),
+            drivers: Mutex::default(),
             #[cfg(test)]
             listed: Default::default(),
             #[cfg(test)]
@@ -763,20 +783,24 @@ impl Guard {
     }
 
     pub(crate) fn at(&self, dir: &Path, args: &[&str], who: Who) -> Result<Command, No> {
+        self.checked(dir, args, who, None)
+    }
+
+    fn checked(&self, dir: &Path, args: &[&str], who: Who, keep: Option<bool>) -> Result<Command, No> {
         let (files, remote) = reads(args);
         let seen = self.check(dir, !files && !remote, reads_others(args))?;
-        self.build(dir, &seen, args, who)
+        self.build(dir, &seen, args, who, keep)
     }
 
     pub(crate) fn poll(&self, dir: &Path, args: &[&str]) -> (Result<Command, No>, Option<String>) {
         match self.check(dir, false, reads_others(args)) {
-            Ok(seen) => (self.build(dir, &seen, args, Who::Auto), seen.no_fetch()),
+            Ok(seen) => (self.build(dir, &seen, args, Who::Auto, None), seen.no_fetch()),
             Err(no) => (Err(no), None),
         }
     }
 
     /// The command of `args` in a folder that was checked.
-    fn build(&self, dir: &Path, seen: &Seen, args: &[&str], who: Who) -> Result<Command, No> {
+    fn build(&self, dir: &Path, seen: &Seen, args: &[&str], who: Who, keep: Option<bool>) -> Result<Command, No> {
         let (files, remote) = reads(args);
         let auto = who == Who::Auto;
         if auto {
@@ -809,6 +833,11 @@ impl Guard {
         let mut belted = false;
         if auto {
             all.extend(["-c", "fetch.recurseSubmodules=false"]);
+            // the LFS filter is switched off, unless the command writes files (without it pointers would take their place), is
+            // `worktree`, which makes the files of a new folder, or `config`, which says what is set. A call may say either by name
+            if !keep.unwrap_or_else(|| word(args).is_some_and(|i| WRITES.contains(&args[i]) || matches!(args[i], "worktree" | "config"))) {
+                all.extend(super::lfs::OFF);
+            }
             let judged = self.net;
             // a test's clone has a folder for a remote, which the timers of the app's own code fetch from
             #[cfg(test)]
@@ -916,7 +945,7 @@ impl Guard {
     fn written(&self, dir: &Path, seen: &Seen, args: &[&str]) -> Option<String> {
         let i = word(args)?;
         let add = args[i] == "worktree" && args.get(i + 1) == Some(&"add");
-        let writes = add || matches!(args[i], "merge" | "pull" | "checkout" | "switch" | "reset" | "restore" | "rebase");
+        let writes = add || WRITES.contains(&args[i]);
         let held = seen.fetch_key();
         // a test's clone has a folder remote, which the app's own code adds worktrees beside
         #[cfg(test)]
@@ -930,7 +959,7 @@ impl Guard {
     fn owner_lfs(&self, dir: &Path, seen: &Seen) -> bool {
         // built as what nobody pressed is: it reads config and nothing else
         #[cfg_attr(not(test), allow(unused_mut))]
-        let Ok(mut cmd) = self.build(dir, seen, &["config", "--name-only", "--get-regexp", r"^(filter\.lfs|includeif)\."], Who::Auto) else { return true };
+        let Ok(mut cmd) = self.build(dir, seen, &["config", "--name-only", "--get-regexp", r"^(filter\.lfs|includeif)\."], Who::Auto, None) else { return true };
         // a test has a home of its own, and no config of this machine
         #[cfg(test)]
         if let Some(home) = &self.home {
@@ -943,6 +972,45 @@ impl Guard {
             Some(0) => out.stdout.lines().any(|key| key.strip_prefix("includeif.").and_then(|k| k.strip_suffix(".path")).is_none_or(|condition| !same_for_a_new_worktree(condition))),
             _ => true,
         }
+    }
+
+    /// The filter drivers git's config names in `dir`, asked once a minute. No answer: refused, as with any git that does not work.
+    pub(crate) fn drivers(&self, dir: &Path) -> Result<Vec<String>, No> {
+        let seen = self.check(dir, false, false)?;
+        let asked = || self.drivers.lock().unwrap_or_else(|e| e.into_inner());
+        // one answer for a folder, however its path is written: it may be named through a link
+        let folder = std::fs::canonicalize(&seen.repo.top).unwrap_or_else(|_| seen.repo.top.clone());
+        if let Some((at, names)) = asked().get(&folder)
+            && at.elapsed() < Duration::from_secs(60)
+        {
+            return Ok(names.clone());
+        }
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut cmd = self.build(dir, &seen, &["config", "-z", "--name-only", "--get-regexp", r"^filter\..*\."], Who::Auto, None)?;
+        #[cfg(test)]
+        if let Some(home) = &self.home {
+            cmd.env("HOME", home).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("XDG_CONFIG_HOME");
+        }
+        let out = crate::fetch::run_capped(cmd, None, LIMIT).map_err(|e| broken(&e))?;
+        let mut names: Vec<String> = vec![];
+        match out.code {
+            // git's "no such key"
+            Some(1) => {}
+            Some(0) if out.stdout.len() < crate::fetch::MAX_OUTPUT => {
+                for key in out.stdout.split_terminator('\0') {
+                    let Some((name, _)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else { continue };
+                    if !names.iter().any(|n| n == name) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            _ => return Err(broken(&out.stderr)),
+        }
+        let mut asked = asked();
+        // also what is kept of folders nobody asks about any more
+        asked.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
+        asked.insert(folder, (Instant::now(), names.clone()));
+        Ok(names)
     }
 
     pub(crate) fn missing(&self, dir: &Path) -> Option<String> {
@@ -1586,6 +1654,41 @@ mod tests {
     fn add(file: &Path, text: &str) {
         let was = fs::read_to_string(file).unwrap_or_default();
         fs::write(file, format!("{was}{text}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_writes_files_keeps_the_filter() {
+        let r = rig("writes");
+        let repo = r.repo("a");
+        let off = |args: &[&str]| r.auto(&repo, args).unwrap().get_args().any(|a| a == "filter.lfs.smudge=");
+        for word in WRITES {
+            assert!(!off(&[word, "x"]), "{word}");
+        }
+        assert!(off(&["status"]) && off(&["diff"]));
+    }
+
+    #[test]
+    fn the_filter_drivers_the_config_names_are_listed() {
+        let r = rig("drivers-listed");
+        let repo = r.repo("a");
+        fs::write(r.root.join("home/.gitconfig"), "[filter \"a.b\"]\n\tclean = cat\n\tsmudge = cat\n[filter \"lfs\"]\n\tprocess = x\n").unwrap();
+        assert_eq!(r.guard.drivers(&repo).unwrap(), ["a.b", "lfs"]);
+    }
+
+    #[test]
+    fn what_a_diff_asks_besides_is_refused_no_more_than_the_diff() {
+        let r = rig("like-diff");
+        let repo = r.repo("a");
+        // a linked worktree that lies on another machine
+        let kept = repo.join(".git/worktrees/w");
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("gitdir"), "//elsewhere/share/w/.git\n").unwrap();
+        let strict = Guard::new(r.root.join("data-strict"), true).at_home(r.root.join("home"));
+        for args in [&["diff"][..], &["check-attr"], &["diff-files"], &["cat-file", "--batch"], &["rev-parse", "--show-toplevel"]] {
+            assert!(strict.at(&repo, args, Who::Auto).is_ok(), "{args:?}");
+        }
+        assert!(strict.at(&repo, &["rev-parse", "HEAD"], Who::Auto).is_err());
+        assert!(strict.drivers(&repo).is_ok());
     }
 
     /// Whether what a partial clone misses stays missing for `cmd`: both variables, or neither.

@@ -169,6 +169,8 @@ export type Fake = {
   /** pty pid -> session info, the shape of `agent_status`. */
   agents?: Record<number, { status: string; waitingFor?: string; sessionId: string | null; name: string | null; lastActivity?: number }>;
   worktreeStatus?: Record<string, { changed: number | null; ahead: number | null; behind: number | null; refused?: string; noFetch?: string }>;
+  /** Files that go through a filter of git, by path, with the sentence: no diff that reads the file (all but the staged one) and no blame. */
+  filtered?: Record<string, string>;
   /** What a git command rejects with, by `"<command> <path or repo>"` (IKE-399); delete the entry and the next call answers. */
   gitRejects?: Record<string, string>;
   /** `worktree_check` says the worktree holds a submodule. */
@@ -2207,7 +2209,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         git_tag_create: (a) => ((state.tags = [...(state.tags ?? []), { name: a.name, hash: a.hash, subject: a.message ?? "" }]), null),
         git_tag_push: () => null,
         git_tag_delete: (a) => ((state.tags = state.tags.filter((t: any) => t.name !== a.name)), null),
-        git_blame: (a) => state.blames?.[a.file] ?? { lines: [], commits: {} },
+        git_blame: (a) => {
+          gitReject("git_blame", a.path);
+          if (state.filtered?.[a.file]) throw state.filtered[a.file];
+          return state.blames?.[a.file] ?? { lines: [], commits: {} };
+        },
         git_compare: (a) => state.compares?.[a.other] ?? { ahead: 0, behind: 0, files: [] },
         git_compare_diff: (a) => state.compareDiffs?.[`${a.other}:${a.file}`] ?? "",
         git_stash_list: () => (state.stashes ??= []),
@@ -2511,7 +2517,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             caps: ["tasks"],
           },
         claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
-        file_diff: (a) => (gitReject("file_diff", a.path), state.diffs[a.file] ?? ""),
+        file_diff: (a) => {
+          gitReject("file_diff", a.path);
+          if (a.staged !== true && state.filtered?.[a.file]) throw state.filtered[a.file];
+          return state.diffs[a.file] ?? "";
+        },
         worktree_files: () => state.files ?? [...new Set([...state.changes.map((c: any) => c.path), ...Object.keys(state.sources ?? {})])],
         file_read: (a) => {
           if (state.sources?.[a.file] === undefined) throw "The file is no longer on disk.";

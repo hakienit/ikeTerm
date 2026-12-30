@@ -20,6 +20,7 @@ pub(crate) mod guard;
 #[cfg(test)]
 mod guard_scan_tests;
 pub mod hardened;
+pub(crate) mod lfs;
 #[cfg(feature = "gui")]
 mod history;
 #[cfg(feature = "gui")]

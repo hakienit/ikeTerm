@@ -214,7 +214,10 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
   /** The Create branch dialog is open, from this base ("" for the current branch); null while closed. */
   const [createFrom, setCreateFrom] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
-  const [diffError, setDiffError] = useState<string | null>(null);
+  // kept with what it is of, so the sentence for one diff never stands over another while that one is read
+  const [diffRefused, setDiffRefused] = useState<{ of: string; said: string } | null>(null);
+  const diffOf = `${path}/${side}/${file}`;
+  const diffError = diffRefused?.of === diffOf ? diffRefused.said : null;
   /** Why git would not list the changes, as Rust said it, and of which worktree; a read that works clears it. */
   const [failed, setFailed] = useState<{ path: string; text: string } | null>(null);
   const readError = failed && failed.path === path ? failed.text : null;
@@ -352,13 +355,17 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
       if (file && viewOf(file) === "source") {
         const changed = list.find((c) => c.path === file);
         // Marks compare the working tree with HEAD, staged or not.
+        let refused: string | null = null;
         const head =
           changed && changed.status !== "?"
-            ? await invoke<string>("file_diff", { path, file, untracked: false, ignoreWs: false, staged: null }).catch(() => "")
+            ? await invoke<string>("file_diff", { path, file, untracked: false, ignoreWs: false, staged: null }).catch((e) => {
+                refused = String(e);
+                return "";
+              })
             : "";
         src = await invoke<string>("file_read", { path, file }).then(
-          (t): Source => ({ file, text: t, error: null, marks: changeMarks(parseDiff(head)), allNew: changed?.status === "?" }),
-          (e): Source => ({ file, text: null, error: String(e), marks: new Map(), allNew: false }),
+          (t): Source => ({ file, text: t, error: null, marks: changeMarks(parseDiff(head)), allNew: changed?.status === "?", refused }),
+          (e): Source => ({ file, text: null, error: String(e), marks: new Map(), allNew: false, refused }),
         );
       }
       return { path, list: error === null ? list : null, error, text, diffError, src, branches: heads.status === "fulfilled" ? heads.value : null };
@@ -367,7 +374,7 @@ export function useChangesPanel({ path, repo, worktrees, target, onSend, onAskCl
       setFailed(error === null ? null : { path, text: error });
       setChanges(list);
       setDiff(text);
-      setDiffError(diffError);
+      setDiffRefused(diffError === null ? null : { of: diffOf, said: diffError });
       setSource(src);
       setBranches(branches);
     },

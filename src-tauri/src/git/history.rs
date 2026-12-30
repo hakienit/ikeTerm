@@ -204,6 +204,7 @@ pub fn git_blame(path: String, file: String) -> Result<Blame, String> {
     if !inside_worktree(&file) {
         return Err(tr("Đường dẫn không hợp lệ.", "Invalid path."));
     }
+    not_shown(&path, &file, "HEAD")?;
     let out = git(&path, &["blame", "--porcelain", "--", &file])?;
     let mut lines = Vec::new();
     let mut commits = std::collections::HashMap::new();

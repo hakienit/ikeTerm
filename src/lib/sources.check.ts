@@ -1,6 +1,6 @@
 // Run: node --experimental-strip-types src/lib/sources.check.ts
 import { parseDiff } from "./review.ts";
-import { changeMarks, fileType, folderStyle, tokenize, treeRows } from "./sources.ts";
+import { changeMarks, fileType, folderStyle, refusals, tokenize, treeRows } from "./sources.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -68,4 +68,17 @@ eq(
 eq(folderStyle("src").color !== folderStyle("docs").color, true, "special folders take their own colour");
 eq(kinds("x = 1 # note", "py"), [["-:x = ", "num:1", "-: ", "com:# note"]], "hash comments");
 eq(tokenize("a\n\nb", "ts").length, 3, "empty lines are kept");
+
+// What the source view says above a file git would not read.
+const NO = "a file that goes through a filter of git";
+eq(refusals(NO, NO, "M"), [NO], "marks and blame refused in the same words: once");
+eq(refusals(null, NO, undefined), [NO], "the blame of a file with no change");
+eq(refusals("one", "another", "M"), ["one", "another"], "two failures are both said");
+eq(refusals(null, "fatal: no such path 'n.txt' in HEAD", "?"), [], "a new file has no blame");
+eq(refusals("fatal: bad revision 'HEAD'", "fatal: no such ref: HEAD", "A"), [], "a repo with no commit");
+eq(refusals("nghiêm trọng: tham chiếu sai 'HEAD'", null, "A"), [], "a repo with no commit, git in another language");
+eq(refusals(NO, NO, "A"), [NO], "an added file under a filter");
+eq(refusals("fatal: unable to read HEAD", null, "M"), ["fatal: unable to read HEAD"], "a changed file has a commit behind it");
+eq(refusals(null, null, "M"), [], "nothing refused");
+
 console.log("sources ok");

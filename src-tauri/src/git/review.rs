@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
+use super::lfs;
 use super::hardened::{self, Git, Opened, READ_SECS};
 use crate::host_proto::msg::{ReviewFile, ReviewOk};
 use crate::host_proto::{PushCommit, PushGate, PushPath};
@@ -44,11 +45,15 @@ fn blocked(g: &Git, top: &str, branch: &Option<String>) -> Option<String> {
 /// read of a folder with large such files takes.
 const SAME_BYTES: u64 = 2 << 30;
 
-/// The size and sha256 a Git LFS pointer names; `None` for anything but its three lines.
-fn pointer(blob: &str) -> Option<(u64, &str)> {
-    let (oid, size) = blob.strip_prefix("version https://git-lfs.github.com/spec/v1\noid sha256:")?.split_once("\nsize ")?;
-    let n: u64 = size.strip_suffix('\n')?.parse().ok()?;
-    (oid.len() == 64 && oid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && size == format!("{n}\n")).then_some((n, oid))
+/// git in `top` for the compare. The blobs are read as far as they come; a list cut at the limit, or a git that fails, is an error.
+fn run_in<'a>(g: &'a Git, top: &'a str) -> impl Fn(&[&str], Option<String>) -> Result<String, String> + 'a {
+    move |args, input| {
+        let out = g.run(top, args, input.as_deref(), READ_SECS)?;
+        if args.contains(&"--batch") {
+            return Ok(out.stdout);
+        }
+        hardened::ok_within(&format!("git {}", args[0]), out, crate::fetch::MAX_OUTPUT)
+    }
 }
 
 /// `git status`, without the files that read as changed only because no filter runs: under a filter, changed in the working tree
@@ -64,55 +69,13 @@ fn status(g: &Git, top: &str) -> Result<(String, HashSet<String>), String> {
         ));
     }
     let all = hardened::ok_within("git status", out, usize::MAX)?.trim_end().to_owned();
-    let mut same = HashSet::new();
     // only a change of the working tree alone is ever taken out: a staged one is a change whatever the disk holds
-    let alone: HashSet<&str> = all.split('\0').filter_map(|e| e.strip_prefix(" M ")).collect();
+    let alone: Vec<&str> = all.split('\0').filter_map(|e| e.strip_prefix(" M ")).collect();
     if alone.is_empty() {
-        return Ok((all, same));
+        return Ok((all, HashSet::new()));
     }
-    // `:<mode> <mode> <blob of the index> <zeros> M`, then the path
-    let raw = g.git(top, &["diff-files", "--raw", "--no-renames", "--no-abbrev", "-z"], READ_SECS)?;
-    let mut blobs = BTreeMap::new();
-    let mut parts = raw.split('\0');
-    while let (Some(meta), Some(path)) = (parts.next(), parts.next()) {
-        if let [old, new, blob, _, "M"] = meta.split(' ').collect::<Vec<_>>()[..]
-            && old.trim_start_matches(':') == new
-            && new.starts_with("100")
-            && alone.contains(path)
-        {
-            blobs.insert(path, blob);
-        }
-    }
-    let under = with_filter(g, top, &blobs.keys().copied().collect::<Vec<_>>())?;
-    // sizes first, so that only what may be a pointer is read
-    let ids: String = under.iter().map(|p| format!("{}\n", blobs[p])).collect();
-    let sizes = if under.is_empty() { String::new() } else { g.git_with(top, &["cat-file", "--batch-check"], &ids, READ_SECS)? };
-    let small: Vec<(&str, &str, usize)> = under.iter().zip(sizes.lines()).filter_map(|(p, line)| Some((*p, blobs[p], line.rsplit_once(' ')?.1.parse().ok().filter(|n| *n <= 200)?))).collect();
-    let ids: String = small.iter().map(|(_, id, _)| format!("{id}\n")).collect();
-    let out = if small.is_empty() { String::new() } else { g.run(top, &["cat-file", "--batch"], Some(&ids), READ_SECS)?.stdout };
-    let (mut rest, mut left) = (out.as_str(), SAME_BYTES);
-    for (path, id, size) in small {
-        // answered in the order asked, each a head line, `size` bytes and a line end; the next head is looked for only past them, so
-        // what a blob holds is never read as one
-        let Some(body) = rest.strip_prefix(&format!("{id} blob {size}\n")) else { break };
-        let (Some(blob), Some(next)) = (body.get(..size), body.get(size + 1..)) else { break };
-        // a blob that is not text does not keep its length here, so where the next answer starts is not known
-        if blob.contains('\u{fffd}') {
-            break;
-        }
-        rest = next;
-        let Some((bytes, oid)) = pointer(blob) else { continue };
-        // no link followed; the size first, and the bytes are hashed only when it is the same
-        let Some((file, meta)) = hardened::open_regular(&Path::new(top).join(path), false) else { continue };
-        if meta.len() != bytes || bytes > left {
-            continue;
-        }
-        left -= bytes;
-        let mut hash = Sha256::new();
-        if std::io::copy(&mut std::io::Read::take(file, bytes + 1), &mut hash).is_ok_and(|n| n == bytes) && format!("{:x}", hash.finalize()) == oid {
-            same.insert(path.to_owned());
-        }
-    }
+    let mut limit = lfs::Limit { bytes: SAME_BYTES, first: false, until: None };
+    let same = lfs::held(&run_in(g, top), Path::new(top), &alone, None, &mut limit, false)?;
     let kept: Vec<&str> = all.split('\0').filter(|e| !e.strip_prefix(" M ").is_some_and(|p| same.contains(p))).collect();
     Ok((kept.join("\0"), same))
 }
@@ -125,17 +88,7 @@ fn filtered(g: &Git, top: &str, paths: &[&str]) -> Result<Option<String>, String
 
 /// Those of `paths` with a `filter` attribute.
 fn with_filter<'a>(g: &Git, top: &str, paths: &[&'a str]) -> Result<Vec<&'a str>, String> {
-    if paths.is_empty() {
-        return Ok(vec![]);
-    }
-    let list: String = paths.iter().map(|p| format!("{p}\0")).collect();
-    let out = g.git_with(top, &["check-attr", "-z", "--stdin", "filter"], &list, READ_SECS)?;
-    let parts: Vec<&str> = out.split_terminator('\0').collect();
-    // three fields a path, in the order asked
-    if parts.len() != 3 * paths.len() {
-        return Err(tr("git check-attr không trả lời đủ cho từng file", "git check-attr did not answer for every file"));
-    }
-    Ok(paths.iter().zip(parts.chunks(3)).filter(|(_, c)| !matches!(c[2], "unspecified" | "unset")).map(|(p, _)| *p).collect())
+    Ok(lfs::with_filter(&run_in(g, top), paths)?.into_iter().map(|(path, _)| path).collect())
 }
 
 /// The forge of origin from its fetch and push addresses, which must have the same host: `github.com` is GitHub and `gitlab.com` GitLab;
@@ -331,20 +284,17 @@ fn lfs_words(g: &Git, top: &str, mb: &str, file: &str) -> Option<String> {
     let held = g.git(top, &["cat-file", "blob", &format!("{mb}:{file}")], READ_SECS).ok()?;
     // git's answer comes without its last line end
     let held = format!("{held}\n");
-    let (before, _) = pointer(&held)?;
+    let (before, _) = lfs::pointer(&held)?;
     // no longer under a filter: what the folder holds is what a commit would take, and the patch shows it
     if with_filter(g, top, &[file]).ok()?.is_empty() {
         return None;
     }
     let at = Path::new(top).join(file);
     let now = std::fs::symlink_metadata(&at).ok().filter(std::fs::Metadata::is_file)?.len();
-    if hardened::read_regular(&at, 200, false).is_some_and(|b| std::str::from_utf8(&b).is_ok_and(|t| pointer(t).is_some())) {
+    if hardened::read_regular(&at, 200, false).is_some_and(|b| std::str::from_utf8(&b).is_ok_and(|t| lfs::pointer(t).is_some())) {
         return None;
     }
-    Some(tr(
-        format!("File Git LFS, không hiện nội dung ở đây. Trước: {before} byte. Trong thư mục: {now} byte."),
-        format!("A Git LFS file, its content is not shown here. Before: {before} bytes. In the folder: {now} bytes."),
-    ))
+    Some(lfs::words(before, now))
 }
 
 /// One file's patch: the working tree against where the branch left `base`; an untracked file against nothing. Cut when too long.

@@ -3,6 +3,7 @@
 //! command moving the primary's branch (switch, checkout of a branch, rebase, reset to a commit) and tells Claude to do
 //! that work in a new worktree. `primary_sync` fast-forwards a clean primary to its upstream.
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 
 use crate::git::guard::{self, Who};
@@ -12,7 +13,11 @@ pub const FLAG: &str = "--keep-primary-hook";
 
 /// git's trimmed output. The error is the guard's sentence, or empty when git itself failed.
 fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = guard::at(dir, args, Who::Auto)?.output().map_err(|_| String::new())?;
+    output(guard::at(dir, args, Who::Auto)?)
+}
+
+fn output(mut cmd: Command) -> Result<String, String> {
+    let out = cmd.output().map_err(|_| String::new())?;
     if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()) } else { Err(String::new()) }
 }
 
@@ -211,7 +216,7 @@ pub(crate) fn sync(dir: &Path) -> Result<Synced, String> {
     let git = |args: &[&str], failed: &str| git_out(dir, args).map_err(|why| if why.is_empty() { failed.to_owned() } else { why });
     let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"], "detached")?;
     let upstream = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], "no upstream")?;
-    if !git(&["status", "--porcelain", "-uno"], "status")?.is_empty() {
+    if !crate::git::listed(&dir.to_string_lossy(), "-uno")?.is_empty() {
         return Ok(Synced { branch, pulled: 0 });
     }
     let remote = remote_of(&upstream).ok_or_else(|| tr("Tên remote không hợp lệ", "The remote's name is not valid"))?;
@@ -221,7 +226,9 @@ pub(crate) fn sync(dir: &Path) -> Result<Synced, String> {
     if ahead > 0 || behind == 0 {
         return Ok(Synced { branch, pulled: 0 });
     }
-    git(&["merge", "--ff-only", "-q", "@{u}"], "merge --ff-only failed")?;
+    // left out where it would need a filter: the branch stays behind, for the owner to pull
+    let Some(merge) = crate::git::timed_fast_forward(&dir.to_string_lossy(), "@{u}")? else { return Ok(Synced { branch, pulled: 0 }) };
+    output(merge).map_err(|_| "merge --ff-only failed".to_owned())?;
     Ok(Synced { branch, pulled: behind })
 }
 
@@ -246,6 +253,30 @@ mod tests {
         sh(&main, &["add", "a.txt"]);
         sh(&main, &["commit", "-qm", "a"]);
         (dir, main)
+    }
+
+    /// A file under the LFS filter that only reads as changed, its content on disk and a pointer in the index, is no edit.
+    #[test]
+    fn a_file_that_is_what_git_holds_does_not_keep_a_primary_from_syncing() {
+        use crate::git::lfs::OFF;
+        use sha2::{Digest, Sha256};
+        let (dir, upstream) = repo("lfs");
+        crate::git::guard::local_remotes(&dir);
+        let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{:x}\nsize 7\n", Sha256::digest(b"content"));
+        fs::write(upstream.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        fs::write(upstream.join("a.bin"), pointer).unwrap();
+        sh(&upstream, &[&OFF[..], &["add", ".gitattributes", "a.bin"]].concat());
+        sh(&upstream, &[&OFF[..], &["commit", "-qm", "bin"]].concat());
+        let primary = dir.join("primary");
+        sh(&dir, &[&OFF[..], &["clone", "-q", upstream.to_str().unwrap(), "primary"]].concat());
+        sh(&primary, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+        fs::write(primary.join("a.bin"), "content").unwrap();
+        fs::write(upstream.join("b.txt"), "b").unwrap();
+        sh(&upstream, &[&OFF[..], &["add", "b.txt"]].concat());
+        sh(&upstream, &[&OFF[..], &["commit", "-qm", "b"]].concat());
+        assert_eq!(sync(&primary).unwrap().pulled, 1);
+        assert!(primary.join("b.txt").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

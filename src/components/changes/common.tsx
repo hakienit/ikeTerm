@@ -140,7 +140,8 @@ export const WRAP_KEY = "iketerm.sourceWrap";
 export const MODE_KEY = "iketerm.changesMode";
 
 /** Text of the open file with what changed at each line, or why it cannot be shown. */
-export type Source = { file: string; text: string | null; error: string | null; marks: Map<number, Mark>; allNew: boolean };
+/** `refused`: why git gave no change marks. */
+export type Source = { file: string; text: string | null; error: string | null; marks: Map<number, Mark>; allNew: boolean; refused: string | null };
 
 export type Props = {
   path: string | null;

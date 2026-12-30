@@ -12,6 +12,7 @@ use tauri::AppHandle;
 use crate::lang::tr;
 
 use super::guard::{self, Who};
+use super::lfs;
 use super::*;
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
@@ -120,11 +121,45 @@ pub(super) fn latest_base(repo: &str, base: &str, who: Who) -> String {
     // ff-only: a local branch with its own commits, or a checkout whose edits would be overwritten, stays as it is.
     if local {
         match run(repo, &["worktree", "list", "--porcelain"]).ok().and_then(|l| parse_worktrees(&l).into_iter().find(|w| w.branch.as_deref() == Some(name))) {
+            // what nobody pressed may leave the branch behind
+            Some(w) if who == Who::Auto => drop(timed_fast_forward(&w.path, &remote).map(|merge| merge.map(|mut merge| merge.output()))),
             Some(w) => drop(run(&w.path, &["merge", "--ff-only", "-q", &remote])),
             None => drop(run(repo, &["fetch", "-q", ".", &format!("refs/remotes/{remote}:refs/heads/{name}")])),
         }
     }
     remote
+}
+
+/// The fast-forward a timer does of the checkout `dir` to `target`, to be run. It runs no LFS filter, so it is left out (`None`)
+/// where a filter would matter: where the commits change a `.gitattributes`, or a file a filter is set for. The branch then shows
+/// as behind, and the owner's Pull brings it. `None` also where there is a filter and nothing to bring.
+pub(crate) fn timed_fast_forward(dir: &str, target: &str) -> Result<Option<Command>, String> {
+    let drivers = guard::drivers(Path::new(dir))?;
+    let mut target = target.to_owned();
+    if !drivers.is_empty() {
+        // one commit for the look and for the merge: a fetch may move the name in between
+        let both = git_as(dir, &["rev-parse", "HEAD", &format!("{target}^{{commit}}")], Who::Auto)?;
+        let Some((head, id)) = both.split_once('\n') else { return Ok(None) };
+        // nothing to bring: the timer's usual turn ends with this one git
+        if head == id {
+            return Ok(None);
+        }
+        target = id.to_owned();
+        // from the top, as the names of the commits are
+        let top = git_as(dir, &["rev-parse", "--show-toplevel"], Who::Auto)?;
+        let names = git_as(&top, &["--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", "HEAD", &target, "--"], Who::Auto)?;
+        let paths: Vec<&str> = names.split_terminator('\0').collect();
+        // by the attributes in the folder and by those in the index: the merge writes by the latter
+        let filtered = |cached: &[&str]| {
+            let run = |args: &[&str], input: Option<String>| run_in(Path::new(&top), &[&args[..1], cached, &args[1..]].concat(), input);
+            lfs::with_filter(&run, &paths).map(|under| lfs::named(under, &drivers).is_some())
+        };
+        let attributes = |path: &&str| path.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(".gitattributes"));
+        if paths.iter().any(attributes) || filtered(&[])? || filtered(&["--cached"])? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(guard::at_unfiltered(Path::new(dir), &["merge", "--ff-only", "-q", &target])?))
 }
 
 /// Keeps each repo's primary branch at origin's tip: fetch, then fast-forward only. One repo after another. A timer's call.
