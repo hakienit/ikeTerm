@@ -26,6 +26,7 @@ import {
   tabTo,
   world,
   type World,
+  WORKFLOWS,
 } from "./org";
 
 // V2-7 (IKE-347), docs/v2-agent-definitions-spec.md 23.5 (AC243 to AC250, AC253, AC255, AC256) and 24.4: the typed assignee of a Việc. The dialog of a Việc
@@ -217,6 +218,15 @@ test("the picker marks what cannot be taken", async ({ page }) => {
   // a department is never offered
   await expect(d.getByText("Kỹ thuật", { exact: true })).toHaveCount(0);
   await only(page, ALLOW);
+});
+
+test("a use whose workflow is listed with no stage cannot be taken", async ({ page }) => {
+  const BROKEN = { id: "wf-broken", name: "Quy trình mới hơn", description: "", stages: 0, steps: 0, builtin: false };
+  await openViec(page, withCards(cards(), { wfWorkflows: [...WORKFLOWS, BROKEN], uses: [ikeUse({ workflow: "wf-broken" })] } as World));
+  const d = await newDialog(page);
+  await pickKind(d, L.use);
+  await expect(entry(d, "Quy trình mới hơn")).toBeDisabled();
+  await expect(card_(d, "Quy trình mới hơn")).toContainText("chưa đọc được quy trình");
 });
 
 // =====================================================================================================================================================

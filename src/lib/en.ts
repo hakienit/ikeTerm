@@ -4197,4 +4197,5 @@ export const en: Record<string, string> = {
   "Xóa quy trình “{name}” trên {host}? Quy tắc cột, monitor và cách dùng quy trình nêu tên nó sẽ không chạy được nữa. Không hoàn tác được.":
     "Delete the workflow “{name}” on {host}? Column rules, monitors and uses that name it stop working. This cannot be undone.",
   "Phiên bản này chưa đọc được quy trình nào của host này.": "This version cannot read any workflow of this host yet.",
+  "chưa đọc được quy trình": "the workflow cannot be read",
 };

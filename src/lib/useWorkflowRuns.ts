@@ -206,29 +206,29 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
   }, [epoch]);
 
   // The first time this machine's host holds no workflow, it takes the Framework.
-  useEffect(() => {
-    if (!supported || !ready) return;
-    void (async () => {
-      let held = await invoke<WorkflowSummary[]>("workflow_list").catch(() => null);
-      if (held === null) return;
-      if (!imported.current && shouldImport({ workflows: true }, fw, ownCount(held))) {
-        // nothing to hand over yet: asked again once the Framework changes
-        if (!taken.workflows.length) setStayed(stayedFrom(LOCAL_HOST, taken));
-        else {
-          imported.current = true;
-          // "has workflows already" is no error to show (another window got there first); anything else is, or the screen stays empty with no reason
-          await invoke<{ workflows: number }>("framework_import", { import: hostImport(taken) }).then(
-            (ok) => setStayed(stayedFrom(LOCAL_HOST, taken, ok.workflows)),
-            (e) => {
-              if (!String(e).includes("already")) setError(String(e));
-            },
-          );
-          held = (await invoke<WorkflowSummary[]>("workflow_list").catch(() => null)) ?? held;
-        }
+  const handOver = useCallback(async () => {
+    let held = await invoke<WorkflowSummary[]>("workflow_list").catch(() => null);
+    if (held === null) return;
+    if (!imported.current && shouldImport({ workflows: true }, fw, ownCount(held))) {
+      // nothing to hand over yet: asked again once the Framework changes
+      if (!taken.workflows.length) setStayed(stayedFrom(LOCAL_HOST, taken));
+      else {
+        imported.current = true;
+        // "has workflows already" is no error to show (another window got there first); anything else is, or the screen stays empty with no reason
+        await invoke<{ workflows: number }>("framework_import", { import: hostImport(taken) }).then(
+          (ok) => setStayed(stayedFrom(LOCAL_HOST, taken, ok.workflows)),
+          (e) => {
+            if (!String(e).includes("already")) setError(String(e));
+          },
+        );
+        held = (await invoke<WorkflowSummary[]>("workflow_list").catch(() => null)) ?? held;
       }
-      setWorkflowsBy((m) => ({ ...m, [LOCAL_HOST]: held }));
-    })();
-  }, [supported, ready, fw, taken]);
+    }
+    setWorkflowsBy((m) => ({ ...m, [LOCAL_HOST]: held }));
+  }, [fw, taken]);
+  useEffect(() => {
+    if (supported && ready) void (async () => await handOver())();
+  }, [supported, ready, handOver]);
 
   useEffect(() => {
     if (!supported) return;
@@ -318,6 +318,11 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       setError(null);
       try {
         await call(hostId, "workflow_delete", { id });
+        // this machine's host may hold none now: it takes the Framework as it did the first time, before any list is read again
+        if (hostId === LOCAL_HOST) {
+          imported.current = false;
+          await handOver();
+        }
         // every list of this host is read again, here and in the dialogs that are open
         window.dispatchEvent(new CustomEvent(WORKFLOWS_CHANGED, { detail: hostId }));
         return true;

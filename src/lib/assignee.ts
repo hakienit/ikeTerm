@@ -2,6 +2,7 @@
 // take, what the form hands to `createArgs` and `editArgs`, and how the host's answer "what it is now" reads. Pure code (no Tauri import, no React):
 // src/lib/assignee.check.ts runs it under node. A typed assignee is a label: choosing, saving or clearing one starts nothing.
 import { stateWord, type AgentDef, type Say } from "./agentDefs.ts";
+import { unreadable } from "./framework.ts";
 import { agentName, stateOf, type Team } from "./teams.ts";
 import { useLabel, type UseLists, type WorkflowUse } from "./workflowUses.ts";
 import type { AssigneeKind, AssigneeNow, AssigneeRef, WorkItem } from "./viec.ts";
@@ -64,7 +65,7 @@ export type PickOption = { id: string; label: string; sub: string | null; enable
 /**
  * Agent: every definition with its state word, only `available` enabled and the others marked "chưa Sẵn sàng"; a host Role with no definition is listed disabled as "chưa có định
  * nghĩa". Đội: any, with its lead's name and state under it (a lead that is not available is shown, never a reason to refuse). Use: a repo use, and an ikeTerm use whose workflow
- * exists; one whose workflow is gone is disabled. An unreadable use is not in the list at all.
+ * exists; one whose workflow is gone or cannot be read is disabled. An unreadable use is not in the list at all.
  */
 export function pickerOptions(
   o: { defs: AgentDef[]; hostRoles: unknown[] | null; teams: Team[]; uses: WorkflowUse[]; lists: UseLists },
@@ -89,12 +90,12 @@ export function pickerOptions(
     sub: say("Trưởng nhóm: {name} ({state})", { name: agentName(t.lead, o.hostRoles), state: stateWord(stateOf(t.lead, o.defs, t.states), say) }),
     enabled: true,
   }));
-  const use: PickOption[] = o.uses.map((u) => ({
-    id: u.id,
-    label: useLabel(u, o.lists, say),
-    sub: u.workflowGone ? say("quy trình đã mất") : null,
-    enabled: !u.workflowGone,
-  }));
+  const use: PickOption[] = o.uses.map((u) => {
+    // the row of a workflow that cannot be read is still there, so the host does not call it gone
+    const unread = !!o.lists.workflows?.some((w) => w.id === u.workflow && unreadable(w));
+    const why = u.workflowGone ? say("quy trình đã mất") : unread ? say("chưa đọc được quy trình") : null;
+    return { id: u.id, label: useLabel(u, o.lists, say), sub: why, enabled: !why };
+  });
   return { agent, team, use };
 }
 

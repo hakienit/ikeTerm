@@ -194,7 +194,7 @@ export const sameUseRecord = (a: WorkflowUse, b: WorkflowUse): boolean => useCha
 
 // ---- the row label (D93) ----
 
-export type UseLists = { workflows: { id: string; name: string }[] | null; departments: Department[]; teams: Team[]; repos: RepoChoice[] };
+export type UseLists = { workflows: { id: string; name: string; stages?: number }[] | null; departments: Department[]; teams: Team[]; repos: RepoChoice[] };
 /** The words that make a use's row: the workflow (or the file name), the repo of a repo use, the department, the Đội or "cả phòng ban"; an id the lists do not name is the id. */
 export function useLabel(u: WorkflowUse, l: UseLists, say: Say): string {
   const dept = l.departments.find((d) => d.id === u.department)?.name ?? u.department;

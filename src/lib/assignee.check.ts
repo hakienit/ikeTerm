@@ -132,8 +132,21 @@ const use = (id: string, over: Partial<WorkflowUse>): WorkflowUse => ({
   const defs = ["draft", "configured", "available", "paused", "terminated", "weird"].map((s) => defn(`a-${s}`, s));
   const roles = [...defs.map((d) => ({ id: d.role, name: `Role ${d.state}` })), { id: "bare", name: "Chưa có định nghĩa" }];
   const teams = [team("tm-1", "Đội A", "a-paused", { "a-paused": "paused" })];
-  const uses = [use("wu-1", {}), use("wu-2", { workflowGone: true }), use("wu-3", { workflow: null, repoId: "a".repeat(32), fileName: "release.md" })];
-  const lists: UseLists = { workflows: [{ id: "wf-1", name: "Duyệt PR" }], departments: [{ id: "dp-1", name: "Sản phẩm" } as never], teams, repos: [] };
+  const uses = [
+    use("wu-1", {}),
+    use("wu-2", { workflowGone: true }),
+    use("wu-3", { workflow: null, repoId: "a".repeat(32), fileName: "release.md" }),
+    use("wu-4", { workflow: "wf-new" }),
+  ];
+  const lists: UseLists = {
+    workflows: [
+      { id: "wf-1", name: "Duyệt PR" },
+      { id: "wf-new", name: "Mới", stages: 0 },
+    ],
+    departments: [{ id: "dp-1", name: "Sản phẩm" } as never],
+    teams,
+    repos: [],
+  };
   const o = pickerOptions({ defs, hostRoles: roles, teams, uses, lists }, plain);
   eq(
     o.agent.filter((x) => x.enabled).map((x) => x.id),
@@ -160,10 +173,12 @@ const use = (id: string, over: Partial<WorkflowUse>): WorkflowUse => ({
       ["wu-1", true],
       ["wu-2", false],
       ["wu-3", true],
+      ["wu-4", false],
     ],
     "a use whose workflow is gone is disabled; a repo use is offered",
   );
   eq(o.use[1].sub, "quy trình đã mất", "and says why");
+  eq(o.use[3].sub, "chưa đọc được quy trình", "a workflow the host lists but cannot read is not called gone");
   eq(o.use[0].label, "Duyệt PR · Sản phẩm · cả phòng ban", "a use is labelled from the lists");
   // an unreadable use is not in `uses` (the host lists it apart), so it is not offered
   eq(pickerOptions({ defs: [], hostRoles: null, teams: [], uses: [], lists }, plain), { agent: [], team: [], use: [] }, "nothing held, nothing offered");

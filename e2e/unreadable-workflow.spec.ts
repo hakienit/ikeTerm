@@ -58,3 +58,13 @@ test("a host with only unreadable workflows offers no run, and one of an extensi
   await expect(view.getByTestId("unreadable-workflow")).toHaveCount(2);
   await expect(view.getByRole("button", { name: "Chạy trên host" })).toBeDisabled();
 });
+
+test("deleting this machine's only workflow hands the Framework over again", async ({ page }) => {
+  const view = await openRuns(page, [BROKEN]);
+  await expect(view.getByRole("button", { name: "Chạy trên host" })).toBeDisabled();
+  expect(await callsTo(page, "framework_import")).toEqual([]);
+  await view.getByRole("button", { name: "Xóa quy trình “Quy trình mới hơn” trên Máy này" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Xóa" }).click();
+  await expect(view.getByRole("button", { name: "Chạy trên host" })).toBeEnabled();
+  expect(await callsTo(page, "framework_import")).toHaveLength(1);
+});
