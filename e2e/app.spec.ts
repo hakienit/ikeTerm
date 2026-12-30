@@ -7311,6 +7311,8 @@ test("dragging a stage node down the diagram reorders the stages", async ({ page
   const first = canvas.getByRole("group", { name: "Giai đoạn 1: Triage" });
   const last = canvas.getByRole("group", { name: "Giai đoạn 5: Watch" });
   await expect(last).toBeVisible();
+  // what stands above the diagram may push it below the window, where the mouse presses nothing: a person scrolls to it first
+  await canvas.evaluate((el) => el.scrollIntoView({ block: "start" }));
   // The diagram moves its viewport once more after it first shows (it starts the view at the top), so the boxes are read only once they stop
   // changing: read early on a slow machine, they are where the nodes were and the drag lands on nothing (macOS CI, 2026-12-03, not reproduced locally).
   for (const node of [first, last]) {
