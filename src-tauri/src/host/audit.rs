@@ -536,6 +536,8 @@ pub enum KeyMode {
     Hang,
     /// Sleeps `hang_for`, then answers as usable.
     Slow,
+    /// Holds each call until another mode is set, then answers as that one.
+    Held,
 }
 
 /// The stand-in key store of every test: keyed by name only, records each call, remembers nothing but its items (the stickiness under test is
@@ -599,9 +601,13 @@ impl MemKeys {
 
     fn answer_for(&self, what: &str, name: &str) -> Result<(), KErr> {
         lock(&self.calls).push(format!("{what} {name}"));
-        let mode = *lock(&self.mode);
+        let mut mode = *lock(&self.mode);
+        while mode == KeyMode::Held {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            mode = *lock(&self.mode);
+        }
         match mode {
-            KeyMode::Usable => Ok(()),
+            KeyMode::Usable | KeyMode::Held => Ok(()),
             KeyMode::Locked => Err(KErr { cause: Cause::Unavailable, msg: "locked".into() }),
             KeyMode::Absent => Err(KErr { cause: Cause::Absent, msg: "absent".into() }),
             KeyMode::Hang => {

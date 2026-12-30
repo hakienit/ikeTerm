@@ -1493,13 +1493,18 @@ fn recheck_after_the_wait(name: &str, act: impl FnOnce(&Tasks, &ItemDecider, &Wo
     r.t.item_link(&ItemLink { item: it.id.clone(), task: task.id.clone() }, &r.desk).unwrap();
     let (by2, public2) = second_desktop(&r);
     let n = restarted(&r);
-    n.keys.hang_for(Duration::from_millis(600));
-    n.keys.answer(KeyMode::Slow);
     let before = rows(&n);
+    n.keys.answer(KeyMode::Held);
+    let asked = n.keys.calls().len();
     let (t, tid, item) = (n.t.clone(), task.id.clone(), it.clone());
     let h = std::thread::spawn(move || act(&t, &by2, &item, &tid));
-    std::thread::sleep(Duration::from_millis(200));
+    let end = Instant::now() + Duration::from_secs(30);
+    while n.keys.calls().len() == asked {
+        assert!(Instant::now() < end, "the decision never asked for the key");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     crate::host::desktops::remove(&n.d, &public2).unwrap();
+    n.keys.answer(KeyMode::Usable);
     let e = h.join().unwrap().expect_err("the decision after a Desktop key was removed while the key store hung");
     assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
     assert!(!is_refusal_text(&e.message, VI_LOCKED, EN_LOCKED), "the decider is what is refused, not the key: {e:?}");
