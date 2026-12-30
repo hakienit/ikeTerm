@@ -81,7 +81,7 @@ fn git_folder(d: &std::path::Path, name: &str) -> String {
 }
 
 fn stage(id: &str, step: &str) -> Stage {
-    Stage { checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: step.into(), role: "qa".into(), task: "go".into() }], fix_loop: None, gate: String::new(), push: false }
+    Stage { condition: None, checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: step.into(), role: "qa".into(), task: "go".into() }], fix_loop: None, gate: String::new(), push: false }
 }
 
 /// The host over `d`, as a start of the app makes it: nothing of the key in memory.
@@ -1109,7 +1109,7 @@ fn a_start_whose_workflow_and_roles_are_as_approved_goes_whatever_order_the_stor
     let r = rig("content-same");
     r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() }).unwrap();
     let wf = Workflow {
-        stages: vec![Stage { steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: "go".into() }, WorkflowStep { id: "b".into(), role: "dev".into(), task: "go".into() }], ..stage("s1", "a") }],
+        stages: vec![Stage { condition: None, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: "go".into() }, WorkflowStep { id: "b".into(), role: "dev".into(), task: "go".into() }], ..stage("s1", "a") }],
         ..r.t.workflow_get("wf-col").unwrap()
     };
     r.t.workflow_save(&wf).unwrap();

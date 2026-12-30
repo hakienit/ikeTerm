@@ -451,6 +451,8 @@ impl Tasks {
         if self.checks_off() {
             wf::checks_not_run(&workflow).map_err(|m| CtxError::from(bad(m)))?;
         }
+        // asked again here: the record or the snapshot may have been changed under the host
+        wf::conditions_ok(&workflow.stages).map_err(|m| CtxError::from(bad(m)))?;
         // a workflow that came with an extension runs within what the user approved for it
         let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
         if let Some(ext) = &ext {
@@ -1592,7 +1594,7 @@ mod push_done_tests {
     }
 
     fn stage_def() -> Stage {
-        Stage { checks: Default::default(), id: "s1".into(), name: "Ship".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![], fix_loop: None, gate: String::new(), push: true }
+        Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "Ship".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![], fix_loop: None, gate: String::new(), push: true }
     }
 
     fn finish(t: &Tasks, root: &Task, run: &WorkflowRun) -> Flow {

@@ -44,6 +44,7 @@ fn said(summary: &str) -> String {
 
 fn stage(id: &str, summary: &str, push: bool) -> Stage {
     Stage {
+        condition: None,
         checks: Default::default(),
         id: id.into(),
         name: format!("Stage {id}"),

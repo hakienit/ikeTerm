@@ -1051,7 +1051,7 @@ fn a_definition_change_answers_the_same_for_an_agent_in_a_team_and_in_none() {
 fn team_and_department_writes_change_nothing_outside_their_tables_the_audit_and_the_log() {
     let r = rig("a94");
     agents(&r, &["dev", "qa", "ops"]);
-    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     let w = r.t.workflow_save(&Workflow { id: "wf-a".into(), name: "Flow".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
     {
         let c = r.t.store.conn_for_tests();
@@ -1401,7 +1401,7 @@ fn a_canary_in_a_name_a_description_and_a_repo_is_only_in_the_list_and_save_answ
 // ============================ AC113: no named id loses its record ============================
 
 fn flow(r: &Rig, id: &str, role: &str) -> Workflow {
-    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap()
 }
 

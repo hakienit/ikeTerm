@@ -1485,7 +1485,7 @@ fn a_step_of_a_workflow_run_is_recorded() {
     r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() }).unwrap();
     let answer = serde_json::json!({ "summary": "built", "findings": [], "trace": {} }).to_string();
     let task = serde_json::json!([{ "event": "started" }, says_text("from the step"), { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
-    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task }], fix_loop: None, gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: "wf".into(), name: "Flow".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
     r.t.wfrun_start(&WfRunStart { workflow: "wf".into(), task: "t".into(), cwd: r.d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
     let step = || r.t.store.conn_for_tests().query_row("SELECT id FROM executions WHERE observed = 'exited'", [], |x| x.get::<_, String>(0)).ok();

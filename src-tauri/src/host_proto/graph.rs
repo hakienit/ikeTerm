@@ -1,7 +1,7 @@
 //! A workflow drawn as a graph (docs/v5-run-canvas-spec.md 12.2). Plain data, no code: a node holds a Role, a task text,
 //! the names of checks, the label of an approval and a number of rounds. `host/graph.rs` converts it from and to stages.
 
-use super::workflow::WorkflowStep;
+use super::workflow::{Condition, WorkflowStep};
 use serde::{Deserialize, Serialize};
 
 /// Most nodes and edges of a graph that is SAVED. The conversion of a stage chain has no limit of its own.
@@ -26,6 +26,8 @@ pub struct Graph {
 pub struct GraphStage {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

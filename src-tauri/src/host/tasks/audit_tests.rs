@@ -255,7 +255,7 @@ const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
 /// A workflow of one manual stage (it runs nothing and waits for the Desktop).
 fn manual_flow(r: &Rig, id: &str) {
     r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "x".into(), ..Default::default() }).unwrap();
-    let mut s = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "m".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let mut s = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "m".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     s.mode = StageMode::Manual;
     r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![s], builtin: None }).unwrap();
 }

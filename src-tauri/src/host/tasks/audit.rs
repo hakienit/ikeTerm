@@ -1586,6 +1586,7 @@ mod tests {
     fn flow(r: &Rig, name: &str) {
         r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "do".into(), ..Default::default() }).unwrap();
         let manual = |id: &str| Stage {
+            condition: None,
             checks: Default::default(),
             id: id.into(),
             name: id.into(),

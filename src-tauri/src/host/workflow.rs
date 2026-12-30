@@ -142,6 +142,56 @@ pub fn validate_role(r: &Role) -> Result<(), String> {
 
 /// A workflow is sound when its parts are within bounds and every role it names (a step's, a fixer) is one of `roles`.
 pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    validate_stages(w, role_exists)?;
+    if w.stages.iter().any(|s| s.condition.is_some()) {
+        return Err(crate::lang::tr("chuỗi giai đoạn không nhận điều kiện", "a stage chain takes no condition"));
+    }
+    Ok(())
+}
+
+/// A check of a check list by its name, as a stage names it (11.3).
+fn check_name_ok(n: &str) -> bool {
+    !n.is_empty() && n == n.trim() && n.chars().count() <= CHECK_NAME_MAX && !hidden(n)
+}
+
+/// What a stage with a condition has to be (16.2). Asked when a graph is saved, and again at every start and "Chạy tiếp": the record or the
+/// snapshot may have been changed under the host.
+pub fn conditions_ok(stages: &[Stage]) -> Result<(), String> {
+    for (i, s) in stages.iter().enumerate() {
+        let Some(condition) = &s.condition else { continue };
+        // by its id, as every sentence here: a refused start is written down, and a name is the owner's own text
+        let refuse = |vi: &str, en: &str| Err(crate::lang::tr(format!("giai đoạn {}: {vi}", s.id), format!("stage {}: {en}", s.id)));
+        if !s.gate.is_empty() || s.push || s.mode == StageMode::Manual || !s.checks.is_empty() {
+            return refuse("đã có điều kiện thì không được có nút duyệt, push, kiểm tra bắt buộc hay làm tay", "a stage with a condition has no approval, no push and no required check, and is not manual");
+        }
+        let earlier = |id: &str| stages[..i].iter().find(|x| x.id == id);
+        let ok = match condition {
+            Condition::Stage { stage, .. } => earlier(stage).is_some(),
+            Condition::Findings { stage, step, n, .. } => {
+                let Some(named) = earlier(stage).filter(|x| step.as_ref().is_none_or(|p| x.steps.iter().any(|q| q.id == *p))) else {
+                    return refuse("điều kiện phải nói về một giai đoạn đứng trước, và một bước của giai đoạn đó", "the condition names an earlier stage, and a step of that stage");
+                };
+                if named.mode == StageMode::Manual || !(1..=99).contains(n) {
+                    return refuse("điều kiện đếm lỗi của một giai đoạn không làm tay, từ 1 đến 99", "the condition counts the findings of a stage that is not manual, from 1 to 99");
+                }
+                true
+            }
+            Condition::Check { check, .. } => {
+                if !check_name_ok(check) {
+                    return refuse("tên kiểm tra trong điều kiện không hợp lệ", "the condition does not name a check");
+                }
+                true
+            }
+        };
+        if !ok {
+            return refuse("điều kiện phải nói về một giai đoạn đứng trước", "the condition names an earlier stage");
+        }
+    }
+    Ok(())
+}
+
+/// The rules of the stages themselves, of a stage chain and of a graph in the stage form alike.
+pub fn validate_stages(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Result<(), String> {
     if !plain_id(&w.id) {
         return Err(format!("a workflow id is letters, digits, - and _ (1 to {ID_MAX})"));
     }
@@ -190,7 +240,7 @@ pub fn validate_workflow(w: &Workflow, role_exists: &dyn Fn(&str) -> bool) -> Re
         }
         // names of a check list (11.3), kept exactly as they were sent
         let mut names = HashSet::new();
-        if s.checks.len() > STAGE_CHECKS_MAX || !s.checks.iter().all(|n| !n.is_empty() && n == n.trim() && n.chars().count() <= CHECK_NAME_MAX && !hidden(n) && names.insert(n.trim().to_lowercase())) {
+        if s.checks.len() > STAGE_CHECKS_MAX || !s.checks.iter().all(|n| check_name_ok(n) && names.insert(n.trim().to_lowercase())) {
             return Err(format!("stage {}: at most {STAGE_CHECKS_MAX} checks, each named once, 1 to {CHECK_NAME_MAX} characters on one line", s.id));
         }
         if s.gate.chars().count() > GATE_MAX || !clear_name(&s.gate) {
@@ -457,6 +507,7 @@ pub(crate) mod tests {
             name: "Ship".into(),
             description: String::new(),
             stages: vec![Stage {
+                condition: None,
                 checks: Default::default(),
                 id: "s1".into(),
                 name: "Build".into(),

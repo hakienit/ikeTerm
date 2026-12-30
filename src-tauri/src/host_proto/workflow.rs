@@ -89,6 +89,56 @@ pub struct FixLoop {
     pub max: u32,
 }
 
+/// When a stage runs: one fact of what stands before it (docs/v5-run-canvas-spec.md 16.1). Ids and fixed words only, so there is no place for
+/// a command, an address or a pattern.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Condition {
+    /// An earlier stage ran, or was passed over.
+    Stage { stage: String, is: StageIs },
+    /// How many findings of this severity or graver the steps of an earlier stage said, or one step of it.
+    Findings {
+        stage: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
+        severity: FindingSeverity,
+        is: CountIs,
+        n: u32,
+    },
+    /// A check of the folder passed, or did not.
+    Check { check: String, is: CheckIs },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StageIs {
+    Ran,
+    PassedOver,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FindingSeverity {
+    Blocker,
+    High,
+    Medium,
+    Low,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CountIs {
+    AtLeast,
+    LessThan,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckIs {
+    Passed,
+    NotPassed,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Stage {
@@ -109,6 +159,10 @@ pub struct Stage {
     /// The names of the checks that must read "Đạt" before the stage ends (V4-4). Empty is no key, so a host before it reads the stage.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
+    /// When the stage runs; none: always. Only a graph holds one, never a stage chain (16.2). None is no key, so every stage without one
+    /// has the bytes and the hash it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

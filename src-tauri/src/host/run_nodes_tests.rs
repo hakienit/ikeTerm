@@ -25,6 +25,7 @@ fn a_line_or_a_push_names_the_node_it_is_about() {
 
 fn stage(id: &str, arrangement: Arrangement, steps: &[&str]) -> Stage {
     Stage {
+        condition: None,
         id: id.into(),
         name: id.into(),
         arrangement,

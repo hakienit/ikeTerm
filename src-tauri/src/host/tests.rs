@@ -1656,7 +1656,7 @@ mod service {
         let desktop = rig.desktop();
         let _: RoleOk = desktop.call(Command::RoleSave(role("dev"))).unwrap();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": "{\"summary\":\"done\",\"findings\":[]}" }]).to_string();
-        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = desktop.call(Command::WorkflowSave(Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
         let ran = || {
             let start = WfRunStart { workflow: "wf-1".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
@@ -1688,7 +1688,7 @@ mod service {
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": { "branch": "b1" } }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
         let step = |id: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: script.clone() };
-        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new(), push: false };
+        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { condition: None, checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = desktop.call(Command::WorkflowSave(Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", vec![step("a")]), stage("s2", vec![step("b")])], builtin: None })).unwrap();
         let start = WfRunStart { workflow: "wf-1".into(), task: "fix it".into(), ticket: "IKE-9".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
         // a client that is not the Desktop cannot start a run, and nothing is made
@@ -4075,7 +4075,7 @@ mod service {
         assert!(c.hello.caps.iter().any(|x| x == CAP_WFRUN_ITEM), "the host lists the cap");
         let item = c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.to_string_lossy().into()), assignee_target: None })).unwrap().item;
         let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
-        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
         let start = |item: Option<&str>| WfRunStart { workflow: "wf-w".into(), task: "t".into(), ticket: "VIEC-1".into(), cwd: repo.to_string_lossy().into(), runtime: Some("fake".into()), item: item.map(String::from), ..Default::default() };
         let tasks_before = c.call::<TaskListOk>(Command::TaskList(TaskList::default())).unwrap().tasks.len();
@@ -4117,7 +4117,7 @@ mod service {
         let c = HostClient::connect(&d).unwrap();
         assert!(c.hello.caps.iter().any(|x| x == CAP_COLUMN_RULES), "the host lists the cap");
         let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
-        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
         let rule = |status: ItemStatus| ColumnRule {
             id: String::new(),
@@ -4340,6 +4340,7 @@ mod service {
     #[cfg(unix)]
     fn start_push_run(tasks: &super::super::tasks::Tasks, repo: &crate::git::review::tests::Repo) -> WorkflowRun {
         let stage = Stage {
+            condition: None,
             checks: Default::default(),
             id: "s1".into(),
             name: "Stage s1".into(),
@@ -4458,7 +4459,7 @@ mod service {
         std::fs::create_dir_all(&d).unwrap();
         let tasks = super::super::tasks::Tasks::new(super::super::store::Store::open(&d).unwrap(), log.clone(), host.clone());
         tasks.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
-        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: said("x") }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: said("x") }], fix_loop: None, gate: String::new(), push: false };
         tasks.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let rig = rig_serving(d.clone(), host, log, tasks.clone());
         let monitor = HostMonitor {
@@ -4757,7 +4758,7 @@ mod service {
         let dept = ok(raw.send_json(json!({ "cmd": "department.save", "args": { "version": 0, "name": "Eng", "lead": "dev", "repos": [] } })));
         let dept_id = dept["department"]["id"].as_str().unwrap().to_string();
         let script = json!([{ "event": "started" }, { "event": "hang" }]).to_string();
-        let stage = Stage { checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
         let flow = Workflow { id: "wf-c".into(), name: "C".into(), description: String::new(), stages: vec![stage], builtin: None };
         ok(raw.send_json(json!({ "cmd": "workflow.save", "args": serde_json::to_value(&flow).unwrap() })));
         ok(raw.send_json(json!({ "cmd": "workflow.save", "args": serde_json::to_value(Workflow { id: "wf-n".into(), name: "N".into(), ..flow.clone() }).unwrap() })));

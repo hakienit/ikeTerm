@@ -3445,7 +3445,7 @@ mod tests {
         let step = |id: &str, task: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: task.into() };
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
-        let stage = |id: &str, mode: StageMode, task: &str| Stage { checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new(), push: false };
+        let stage = |id: &str, mode: StageMode, task: &str| Stage { condition: None, checks: Default::default(), id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new(), push: false };
         let wf = Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", StageMode::Auto, &script), stage("s2", StageMode::Manual, "by hand")], builtin: None };
         let counts = core.framework_import(FrameworkImport { roles: vec![role("dev")], workflows: vec![wf.clone()] }).unwrap();
         assert_eq!((counts.roles, counts.workflows), (1, 1));

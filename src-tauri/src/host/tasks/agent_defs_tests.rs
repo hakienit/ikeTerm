@@ -70,7 +70,7 @@ fn role(r: &Rig, id: &str, instruction: &str) {
 
 /// A workflow of one manual step by `role`.
 fn flow(r: &Rig, id: &str, role: &str) -> Workflow {
-    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap()
 }
 
@@ -659,7 +659,7 @@ fn the_record_answer_lists_every_field_with_the_bound_flag_true_for_exactly_nine
 // ============================ AC19, AC20: the hash at upgrade ============================
 
 fn fixture() -> (Workflow, Vec<Role>) {
-    let stage = Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
     let w = Workflow { id: "wf-fix".into(), name: "Fix".into(), description: "d".into(), stages: vec![stage], builtin: None };
     let roles = vec![Role { id: "qa".into(), name: "QA".into(), instruction: "Check.".into(), ..Default::default() }, Role { id: "dev".into(), name: "Dev".into(), instruction: "Build.".into(), ..Default::default() }];
     (w, roles)
@@ -691,7 +691,7 @@ fn the_content_hash_of_a_rule_approved_before_this_step_is_byte_equal_with_no_re
     assert_eq!(map.keys().collect::<Vec<_>>(), ["dev"], "only a Role that has a record in force; the map is the one that was hashed");
     assert_eq!(map["dev"], live.limits);
     // the Role with no record adds nothing: a different workflow of qa only is as before
-    let only_qa = Workflow { id: "wf-qa".into(), stages: vec![Stage { steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: "t".into() }], ..w.stages[0].clone() }], ..w.clone() };
+    let only_qa = Workflow { id: "wf-qa".into(), stages: vec![Stage { condition: None, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: "t".into() }], ..w.stages[0].clone() }], ..w.clone() };
     let qa = vec![roles[0].clone()];
     assert_eq!(r.t.content_now(&only_qa, &qa).0, content_of(&only_qa, &qa, &BTreeMap::new()));
 }
@@ -701,6 +701,7 @@ fn the_content_hash_of_a_rule_approved_before_this_step_is_byte_equal_with_no_re
 fn every_option() -> Workflow {
     let step = |id: &str, role: &str, task: &str| WorkflowStep { id: id.into(), role: role.into(), task: task.into() };
     let build = Stage {
+        condition: None,
         id: "build".into(),
         name: "Xây dựng 🚀".into(),
         arrangement: Arrangement::Parallel,
@@ -712,6 +713,7 @@ fn every_option() -> Workflow {
         checks: vec!["lint".into(), "kiểm thử".into()],
     };
     let ship = Stage {
+        condition: None,
         id: "ship".into(),
         name: "Đẩy lên".into(),
         arrangement: Arrangement::Sequence,
@@ -1121,7 +1123,7 @@ fn a_terminated_record_outlives_its_role_as_a_tombstone_and_governs_any_role_tha
     assert!(e.message.contains("agent đã chấm dứt"), "{}", e.message);
     assert!(r.t.store.wf_role_get("dev").unwrap().is_none());
     // a Role that comes back by an import (no Role of that id exists, so it keeps its id) and by the store's own write is governed by the record
-    let wf = Workflow { id: "wf-b".into(), name: "B".into(), description: String::new(), stages: vec![Stage { checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "t".into() }], fix_loop: None, gate: String::new(), push: false }], builtin: None };
+    let wf = Workflow { id: "wf-b".into(), name: "B".into(), description: String::new(), stages: vec![Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "t".into() }], fix_loop: None, gate: String::new(), push: false }], builtin: None };
     let back = r.t.workflow_import(&WorkflowBundle { version: SCHEMA_VERSION, workflow: wf.clone(), roles: vec![ghost.clone()] }).unwrap();
     assert!(r.t.store.wf_role_get("dev").unwrap().is_some(), "it came back under the id");
     assert_eq!(save(&r, &AgentDefSave { version: tomb.version, ..req("dev") }).unwrap_err().code, ErrorCode::InvalidArgs, "agent_def.save refuses it");
@@ -1530,7 +1532,7 @@ fn tombstone(r: &Rig, id: &str) -> AgentDef {
 /// What a workflow made of `role` hashes to now, with the Role as it is in the store.
 fn hashed(r: &Rig, role: &str) -> (String, BTreeMap<String, AgentLimits>) {
     let w = Workflow { id: "wf-probe".into(), ..fixture().0 };
-    let w = Workflow { stages: vec![Stage { steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "t".into() }], ..w.stages[0].clone() }], ..w };
+    let w = Workflow { stages: vec![Stage { condition: None, steps: vec![WorkflowStep { id: "a".into(), role: role.into(), task: "t".into() }], ..w.stages[0].clone() }], ..w };
     let roles: Vec<Role> = r.t.store.wf_roles().unwrap().into_iter().filter(|x| x.id == role).collect();
     r.t.content_now(&w, &roles)
 }

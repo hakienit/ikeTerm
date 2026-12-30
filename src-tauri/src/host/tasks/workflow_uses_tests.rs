@@ -112,7 +112,7 @@ const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
 
 /// A workflow of one auto stage whose one step hangs, so a run from it stays going until it is cancelled.
 fn flow(r: &Rig, id: &str) {
-    let stage = Stage { checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: HANG.into() }], fix_loop: None, gate: String::new(), push: false };
+    let stage = Stage { condition: None, checks: Default::default(), id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: HANG.into() }], fix_loop: None, gate: String::new(), push: false };
     r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
 }
 

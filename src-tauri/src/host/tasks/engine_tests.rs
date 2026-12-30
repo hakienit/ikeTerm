@@ -55,6 +55,7 @@ const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
 
 fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)]) -> Stage {
     Stage {
+        condition: None,
         checks: Default::default(),
         id: id.into(),
         name: format!("Stage {id}"),
@@ -1074,6 +1075,50 @@ fn bundle(name: &str, role: &str) -> WorkflowBundle {
     let r = Role { id: role.into(), name: role.into(), instruction: "Ext role.".into(), ..Default::default() };
     let w = Workflow { id: "wf-x".into(), name: name.into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", role, "do it")])], builtin: None };
     WorkflowBundle { version: SCHEMA_VERSION, workflow: w, roles: vec![r] }
+}
+
+#[test]
+fn nothing_that_writes_a_stage_chain_takes_a_condition() {
+    let (t, _, d) = rig("no-condition");
+    let mut b = bundle("Cond", "ext-role");
+    b.workflow.stages.push(stage("s2", Arrangement::Sequence, &[("b", "ext-role", "after")]));
+    b.workflow.stages[1].condition = Some(Condition::Stage { stage: "s1".into(), is: StageIs::Ran });
+    let refused = |what: &str, e: ErrorBody| {
+        assert_eq!((e.code, e.message.contains("takes no condition") || e.message.contains("không nhận điều kiện")), (ErrorCode::InvalidArgs, true), "{what}: {e:?}");
+    };
+    refused("framework.import", t.framework_import(&FrameworkImport { roles: b.roles.clone(), workflows: vec![b.workflow.clone()] }).unwrap_err());
+    refused("workflow.import", t.workflow_import(&b).unwrap_err());
+    let install = ExtInstall { manifest: manifest("acme.cond", "1", "edit", &[], 1), bundles: vec![b.clone()], source: "/src/acme".into(), module: None };
+    refused("an extension", t.extension_install(&install).unwrap_err());
+    assert!(t.role_list().unwrap().iter().all(|r| r.id != "ext-role") && t.extension_list().unwrap().is_empty(), "a refused write leaves nothing");
+    t.role_save(&b.roles[0]).unwrap();
+    refused("workflow.save", t.workflow_save(&b.workflow).unwrap_err());
+    refused("workflow.put", t.workflow_put(&WorkflowPut { workflow: b.workflow.clone(), roles: vec![], seen: None }, None).unwrap_err());
+    assert!(t.workflow_list().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_record_or_a_snapshot_with_a_condition_that_breaks_a_rule_starts_nothing() {
+    let (t, _, d) = rig("bad-condition");
+    let fine = ok("fine", json!({}));
+    save(&t, "wf-c", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)]), stage("s2", Arrangement::Sequence, &[("b", "qa", &script(1, "failed", "no"))])]);
+    let failed = begin(&t, &d, "wf-c");
+    wait_for("the run to fail", || run_state(&t, &failed.id) == WfState::Failed);
+    // by hand, in both: the stage before it is told to look at the one after it
+    let bad = r#"{"fact":"stage","stage":"s2","is":"ran"}"#;
+    {
+        let c = t.store.conn_for_tests();
+        assert_eq!(c.execute("UPDATE wf_workflows SET json = json_set(json, '$.stages[0].condition', json(?1)) WHERE id = 'wf-c'", [bad]).unwrap(), 1);
+        assert_eq!(c.execute("UPDATE wf_runs SET snapshot = json_set(snapshot, '$.workflow.stages[0].condition', json(?1)) WHERE id = ?2", [bad, failed.id.as_str()]).unwrap(), 1);
+    }
+    let start = WfRunStart { workflow: "wf-c".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    for (what, said) in [("a start", t.wfrun_start(&start, "desktop").unwrap_err()), ("a resume", t.wfrun_resume(&failed.id, "desktop").unwrap_err())] {
+        assert_eq!(said.code, ErrorCode::InvalidArgs, "{what}: {said:?}");
+        assert!(said.message.contains("stage s1:") || said.message.contains("giai đoạn s1:"), "{what}: the stage is named: {said:?}");
+    }
+    assert_eq!(run_state(&t, &failed.id), WfState::Failed, "nothing was let go on");
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]

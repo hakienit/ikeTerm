@@ -499,7 +499,7 @@ mod tests {
 
     /// Saves (or changes) the workflow `id`, whose one step says `task`.
     fn flow(r: &Rig, id: &str, task: &str) {
-        let stage = Stage { checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: task.into() }], fix_loop: None, gate: String::new(), push: false };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: task.into() }], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: id.into(), name: "Col".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
     }
 

@@ -414,7 +414,7 @@ fn record_a_check_that_fails_is_fixed_and_passes_before_the_gate() {
     c.t.role_save(&Role { id: "rec".into(), name: "Recorded".into(), instruction: "You build.".into(), ..Default::default() }).unwrap();
     // a prompt with these words is held by the adapter of the checked rig
     let s = gated(looping(stage("s1", Arrangement::Sequence, &[("a", "rec", "an owner's own work")]), 1));
-    let s = Stage { checks: vec!["test".into()], fix_loop: Some(FixLoop { fixer: "fixer".into(), max: 1 }), ..s };
+    let s = Stage { condition: None, checks: vec!["test".into()], fix_loop: Some(FixLoop { fixer: "fixer".into(), max: 1 }), ..s };
     c.t.store.wf_apply(&[], &[Workflow { id: "wf".into(), name: "Flow wf".into(), description: String::new(), stages: vec![s], builtin: None }]).unwrap();
     c.codes.lock().unwrap().push_back(1);
     c.hold_fixer.store(true, Ordering::SeqCst);

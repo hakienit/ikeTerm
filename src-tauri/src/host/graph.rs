@@ -1,7 +1,7 @@
 //! Stages drawn as a graph and back, and what a graph must be to be saved (docs/v5-run-canvas-spec.md 12.3, 12.4). Pure
 //! code: no store, no command.
 
-use crate::host::workflow::validate_workflow;
+use crate::host::workflow::{conditions_ok, validate_stages};
 use crate::host_proto::*;
 use std::collections::{HashMap, HashSet};
 
@@ -11,7 +11,7 @@ const NOT_STAGES: &str = "this host takes a graph in the shape of stages only";
 /// fail and has no limit. A node id comes from ids alone (`<stage>:<step>`, or `<stage>:.<word>`; no id has `:` or `.`), so two
 /// conversions agree, and a stage renamed or moved keeps its nodes. A stage with no steps gives no node.
 pub fn graph_of(w: &Workflow) -> Graph {
-    let stages = w.stages.iter().map(|s| GraphStage { id: s.id.clone(), name: s.name.clone() }).collect();
+    let stages = w.stages.iter().map(|s| GraphStage { id: s.id.clone(), name: s.name.clone(), condition: s.condition.clone() }).collect();
     let mut g = Graph { id: w.id.clone(), name: w.name.clone(), description: w.description.clone(), stages, nodes: vec![], edges: vec![] };
     let mut last: Option<String> = None;
     for s in w.stages.iter().filter(|s| !s.steps.is_empty()) {
@@ -117,6 +117,7 @@ pub fn stages_of(g: &Graph) -> Result<Workflow, String> {
             gate: push.or(of(NodeKind::Approval)).and_then(|n| n.label.clone()).unwrap_or_default(),
             push: push.is_some(),
             checks: of(NodeKind::Check).map(|n| n.checks.clone()).unwrap_or_default(),
+            condition: stage.condition.clone(),
         });
     }
     Ok(Workflow { id: g.id.clone(), name: g.name.clone(), description: g.description.clone(), stages, builtin: None })
@@ -221,12 +222,14 @@ pub fn validate_graph(g: &Graph, role_exists: &dyn Fn(&str) -> bool) -> Result<(
     if graph_of(&w) != *g {
         return Err(NOT_STAGES.into());
     }
-    validate_workflow(&w, role_exists)
+    validate_stages(&w, role_exists)?;
+    conditions_ok(&w.stages)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::workflow::validate_workflow;
     use serde_json::{json, Value};
 
     const ANY: &dyn Fn(&str) -> bool = &|r| r != "ghost";
@@ -237,6 +240,7 @@ mod tests {
 
     fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str)]) -> Stage {
         Stage {
+            condition: None,
             id: id.into(),
             name: format!("Stage {id}"),
             arrangement,
@@ -354,7 +358,7 @@ mod tests {
 
     #[test]
     fn a_stage_with_no_step_gives_no_node_wherever_it_stands() {
-        let empty = |id: &str, mode| Stage { id: id.into(), name: format!("Stage {id}"), steps: vec![], ..with(mode, Arrangement::Parallel, &["fix", "checks", "gate", "push"]) };
+        let empty = |id: &str, mode| Stage { condition: None, id: id.into(), name: format!("Stage {id}"), steps: vec![], ..with(mode, Arrangement::Parallel, &["fix", "checks", "gate", "push"]) };
         let (one, two) = (stage("s", Arrangement::Sequence, &[("a", "dev")]), stage("t", Arrangement::Sequence, &[("b", "qa")]));
         for mode in [StageMode::Auto, StageMode::Manual] {
             let g = graph_of(&flow(vec![empty("x", mode), one.clone(), empty("y", mode), two.clone(), empty("z", mode)]));
@@ -533,5 +537,106 @@ mod tests {
             bad.pointer_mut(at).unwrap()["command"] = json!("x");
             assert!(serde_json::from_value::<Graph>(bad).is_err(), "{at}");
         }
+    }
+
+    /// AC5: each fact says what it names and nothing else.
+    #[test]
+    fn a_fact_of_a_condition_refuses_an_unknown_field_a_command_and_an_unknown_word() {
+        let facts = [
+            json!({ "fact": "stage", "stage": "a", "is": "ran" }),
+            json!({ "fact": "stage", "stage": "a", "is": "passed_over" }),
+            json!({ "fact": "findings", "stage": "a", "step": "s", "severity": "low", "is": "less_than", "n": 3 }),
+            json!({ "fact": "findings", "stage": "a", "severity": "blocker", "is": "at_least", "n": 1 }),
+            json!({ "fact": "check", "check": "test", "is": "passed" }),
+            json!({ "fact": "check", "check": "test", "is": "not_passed" }),
+        ];
+        let parses = |v: Value| serde_json::from_value::<Condition>(v).is_ok();
+        for fact in &facts {
+            let read: Condition = serde_json::from_value(fact.clone()).unwrap();
+            // as written, so a step is left out where there is none
+            assert_eq!(&serde_json::to_value(&read).unwrap(), fact);
+            for (key, value) in [("more", json!(1)), ("command", json!("true")), ("is", json!("perhaps"))] {
+                let mut bad = fact.clone();
+                bad[key] = value;
+                assert!(!parses(bad), "{key} in {fact}");
+            }
+        }
+        for bad in [json!({ "fact": "pushed", "stage": "a", "is": "ran" }), json!({ "fact": "findings", "stage": "a", "severity": "critical", "is": "at_least", "n": 1 })] {
+            assert!(!parses(bad.clone()), "{bad}");
+        }
+        // a stage with none writes no key, in either form, and a node takes none
+        let w = flow(vec![stage("a", Arrangement::Sequence, &[("s", "dev")])]);
+        let mut g = serde_json::to_value(graph_of(&w)).unwrap();
+        assert!(g["stages"][0].get("condition").is_none() && serde_json::to_value(&w).unwrap()["stages"][0].get("condition").is_none());
+        g["nodes"][0]["condition"] = facts[0].clone();
+        assert!(serde_json::from_value::<Graph>(g).is_err(), "a node takes a condition");
+    }
+
+    /// The stages `a`, the manual `m`, and `b` with the condition.
+    fn conditioned(condition: Condition) -> Workflow {
+        let hand = Stage { mode: StageMode::Manual, ..stage("m", Arrangement::Sequence, &[("h", "dev")]) };
+        let b = Stage { condition: Some(condition), ..stage("b", Arrangement::Sequence, &[("t", "qa")]) };
+        flow(vec![stage("a", Arrangement::Sequence, &[("s", "dev")]), hand, b])
+    }
+
+    fn findings(stage: &str, step: Option<&str>, n: u32) -> Condition {
+        Condition::Findings { stage: stage.into(), step: step.map(String::from), severity: FindingSeverity::High, is: CountIs::AtLeast, n }
+    }
+
+    fn ran(stage: &str) -> Condition {
+        Condition::Stage { stage: stage.into(), is: StageIs::Ran }
+    }
+
+    fn check(name: &str) -> Condition {
+        Condition::Check { check: name.into(), is: CheckIs::Passed }
+    }
+
+    #[test]
+    fn a_condition_stays_through_the_graph_and_a_stage_chain_takes_none() {
+        for c in [ran("a"), ran("m"), findings("a", None, 1), findings("a", Some("s"), 99), check("test")] {
+            let w = conditioned(c);
+            let g = graph_of(&w);
+            assert_eq!(validate_graph(&g, ANY), Ok(()), "{:?}", w.stages[2].condition);
+            assert_eq!(stages_of(&g).unwrap(), w);
+            let said = validate_workflow(&w, ANY).unwrap_err();
+            assert!(said.contains("takes no condition") || said.contains("không nhận điều kiện"), "{said}");
+        }
+    }
+
+    /// AC33 and AC35.
+    #[test]
+    fn a_stage_that_cannot_have_a_condition_and_a_condition_that_names_the_wrong_thing_are_refused() {
+        let refused = |what: &str, w: Workflow| {
+            let said = conditions_ok(&w.stages).expect_err(what);
+            assert!(said.starts_with("stage b:") || said.starts_with("giai đoạn b:"), "{what}: the stage is named: {said}");
+            assert!(validate_graph(&graph_of(&w), ANY).is_err(), "{what}");
+        };
+        let changed = |f: &dyn Fn(&mut Stage)| {
+            let mut w = conditioned(ran("a"));
+            f(&mut w.stages[2]);
+            w
+        };
+        refused("an approval", changed(&|s| s.gate = "OK?".into()));
+        refused("a push", changed(&|s| s.push = true));
+        refused("by hand", changed(&|s| s.mode = StageMode::Manual));
+        refused("a required check", changed(&|s| s.checks = vec!["test".into()]));
+        for (what, c) in [
+            ("itself", ran("b")),
+            ("no such stage", ran("z")),
+            ("findings of itself", findings("b", None, 1)),
+            ("no such step", findings("a", Some("t"), 1)),
+            ("findings of a manual stage", findings("m", None, 1)),
+            ("none", findings("a", None, 0)),
+            ("too many", findings("a", None, 100)),
+            ("no name", check("")),
+            ("a space before", check(" test")),
+            ("a long name", check(&"x".repeat(41))),
+            ("two lines", check("a\nb")),
+        ] {
+            refused(what, conditioned(c));
+        }
+        let mut later = conditioned(ran("a"));
+        later.stages.swap(0, 2);
+        refused("a later stage", later);
     }
 }
