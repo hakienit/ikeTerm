@@ -618,3 +618,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Comparing two runs (2026-12-30)
 
 `2026-12-30-run-compare.html`: V5-8 (IKE-494, `docs/v5-run-canvas-spec.md`, section 15). One table of two runs of one workflow, a row per node, the numbers of each run and no text of an agent: differences, a changed workflow, a running run, unknown figures, the choice of the other run, more than 200 runs, nothing to compare with, loading, errors, old hosts, about 60 nodes and 320 px. A state is picked on the page or by `#state` / `#state:narrow`. Status: Draft.
+
+## Stage condition (2026-12-30)
+
+`2026-12-30-stage-condition.html`: V5-6 (IKE-504, `docs/v5-run-canvas-spec.md`, section 16). The stage editor's "Điều kiện chạy" with each fact, a stage that takes none, the first stage, a condition left over, a host without the cap, more than 200 nodes, the question at "Lưu lên host", the sentences of a Claude tab and of the hand-over; and the run's pages: the passed-over stage in the diagram and the list, the panel with what was read, the line at an approval; 320 px. A state is picked on the page or by `#state` / `#state:narrow`. Status: Draft; no wait for layout approval, the design system is the gate.

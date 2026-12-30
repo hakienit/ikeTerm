@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điều kiện của giai đoạn (V5-6)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+/* the dark tokens of src/index.css */
+:root{color-scheme:dark;--background:#0e0e13;--foreground:#ececf1;--card:#17171e;--muted:#202029;--muted-fg:#9a9aa8;--primary:oklch(0.58 0.2 277);--border:oklch(1 0 0 / 9%);--input:oklch(1 0 0 / 13%);--ring:oklch(0.64 0.17 277);--waiting:#f5a524;--busy:#3ecf8e;--error:#f87171;--radius:0.625rem}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
+header.doc{padding:12px 16px;border-bottom:1px solid var(--border);display:grid;gap:8px}header.doc h1{margin:0;font-size:15px}
+.note{margin:0;color:var(--muted-fg);font-size:12px;max-width:900px}
+fieldset{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;border:0}legend{font-size:12px;color:var(--muted-fg);padding:0 0 4px}
+fieldset label{padding:2px 10px;border:1px solid var(--border);border-radius:calc(var(--radius) * 0.8);font-size:12px;cursor:pointer}
+fieldset input{position:absolute;opacity:0;pointer-events:none}
+fieldset label:has(:checked){background:var(--muted);border-color:var(--input)}
+fieldset label:has(:focus-visible),button:focus-visible,select:focus-visible,input:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent)}
+main{padding:16px}
+.page{display:grid;gap:10px;min-width:0;max-width:760px;grid-template-columns:minmax(0,1fr);font-size:12px}
+main.narrow .page{width:320px;max-width:100%;outline:1px dashed var(--border);outline-offset:4px}
+.card{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--border);border-radius:calc(var(--radius) * 1.4);background:var(--card)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.grow{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+h2{margin:0;font-size:13px}h3{margin:0;font-size:13px;overflow-wrap:anywhere}
+button{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 10px;border:1px solid var(--input);border-radius:min(calc(var(--radius) * 0.8),10px);background:color-mix(in oklch,var(--input) 30%,transparent);color:inherit;font:500 12px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer}
+button:hover{background:color-mix(in oklch,var(--input) 50%,transparent)}button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--primary);border-color:transparent}
+select,input[type=number],input[type=text]{height:28px;min-width:0;max-width:100%;padding:0 8px;border:1px solid var(--input);border-radius:var(--radius);background:color-mix(in oklch,var(--input) 30%,transparent);color:inherit;font:inherit;font-size:12px}
+input[type=number]{width:64px}input[type=text]{font-family:ui-monospace,monospace;width:12rem}
+.seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border:1px solid var(--border);border-radius:var(--radius)}.seg button{border-color:transparent;background:transparent}.seg button[aria-pressed=true]{background:var(--muted);border-color:var(--input)}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 10px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.busy{background:color-mix(in srgb,var(--busy) 15%,transparent);color:var(--busy)}.badge.outline{border-color:var(--border)}.badge.waiting{background:color-mix(in srgb,var(--waiting) 15%,transparent);color:var(--waiting)}
+.alert{padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);overflow-wrap:anywhere}
+.alert.warn{border-color:color-mix(in srgb,var(--waiting) 45%,transparent);background:color-mix(in srgb,var(--waiting) 8%,transparent)}
+.alert.err{border-color:color-mix(in srgb,var(--error) 40%,transparent);background:color-mix(in srgb,var(--error) 8%,transparent);color:var(--error)}
+.muted{color:var(--muted-fg);margin:0;overflow-wrap:anywhere}
+.cond{display:grid;gap:6px;min-width:0}
+.node{display:grid;gap:4px;justify-items:start;width:220px;max-width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:calc(var(--radius) * 1.4);background:var(--card)}
+.node.off{color:var(--muted-fg)}.node.open{border-color:var(--ring);box-shadow:0 0 0 2px color-mix(in oklch,var(--ring) 40%,transparent)}
+.stage{display:grid;gap:8px;justify-items:center;padding:10px;border:1px dashed var(--border);border-radius:var(--radius)}.stage>b{justify-self:start}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:0}dt{color:var(--muted-fg)}dd{margin:0;overflow-wrap:anywhere}
+ul{margin:0;padding-left:18px}li{overflow-wrap:anywhere}li.warn{color:var(--waiting)}
+</style>
+
+<header class="doc">
+  <h1>Điều kiện của giai đoạn (V5-6)</h1>
+  <p class="note">Bản nháp theo mục 16 của <code>docs/v5-run-canvas-spec.md</code>. Dữ liệu tự đặt. Chọn trạng thái; địa chỉ <code>#trạng-thái</code> hoặc <code>#trạng-thái:narrow</code> mở thẳng một trạng thái.</p>
+  <fieldset id="states"><legend>Trạng thái</legend></fieldset>
+  <fieldset id="widths"><legend>Bề rộng</legend></fieldset>
+  <p class="note" id="why"></p>
+</header>
+<main><div class="page" id="page"></div></main>
+
+<script>
+const seg = (label, items, on) => `<div class="row"><span class="muted">${label}</span><span class="seg" role="group" aria-label="${label}">${items.map(t => `<button aria-pressed="${t === on}">${t}</button>`).join("")}</span></div>`;
+const select = (label, options) => `<select aria-label="${label}">${options.map(o => `<option>${o}</option>`).join("")}</select>`;
+const stageHead = (n, name, extra = "") => `<div class="row"><span class="badge outline">${n}</span><b class="grow">${name}</b>${extra}</div>`;
+const CHOICE = ["Luôn chạy", "Chỉ chạy khi…"];
+const FACTS = ["Giai đoạn trước", "Số lỗi agent báo", "Kiểm tra"];
+const LEVELS = ["chặn", "cao trở lên", "vừa trở lên", "mọi mức"];
+const card = (n, name, body, extra = "") => `<section class="card" aria-label="Giai đoạn ${n}">${stageHead(n, name, extra)}${body}</section>`;
+const cond = body => `<div class="cond" role="group" aria-label="Điều kiện chạy" tabindex="-1">${body}</div>`;
+const on = () => seg("Điều kiện chạy", CHOICE, CHOICE[1]);
+const facts = (...first) => select("Xét theo", [...first, ...FACTS.filter(f => !first.includes(f))]);
+const AGENT = `<p class="muted">Số lỗi và mức là do agent tự báo.</p>`;
+const FIXED = `<p class="muted">Vòng sửa chỉ xong khi hết lỗi chặn và cao, nên con số này luôn là 0.</p>`;
+const ALWAYS = `<p class="muted">Giai đoạn có duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc thì luôn chạy.</p>`;
+const findings = (level, where = ["Rà soát", "Rà soát › Rà soát A", "Kế hoạch"]) =>
+  `<div class="row">${facts(FACTS[1])}${select("Đếm lỗi ở", where)}${select("Mức lỗi", [level, ...LEVELS.filter(l => l !== level)])}${select("So với", ["có ít nhất", "ít hơn"])}<input type="number" min="1" max="99" value="1" aria-label="Số lỗi"></div>`;
+const held = (text, note = "") => `<div class="row"><span class="grow">${text}</span><button>Bỏ điều kiện</button></div>${note}`;
+const problem = list => `<div class="alert err" role="alert"><ul>${list.map(t => `<li>${t}</li>`).join("")}</ul></div>`;
+const hostLine = (text, off) => `<div class="row"><span class="grow muted">${text}</span><button${off ? " disabled" : ""}>Lưu lên host</button></div>`;
+
+// the run's pages
+const node = (name, [state, tone], meta = "", cls = "") => `<div class="node ${cls}"><b>${name}</b><span class="badge ${tone}">${state}</span>${meta ? `<span class="muted">${meta}</span>` : ""}</div>`;
+const panel = (name, state, sentence, verdict, read = "", reason = "") => `<section class="card" aria-label="Khung của nút ${name}"><div class="row"><h3 class="grow">${name}</h3><span class="badge ${state[1]}">${state[0]}</span></div>${reason ? `<p class="muted">${reason}</p>` : ""}
+  <div class="cond"><b>Điều kiện</b><span>${sentence}</span><span>${verdict}</span>${read ? `<span class="muted">Đã đọc: ${read}</span>` : ""}</div></section>`;
+const SENTENCE = "Chỉ chạy khi Rà soát có ít nhất 1 lỗi do agent báo (cao trở lên).";
+const SKIPPED = ["Đã bỏ qua", "outline"], DONE = ["Xong", "busy"];
+
+const STATES = {
+  off: ["Luôn chạy", "Mặc định. Host trên máy này có khả năng xét điều kiện.", () => card(2, "Sửa theo rà soát", cond(seg("Điều kiện chạy", CHOICE, CHOICE[0])))],
+  stage: ["Theo giai đoạn", "", () => card(3, "Tài liệu", cond(on() + `<div class="row">${facts(FACTS[0])}${select("Giai đoạn được hỏi", ["Sửa theo rà soát", "Rà soát", "Kế hoạch"])}${select("Đã chạy hay bỏ qua", ["đã chạy", "đã bị bỏ qua"])}</div>`))],
+  findings: ["Theo số lỗi", "Cả giai đoạn hoặc một bước của nó.", () => card(3, "Tài liệu", cond(on() + findings("mọi mức") + AGENT))],
+  fixloop: ["Vòng sửa", "Giai đoạn được hỏi có vòng sửa và mức là chặn hoặc cao.", () => card(3, "Tài liệu", cond(on() + findings("cao trở lên") + AGENT + FIXED))],
+  check: ["Theo kiểm tra", "Gõ tên, hoặc chọn một tên đã có trong các danh sách.", () => card(3, "Tài liệu", cond(on() + `<div class="row">${facts(FACTS[2])}<input type="text" value="lint" aria-label="Tên kiểm tra được hỏi">${select("Đạt hay chưa", ["đang đạt", "chưa đạt"])}</div><div class="row"><button>+ test</button><button>+ typecheck</button></div>`))],
+  first: ["Giai đoạn đầu", "Không có giai đoạn nào đứng trước để gọi tên: chỉ còn kiểm tra.", () => card(1, "Kế hoạch", cond(on() + `<div class="row">${select("Xét theo", [FACTS[2]])}<input type="text" value="" placeholder="Tên kiểm tra" aria-label="Tên kiểm tra được hỏi">${select("Đạt hay chưa", ["đang đạt", "chưa đạt"])}</div><p class="muted">Chưa có giai đoạn nào đứng trước để xét.</p>`)) + problem(["Giai đoạn có điều kiện kiểm tra chưa có tên hợp lệ: Kế hoạch"])],
+  never: ["Không đặt được", "Duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc: không có ô chọn.", () => card(4, "Giao", `<div class="row"><span class="muted">Dừng duyệt sau giai đoạn</span><input type="text" value="Duyệt bản dựng" aria-label="Gate"></div>` + cond(ALWAYS))],
+  had: ["Có điều kiện từ trước", "Thêm duyệt vào giai đoạn đã có điều kiện: giữ lại, gỡ được, và chưa lưu được quy trình.", () => card(4, "Giao", cond(ALWAYS + held(SENTENCE))) + problem(["Giai đoạn có duyệt, đẩy, chờ người hoặc kiểm tra bắt buộc thì không đặt được điều kiện: Giao"])],
+  moved: ["Giai đoạn đã đổi chỗ", "Không tự sửa: nói ra và chờ người sửa.", () => card(2, "Tài liệu", cond(on() + findings("mọi mức", ["?"]) + AGENT)) + problem(["Giai đoạn có điều kiện gọi tới giai đoạn không còn đứng trước: Tài liệu"])],
+  oldhost: ["Host cũ", "Host không nhận điều kiện: giai đoạn không có điều kiện thì không thấy ô nào; điều kiện cũ còn gỡ được.", () => card(3, "Tài liệu", cond(held(SENTENCE, `<p class="muted">Host trên máy này chưa xét được điều kiện của giai đoạn.</p>`))) + hostLine("Host này chưa nhận quy trình từ trình sửa. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.", false).replace("<button>Lưu lên host</button>", "")],
+  nocount: ["Không đếm được nút", "Lệnh đếm chưa có hoặc bản nháp chưa đọc được: không nói con số nào.", () => card(3, "Tài liệu", cond(on() + findings("mọi mức") + AGENT)) + hostLine("Bản trên máy này khác bản này.", false)],
+  many: ["201 nút", "", () => `<div class="alert err" role="alert">Quy trình có 201 nút. Điều kiện chỉ dùng được khi có tối đa 200 nút.</div>` + hostLine("Bản trên máy này khác bản này.", true)],
+  graphfull: ["Sơ đồ quá lớn", "Bản trên host đã là sơ đồ, quy trình không còn điều kiện.", () => `<div class="alert err" role="alert">Quy trình có 201 nút. Trên host quy trình này là sơ đồ, chỉ lưu được tối đa 200 nút.</div>` + hostLine("Bản trên máy này khác bản này.", true)],
+  ask: ["Hỏi khi lưu lên host", "Câu đầu chỉ hiện khi bản trên host chưa phải sơ đồ.", () => `<div class="card" role="dialog" aria-labelledby="ask"><h2 id="ask">Lưu Giao tính năng lên máy này?</h2><ul>
+      <li class="warn">Quy trình này sẽ không hiện trên bản ikeTerm cũ, và quy tắc đã duyệt cho nó phải duyệt lại.</li>
+      <li class="warn">Giai đoạn chờ người không giữ cách sắp xếp và vòng sửa: host không dùng tới.</li><li>Sửa giai đoạn: Tài liệu.</li></ul>
+      <p class="muted">Quy tắc tự động đang dùng quy trình này phải được duyệt lại. Lần chạy đang đi giữ bản cũ.</p><div class="row" style="justify-content:flex-end"><button>Hủy</button><button class="primary">Lưu lên host</button></div></div>`],
+  elsewhere: ["Tab Claude, chuyển giao", "Câu trong hộp Chạy quy trình, và câu sau lần chuyển Framework đầu tiên.", () => `<div class="alert warn">Tab Claude không xét điều kiện của giai đoạn. Muốn giai đoạn tự bỏ qua, hãy chạy trên host.</div><div class="alert">Chưa chuyển sang host vì có điều kiện: Giao tính năng. Dùng "Lưu lên host" ở từng quy trình.</div>`],
+  diagram: ["Sơ đồ: đã bỏ qua", "Nút của giai đoạn bị bỏ qua vì điều kiện.", () => `<div class="stage"><b>Rà soát</b>${node("Rà soát A", DONE, "1 phút 12 giây")}</div><div class="stage"><b>Sửa theo rà soát</b>${node("Giao diện", SKIPPED, "Điều kiện không đúng.", "off open")}</div><div class="stage"><b>Giao</b>${node("Duyệt bản dựng", ["Chờ bạn", "waiting"])}</div>`],
+  panelfalse: ["Khung: không đúng", "Khung chi tiết của một bước trong sơ đồ.", () => panel("Giao diện", SKIPPED, SENTENCE, "Không đúng", "0 lỗi, agent tự báo", "Điều kiện không đúng.")],
+  paneltrue: ["Khung: đúng", "Khung chi tiết của một bước trong sơ đồ.", () => panel("Tài liệu", DONE, "Chỉ chạy khi kiểm tra lint chưa đạt.", "Đúng", "mã đã đổi từ lần kiểm tra trước")],
+  panelmissing: ["Khung: không có số liệu", "Thiếu số liệu thì giai đoạn vẫn chạy.", () => panel("Giao diện", DONE, SENTENCE, "Không có số liệu để xét (có bước không trả lời), nên giai đoạn vẫn chạy.")],
+  panelpending: ["Khung: chưa xét", "Khung chi tiết của một bước trong sơ đồ.", () => panel("Giao diện", ["Chưa tới", "outline"], SENTENCE, "Chưa xét")],
+  approval: ["Khi duyệt", "AC69. Ở danh sách, khung của sơ đồ, hộp duyệt push và Lượt giao.", () => `<div class="alert warn"><div class="row"><span class="grow">Giai đoạn này cần bạn duyệt trước khi đi tiếp: <b>Duyệt bản dựng</b><br><span class="muted">Đã bỏ qua: Sửa theo rà soát (điều kiện không đúng)</span></span><button>Từ chối</button><button class="primary">Duyệt</button></div></div>`],
+  list: ["Danh sách", "Khung chi tiết của một bước trong sơ đồ.", () => `<div class="card">${stageHead(2, "Sửa theo rà soát", `<span class="badge outline">Đã bỏ qua (điều kiện không đúng)</span>`)}</div>`],
+};
+const WIDTHS = { wide: "Cả bề rộng", narrow: "Khung 320 px" };
+
+const radios = (box, name, entries) => box.insertAdjacentHTML("beforeend", entries.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}">${t}</label>`).join(""));
+radios(document.getElementById("states"), "state", Object.entries(STATES).map(([k, v]) => [k, v[0]]));
+radios(document.getElementById("widths"), "width", Object.entries(WIDTHS));
+
+function draw() {
+  const [s, w] = decodeURIComponent(location.hash.slice(1)).split(":");
+  const state = STATES[s] ? s : "off", width = w === "narrow" ? "narrow" : "wide";
+  document.querySelector(`[name=state][value=${state}]`).checked = true;
+  document.querySelector(`[name=width][value=${width}]`).checked = true;
+  document.querySelector("main").className = width;
+  document.getElementById("why").textContent = STATES[state][1];
+  document.getElementById("page").innerHTML = STATES[state][2]();
+}
+const go = (state, width = document.querySelector("[name=width]:checked").value) => (location.hash = width === "narrow" ? `${state}:narrow` : state);
+document.querySelector("header").addEventListener("change", () => go(document.querySelector("[name=state]:checked").value));
+// the choice and "Bỏ điều kiện" work, so that where the focus goes can be tried
+document.getElementById("page").addEventListener("click", e => {
+  const t = e.target.closest("button")?.textContent;
+  const to = t === "Chỉ chạy khi…" ? "stage" : t === "Luôn chạy" || t === "Bỏ điều kiện" ? "off" : null;
+  if (!to) return;
+  go(to);
+  setTimeout(() => document.querySelector("#page [aria-pressed=true]")?.focus());
+});
+addEventListener("hashchange", draw);
+draw();
+</script>
+</html>
