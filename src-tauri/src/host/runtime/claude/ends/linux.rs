@@ -4,6 +4,8 @@
 use crate::host::runtime::Gone;
 use std::process::{Child, Command};
 
+pub(super) use super::own::*;
+
 pub(super) fn spawn(mut cmd: Command) -> std::io::Result<Child> {
     use std::os::unix::process::CommandExt;
     // SAFETY: only async-signal-safe calls between fork and exec.

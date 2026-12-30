@@ -4152,3 +4152,27 @@ fn the_rewrite_of_the_store_begins_after_the_host_listens() {
     // the doc comment of the next function is the end of this text: the calls are what is looked for
     assert!(!reconcile.contains(".scrub(") && !reconcile.contains(".rewrite_"));
 }
+
+/// The loop that accepts connections never waits for the store.
+#[test]
+fn a_host_answers_a_first_hello_while_its_store_is_held() {
+    use crate::host::client::HostClient;
+    use crate::host::lifecycle::{start, HostOptions};
+    // a short folder name: a Unix socket path may not be long
+    let d = std::env::temp_dir().join(format!("ikh-held-{}", std::process::id() % 100000));
+    let _ = std::fs::remove_dir_all(&d);
+    crate::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
+    let mut o = HostOptions::new(&d);
+    o.idle = Duration::from_secs(60);
+    let rt = start(o).unwrap();
+    let t = rt.tasks().unwrap();
+    let held = t.store.conn_for_tests();
+    // longer than the loop waits between two looks at what goes on
+    std::thread::sleep(Duration::from_millis(600));
+    let answered = HostClient::connect_within(&d, Duration::from_secs(30)).map(drop);
+    drop(held);
+    assert!(answered.is_ok(), "no answer while the store was held: {answered:?}");
+    rt.stop();
+    rt.wait();
+    let _ = std::fs::remove_dir_all(&d);
+}

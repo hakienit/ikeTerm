@@ -781,12 +781,11 @@ enum Msg {
 /// The run, on its own thread: starts the process, feeds it the prompt, reads what it says, and ends the run exactly as it ended.
 #[allow(clippy::too_many_arguments)]
 fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timing, state_dir: Option<PathBuf>, sink: Arc<dyn RunSink>, cancelled: Arc<AtomicBool>, mut agent: ends::Agent, kept: Arc<Kept>) {
-    let pid = agent.number();
     if let Some(dir) = &state_dir {
         let _ = std::fs::create_dir_all(dir);
         crate::host::owner_only::dir(dir);
         #[cfg(unix)]
-        crate::host::command_run::write_run_note(&note_path(dir, &execution), pid, &execution);
+        crate::host::command_run::write_run_note(&note_path(dir, &execution), agent.number(), &execution);
     }
     let prompt = spec.stdin;
     if let Some(mut stdin) = agent.child().stdin.take() {
@@ -892,7 +891,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
                 // What the process started and left (a child that ignores an interrupt, a server a tool began) goes with it: the group is ended.
                 // At once, while its number cannot be anyone else's yet. Windows has `taskkill /T` for a stop, and the job object for a dead host.
                 #[cfg(unix)]
-                stop_step(pid, 2);
+                agent.stop(2);
             }
         }
         if exit.is_some() && eof {
@@ -916,17 +915,17 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
                 }
                 if stopping != Stopping::No {
                     stop_started = Instant::now();
-                    stop_step(pid, 0);
+                    agent.stop(0);
                 }
             } else if stop_started.elapsed() > timing.step * (step as u32 + 1) && step < 2 {
                 step += 1;
-                stop_step(pid, step);
+                agent.stop(step);
             }
         }
     }
     if exit.is_none() {
-        stop_step(pid, 2);
-        exit = agent.child().wait().ok().map(|s| s.code());
+        agent.stop(2);
+        exit = agent.wait();
     }
     if let Some(dir) = &state_dir {
         let _ = std::fs::remove_file(note_path(dir, &execution));

@@ -12,6 +12,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
+pub(super) use super::own::*;
+
 /// The job `spawn` made for a process, until the run takes it. The number is nobody else's while the process's handle is open.
 static MADE: Mutex<Vec<(u32, Job)>> = Mutex::new(Vec::new());
 /// Jobs of runs that are over with processes still in them. Closing one would end those, so each is kept until it is empty, or the host ends.

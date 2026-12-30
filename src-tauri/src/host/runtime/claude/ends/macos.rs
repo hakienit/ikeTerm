@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+pub(super) use super::own::*;
+
 /// How often a running agent is looked at.
 const LOOK: Duration = Duration::from_secs(2);
 /// How long one list serves those looks, of every followed run.

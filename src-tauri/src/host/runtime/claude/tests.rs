@@ -922,6 +922,14 @@ mod process {
         Timing { exit_grace: Duration::from_millis(600), step: Duration::from_millis(500) }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_wait_for_a_run_waits_and_says_how_it_ended() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 0.3; exit 3"]);
+        assert_eq!(ends::start(cmd, false).unwrap().wait(), Some(Some(3)));
+    }
+
     /// A look takes a `ps`: while one goes on, the other runs' ends are put away.
     #[cfg(unix)]
     #[test]
