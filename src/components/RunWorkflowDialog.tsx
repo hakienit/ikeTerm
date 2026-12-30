@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { bindingFor, newId, workflowProblems, type Framework } from "@/lib/framework";
 import { visibleCommand } from "@/lib/checks";
 import { requiredChecks } from "@/lib/workflows";
+import { hasRetry } from "@/lib/retry";
 import { hasCondition } from "@/lib/workflowPut";
 import { briefPrompt, manualPrompt, newJob, stagePrompt, type Job } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
@@ -449,6 +450,11 @@ function Form({ target, repos, claudeTabs, onClose, onRun, framework, onFetchTic
           {own && ownPicked && hasCondition(ownPicked) && (
             <Card tone="warning" role="note" className="rounded-lg px-2 py-1 text-xs text-state-waiting">
               {tr("Tab Claude không xét điều kiện của giai đoạn. Muốn giai đoạn tự bỏ qua, hãy chạy trên host.")}
+            </Card>
+          )}
+          {own && ownPicked && hasRetry(ownPicked) && (
+            <Card tone="warning" role="note" className="rounded-lg px-2 py-1 text-xs text-state-waiting">
+              {tr("Tab Claude không tự thử lại bước hỏng. Muốn tự thử lại, hãy chạy trên host.")}
             </Card>
           )}
         </Step>

@@ -4,11 +4,13 @@ import type { Tr } from "./automaticStop.ts";
 import { gateOfError } from "./checks.ts";
 import { MAX_GRAPH_NODES } from "./condition.ts";
 import { nameProblems, workflowProblems, type FrameworkWorkflow, type Role } from "./framework.ts";
+import { hasRetry } from "./retry.ts";
 import { visible } from "./transcript.ts";
 import { hostImport, rolesOf, type HostWorkflow } from "./workflows.ts";
 
-/** Whether a put of this workflow, or the host's copy of it, is a graph: it has a condition, or the host holds it as one already (16.8). */
 export const hasCondition = (w: Pick<FrameworkWorkflow, "stages">): boolean => w.stages.some((s) => s.condition);
+/** Whether this workflow can only be a graph on a host: it has a condition or a retry policy (16.8, 17.1). */
+export const needsGraph = (w: Pick<FrameworkWorkflow, "stages">): boolean => hasCondition(w) || hasRetry(w);
 
 /** What the host's graph does not keep of a manual stage, and the engine never used (12.4). */
 const flat = (s: FrameworkWorkflow["stages"][number]) => (s.mode === "manual" ? { ...s, arrangement: "sequence" as const, fixLoop: null } : s);
@@ -63,7 +65,7 @@ export type WorkflowChanges = {
 export function putChanges(mine: FrameworkWorkflow, theirs?: FrameworkWorkflow, graph = false): WorkflowChanges {
   const now = sendable(mine, graph);
   const was = theirs && sendable(theirs, graph);
-  const writesGraph = graph || hasCondition(mine);
+  const writesGraph = graph || needsGraph(mine);
   const flattened = writesGraph && mine.stages.some((s) => s.mode === "manual" && (s.arrangement === "parallel" || s.fixLoop));
   const old = new Map((was?.stages ?? []).map((s) => [s.id, s]));
   const both = now.stages.filter((s) => old.has(s.id));
@@ -100,7 +102,12 @@ export function fillLook(answer: unknown): HostWorkflow {
   const a = (answer && typeof answer === "object" ? answer : {}) as Partial<HostWorkflow>;
   const roles = Array.isArray(a.roles) ? a.roles : [];
   const stageChecks = a.stageChecks === true;
-  const caps = { stageChecks, ...(a.conditions === true && { conditions: true }), ...(a.graph === true && { graph: true }) };
+  const caps = {
+    stageChecks,
+    ...(a.conditions === true && { conditions: true }),
+    ...(a.retries === true && { retries: true }),
+    ...(a.graph === true && { graph: true }),
+  };
   if (a.state === "absent") return { state: "absent", roles, ...caps };
   if (a.state !== "there" || !a.workflow || !Array.isArray(a.workflow.stages)) return { state: "unreadable", roles, ...caps };
   return { state: "there", workflow: a.workflow, roles, ...caps, ...(typeof a.extension === "string" && { extension: a.extension }) };
@@ -149,21 +156,28 @@ export type HostLine = { key?: string; params?: Record<string, string>; error?: 
 
 /** The sentence for a graph the host would not take: at most 200 nodes, and a workflow that is a graph there stays one. */
 export function tooBig(mine: Pick<FrameworkWorkflow, "stages">, graph: boolean | undefined, nodes: number | undefined): string | undefined {
-  if (nodes === undefined || nodes <= MAX_GRAPH_NODES || (!graph && !hasCondition(mine))) return undefined;
-  return hasCondition(mine)
-    ? "Quy trình có {n} nút. Điều kiện chỉ dùng được khi có tối đa 200 nút."
+  if (nodes === undefined || nodes <= MAX_GRAPH_NODES || (!graph && !needsGraph(mine))) return undefined;
+  if (hasCondition(mine)) return "Quy trình có {n} nút. Điều kiện chỉ dùng được khi có tối đa 200 nút.";
+  return hasRetry(mine)
+    ? "Quy trình có {n} nút. Tự thử lại chỉ dùng được khi có tối đa 200 nút."
     : "Quy trình có {n} nút. Trên host quy trình này là sơ đồ, chỉ lưu được tối đa 200 nút.";
 }
 
-/** Why a condition cannot be edited with this machine's host, as the sentence under a stage; undefined: the host takes conditions. */
-export function noConditions(read: HostLook): string | undefined {
-  const old = "Host trên máy này chưa xét được điều kiện của giai đoạn.";
+const CANNOT_RETRY = "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng.";
+
+/** Why this machine's host does not offer what the cap stands for; undefined: it does. */
+function offBecause(read: HostLook, cap: "conditions" | "retries", old: string): string | undefined {
   if (!read) return "Đang đọc…";
-  if ("look" in read) return read.look.conditions ? undefined : old;
+  if ("look" in read) return read.look[cap] ? undefined : old;
   const gate = gateOfError(read.code);
   if (gate === "old") return old;
   return gate === "down" ? "Host chưa sẵn sàng." : "Chưa đọc được host trên máy này.";
 }
+
+/** Why a condition cannot be edited with this machine's host, as the sentence under a stage; undefined: the host takes conditions. */
+export const noConditions = (read: HostLook): string | undefined => offBecause(read, "conditions", "Host trên máy này chưa xét được điều kiện của giai đoạn.");
+/** The same for a retry policy (17.9). */
+export const noRetries = (read: HostLook): string | undefined => offBecause(read, "retries", CANNOT_RETRY);
 
 /** `nodes`: how many the graph of `mine` would have (`workflow_nodes`); absent: not known. */
 export function hostLine(read: HostLook, mine: FrameworkWorkflow, unsaved: boolean, roles: Pick<Role, "id" | "name">[], nodes?: number): HostLine {
@@ -183,12 +197,14 @@ export function hostLine(read: HostLook, mine: FrameworkWorkflow, unsaved: boole
     if (gate === "old") return old;
     return gate === "down" ? down : { error: read.message, put: false, retry: true };
   }
-  const { state, workflow, extension, stageChecks, conditions, graph } = read.look;
+  const { state, workflow, extension, stageChecks, conditions, retries, graph } = read.look;
   // a host that takes no stage checks or no conditions would refuse the put: to this workflow it is an older host
   const takes = (!!stageChecks || !mine.stages.some((s) => s.checks?.length)) && (!!conditions || !hasCondition(mine));
   const big = tooBig(mine, graph, nodes);
   const offer = (key: string): HostLine => {
     if (!takes) return old;
+    // not always an older host: one that cannot confirm that the old programs ended offers no retry either (17.5)
+    if (!retries && hasRetry(mine)) return say(CANNOT_RETRY);
     const blocked = why ?? big;
     return { ...say(key, blocked && blocked === big ? { n: String(nodes) } : undefined), put: true, ...(blocked && { blocked }) };
   };

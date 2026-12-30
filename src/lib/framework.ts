@@ -1,3 +1,4 @@
+import { retryProblem, type Retry } from "./retry.ts";
 import { conditionProblem, type Condition } from "./condition.ts";
 import type { GateRule } from "./gates.ts";
 import { stageChecksOk } from "./checks.ts";
@@ -37,7 +38,8 @@ export type Role = {
   builtin?: boolean;
 };
 
-export type Step = { id: string; role: string; task: string };
+/** `retry`: the step runs again by itself after it failed (section 17 of the canvas spec). */
+export type Step = { id: string; role: string; task: string; retry?: Retry };
 
 export type Stage = {
   id: string;
@@ -172,6 +174,8 @@ export function workflowProblems(wf: FrameworkWorkflow, roles: Pick<Role, "id">[
     const key = nameKey(s.name);
     const condition = conditionProblem(wf.stages, at);
     if (condition) out.push(`${say(condition)}: ${s.name}`);
+    const retry = retryProblem(s);
+    if (retry) out.push(`${say(retry)}: ${s.name}`);
     if (key === "") out.push(say("Có giai đoạn chưa có tên."));
     else if (seen.has(key)) out.push(`${say("Hai giai đoạn trùng tên")}: ${s.name}`);
     seen.add(key);
@@ -263,7 +267,7 @@ export const isFramework = (v: unknown): v is Framework => {
             str(s?.id) &&
             str(s.name) &&
             Array.isArray(s.steps) &&
-            s.steps.every((p) => str(p?.role) && str(p.task)) &&
+            s.steps.every((p) => str(p?.role) && str(p.task) && (p.retry === undefined || (typeof p.retry === "object" && p.retry !== null))) &&
             (s.checks === undefined || (Array.isArray(s.checks) && s.checks.every(str))) &&
             // its shape is for `workflowProblems` to say: a bad condition must not cost the whole file
             (s.condition === undefined || (typeof s.condition === "object" && s.condition !== null)),

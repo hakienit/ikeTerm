@@ -4198,4 +4198,28 @@ export const en: Record<string, string> = {
     "Delete the workflow “{name}” on {host}? Column rules, monitors and uses that name it stop working. This cannot be undone.",
   "Phiên bản này chưa đọc được quy trình nào của host này.": "This version cannot read any workflow of this host yet.",
   "chưa đọc được quy trình": "the workflow cannot be read",
+  "Khi bước {n} hỏng": "When step {n} fails",
+  "Khi bước hỏng": "When the step fails",
+  "Dừng lần chạy": "Stop the run",
+  "Tự thử lại": "Try again by itself",
+  "Số lần thử lại": "How many more times",
+  "{count} lần nữa": "{count} more time|{count} more times",
+  chờ: "wait",
+  "Số giây chờ": "Seconds to wait",
+  giây: "seconds",
+  "Mỗi lần thử lại chạy lại cả bước với giới hạn như cũ, nên bước có thể tốn gấp {times}. Thư mục giữ nguyên như lần trước để lại. Khi bước hỏng, ikeTerm tắt agent và mọi chương trình nó mở ra rồi mới thử lại; việc agent đã giao cho chương trình chạy sẵn (máy chủ build, tmux, dịch vụ) thì không tính. Không chắc đã tắt hết thì không thử lại.":
+    "Each retry runs the whole step again with the same limits, so the step can cost {times} times as much. The folder stays as the attempt before left it. When the step fails, ikeTerm ends the agent and every program it started before it tries again; work the agent handed to a program that ran already (a build server, tmux, a service) does not count. If it is not certain that all of them ended, it does not try again.",
+  "Giai đoạn chờ người không tự thử lại": "A stage that waits for a person does not try again by itself",
+  "Giai đoạn chờ người không tự thử lại.": "A stage that waits for a person does not try again by itself.",
+  "Số lần thử lại từ 1 đến 3": "The retries are 1 to 3",
+  "Thời gian chờ trước khi thử lại từ 0 đến 600 giây": "The wait before a retry is 0 to 600 seconds",
+  "Tự thử lại {count} lần nữa, chờ {wait} giây.": "Tries again {count} more time, after {wait} seconds.|Tries again {count} more times, after {wait} seconds.",
+  "Bỏ tự thử lại": "Remove the retries",
+  "Host này không tự thử lại được: cần ikeTerm mới hơn, hoặc máy đó không xác nhận được chương trình cũ đã dừng.":
+    "This host cannot try again by itself: it needs a newer ikeTerm, or that computer cannot confirm that the old programs ended.",
+  "Quy trình có {n} nút. Tự thử lại chỉ dùng được khi có tối đa 200 nút.": "The workflow has {n} nodes. Retries work only with at most 200 nodes.",
+  'Chưa chuyển lên host vì có tự thử lại: {names}. Dùng "Lưu lên host" ở từng quy trình.':
+    'Not moved to the host because of retries: {names}. Use "Save to host" on each of these workflows.',
+  "Tab Claude không tự thử lại bước hỏng. Muốn tự thử lại, hãy chạy trên host.":
+    "A Claude tab does not run a failed step again. To have it tried again, run it on the host.",
 };

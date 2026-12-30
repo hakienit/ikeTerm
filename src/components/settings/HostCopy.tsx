@@ -14,7 +14,7 @@ import { visible } from "@/lib/transcript";
 import { useHostLook, useNodeCount, type HostLookApi } from "@/lib/useHostLook";
 import { cn } from "@/lib/utils";
 import { asHostError } from "@/lib/viec";
-import { hasCondition, hostLine, putArgs, putChanges, putLines, putRoles, sameWorkflow, type PutLine } from "@/lib/workflowPut";
+import { hostLine, needsGraph, putArgs, putChanges, putLines, putRoles, sameWorkflow, type PutLine } from "@/lib/workflowPut";
 import { LOCAL_HOST, WORKFLOWS_CHANGED } from "@/lib/workflows";
 
 type Asking = { lines: PutLine[]; args: ReturnType<typeof putArgs> };
@@ -50,7 +50,7 @@ export function HostCopy({
 
   const look = host.read && "look" in host.read ? host.read.look : undefined;
   // only a graph has a limit, so only for one is the number asked
-  const nodes = useNodeCount(workflow, !!look?.graph || hasCondition(workflow));
+  const nodes = useNodeCount(workflow, !!look?.graph || needsGraph(workflow));
   const line = hostLine(host.read, workflow, unsaved, roles, nodes);
   // a refusal is of one saved copy, and says nothing once the host holds that copy
   const there = host.read && "look" in host.read ? host.read.look.workflow : undefined;

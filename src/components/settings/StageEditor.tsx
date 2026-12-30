@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MAX_FIX_ROUNDS, newId, unknownVars, type Role, type Stage, type Step } from "@/lib/framework";
 import { addCheckProblem, checkSuggestions, MAX_CHECKS, visibleCommand } from "@/lib/checks";
 import { StageCondition } from "@/components/settings/StageCondition";
+import { StepRetry } from "@/components/settings/StepRetry";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -123,6 +124,7 @@ export function StageEditor({
   roles,
   checks,
   conditions,
+  retries,
   onChange,
   onMove,
   onDelete,
@@ -134,6 +136,8 @@ export function StageEditor({
   checks: CheckField;
   /** All the stages, for a condition names an earlier one; `off`: why this machine's host takes none now. */
   conditions: { off?: string; stages: Stage[] };
+  /** Why this machine's host takes no retry policy now. */
+  retries: { off?: string };
   onChange: (patch: Partial<Stage>) => void;
   onMove: (d: -1 | 1) => void;
   onDelete: () => void;
@@ -207,6 +211,7 @@ export function StageEditor({
                 {tr("Biến lạ: {vars}. Chỉ có {known}.", { vars: unknownVars(st.task).join(" "), known: "{{task}} {{ticket}} {{prev}}" })}
               </p>
             )}
+            <StepRetry n={k + 1} retry={st.retry} manual={s.mode === "manual"} off={retries.off} onChange={(retry) => setStep(k, { retry })} />
           </Card>
         ))}
         <div>
@@ -215,6 +220,9 @@ export function StageEditor({
           </Button>
         </div>
       </div>
+      {s.mode === "manual" && retries.off === undefined && (
+        <p className="text-(length:--text-caption) text-muted-foreground">{tr("Giai đoạn chờ người không tự thử lại.")}</p>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-1.5">
           <Checkbox

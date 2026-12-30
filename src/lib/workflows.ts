@@ -1,5 +1,6 @@
 // Workflows the ikeTerm host owns and runs (Phase 4, docs/p4-workflow-spec.md): their shapes on the page, what the Desktop sends the host
 // (its Framework, once; the arguments of a run), and what the page reads from a run. Pure code: src/lib/workflows.check.ts runs it under node.
+import { cleanRetry, hasRetry } from "./retry.ts";
 import { clearName, nameKey, nameProblems, workflowProblems, type Binding, type Framework, type FrameworkWorkflow, type Role } from "./framework.ts";
 import { pushOpen } from "./pushGate.ts";
 import type { Tr } from "./automaticStop.ts";
@@ -109,6 +110,8 @@ export type HostWorkflow = {
   /** The host's copy is a graph, and it takes conditions (cap `graphs`): the app fills both, as it does `stageChecks` (16.4). */
   graph?: boolean;
   conditions?: boolean;
+  /** It takes a retry policy (cap `retries`): filled by the app, as `conditions` is (17.8). */
+  retries?: boolean;
 };
 /** `host_workflow_put`: the ids of the roles the host added, and of those it keeps as it has them. */
 export type WorkflowPutOk = { workflow: FrameworkWorkflow; added: string[]; kept: string[] };
@@ -172,7 +175,7 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
         name: s.name,
         arrangement: s.arrangement,
         mode: s.mode,
-        steps: s.steps.map((p) => ({ id: p.id, role: p.role, task: p.task })),
+        steps: s.steps.map((p) => ({ id: p.id, role: p.role, task: p.task, ...(p.retry ? { retry: cleanRetry(p.retry) } : {}) })),
         fixLoop: s.fixLoop ? { fixer: s.fixLoop.fixer, max: s.fixLoop.max } : null,
         gate: s.gate,
         // the host refuses a field it does not know (an older one): send it only when on
@@ -186,7 +189,8 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
 
 /**
  * The part of the Framework a host takes: one role or workflow it refuses would cost the whole `framework_import`. `left` is the ids of the
- * workflows that stay here; `conditional` those that have a condition, which only "Lưu lên host" carries (16.8).
+ * workflows that stay here; `conditional` those that have a condition, `retried` those with a retry policy and no condition: only
+ * "Lưu lên host" carries either (16.8, 17.9).
  */
 export function importable(fw: Pick<Framework, "roles" | "workflows">) {
   const seen = new Set<string>();
@@ -197,21 +201,23 @@ export function importable(fw: Pick<Framework, "roles" | "workflows">) {
     return true;
   });
   const conditional = workflows.filter((w) => w.stages.some((s) => s.condition));
+  const retried = workflows.filter((w) => hasRetry(w) && !conditional.includes(w));
   return {
     roles: fw.roles.filter((r) => clearName(r.name)),
-    workflows: workflows.filter((w) => !conditional.includes(w)),
+    workflows: workflows.filter((w) => !conditional.includes(w) && !retried.includes(w)),
     left: fw.workflows.filter((w) => !workflows.includes(w)).map((w) => w.id),
     conditional: conditional.map((w) => w.id),
+    retried: retried.map((w) => w.id),
   };
 }
 
 /** What a hand-over to `hostId` left here, by workflow id: those the host would refuse, and those with stage checks it did not take. */
-export type Stayed = { hostId: string; refused: string[]; checked: string[]; conditional: string[] };
+export type Stayed = { hostId: string; refused: string[]; checked: string[]; conditional: string[]; retried: string[] };
 
 /** `took`: how many workflows the host answered it took; fewer than were sent are those the forward keeps from a host without `workflow.checks`. */
 export function stayedFrom(hostId: string, take: ReturnType<typeof importable>, took = take.workflows.length): Stayed {
   const checked = took < take.workflows.length ? take.workflows.filter((w) => w.stages.some((s) => s.checks?.length)).map((w) => w.id) : [];
-  return { hostId, refused: take.left, checked, conditional: take.conditional };
+  return { hostId, refused: take.left, checked, conditional: take.conditional, retried: take.retried };
 }
 
 /** What to say now, or null. A workflow the host holds (`held`) or the Framework no longer has is not named; a name is the Framework's now. */
@@ -224,10 +230,12 @@ export function leftHere(tr: Tr, stayed: Stayed, fw: Pick<Framework, "workflows"
   const refused = names(stayed.refused);
   const checked = names(stayed.checked);
   const conditional = names(stayed.conditional);
+  const retried = names(stayed.retried);
   const said = [
     refused && tr("Chưa chuyển lên host vì host không nhận: {names}. Sửa trong Framework rồi lưu lên host.", { names: refused }),
     checked && tr("Chưa chuyển lên host vì host chưa nhận giai đoạn có kiểm tra: {names}.", { names: checked }),
     conditional && tr('Chưa chuyển lên host vì có điều kiện: {names}. Dùng "Lưu lên host" ở từng quy trình.', { names: conditional }),
+    retried && tr('Chưa chuyển lên host vì có tự thử lại: {names}. Dùng "Lưu lên host" ở từng quy trình.', { names: retried }),
   ];
   return said.filter(Boolean).join(" ") || null;
 }

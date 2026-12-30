@@ -103,6 +103,7 @@ type Props = {
   checks: CheckField;
   /** Why this machine's host takes no conditions now. */
   conditionsOff?: string;
+  retriesOff?: string;
   /** Replaces the workflow being edited: the form and the diagram share it, so each shows the other's change. */
   onChange: (next: FrameworkWorkflow) => void;
   selected: string | null;
@@ -114,7 +115,7 @@ type Props = {
  * Drag a node up or down to reorder the stages; click one to edit it beside the diagram; add a stage with a role from the
  * bar. The nodes are laid out from the stages, so the diagram never holds a state of its own.
  */
-export function WorkflowCanvas({ workflow: w, roles, checks, conditionsOff, onChange, selected, onSelect }: Props) {
+export function WorkflowCanvas({ workflow: w, roles, checks, conditionsOff, retriesOff, onChange, selected, onSelect }: Props) {
   const stages = w.stages;
   const { nodes, edges } = useMemo(() => {
     const at = layoutStages(stages);
@@ -225,6 +226,7 @@ export function WorkflowCanvas({ workflow: w, roles, checks, conditionsOff, onCh
               roles={roles}
               checks={checks}
               conditions={{ off: conditionsOff, stages }}
+              retries={{ off: retriesOff }}
               onChange={(patch) => setStage(index, patch)}
               onMove={(d) => move(index, d)}
               onDelete={() => (onChange({ ...w, stages: stages.filter((_, j) => j !== index) }), onSelect(null))}

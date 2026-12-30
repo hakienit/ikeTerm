@@ -16,7 +16,8 @@ export type Fake = {
   /**
    * V4-5 (13.6): the workflows each host holds, by host id (`local` for this machine). A host that is absent takes no workflow from the editor
    * (`host_too_old`). `stageChecks`: it lists `workflow.checks` too; `conditions`: it takes a stage condition (V5-6, 16.4);
-   * `graph`: its copy is a graph, as it is once a put had a condition. `refuse` / `fail` / `lose` / `delay` act on the next look or put.
+   * `retries`: it takes a retry policy (V5-7, 17.8).
+   * `graph`: its copy is a graph, as it is once a put had a condition or a policy. `refuse` / `fail` / `lose` / `delay` act on the next look or put.
    */
   hostCopies?: Record<string, Record<string, any>>;
   /** What `workflow_nodes` answers: how many nodes the graph of the workflow would have. The count itself is the Rust test's. */
@@ -2358,7 +2359,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           if (c.fail) throw c.fail;
           const roles = c.roles ?? [];
           // the keys a host that lacks them does not send
-          const caps = { stageChecks: !!c.stageChecks, ...(c.conditions && { conditions: true }), ...(c.graph && { graph: true }) };
+          const caps = {
+            stageChecks: !!c.stageChecks,
+            ...(c.conditions && { conditions: true }),
+            ...(c.retries && { retries: true }),
+            ...(c.graph && { graph: true }),
+          };
           if (c.unreadable) return { state: "unreadable", roles: [], ...caps };
           const w = c.workflows?.[A(a).id];
           return clone(
@@ -2373,6 +2379,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           if (!c.stageChecks && workflow.stages.some((s: any) => s.checks?.length)) throw err("invalid_args", "host này chưa nhận giai đoạn có kiểm tra");
           const conditional = workflow.stages.some((s: any) => s.condition);
           if (!c.conditions && conditional) throw err("host_too_old", "host này chưa nhận điều kiện");
+          const retried = workflow.stages.some((s: any) => s.steps.some((p: any) => p.retry));
+          if (!c.retries && retried) throw err("host_too_old", "host này chưa nhận tự thử lại");
           if (c.refuse) {
             const refusal = c.refuse;
             delete c.refuse;
@@ -2382,7 +2390,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const has = new Set((c.roles ?? []).map((r: any) => r.id));
           c.roles = [...(c.roles ?? []), ...roles.filter((r: any) => !has.has(r.id))];
           c.workflows = { ...c.workflows, [workflow.id]: workflow };
-          if (conditional) c.graph = true;
+          if (conditional || retried) c.graph = true;
           // and in the list `workflow_list` answers, as on the host
           const into = a.hostId && a.hostId !== "local" ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;
           const key = into === state ? "wfWorkflows" : "workflows";

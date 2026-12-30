@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { HostCopy } from "@/components/settings/HostCopy";
 import { StageEditor } from "@/components/settings/StageEditor";
 import { copyStages } from "@/lib/condition";
-import { hasCondition, noConditions, tooBig } from "@/lib/workflowPut";
+import { needsGraph, noConditions, noRetries, tooBig } from "@/lib/workflowPut";
 import { PickSelect } from "@/components/PickSelect";
 import { WorkflowCanvas } from "@/components/settings/WorkflowCanvas";
 import {
@@ -602,10 +602,11 @@ function WorkflowEditor({
   const local = useHostLook(LOCAL_HOST, initial.id);
   const offer = !!local.read && "look" in local.read && !!local.read.look.stageChecks;
   const conditionsOff = noConditions(local.read);
+  const retriesOff = noRetries(local.read);
   const checks = { offer, names: useCheckNames(offer || !conditionsOff) };
-  // only a graph has a limit: a workflow with a condition, or one the host already holds as a graph
+  // only a graph has a limit: a workflow with a condition or a retry, or one the host already holds as a graph
   const graph = !!local.read && "look" in local.read && !!local.read.look.graph;
-  const nodes = useNodeCount(w, graph || hasCondition(w));
+  const nodes = useNodeCount(w, graph || needsGraph(w));
   const big = tooBig(w, graph, nodes);
   const move = (i: number, d: -1 | 1) => setW((x) => ({ ...x, stages: moveStage(x.stages, i, d) }));
   /** Both ways of editing add a stage like this; the diagram opens it beside the canvas. */
@@ -676,6 +677,7 @@ function WorkflowEditor({
           roles={roles}
           checks={checks}
           conditionsOff={conditionsOff}
+          retriesOff={retriesOff}
           onChange={setW}
           selected={selectedStage}
           onSelect={setSelectedStage}
@@ -696,6 +698,7 @@ function WorkflowEditor({
                 roles={roles}
                 checks={checks}
                 conditions={{ off: conditionsOff, stages: w.stages }}
+                retries={{ off: retriesOff }}
                 onChange={(patch) => setStage(i, patch)}
                 onMove={(d) => move(i, d)}
                 onDelete={() => setW({ ...w, stages: w.stages.filter((_, j) => j !== i) })}
