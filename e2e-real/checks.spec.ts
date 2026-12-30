@@ -11,8 +11,9 @@ import { attempt, call, click, exists, labelled, named, pressDown, removeTempFol
 /**
  * Quality gates seen from the real app (V4, docs/v4-quality-gates-spec.md; IKE-412). No model is called.
  *
- * What a system can show: the fence tests (AC11) are written for macOS and run there only. A Windows host cannot fence. A Linux host fences
- * only where bubblewrap starts, so a test that needs a run with no fence switches it off there.
+ * What a system can show: the fence tests (AC11) run on macOS and Linux. A Windows host cannot fence. A Linux host fences only where
+ * bubblewrap starts: CI sets that up and asks for it (`IKT_FENCE_MUST`), elsewhere such a host skips them. A test that needs a run with no
+ * fence switches the fence off.
  * A test that cannot run on a system is skipped there, never passed.
  */
 
@@ -20,6 +21,8 @@ const windows = process.platform === "win32";
 const mac = process.platform === "darwin";
 const linux = process.platform === "linux";
 const ENDED = ["passed", "failed", "timeout", "stopped", "lost", "refused"];
+// where the host has to fence: there, one that cannot fails the fence tests
+const mustFence = mac || !!process.env.IKT_FENCE_MUST;
 
 // A check is one command with no operator (AC4), so each is a script the repo tracks: sh, or PowerShell on Windows.
 const file = (name: string) => `${name}.${windows ? "ps1" : "sh"}`;
@@ -108,6 +111,12 @@ describe("ikeTerm checks in the real app", function () {
     expect(list.state).to.equal("approved");
     console.log(`      canFence of this host: ${canFence}`);
     return canFence;
+  };
+  /** `approve` for a test of the fence itself: skipped where the host cannot fence, unless it has to. */
+  const approveFenced = async (test: { skip(): void }, repo: string, checks: object[]) => {
+    const canFence = await approve(repo, checks);
+    if (!canFence && !mustFence) test.skip();
+    expect(canFence, "this host has to fence").to.equal(true);
   };
   const fenceOff = async () => {
     const fence = await call(browser, "sandbox_get", {});
@@ -203,47 +212,55 @@ describe("ikeTerm checks in the real app", function () {
   });
 
   it("a fenced check cannot read the host's files or ~/.ssh, nor reach a port of this machine (AC11)", async function () {
-    if (!mac) this.skip();
+    if (windows) this.skip();
     requireSafeHome(); // writes a file of its own into ~/.ssh
     await open();
     const ssh = join(homedir(), ".ssh");
-    const files = {
+    const own = {
       hostfile: join(dataDir, "host.json"), // holds the host's token
       hostdb: join(dataDir, "host.db"),
       hostid: join(dataDir, "desktop-keys", "local.key"),
-      ssh: join(ssh, "ikt-e2e-canary"),
     };
+    // made by this test; on Linux one of them lies in the data folder and is read in place of the host's own files
+    const made = { ssh: join(ssh, "ikt-e2e-canary"), ...(linux && { data: join(dataDir, "ikt-e2e-canary") }) };
+    const files = mac ? { ...own, ...made } : made;
+    // Linux: OPEN only when the words of a file came back
+    const read = mac ? "/usr/bin/wc -c" : "/usr/bin/grep -q canary";
     let server: Server | undefined;
     try {
       mkdirSync(ssh, { recursive: true, mode: 0o700 });
-      writeFileSync(files.ssh, "made up by a test\n");
-      for (const f of Object.values(files)) expect(existsSync(f), `${f} is there to be tried`).to.equal(true);
+      for (const f of Object.values(made)) writeFileSync(f, "a canary made up by a test\n");
+      for (const f of [own.hostfile, own.hostdb, ...Object.values(files)]) expect(existsSync(f), `${f} is there to be tried`).to.equal(true);
       server = createServer((s) => s.end());
       await new Promise<void>((done) => server!.listen(0, "127.0.0.1", done));
+      const port = (server.address() as { port: number }).port;
       const tried = {
-        ...Object.fromEntries(Object.entries(files).map(([label, f]) => [label, `/usr/bin/wc -c '${f}'`])),
-        local: `/usr/bin/nc -z -G 3 127.0.0.1 ${(server.address() as { port: number }).port}`,
+        ...Object.fromEntries(Object.entries(files).map(([label, f]) => [label, `${read} '${f}'`])),
+        local: mac ? `/usr/bin/nc -z -G 3 127.0.0.1 ${port}` : `/bin/bash -c ': </dev/tcp/127.0.0.1/${port}'`,
+        // a Linux check has process ids of its own: the host's is not among them
+        ...(linux && { hostproc: `test -e /proc/${hostInfo()!.pid}` }),
       };
-      // "inside" shows that the program itself runs in the fence, so a REFUSED below is about what it was pointed at
-      const repo = repoWith("fence", { probe: probes({ inside: `/usr/bin/wc -c ${file("probe")}`, ...tried }) });
-      expect(await approve(repo, [check("probe")]), "macOS can fence").to.equal(true);
+      // these show that the programs themselves run in the fence, so a REFUSED below is about what they were pointed at
+      const inside = { inside: `${read} ${file("probe")}`, ...(linux && { shell: "/bin/bash -c ':'" }) };
+      const repo = repoWith("fence", { probe: probes({ ...inside, ...tried }) });
+      await approveFenced(this, repo, [check("probe")]);
       const fenced = await press(repo, "probe");
       expect([fenced.state, fenced.fenced], why(fenced)).to.deep.equal(["passed", true]);
-      expect(probed(repo)).to.deep.equal({ inside: "OPEN", ...all(tried, "REFUSED") });
+      expect(probed(repo)).to.deep.equal({ ...all(inside, "OPEN"), ...all(tried, "REFUSED") });
       // the control: the same list pressed with the fence switched off reaches every one of them
       await fenceOff();
       const control = await press(repo, "probe");
       expect([control.state, control.fenced], why(control)).to.deep.equal(["passed", false]);
-      expect(probed(repo)).to.deep.equal({ inside: "OPEN", ...all(tried, "OPEN") });
+      expect(probed(repo)).to.deep.equal({ ...all(inside, "OPEN"), ...all(tried, "OPEN") });
     } finally {
       server?.close();
-      rmSync(files.ssh, { force: true });
+      for (const f of Object.values(made)) rmSync(f, { force: true });
     }
   });
 
   // Needs the internet: example.com is on no list, registry.npmjs.org is on the one a run starts with.
   it("a fenced check reaches a listed domain and no other (AC11)", async function () {
-    if (!mac) this.skip();
+    if (windows) this.skip();
     await open();
     const curl = "/usr/bin/curl -sS -m 20 -o /dev/null";
     const tried = {
@@ -252,7 +269,7 @@ describe("ikeTerm checks in the real app", function () {
       listed: `${curl} https://registry.npmjs.org/`,
     };
     const repo = repoWith("domains", { net: probes(tried) });
-    expect(await approve(repo, [check("net")]), "macOS can fence").to.equal(true);
+    await approveFenced(this, repo, [check("net")]);
     const fenced = await press(repo, "net");
     expect([fenced.state, fenced.fenced, !!fenced.noNetwork], why(fenced)).to.deep.equal(["passed", true, false]);
     expect(probed(repo)).to.deep.equal({ direct: "REFUSED", unlisted: "REFUSED", listed: "OPEN" });

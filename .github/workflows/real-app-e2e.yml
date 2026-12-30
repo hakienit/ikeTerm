@@ -1,6 +1,9 @@
 name: Real App E2E Tests
 on: workflow_dispatch
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -39,8 +42,15 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             webkitgtk-webdriver \
-            xvfb
+            xvfb \
+            bubblewrap \
+            socat \
+            ripgrep
           command -v WebKitWebDriver
+          # The fence of a check, set up as ci.yml does for its tests and as an owner sets Ubuntu up: the system's limit on user namespaces
+          # stays on, the profile for bubblewrap is loaded. A runner where that does not work fails here.
+          . scripts/check-fence.sh
+          load_bwrap_profile
           # The desktop portal comes along with these packages and cannot start without a desktop session. A try to end the wait of about 30 s
           # at each app start (IKE-407): with its service files gone, a call to it fails at once.
           sudo rm -fv /usr/share/dbus-1/services/org.freedesktop.portal.*.service /usr/share/dbus-1/services/org.freedesktop.impl.portal.*.service
@@ -114,6 +124,8 @@ jobs:
       - name: Run E2E tests (Linux)
         if: runner.os == 'Linux'
         env:
+          # e2e-real/checks.spec.ts: the first step set the fence up, so a host that cannot fence fails there instead of being skipped
+          IKT_FENCE_MUST: "1"
           APP_BINARY_PATH: ${{ github.workspace }}/src-tauri/target/debug/iketerm
           HOST_BINARY_PATH: ${{ github.workspace }}/src-tauri/target/debug/iketerm-host
           # The driver that starts the app began before mocha, so the app gets this from the step (e2e-real/remote.spec.ts reads the folder from it).

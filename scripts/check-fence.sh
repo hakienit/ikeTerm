@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Sourced by the workflows that try the fence of a check on Linux (IKE-412): ci.yml on x86_64, fence-arm64.yml on arm64.
+# Sourced by the workflows that try the fence of a check on Linux (IKE-412): ci.yml and real-app-e2e.yml on x86_64,
+# fence-arm64.yml on arm64.
 
 # The real tests, once, in the state the machine is in. `check_fence IKT_FENCE_MUST=1`: a machine that cannot fence is a failure, not a
 # skip. A filter that matches no test is green, so the number that passed is looked for: a new test means a new number here.
