@@ -1,12 +1,12 @@
 # V5: Sơ đồ lần chạy quy trình, trên engine đồ thị (IKE-429)
 
-Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30). Section 15 is the design of V5-8 (2026-12-30), with three open questions for the PM (15.6); the design of the later steps is not in this file yet.
+Status: written 2026-12-27 (analyst). V5-1 part A (the graph record, its validation and the conversion of a stage chain) is built (2026-12-29, IKE-482); the engine does not use it yet. Q1 to Q7 are decided (section 10), Q4 (retry) with the conditions of security's design read of 2026-12-27. Q8 is decided (advisor, on the PM's delegation, 2026-12-27): (a) a "Lưu lên host" button, no automatic sync; the detail is settled in V4-5. Section 11 is the architect's review of 2026-12-27: the order of the steps, what the code says, and what security reads. Section 12 is the design of V5-1, section 13 the design of V5-2 and section 14 the design of V5-3 (Đổi 2026-12-29; AC17, 14.2 and 14.5 corrected 2026-12-30). Section 15 is the design of V5-8 (2026-12-30), with three open questions for the PM (15.6). Section 16 is the design of V5-6 with part B of V5-1 (2026-12-30), with three open questions for the PM (16.11); it changes parts of section 12 (the table in 16.5). The design of V5-7 is not in this file yet.
 
 ## Decided already, not asked again
 
 - **D7 (PM, 2026-12-10, against the recommendation):** a new graph engine for workflows (`docs/product-goal-v3-plan.md:122`). V4 and V5 grow; the architecture proposal re-estimated V5 as XL (`docs/v3-architecture-proposal.md:506`).
 - **D-V05-4 (PM, 2026-12-11):** V4 is built first on the stage model; the graph engine takes a stage chain as a special graph, so V4 is not redone (`PLAN.md` section 6).
-- **Architect's choice, approved with the proposal:** a graph-only workflow lives in its own record under a new cap; `Workflow` and `Stage` stay as they are, because both refuse unknown fields and a run's snapshot is read back on resume (`v3-architecture-proposal.md:327`, `:483`).
+- **Architect's choice, approved with the proposal:** a graph-only workflow lives in its own record under a new cap; `Workflow` and `Stage` stay as they are, because both refuse unknown fields and a run's snapshot is read back on resume (`v3-architecture-proposal.md:327`, `:483`). (Đổi 2026-12-30: the record and the cap stay; `Stage` gets one optional field that a stage chain never holds, 16.1; security: GO.)
 - **Retry rules** (`v3-architecture-proposal.md:212`, `:215`, `:306`): a hard cap; only after `failed` or `lost`; never after `cancelled` or `limit_reached`; never for an effect node without an idempotency key; each retry is a new lần chạy and a decision row in the audit record; a host start never resumes a lost lần chạy.
 - **EM default O6 (a), 2026-12-11, not asked of the PM:** V5 is two parts, V5a (the engine, no behaviour change) and V5b (canvas, condition, retry, compare), each with its own QA round. Say so if the PM wants one release.
 - **Conversion** of a stage chain to a graph: `v3-architecture-proposal.md:326` (steps in sequence or fork and join; a loop node for `fixLoop`; an approval node for a gate label; a push approval node for `push`; a wait node for a manual stage; stage k joins stage k+1).
@@ -184,7 +184,7 @@ Draft first in `docs/ui-sandbox/` (listed in its README); layout is not a gate, 
 - **AC33.** Saving is refused for a condition that names a node that does not exist or is not before it. Check: a Rust test.
 - **AC34.** Two runs that differ only in the text of findings give the same result. Check: a Rust test with a canary phrase in one run's findings.
 - **AC35.** A stage that has an approval, a push, a manual wait or required checks takes no condition at all. The host refuses it when the workflow is saved, also when the approval or the check is added to a stage that has a condition, and again when a run starts. So no condition, whatever it reads, takes away a decision of the owner or a check. Check: a Rust test of the refusal, a table of the four kinds, at the save and at the start (the stored record changed under the host).
-- **AC69.** An approval names each stage that a condition passed over since the approval before it: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)". It stands on the approval itself, wherever it can be decided, so the owner sees that a review was skipped before he approves. Check: a Rust test of the gate's answer; Playwright.
+- **AC69.** An approval names each stage that a condition passed over since the approval before it: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)". It stands on the approval itself, wherever it can be decided, so the owner sees that a review was skipped before he approves. **The exception:** a Desktop from before V5-6, connected to a newer host, can decide the approval and does not show the line; its list of the run shows the stage as "Đã bỏ qua" (Đổi 2026-12-30, 16.10). Check: a Rust test of the gate's answer; Playwright.
 - **AC36.** `{{prev}}` after a skipped node is the nearest earlier node that ran. Check: a Rust test.
 - **AC37.** A resume does not evaluate a stored condition again. Check: a Rust test.
 - **AC38.** A workflow that gains a condition leaves the old list: an old Desktop does not see it, and every stage-chain workflow without one works there as today. Check: a protocol test with an old client's types, before and after a condition is saved.
@@ -293,7 +293,7 @@ The analyst's open points were answered from the code (section 11). What is left
 | Q6 | (a) the kinds of the plan, with condition and retry |
 | Q7 | (a) a "Sơ đồ" mode beside "Danh sách" |
 
-**Open:** the three questions of V5-8 (15.6, 2026-12-30). Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
+**Open:** none. The three questions of V5-8 (15.6) and the three of V5-6 (16.11) were answered by the PM on 2026-12-30, (a) each time. Q8 was ruled by the advisor on the PM's delegation, 2026-12-27 (a "Lưu lên host" button).
 
 The questions stay as they were asked, with the options that were not taken. Each says which criteria it changes; the recommendations are the analyst's, and in Q8 the architect's.
 
@@ -519,6 +519,8 @@ pub struct GraphNode {
 - **What the way back loses:** `builtin`, the blanks around a gate's text, and the `arrangement` and `fixLoop` of a manual stage. The engine uses none of them. V5-6 says so when it moves a chain that has one.
 
 ### 12.5 The store: step 44 (part B)
+
+**Part B is built as 16.3 to 16.5 say (Đổi 2026-12-30);** the table in 16.5 names what differs from here to 12.9.
 
 ```sql
 CREATE TABLE wf_graphs (
@@ -1365,3 +1367,310 @@ Checks: `scripts/rust-test.sh --lib <node_tests|roles|host_proto|host::tests|pty
 | 2 c | both counts in the answer of `wfrun.compare`, and both tests |
 | 3 b | Q3 of section 10, the last rule of AC53 and "Texts" in 15.3 are written anew; C2 mounts `RunNodePanel` under the table with no buttons to decide; security reads C2 too. No new host read |
 | 3 c | as 3 b, with a panel for each side |
+
+## 16. V5-6: the design (architect, 2026-12-30)
+
+Read from `main` and from the code of the engine that asks the graph what may start; nothing was run. It covers AC29 to AC38 and AC69, and with them part B of V5-1 (AC3, AC6, AC67, AC68), AC65 and the skipped stage of AC62. **Nobody builds before the questions of 16.11 are answered;** security has read it (GO with three conditions, 16.10). The text is written for the recommended answers; 16.11 says what another answer changes.
+
+**In short:** a stage may hold one condition. A workflow that gets one moves from the table of stage chains to `wf_graphs`, in the same write as today's "Lưu lên host". The engine evaluates the condition once, just before the stage would start, stores what it read, and passes over a stage whose condition is false. One store step, 44, for all of it.
+
+### 16.1 Where the condition lives
+
+| Option | For | Against |
+| ------ | --- | ------- |
+| **A. `condition` on `Stage` and on `GraphStage` (taken)** | one value goes through the write, the hash, the snapshot, the resume, the comparison and the editor by itself; a stage that is moved or copied keeps it | about 75 places in Rust that build a `Stage` get the line `condition: None`; a rule must keep it out of stage chains |
+| B. a map from stage id to condition, beside the workflow | `Stage` stays as it is | the map is one more argument in each of those places, and one that forgets it loses the condition with no error; V5-7 would need a second map for the policy of a step |
+
+**This reverses half of a line of "Decided already":** "`Workflow` and `Stage` stay as they are, because both refuse unknown fields and a run's snapshot is read back on resume". The other half stays: a workflow with a condition is a record of its own under a new cap. The two reasons hold no more, for these causes:
+
+- **Who could read a `Stage` with a condition and not know it?** An older host: the floor keeps it out of the store, and so out of the snapshots (16.3). An older Desktop: `workflow.list`, `.get` and `.export` give stage chains only, and a stage chain never has a condition. A newer Desktop with an older host: it sends no condition to a host without the cap (16.4). An older host that is given an extension or a bundle: neither can hold a condition (16.2).
+- The field is left out when there is none, so the bytes and the hash of every stage chain stay (AC67). `Stage.checks` came in the same way in V4-5.
+
+```rust
+#[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Condition {
+    Stage { stage: String, is: StageIs },                                   // ran | passed_over
+    Findings { stage: String, step: Option<String>, severity: FindingSeverity, is: CountIs, n: u32 }, // at_least | less_than, n 1 to 99
+    Check { check: String, is: CheckIs },                                   // passed | not_passed
+}
+// Stage, GraphStage: #[serde(default, skip_serializing_if = "Option::is_none")] pub condition: Option<Condition>
+```
+
+```ts
+export type Condition =
+  | { fact: "stage"; stage: string; is: "ran" | "passed_over" }
+  | { fact: "findings"; stage: string; step?: string; severity: "blocker" | "high" | "medium" | "low"; is: "at_least" | "less_than"; n: number }
+  | { fact: "check"; check: string; is: "passed" | "not_passed" };
+```
+
+- The condition says when the stage **runs**. A set of three facts and no free text: there is no place for a command, a URL or a pattern (AC5, AC30).
+- It names a stage, and in it a step, by their ids; those two make the node id. With no `step` the findings of all steps of the stage are added up, so two reviewers side by side count together.
+- `severity` means "this one or graver": `low` is every finding. A condition on `medium` alone, blind to a `blocker`, would be a trap.
+- **One condition for a stage.** "And" and "or" are out of scope of V5-6.
+- **The state of a push** ("đã push hay không") is no fact here: a push that was declined ends "Xong" as well.
+
+### 16.2 What may be saved, and started
+
+`validate_workflow` is split: a shared part (`validate_stages`) with all rules there are, and on top of it one line for a stage chain: a stage with a condition is refused, "a stage chain takes no condition". So `workflow.save`, `workflow.import`, `framework.import` and an extension's manifest never bring one in. `validate_graph` (rule 7 of 12.4) uses the shared part, then for each condition:
+
+| Rule | Criterion |
+| ---- | --------- |
+| The stage has no `gate`, no `push`, is not manual and has no `checks` | AC35 |
+| The stage it names is there and stands before; the step is one of it | AC33 |
+| `findings` names a stage that is not manual (nobody reports findings there); `n` is 1 to 99 | AC30 |
+| `check` is a check name by the rule there is for `Stage.checks` | AC30 |
+
+- **The four rules are one function,** `pub fn conditions_ok(stages: &[Stage]) -> Result<(), String>`. `validate_graph` calls it, and `run_ctx`, the one way every start and every "Chạy tiếp" goes, calls it again and refuses: a record that was changed under the host starts nothing, whichever of the four it breaks (AC33, AC35; security, 2026-12-30). A start gives it the stored record, "Chạy tiếp" the snapshot of the run.
+- Each refusal has a sentence of its own that names the stage. The host's sentences follow `lang::tr`, since the owner sees them after "Lưu lên host".
+- **More than 200 nodes (P1):** `validate_graph` counts the nodes and refuses with the number and the limit. A stage chain that large is saved and runs as before.
+
+### 16.3 The store: step 44, one step for both
+
+```sql
+CREATE TABLE wf_graphs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  json TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
+ALTER TABLE wf_run_stages ADD COLUMN condition TEXT;
+INSERT INTO store_floor VALUES (44, 44);
+```
+
+- **`condition`** is the result, not the condition (that one is in the snapshot), as `ConditionResult` of 16.4: `{"holds": true, "count": 2}`, `{"holds": false, "word": "content"}`, `{"holds": true, "word": "ran"}`, or `{"holds": true, "missing": true, "word": "approval"}` when the fact was not there, with the cause. It is `NULL` until the stage is evaluated, and for every stage without a condition. It holds numbers and words of closed sets only (AC34).
+- **"Passed over"** is one test everywhere: `state` is `skipped` and `condition` reads `holds: false`. There is no second column that could disagree. A text that cannot be read counts as one that held: such a stage runs, and one that is `skipped` then reads as skipped by a failure, which fails the run.
+- The state stays `skipped`, a word every client knows (AC62). The note of the stage and of its steps is the fixed text "the condition is not true".
+- **The floor is 44, one way.** An app or host from before that is opened on this store says `host.db is version 44, newer than this host knows (43): it needs a host that knows 44 steps; update ikeTerm`, and leaves the store as it was (AC6). It must not open it: it would refuse no name a graph has, and it would read a passed-over stage as a failed one. The floor rises with the step, also on a store that never gets a condition. Back up `~/.iketerm-dev` first; the release note says it, as for step 43.
+- `store/graphs.rs`: `graph(id)`, `graphs()`, `graph_json(id)`, and `graph_put(&Graph, new_roles, row)`, which in **one transaction** deletes the stage chain of that id, asks `apart` for the name, writes the graph and the new Roles, and appends the audit row. The delete is of the row alone: no workflow use, rule or run is touched, and all of them find the workflow again under the same id.
+- **For the engine** `store.rs` gets one write, which K2 calls: `pub(in crate::host) fn wfstage_condition(&self, run: &str, stage: &str, r: &ConditionResult) -> Result<bool, String>`. In one transaction it writes the result, only while the run is `running` and the stage is `pending` with a `NULL` result (`false`: nothing was written); when `holds` is false it also sets the stage and its steps to `skipped` with the note. `wfrun_load` fills `RunStage.condition` (the result, never sent) and `RunStage.passed_over`, and the count of `RUN_SELECT` takes a passed-over stage as done.
+
+### 16.4 The wire
+
+The stage form goes over the wire, never `Graph`: the page has no conversion (AC27) and the frames are those of today. `Graph` is what is stored and hashed.
+
+| Name | Change |
+| ---- | ------ |
+| Cap `graphs` (`CAP_GRAPHS`) | says: `graph.list` and `graph.get` are there, and `workflow.put` takes conditions. **One cap, not the second one 12.7 planned** |
+| `graph.list` (`Empty`) | new, as 12.7 has it: `WorkflowListOk`, `Need::Desktop` |
+| `graph.get` (`Command::GraphGet`, the argument type of `workflow.get`: `{ "id" }`) | new: `WorkflowOk`, the stage form of a graph with its conditions; `Need::Desktop`. Errors: `not_found` "no workflow {id}", for a stage chain too; `internal` for a row that cannot be read; `forbidden` |
+| `workflow.put` | same arguments and answer. It writes a graph when the workflow has a condition **or** the stored record is a graph; else a stage chain, as today |
+| `workflow.delete` | deletes the record of that id, whichever it is, with the audit row for lost checks and for a row this host cannot read |
+| `workflow.list`, `.get`, `.export`, `.save`, `.import` | stage chains only, unchanged (AC38) |
+| `RunStage` | `passedOver?: true` |
+| `RunNode.why` | one more word, `condition` |
+| `RunNodesOk` | `conditions?: RunCondition[]`, one for each stage that has a condition, also before it was evaluated |
+| `Gate` | `passedOver?: string[]`, stage names (16.7) |
+| `HostWorkflow` (the Desktop's look, no frame) | `graph: boolean`, the host's copy is a graph; `conditions: boolean`, the host has the cap |
+
+```rust
+// host_proto/workflow.rs. Either count or word is there; missing always comes with word, the cause, and with holds: true
+pub struct ConditionResult { pub holds: bool, pub count: Option<u32>, pub word: Option<String>, pub missing: bool }
+// host_proto/run_nodes.rs
+pub struct RunCondition { pub stage: String, pub condition: Condition, pub result: Option<ConditionResult> }
+```
+
+```ts
+export type RunCondition = {
+  stage: string;
+  condition: Condition;
+  /** Not there: not evaluated yet. */
+  result?: { holds: boolean; count?: number; word?: string; missing?: true };
+};
+```
+
+`count` is of `findings`; `word` is `ran` or `passed_over` for `stage`; for `check`, and for the cause of a missing fact, it is a word of the tables in 16.6. A word the page does not know is shown as it came.
+
+- **Why the put is reused:** it already compares with the copy the owner was shown, brings the Roles, keeps one name and one limit, writes the row of a check that goes away and refuses what an extension owns (12.11). `graph.put` and `graph.delete` would be a second copy of all of it. So a replaced graph that loses a check gets its audit row, which 12.6 had left out.
+- **`seen`** is compared in the stage form. `seen: null` or a `workflow.save` for an id that is a graph gets the sentence of 12.6 ("Trên host, quy trình này là một sơ đồ. ikeTerm này không ghi đè được."): that is how an old Desktop meets it.
+- None of `RunStage`, `RunNode`, `RunNodesOk` and `Gate` refuses unknown fields, and `why` is a word and not an enum (14.2). An older Desktop therefore reads the run: the stage is "Đã bỏ qua", with the note. One that has the canvas shows the bare word `condition` as the reason, by the rule of 14.2.
+- **In the Desktop** (`pty_host.rs`): `workflow_list` adds `graph.list` when the host has the cap, and leaves the graphs out when that second read is `forbidden`; so the offer to hand over the Framework counts them. `workflow_get` asks `graph.get` when the first answer is `not_found`. The look behind "Lưu lên host" finds either, and `HostWorkflow` gains `graph` and `conditions` (the host takes them), filled as `stage_checks` is. A put with a condition to a host without the cap is refused with `host_too_old` and sends no frame. `framework_import` leaves out a workflow with a condition, as it does one with checks for an older host.
+- A Tauri command for the page, `workflow_nodes(workflow: Workflow) -> u32`, asks no host: it is `graph_of(w).nodes.len()`. It has no error of its own; a draft that does not parse as a `Workflow` is refused by Tauri, and the editor then shows no number, since the draft has its problems listed already. It is the one source of the number in the editor. 200 nodes in the shape of stages never have more than 400 edges, so the editor needs no second number.
+
+### 16.5 Everything that finds a workflow by its id
+
+`Tasks::workflow_held(&self, id) -> Result<Held, ErrorBody>`, `Held { workflow: Workflow, graph: bool }`: the stage chain, or the graph in the stage form. `workflows_held()` of 12.6 stays the list of both.
+
+| Place | From V5-6 |
+| ----- | --------- |
+| a start (`wfrun_start_in`), a monitor rule, a column rule, a run asked for by an API token | `workflow_held` |
+| a workflow use (three reads in `store/workflow_uses.rs`, one in `tasks/workflow_uses.rs`) | both tables |
+| the lists of the phone page, of the bot and of the API (`GET /v1/workflows`): id, name, description, extension | `workflows_held`: these ask for a run by such an id, and section 5 keeps every way to start. **Security reads this:** 12.5 said that these readers stay as they are |
+| an extension's reaction | stage chains only: it starts the extension's own, and those are never graphs |
+| a delete of a Role, a name, the limit of 200, the hand-over of the Framework | `workflows_held` (12.6) |
+| `workflow.export`, an extension, an import | stage chains only |
+
+**The hash stays as 12.8 has it:** `{"graph": <Graph>, "roles": [...][, "agents": {...}]}`. `start_read` takes a `Held` in the place of a `Workflow` and gives the kind to `content_of`; it stays the one hasher. The kind counts: a chain that was approved for a rule, gets a condition and loses it again has its old stages back, but is a graph, and its rule must be approved again (AC65).
+
+**What changes in sections 4 to 12** (they are not rewritten; this table goes before them):
+
+| There | Now |
+| ----- | --- |
+| "Decided already", the line on `Workflow` and `Stage` | 16.1 |
+| 12.2, `GraphStage {id, name}` | and `condition`; a node of a graph still refuses it |
+| 12.4, rule 7 | 16.2 |
+| 12.5, `graph_add`; "every reader stays as it is" | `graph_put` (16.3); the table above |
+| 12.6, `graph_save` | not built: `workflow.put` is the one writer. The refusals and `apart` stay |
+| 12.7, a second cap with `graph.put`, `graph.delete`; the last bullet | 16.4; a start, a rule and a use that name a graph work, `.get` and `.export` still answer `not_found` |
+| 12.9, G2; the test "a rule, a start and a use that name a graph are refused" | K1 below; the test says the reverse |
+
+### 16.6 The engine
+
+**When.** In `enter_stage`, in this order: the result gates of the last stage that ran (one that waits holds the run, a rejected one fails it, as today); then the condition, when the row of the stage has none yet; then the stage is `running`, or it is passed over. So nothing of the stage has started, and all that stands before it has ended (AC31).
+
+**Passed over** is one transaction, `wfstage_condition` (16.3): the result, the stage `skipped`, its steps `skipped`, the note. The event and the push are those of a skipped stage today. Then the pass goes on to the next stage. Three places that ask today for "succeeded" ask for "succeeded or passed over": the loop of `engine_pass`, `done` in `may_start`, and the first stage that runs again in `wfrun_resume`. The count of the run does the same, so a run that is done reads 5/5. Any other skipped stage still fails the run (AC32).
+
+**`{{prev}}` and the result gates** both look at one new helper, the nearest earlier stage that ran, and no longer at the row before. For `{{prev}}`, when none ran, it is the text a first stage gets (AC36). For the gates it matters as much: a step with no Task reads as refused there, so the row before would fail the run.
+
+**The facts:**
+
+| Fact | Read from | Not there |
+| ---- | --------- | --------- |
+| `stage` | the row of the named stage | never: what stands before has run or was passed over |
+| `findings` | the answers of the named steps **in the last round** of the stage, counted by severity with `steprun::parse_result`; the text of a finding is not read further (AC34) | `passed_over`: the named stage was passed over. `no_answer`: a named step has no answer. `unfit`: `parse_result` refuses one. One such step makes the whole fact missing: it is never counted as zero, and the others are not added up without it |
+| `check` | `checks_unmet` of the run's folder for that one name: the same answer that lets a stage or a Việc through. It says "passed" only for the files as they are now | every cause but the three of "not passed" below |
+
+**What a check says** (security, 2026-12-30):
+
+| The check | Words | The condition |
+| --------- | ----- | ------------- |
+| passed | `passed`: not among the unmet ones | is evaluated |
+| not passed | `failed`; `timeout`; `content`: it ended, and the files are others since, or the command changed them itself | is evaluated |
+| missing | `never` (not run, or no list has it); `approval` (the list is not approved, or the approval is void); `unreadable` (the list cannot be read); `command` (the list has another command now); `unmeasured` (the folder could not be measured); `refused`, `stopped`, `lost`, `waiting`, `running` | the stage runs |
+
+- The first two rows are the closed list: a word that is not in them, also one a later host adds, is missing.
+- **`checks_unmet` says `stale` for five of these causes,** so its state word alone does not decide. `Unmet` (inside the host, `check_runs.rs`) gets `causes: Vec<String>`, one for each entry of `unmet` in its order: the state, and in the place of `stale` the cause, which `stale_of` and the two branches for a void and an unreadable list know already (`self`, `run` and `content` of `stale_of` are all `content` here). `CheckUnmet`, which goes over the wire, and every other caller stay as they are.
+
+- **A fact that is not there: the stage runs**, whichever way the condition is written, and the panel says so. A condition may save work; it does not take away a review for want of a number.
+- **A store that cannot be read decides nothing,** and is not a missing fact: the stage waits and the pass comes again (`kick_later`).
+- **The check fact measures the folder,** which takes time and may hold no lock. It goes as the checks of a stage do (`stage_checks_later`): a job off the pass, one at a time for a stage; it writes under `sched`, only while the run is running and the stage is `pending` and not evaluated. The stage reads "Chưa tới" meanwhile. It starts no check.
+- **A fix loop** ends with no `blocker` and no `high` in its last round. So a condition on those two about such a stage always says the same; the editor says it (16.8).
+
+**Resume (AC37).** `wfrun_resume` of the store sets the state and the note of the stages that run again and does not name `condition`; it stays so, and a test holds it. The case that matters is a stage whose condition held, which then failed, and whose facts are others now: it runs. A stage that was never reached has no result and is evaluated when it is reached. Passed-over stages stand before the broken one and are not touched. A host restart changes none of this (`lose_run`).
+
+A run whose stages were all passed over is done.
+
+### 16.7 What an approval says (AC69)
+
+`Gate.passedOver` is worked out at each read, as `checkFix` is, in `GATE_SELECT`: the names of the stages of the run that were passed over, that stand before the gate's stage and after the nearest earlier stage that has a gate of its own.
+
+- "A gate of its own" is an approval or a push approval that was made. The approval of a step's **result** does not end the search: it can stand in the same stage as the later approval, and would take the name away from it. So a name can be said twice, and is never lost. A push stage with nothing to push made no gate, and does not end it either.
+- It is filled for all three: an approval, a push approval and the approval of a result (its run and stage come from the Task of the step).
+- Nothing is stored, so an approval that waits when the app is updated says it too.
+
+| Where a gate can be decided | Shown by |
+| --------------------------- | -------- |
+| "Danh sách" and the panel of "Sơ đồ" (one function, `stageActions`) | `PassedOverNote`, beside `CheckFixNote` |
+| the dialog of a push approval | the same |
+| the list of Lượt giao (the approval of a result) | the same |
+| the phone page | a line of `gateLine`, as `checkFix` has |
+
+The bot and the local API cannot decide a gate, so they get nothing. The line: "Đã bỏ qua: {giai đoạn} (điều kiện không đúng)", one for each stage.
+
+### 16.8 The editor and "Lưu lên host"
+
+- **`StageEditor`** gets "Điều kiện chạy" with "Luôn chạy" and "Chỉ chạy khi…", used by the form and by the diagram editor alike. A stage of AC35's four kinds shows AC29's sentence in its place. When it has a condition from before, that stays visible with "Bỏ điều kiện", and `workflowProblems` keeps the workflow from being saved.
+- **The three facts:** "Giai đoạn trước": {giai đoạn} "đã chạy" / "đã bị bỏ qua". "Số lỗi agent báo": {giai đoạn, or one step}, "chặn" / "cao trở lên" / "vừa trở lên" / "mọi mức", "có ít nhất" / "ít hơn" {n}. "Kiểm tra": {tên} "đang đạt" / "chưa đạt". Below the second: "Số lỗi và mức là do agent tự báo." For a stage with a fix loop and the first two severities: "Vòng sửa chỉ xong khi hết lỗi chặn và cao, nên con số này luôn là 0."
+- **A stage that moved or was deleted** and that a condition names is a problem with a sentence, never repaired in silence.
+- **"Nhân đôi"** gives every stage and step a new id (`copyOf` in `FrameworkPanel.tsx`), so the ids in the conditions are put over to the new ones in the same step, by a pure function in `condition.ts` with its check.
+- **Offered** only when this machine's host has the cap, as the required checks are. Over 200 nodes (`workflow_nodes`): "Quy trình có {n} nút. Điều kiện chỉ dùng được khi có tối đa 200 nút."
+- **No way back to a stage chain from the page.** A graph stays one after its last condition goes (section 5), so the limit of 200 holds for it too. When the host's copy is a graph and the workflow has no condition, the sentence is "Quy trình có {n} nút. Trên host quy trình này là sơ đồ, chỉ lưu được tối đa 200 nút.", and "Lưu lên host" is off. The way out is "Nhân đôi": the copy has an id of its own, and with no condition the host stores it as a stage chain.
+- **AC29's question stands in the dialog of "Lưu lên host"** (`HostCopy`), which asks already and names the rules that must be approved again. It gets AC29's sentence when the host's copy is not a graph yet and the workflow has a condition. "Lưu quy trình" changes nothing on any host, so it does not ask. The same dialog says when a manual stage loses its arrangement or fix loop (12.4): "Giai đoạn chờ người không giữ cách sắp xếp và vòng sửa: host không dùng tới." `sameWorkflow` leaves out what the way back loses, or the page would call the two copies different for ever.
+- **Not carried by the first hand-over** of the Framework: the workflow stays, and the page says so as it does for checks, with "Lưu lên host" as the way.
+- **A run in a Claude tab** evaluates nothing. `RunWorkflowDialog` says it beside the sentence on checks: "Tab Claude không xét điều kiện của giai đoạn. Muốn giai đoạn tự bỏ qua, hãy chạy trên host."
+
+### 16.9 The run on the screen
+
+- **The panel** of every node of a stage with a condition has "Điều kiện": the sentence of the condition, then "Đúng" or "Không đúng" with what was read ("Đã đọc: 2 lỗi, agent tự báo"; "Đã đọc: mã đã đổi từ lần kiểm tra trước"), or "Chưa xét", or "Không có số liệu để xét ({lý do}), nên giai đoạn vẫn chạy." The reasons: `never` "kiểm tra chưa chạy lần nào, hoặc không có trong danh sách"; `approval` "danh sách kiểm tra chưa được duyệt hoặc duyệt không còn hiệu lực"; `unreadable` "không đọc được danh sách kiểm tra"; `command` "lệnh kiểm tra đã đổi từ lần chạy trước"; `unmeasured` "không đo được nội dung thư mục"; `refused` "host không chạy được kiểm tra"; `stopped` "kiểm tra đã bị dừng"; `lost` "kiểm tra bị mất liên lạc"; `waiting`, `running` "kiểm tra chưa xong"; `passed_over` "giai đoạn được hỏi đã bị bỏ qua"; `no_answer` "có bước không trả lời"; `unfit` "có câu trả lời không đúng dạng". The sentence comes from `conditionText` in the new `src/lib/condition.ts`, shared with the editor.
+- **The reason** of a passed-over node: "Điều kiện không đúng." (`why: condition`).
+- **"Danh sách"** says "Đã bỏ qua (điều kiện không đúng)" for the stage. `resumeFrom` and `progress` of the page leave a passed-over stage out as the host does.
+- **The comparison does need a word:** the same node "Đã bỏ qua" in both runs can be a failure before it in one and a condition in the other. The cell reads "Đã bỏ qua (điều kiện không đúng)" when `why` is `condition`. What each condition read is in the run's own panel. A condition that was changed makes `changed` true with no work: it is in the snapshot's workflow.
+
+### 16.10 Tasks
+
+| Task | Owner | Size, tier | Files | Covers | After |
+| ---- | ----- | ---------- | ----- | ------ | ----- |
+| **K1** The record, its writes and its readers | rust | L, **critical**, security | `host_proto/workflow.rs`, `host_proto/graph.rs`, `host_proto/task.rs`, `host_proto/msg.rs`, `host_proto/tests.rs`, `host/graph.rs`, `host/workflow.rs`, `host/store.rs`, `host/store/graphs.rs` (new), `host/store/workflow_uses.rs`, `host/tasks.rs`, `host/tasks/workflows.rs`, `host/tasks/agent_defs.rs`, `host/tasks/monitors.rs`, `host/tasks/column_rules.rs`, `host/tasks/workflow_uses.rs`, `host/tasks/api.rs`, `host/tasks/phone.rs`, `host/tasks/phone_ops.rs`, `host/roles.rs`, `host/server.rs`, `host/tests.rs`, `host/tasks/graphs_tests.rs` (new), `host/tasks/agent_defs_tests.rs`, `host/tasks/agent_runs_tests.rs`, `host/tasks/workflow_uses_tests.rs`; and one line in the files the exception below names | AC3, AC5, AC6, AC30 (types), AC33, AC35 (save), AC38, AC65, AC67, AC68, AC69 (the read) | the answers |
+| **K2** The engine | rust | L, **critical**, security | `host/tasks/engine.rs`, `host/tasks/engine/conditions.rs` (new), `host/tasks/engine/stage_checks.rs` (only what the job of a check fact shares with it), `host/tasks/check_runs.rs` (`Unmet.causes`), `host/tasks/check_runs_tests.rs`, `host/tasks/engine_tests.rs` (`mod`), `host/tasks/engine_tests/condition_tests.rs` (new), `host/run_nodes.rs`, `host/run_nodes_tests.rs`, `host_proto/run_nodes.rs`, `host/tasks/run_nodes.rs`, `host/tasks/phone_web.rs`, `phone-web/app.js` | AC30 to AC32, AC34 to AC37, AC62, AC69 | K1 |
+| **K3** The Desktop's forward | rust | S, standard | `pty_host.rs`, `lib.rs` | AC29, AC38 | K1 |
+| **K4** The editor and the host's copy | frontend | L, standard | `docs/ui-sandbox/` (the draft first), `src/lib/condition.ts` and its `.check.ts` (new), `package.json`, `src/lib/framework.ts`, `src/lib/workflows.ts`, `src/lib/workflowPut.ts` and their `.check.ts`, `src/components/StageEditor.tsx`, `src/components/WorkflowCanvas.tsx`, `src/components/settings/FrameworkPanel.tsx`, `src/components/settings/HostCopy.tsx`, `src/components/RunWorkflowDialog.tsx`, `src/lib/en.ts` (every word of this section, for K5 too) | AC29, AC30 (the screen's word), P1 | the answers; from 16.1 and 16.4 with the mocked host, beside K1. In the app it works when K3 is on `main` |
+| **K5** The run's pages | frontend | M, standard | `src/lib/runGraph.ts` and its check, `src/lib/tasks.ts`, `src/components/RunNodePanel.tsx`, `src/components/RunCompare.tsx`, `src/components/WorkflowRunsView.tsx`, `src/components/StageChecks.tsx` (`PassedOverNote`), `src/components/PushGateDialog.tsx`, `src/components/HostTasksView.tsx` | AC31, AC32, AC69 | K4's first commit: `condition.ts`, `workflows.ts`, `en.ts` |
+| **K6** The page's tests | qa | M, standard | `e2e/stage-condition.spec.ts` (new), `e2e/mock.ts`, `e2e/phone-web.spec.ts` | AC29, AC31, AC32, AC69, P1 | beside K4 and K5 |
+| **SR** | security | | read only: the code, by the list below | | K1, K2 |
+| **CR** | code review | | read only | all | each |
+| **E** | EM | S | the wording below with the analyst, `PLAN.md` section 6 (16.1), `HANDOFF.md`, `docs/frd/`, the design frames, the release note of step 44 | | K5 |
+
+Rust paths are under `src-tauri/src/`, but for `phone-web/`, which is under `src-tauri/`.
+
+- **No file is in two tasks, with one exception,** which K1 needs to compile: a new field is one more line wherever a `Stage` (about 28 files, mostly tests), a `RunStage` or a `Gate` is built, and `engine.rs` reads a start by `workflow_held`. Among those files `engine.rs`, `engine/stage_checks.rs`, `engine_tests.rs` and `run_nodes_tests.rs` are K2's afterwards, and `pty_host.rs` is K3's. That is safe only because K2 and K3 start when K1 is on `main`. The two may go side by side.
+- **K1 in three commits:** (1) the field, `condition: None`, `validate_stages` and the rules, with nothing that can save one; (2) step 44, `graphs.rs`, `apart`, `workflows_held`, the refusals, `wfstage_condition` and the reads for `RunStage`, the count of a run and `Gate`; (3) `workflow_held` and its callers, the hash, the put, the delete, `graph.list`, `graph.get`, the cap. **No host is released between (2) and the end of K2:** K1 can save a condition that no engine evaluates.
+- A name of the workflow uses may stand only in the files of `USE_FILES` (12.9).
+- V5-7 changes the engine and the editor too, so it starts after K5.
+
+| Criterion | Test (named as a sentence) | File |
+| --------- | --- | ---- |
+| AC3, AC38 | the old types read `workflow.list` and `.get` before and after a condition is saved: the workflow is gone from the list and every other one is byte for byte the same; the exact list of caps has one more | `host/tests.rs` |
+| AC5 | each fact of a condition refuses an unknown field, a `command` and an unknown word; a node refuses `condition` | `host/graph.rs` |
+| AC6 | as 12.9; and a run from before reads with no condition | `host/store/graphs.rs` |
+| AC29 | the four kinds show the sentence and no field; the dialog says AC29's words once, before the first condition; a host without the cap is offered none; a copied workflow names its own stages and steps | `e2e/stage-condition.spec.ts`, `workflowPut.check.ts`, `condition.check.ts` |
+| AC30 | one for each fact: both words of a stage, both counts at the limit with two steps added up and with one step, and a check | `condition_tests.rs` |
+| AC30 (a check) | a table with a row for each word of 16.6, and each row with `is: passed` and `is: not_passed`: the three of "not passed" decide, every missing one runs the stage both ways and is stored with its cause; a word nobody knows is missing; a void list and changed content, both `stale` for `check.unmet`, give different results here, and `check.unmet` answers as before | `condition_tests.rs`; the causes in `check_runs_tests.rs` |
+| AC30 (findings) | a step with no answer and one whose answer does not fit, alone and beside a step with findings: missing with its cause, the stage runs with `less_than` and `at_least` alike, and no count is stored; an empty list of findings is a count of 0; a read error of the store makes the stage wait | `condition_tests.rs` |
+| AC31 | a condition is evaluated once: a pass that comes again reads the stored result; a waiting result gate comes first; the numbers are in `wfrun.nodes` | `condition_tests.rs`; the panel in the e2e file |
+| AC32 | a table: false first, in the middle, last, twice in a row and everywhere; a step in parallel; a failure before it skips it with the old reason and fails the run | `condition_tests.rs` |
+| AC33, AC35 | a table of the refusals at the put, also for an approval added to a stage that has a condition; the same table, every rule of 16.2 and not the four kinds alone, again at a start, with the stored record changed by SQL, and at "Chạy tiếp", with the run's snapshot changed by SQL | `host/graph.rs`, `graphs_tests.rs`, `condition_tests.rs` |
+| AC34 | two runs with other words in their findings give the same stored result; the canary is not in the column, an event or `wfrun.nodes` | `condition_tests.rs` |
+| AC36 | after one and after two passed-over stages, after a manual stage, and with none that ran | `condition_tests.rs` |
+| AC37 | the condition held, the stage failed, the facts are others: "Chạy tiếp" runs it and the stored result is the same; a passed-over stage before it stays | `condition_tests.rs` |
+| AC62 | the types from before read a run with a passed-over stage as skipped, with its note | `host_proto/tests.rs`, `condition_tests.rs` |
+| AC65 | a condition that comes, changes and goes voids a monitor rule and a column rule each time; the last of the three also where the stages are the approved ones again; the approval covers it after that | `agent_defs_tests.rs`, `graphs_tests.rs` |
+| AC67, AC68 | as 12.9, with a start, a rule and a use that name a graph now working; a graph that loses a check writes its audit row; an extension's workflow gets no condition; a row this host cannot read is deleted | `graphs_tests.rs`, `workflow_uses_tests.rs` |
+| AC69 | the three gates name a passed-over stage; an approval in between ends it, the approval of a result and a push with nothing to push do not; the phone's answer has it | `condition_tests.rs`; the four places in `e2e/stage-condition.spec.ts` and `e2e/phone-web.spec.ts` |
+| P1 | 201 nodes are refused and 200 are not; the editor names the number | `host/graph.rs`, the e2e file |
+| 16.4 | the merged list, `forbidden` for the graphs, the put to a host without the cap sends no frame, the hand-over leaves the workflow out | `pty_host.rs` |
+
+Checks: `scripts/rust-test.sh --lib <graph|graphs_tests|agent_defs|workflow|store|roles|host_proto|host::tests>` for K1, `--lib <condition_tests|check_runs|engine|run_nodes|phone_web>` for K2, `--lib pty_host` for K3; clippy with `--all-targets` and for `iketerm-host`; `npx tsc --noEmit` and the checks of the touched libs; `npx playwright test e2e/stage-condition.spec.ts --workers=1`. CI runs the three systems; nothing here differs by system.
+
+**`security-reviewer` read this design on 2026-12-30: GO, with three conditions,** which are written in: every rule of a condition is asked again by `run_ctx` (16.2); a check with no usable result is missing, each cause by its name (16.6); a step with no answer that fits is missing, never zero (16.6). It reads these again in the code of K1 and K2:
+
+1. 16.1, the reversal, and that no stage chain, extension, import or bundle can bring a condition in.
+2. `conditions_ok` at the save, at a start and at "Chạy tiếp".
+3. 16.5: the hash with the kind of the record, and the three lists (phone page, bot, API) that now name graphs.
+4. The put that changes the kind: the transaction, the audit row, the extension's workflow, the sentence for an old Desktop.
+5. What a condition reads: a check counts by `checks_unmet` and its causes, and starts nothing; a missing fact runs the stage.
+6. AC69: the rule for where the search ends. Known limit: an older Desktop connected to a newer host can decide a gate and does not show the line; its list of the run shows the stage as "Đã bỏ qua", with the note.
+
+| Risk | Control |
+| ---- | ------- |
+| An agent reports no findings and so skips a review | it is the agent's own report, and the screen says so (AC30); the approval after it names the skipped stage (AC69); approvals, pushes and checks take no condition (AC35) |
+| A reader of "succeeded" that forgets "passed over" | the three places of 16.6; the table of AC32 has the first, the last and two in a row |
+| Step 44 is one way | one step for both parts, a backup, the release note |
+| The check fact measures a large folder | off the pass, once for a stage; not measured, K2 prints the time |
+| `Stage` with a condition in a stage chain | one rule in `validate_workflow`; every writer goes through it |
+
+**Wording to correct with the answers:** AC5 (the condition is a field of the stage, not of a node), AC29 (the question stands at "Lưu lên host", 16.8), AC30 (a severity means "or graver"; which round is counted; a fact that is not there), AC30 and AC33 ("a named earlier node" is a stage, or a step of it), AC69 (the approval of a result does not end the search).
+
+**Out of scope:** several conditions for one stage; a condition on a step; whether a push went out; a condition on time, cost or a branch; evaluating conditions in a Claude tab; changing the condition of a run that goes.
+
+### 16.11 For the PM: three questions before anybody builds
+
+**1. Điều kiện theo một kiểm tra lấy kết quả ở đâu?**
+
+- (a) Kết quả đang có. Host xem kiểm tra đó có đang "Đạt" với đúng mã hiện tại không, và không tự chạy gì. **Khuyến nghị:** ít việc, không thêm chỗ nào tự chạy lệnh. Mã đã đổi từ lần kiểm tra trước thì tính là chưa đạt.
+- (b) Chưa có kết quả mới thì host chạy kiểm tra trước rồi mới xét. Luôn có câu trả lời đúng lúc, nhưng lần chạy phải chờ, và thêm một chỗ host tự chạy lệnh.
+
+**2. Khi không có số liệu để xét thì sao?** Ví dụ: giai đoạn được hỏi đã bị bỏ qua hoặc không có câu trả lời đọc được; kiểm tra chưa chạy, đang chạy dở, bị dừng, hoặc danh sách kiểm tra chưa được duyệt. (Kiểm tra hỏng, quá giờ, hoặc mã đã đổi từ lần kiểm tra trước thì có số liệu: là "chưa đạt".)
+
+- (a) Giai đoạn vẫn chạy, và sơ đồ ghi rõ là không có số liệu và vì sao. **Khuyến nghị:** không bao giờ mất một bước xem lại chỉ vì thiếu số.
+- (b) Giai đoạn bị bỏ qua. Đỡ tốn hơn, nhưng một bước cần thiết có thể mất đi mà không phải do bạn định thế.
+
+**3. "Số lỗi" của một giai đoạn có vòng sửa là số nào?**
+
+- (a) Lỗi còn lại ở vòng cuối. **Khuyến nghị:** nói đúng tình trạng của mã lúc đó. Với giai đoạn có vòng sửa, lỗi chặn và cao khi ấy luôn là 0, và trình sửa nói rõ điều này.
+- (b) Mọi lỗi đã nêu qua các vòng. Đặt được "lần xem đầu có lỗi nặng thì xem lại lần nữa", nhưng một lỗi nêu ở hai vòng tính hai lần, và lỗi đã sửa vẫn tính.
+
+**What another answer than (a) changes in this section:**
+
+| Answer | Changes |
+| ------ | ------- |
+| 1 b | K2 asks for the check as a stage with required checks does and waits for it, with its fence, its limit and the kill switch by who started the run; security reads that design first; a waiting state for the screen in K5 |
+| 2 b | one line of 16.6, one sentence of 16.9 and the tests of AC30. AC69 then matters more: the approval must say that there was no figure |
+| 3 b | the count of 16.6 goes over all rounds, the hint about the fix loop in 16.8 goes, and one test more |
