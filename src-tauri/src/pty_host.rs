@@ -5484,9 +5484,12 @@ mod tests {
     #[test]
     fn after_a_language_that_got_no_answer_the_switch_back_is_said() {
         // the host takes `vi`, and answers when the app has stopped waiting
-        let (d, heard) = fake_host("lang-lost", &[CAP_LANGUAGE], |cmd, args| {
+        // the answer is held until the app has given up
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let (d, heard) = fake_host("lang-lost", &[CAP_LANGUAGE], move |cmd, args| {
             if cmd == "language.set" && args["lang"] == "vi" {
-                std::thread::sleep(Duration::from_millis(600));
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(30));
             }
             Ok(json!({}))
         });
@@ -5496,6 +5499,7 @@ mod tests {
         core.say_language(&link.lang);
         link.set_language("vi");
         core.say_language_within(&link.lang, Duration::from_millis(100));
+        drop(release);
         link.set_language("en");
         core.say_language(&link.lang);
         assert_eq!(told(&heard), ["en", "vi", "en"]);

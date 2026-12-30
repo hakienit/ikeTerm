@@ -532,10 +532,6 @@ pub enum KeyMode {
     Usable,
     Locked,
     Absent,
-    /// Sleeps `hang_for`, then answers locked.
-    Hang,
-    /// Sleeps `hang_for`, then answers as usable.
-    Slow,
     /// Holds each call until another mode is set, then answers as that one.
     Held,
 }
@@ -547,7 +543,6 @@ pub struct MemKeys {
     items: Mutex<HashMap<String, String>>,
     mode: Mutex<KeyMode>,
     calls: Mutex<Vec<String>>,
-    hang: Mutex<std::time::Duration>,
     /// Every write fails (a key store that reads but cannot save).
     fail_set: std::sync::atomic::AtomicBool,
     /// Every write fails with an error that is not "locked" (the key store's own, unnamed failure).
@@ -557,7 +552,7 @@ pub struct MemKeys {
 #[cfg(test)]
 impl MemKeys {
     pub fn new() -> Arc<MemKeys> {
-        Arc::new(MemKeys { items: Mutex::default(), mode: Mutex::new(KeyMode::Usable), calls: Mutex::default(), hang: Mutex::new(std::time::Duration::from_secs(5)), fail_set: Default::default(), fail_set_other: Default::default() })
+        Arc::new(MemKeys { items: Mutex::default(), mode: Mutex::new(KeyMode::Usable), calls: Mutex::default(), fail_set: Default::default(), fail_set_other: Default::default() })
     }
 
     pub fn answer(&self, m: KeyMode) {
@@ -572,9 +567,6 @@ impl MemKeys {
         self.fail_set_other.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
-    pub fn hang_for(&self, d: std::time::Duration) {
-        *lock(&self.hang) = d;
-    }
 
     /// Every call so far, as `get <name>` or `set <name>`.
     pub fn calls(&self) -> Vec<String> {
@@ -610,14 +602,6 @@ impl MemKeys {
             KeyMode::Usable | KeyMode::Held => Ok(()),
             KeyMode::Locked => Err(KErr { cause: Cause::Unavailable, msg: "locked".into() }),
             KeyMode::Absent => Err(KErr { cause: Cause::Absent, msg: "absent".into() }),
-            KeyMode::Hang => {
-                std::thread::sleep(*lock(&self.hang));
-                Err(KErr { cause: Cause::Unavailable, msg: "locked".into() })
-            }
-            KeyMode::Slow => {
-                std::thread::sleep(*lock(&self.hang));
-                Ok(())
-            }
         }
     }
 

@@ -1305,10 +1305,16 @@ mod process {
     fn a_run_writes_a_note_of_its_process_while_it_runs_and_takes_it_away_when_it_ends() {
         let d = dir("note");
         let runs = d.join("runs");
-        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; sleep 1; printf '%s\n' '{r}'"#, r = r#"{"type":"result","subtype":"success","is_error":false,"result":"x"}"#);
+        // the script ends only once the note was seen (or after 30 s)
+        let go = d.join("go");
+        let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; n=0; while [ ! -e '{go}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done; printf '%s\n' '{r}'"#, go = go.display(), r = r#"{"type":"result","subtype":"success","is_error":false,"result":"x"}"#);
         let (sink, _) = run(ClaudeAdapter::with_launcher(fake(&script), Some(runs.clone())).with_timing(quick()), req_in(&d, "p"));
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(runs.join("ex-p.json").is_file(), "the note is there while the process runs");
+        let end = Instant::now() + Duration::from_secs(20);
+        while !runs.join("ex-p.json").is_file() {
+            assert!(Instant::now() < end, "the note is there while the process runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::write(&go, "").unwrap();
         sink.wait(20);
         assert!(!runs.join("ex-p.json").exists(), "and gone when it ended");
         let _ = std::fs::remove_dir_all(&d);

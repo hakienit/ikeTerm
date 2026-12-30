@@ -1936,8 +1936,7 @@ fn a_desktop_key_taken_away_during_the_key_wait_saves_puts_and_deletes_no_workfl
         let r = rig(&format!("key-gone-{i}"));
         r.t.store.wf_apply(&[lib_role("kept", "kept")], std::slice::from_ref(&checked)).unwrap();
         let keys = MemKeys::new();
-        keys.hang_for(Duration::from_secs(1));
-        keys.answer(KeyMode::Slow);
+        keys.answer(KeyMode::Held);
         r.t.audit_source_for_tests(KeySource::Mem(keys.clone()));
         let (t, w, seen) = (r.t.clone(), plain.clone(), checked.clone());
         let public = crate::host_proto::proof::DesktopKey::load(&r.d, "local").unwrap().unwrap().public();
@@ -1958,6 +1957,7 @@ fn a_desktop_key_taken_away_during_the_key_wait_saves_puts_and_deletes_no_workfl
         crate::host::desktops::prove(&r.d, &nonce, &proof).unwrap();
         crate::host::desktops::accept(&r.d, &other.public()).unwrap();
         crate::host::desktops::remove(&r.d, &public).unwrap();
+        keys.answer(KeyMode::Usable);
         assert_eq!(write.join().unwrap().unwrap_err().code, ErrorCode::Forbidden, "{what}");
         assert_eq!(there(&r, "wf-c"), Some(checked.clone()), "{what}");
     }

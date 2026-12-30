@@ -1390,13 +1390,15 @@ mod service {
         let d = dir("grace");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        spawn(&c, "short", on(&["sh", "-c", "sleep 2"], &["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 2"]));
+        // it ends when the test says, so the host is still waiting for it however late the next lines run
+        spawn(&c, "short", sleeper());
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         match c.call::<SpawnOk>(Command::Spawn(spawn_args("late", &sleeper()))) {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::HostStopping),
             other => panic!("a new session must be refused, got {:?}", other.map(|_| ())),
         }
+        let _: Empty = c.call(Command::Kill(SessionRef { session: "short".into() })).unwrap();
         rt.wait(); // ends once "short" has
         assert!(read_host_info(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
@@ -2375,11 +2377,12 @@ mod service {
         let gone = raw_connection_watching_tasks(&d);
         assert_eq!(rt.task_watchers(), 1);
         drop(gone);
-        // the watcher notices the end of its connection, and the list drops it at the next change
-        std::thread::sleep(Duration::from_millis(1200));
         let b = HostClient::connect(&d).unwrap();
-        make_task(&b, "any");
-        assert_eq!(rt.task_watchers(), 0, "no watcher is left for a connection that is gone");
+        // the watcher notices the end of its connection in its own time, and the list drops it at a change after that
+        wait_until(20, "no watcher is left for a connection that is gone", || {
+            make_task(&b, "any");
+            rt.task_watchers() == 0
+        });
         open_until_down(&d, rt);
     }
 
@@ -4823,8 +4826,7 @@ mod service {
     #[test]
     fn a_terminal_write_is_answered_while_an_audited_command_waits_on_the_key_store() {
         let keys = crate::host::audit::MemKeys::new();
-        keys.hang_for(Duration::from_secs(3));
-        keys.answer(crate::host::audit::KeyMode::Hang);
+        keys.answer(crate::host::audit::KeyMode::Locked);
         let (rig, tasks, mut raw) = raw_desktop_over_a_stand_in_key_store("roles-old-hang", &keys);
         let d = rig.d.clone();
         let gate = held_gate(&tasks, &d);
@@ -4832,17 +4834,37 @@ mod service {
         assert!(spawned.ok, "{spawned:?}");
         // the approval first, then the write, on the one connection; the answer to the write must not wait for the key store
         let (gate_id, write_id) = (raw.next, raw.next + 1);
+        let before = keys.calls().len();
         raw.next += 2;
-        let started = Instant::now();
+        keys.answer(crate::host::audit::KeyMode::Held);
+        // the key store lets go when the write is answered, or after 30 s, so that a write left waiting fails here and does not hang
+        let (answered, release) = std::sync::mpsc::channel::<()>();
+        let held = keys.clone();
+        let releaser = std::thread::spawn(move || {
+            let _ = release.recv_timeout(Duration::from_secs(30));
+            held.answer(crate::host::audit::KeyMode::Locked);
+        });
         write_frame(&mut &raw.stream, &Frame::Req(Request { id: gate_id, cmd: Command::GateDecide(GateDecide { id: gate.clone(), approve: true, ..Default::default() }) })).unwrap();
         write_frame(&mut &raw.stream, &Frame::Req(Request { id: write_id, cmd: Command::Write(Write { session: "hang-1".into(), data: "x".into() }) })).unwrap();
-        let wrote = raw.read(write_id);
-        let waited = started.elapsed();
+        // the next answer is the write's: the approval is still inside the key store
+        let wrote = loop {
+            match read_frame(&mut &raw.stream) {
+                Ok(Some(Frame::Res(r))) => break r,
+                Ok(Some(_)) => {}
+                other => panic!("no answer: {:?}", other.map(|_| ())),
+            }
+        };
+        assert_eq!(wrote.id, write_id, "the write waited behind the audited command");
         assert!(wrote.ok, "{wrote:?}");
-        assert!(waited < Duration::from_millis(1500), "the write waited {waited:?} behind the audited command");
+        let end = Instant::now() + Duration::from_secs(30);
+        while keys.calls().len() == before {
+            assert!(Instant::now() < end, "the approval never reached the key store");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(answered);
         let decided = raw.read(gate_id);
-        assert!(started.elapsed() >= Duration::from_millis(2500), "the key store did hang for the approval");
         assert_eq!(refusal(&decided).0, ErrorCode::Forbidden);
+        releaser.join().unwrap();
         let _ = raw.send_json(serde_json::json!({ "cmd": "kill", "args": { "session": "hang-1" } }));
         rig.end();
         let _ = std::fs::remove_dir_all(&d);

@@ -1393,8 +1393,7 @@ fn a_desktop_key_removed_while_a_use_start_waits_for_the_audit_key_starts_nothin
     let n = restarted(&r);
     let second = second_desktop(&n);
     let public = crate::host_proto::proof::DesktopKey::load(&n.d, "second").unwrap().unwrap().public();
-    n.keys.hang_for(Duration::from_millis(2500));
-    n.keys.answer(KeyMode::Slow);
+    n.keys.answer(KeyMode::Held);
     let before = made(&n);
     let base = n.keys.calls().len();
     let a = args("wf-a", &w.sub, Some(&w.used.id));
@@ -1402,6 +1401,7 @@ fn a_desktop_key_removed_while_a_use_start_waits_for_the_audit_key_starts_nothin
     let start = std::thread::spawn(move || t.wfrun_start_item(&a, &second));
     waiting("the start to ask the key store", || n.keys.calls().len() > base);
     crate::host::desktops::remove(&n.d, &public).unwrap();
+    n.keys.answer(KeyMode::Usable);
     let e = start.join().unwrap().unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
     assert_eq!(made(&n), before, "no Task, no run, no row, no event");

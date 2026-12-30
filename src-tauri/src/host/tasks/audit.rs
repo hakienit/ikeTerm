@@ -748,8 +748,7 @@ mod tests {
         ];
         for (name, act) in acts {
             let (r, item, task, first) = staged(&format!("recheck-{name}"));
-            r.mem.hang_for(Duration::from_millis(1500));
-            r.mem.answer(KeyMode::Slow);
+            r.mem.answer(KeyMode::Held);
             let (before, calls) = (snap(&r), r.mem.calls().len());
             let (t, k) = (r.t.clone(), first.clone());
             let h = std::thread::spawn(move || act(&t, &ItemDecider::from_proven_key(&k), &item, &task));
@@ -760,6 +759,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
             crate::host::desktops::remove(&r.d.0, &first).unwrap();
+            r.mem.answer(KeyMode::Usable);
             let e = h.join().unwrap().unwrap_err();
             assert_eq!((e.code, e.message.contains("Desktop")), (ErrorCode::Forbidden, true), "{name}: {e:?}");
             assert_eq!(snap(&r), before, "{name}: nothing was written");
