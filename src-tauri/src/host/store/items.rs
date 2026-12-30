@@ -650,7 +650,7 @@ impl Store {
 
     /// `run_going_in` for the check a start makes before it makes anything.
     pub(in crate::host) fn item_run_going(&self, item_id: &str) -> Result<bool, String> {
-        run_going_in(&self.conn.lock().unwrap(), item_id)
+        run_going_in(&self.conn.lock().unwrap(), item_id, "")
     }
 
     /// The status and the repo of a Việc by its id, for the check of a start that names it; `None`: no such Việc.
@@ -722,10 +722,10 @@ pub(super) fn link_in(tx: &rusqlite::Transaction, item_id: &str, task_id: &str, 
 /// What `wfrun_create_in` answers when the Việc it would link has a run going; the engine reads it back by equality.
 pub(in crate::host) const RUN_GOING: &str = "a workflow run of the Việc is going";
 
-/// Whether a workflow run of a Lượt giao of this Việc is in `running` (one that waits at a stage gate is too). A start that names the Việc is
-/// refused then. A Lượt giao with no workflow and a Plan are not asked.
-pub(super) fn run_going_in(c: &Connection, item_id: &str) -> Result<bool, String> {
-    c.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN wf_runs w ON w.task_id = t.id WHERE t.work_item_id = ?1 AND w.state = 'running')", [item_id], |r| r.get(0)).map_err(db_err)
+/// Whether a workflow run of a Lượt giao of this Việc is in `running` (one that waits at a stage gate is too), the run `but` left out. A start
+/// that names the Việc, and a resume of one of its runs, are refused then. A Lượt giao with no workflow and a Plan are not asked.
+pub(super) fn run_going_in(c: &Connection, item_id: &str, but: &str) -> Result<bool, String> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM tasks t JOIN wf_runs w ON w.task_id = t.id WHERE t.work_item_id = ?1 AND w.state = 'running' AND w.id <> ?2)", [item_id, but], |r| r.get(0)).map_err(db_err)
 }
 
 /// The Việc of a start as the link needs it, read in the run's transaction: it must still be there, with a repo, in a status a start accepts.

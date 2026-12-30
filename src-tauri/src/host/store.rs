@@ -1934,7 +1934,7 @@ impl Store {
         if let Some(l) = link {
             items::gate_open_in(&tx, l.item)?;
             // one run at a time for a Việc, asked where the link is written
-            if items::run_going_in(&tx, l.item)? {
+            if items::run_going_in(&tx, l.item, "")? {
                 return Err(items::RUN_GOING.into());
             }
             items::link_in(&tx, l.item, n.task_id, l.by, l.decider_id, s)?;
@@ -2326,6 +2326,12 @@ impl Store {
         }
         tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
         let (state, task) = was.ok_or("host.db: the run just resumed is not there")?;
+        // one run at a time for a Việc: another of its runs going refuses this one, and the whole resume is undone
+        if let Some(item) = items::item_of_task_in(&tx, &task)?
+            && items::run_going_in(&tx, &item, id)?
+        {
+            return Err(items::RUN_GOING.into());
+        }
         agent_defs::pins_in(&tx, defs, by, Some(&task), s)?;
         append(&tx, &NewRow { from_state: Some(state), to_state: Some("running".into()), ..b_row(&tx, "wfrun.resumed", by, "run", id, Some(&task))? }, s)?;
         commit(tx, s)?;

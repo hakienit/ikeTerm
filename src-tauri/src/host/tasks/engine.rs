@@ -429,10 +429,10 @@ impl Tasks {
                 if e == crate::host::store::workflow_uses::USE_CHANGED {
                     return Err(StartError::from(err(ErrorCode::Exists, crate::lang::tr("cách dùng quy trình đã đổi; hãy xem lại", "the use changed; look again"))));
                 }
-                // a definition that changed between the read and the run's transaction: the root is made and is cancelled, as every refusal there is
                 if e == crate::host::store::RUN_GOING {
                     return Err(StartError::from(Self::item_run_refusal()));
                 }
+                // a definition that changed between the read and the run's transaction: the root is made and is cancelled, as every refusal there is
                 if e == crate::host::store::DEF_CHANGED {
                     return Err(self.def_refusal(&Refusal::changed(None), &workflow.id, &by.by));
                 }
@@ -702,6 +702,7 @@ impl Tasks {
         let resumed = match self.store.wfrun_resume(id, &[WfState::Failed, WfState::Cancelled], &stages, client, &defs, &signer) {
             Ok(done) => done,
             Err(e) if e == crate::host::store::DEF_CHANGED => return Err(self.def_refusal(&Refusal::changed(None), &wid, CLIENT_DESKTOP).into()),
+            Err(e) if e == crate::host::store::RUN_GOING => return Err(Self::item_run_refusal()),
             Err(e) => return Err(from_store(e)),
         };
         if !resumed {

@@ -1368,6 +1368,9 @@ fn a_viec_with_a_run_going_takes_no_second_start() {
     define_flow(&r, "wf-two", QUICK, StageMode::Manual);
     let it = at(&r, ItemStatus::Doing);
     let run = give(&r, "wf-give", &it.id).unwrap();
+    // the run's first pass writes the line of its stage a moment later: counted from once that pass has ended
+    wait_for("the first pass", || kinds(&r).iter().any(|k| k == "wfrun.step"));
+    drop(r.t.sched.lock().unwrap_or_else(|e| e.into_inner()));
     let (rows, events) = (made(&r), kinds(&r));
     for wf in ["wf-give", "wf-two"] {
         let e = give(&r, wf, &it.id).unwrap_err();
@@ -1378,6 +1381,23 @@ fn a_viec_with_a_run_going_takes_no_second_start() {
     give(&r, "wf-give", &at(&r, ItemStatus::Doing).id).unwrap();
     r.t.wfrun_cancel(&run.id).unwrap();
     give(&r, "wf-two", &it.id).unwrap();
+}
+
+/// A resume is a start too: a run that was cancelled does not go on while another run of its Việc is going, and does once none is.
+#[test]
+fn a_run_does_not_go_on_while_another_run_of_its_viec_is_going() {
+    let r = rig("resume-going");
+    define_flow(&r, "wf-give", QUICK, StageMode::Manual);
+    let it = at(&r, ItemStatus::Doing);
+    let first = give(&r, "wf-give", &it.id).unwrap();
+    r.t.wfrun_cancel(&first.id).unwrap();
+    let second = give(&r, "wf-give", &it.id).unwrap();
+    let rows = made(&r);
+    let e = r.t.wfrun_resume(&first.id, "desktop").unwrap_err();
+    assert_eq!((e.code, e.message), (ErrorCode::Exists, Tasks::item_run_refusal().message));
+    assert_eq!((r.t.wfrun_get(&first.id).unwrap().state, made(&r)), (WfState::Cancelled, rows), "the resume is undone whole");
+    r.t.wfrun_cancel(&second.id).unwrap();
+    assert_eq!(r.t.wfrun_resume(&first.id, "desktop").unwrap().state, WfState::Running);
 }
 
 /// The insert asks again in its own transaction: a link to a Việc with a run going fails the whole insert, whatever the caller checked.
@@ -1396,6 +1416,9 @@ fn the_insert_of_a_run_refuses_a_viec_that_has_one_going() {
     assert_eq!((made(&r), linked(&r, &root.id)), (rows, None), "no run, no row, no link");
 
     // the run is found going only at the insert: the start says the same words and cancels the root it had made
+    // (its first pass has ended: one that came after the state is set by hand would fail the run)
+    wait_for("the first pass", || kinds(&r).iter().any(|k| k == "wfrun.step"));
+    drop(r.t.sched.lock().unwrap_or_else(|e| e.into_inner()));
     r.t.wfrun_cancel(&run.id).unwrap();
     let (file, id) = (crate::host::store::db_path(&r.d), run.id.clone());
     *r.t.column_rules.after_root.lock().unwrap() = Some(Box::new(move || {
