@@ -479,6 +479,35 @@ fn removing_a_run_of_a_workflow_and_pruning_ask_for_the_sweep_that_takes_the_fil
     assert_eq!(r.t.sweep.counted().0, after + 1);
 }
 
+/// AC186, past 200: the oldest ended run of a workflow is pruned, and the files of its records go with it.
+#[test]
+fn a_run_of_a_workflow_past_the_newest_200_takes_the_files_of_its_records() {
+    let r = rig("past");
+    let id = r.run(Some("kept"), Some(0));
+    r.write(&id, &["a"], true);
+    let first = r.t.store.execution_get(&id).unwrap().unwrap().task_id;
+    let ended_run = |task: &str| {
+        let run = r.t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: task, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap();
+        assert!(r.t.store.wfrun_move(&run.id, &[RunState::Running], RunState::Failed).unwrap());
+    };
+    let another = || r.t.store.task_create(&NewTask { title: "run".into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap().id;
+    let prune = || {
+        r.t.prune_runs();
+        let (asked, ..) = r.t.sweep.counted();
+        assert_eq!(r.t.sweep.wait_for(asked), 0);
+    };
+    ended_run(&first);
+    for _ in 0..199 {
+        ended_run(&another());
+    }
+    prune();
+    assert_eq!(r.names().len(), 1, "200 ended runs are all kept");
+    ended_run(&another());
+    prune();
+    assert!(r.names().is_empty(), "the files went with the run");
+    assert_eq!(r.state(&id), None);
+}
+
 // ============================ D8: the switch ============================
 
 #[test]

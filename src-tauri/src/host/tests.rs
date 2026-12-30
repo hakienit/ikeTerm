@@ -2764,6 +2764,99 @@ mod service {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// AC62 but for a step that waits to be tried again, and what AC69 leaves to a Desktop from before conditions: the shapes below are those of the release before, with their closed
+    /// words. A word they do not know would cost that client the whole answer.
+    #[test]
+    fn a_client_from_before_conditions_reads_a_run_of_a_graph_and_decides_its_approval() {
+        use crate::host_proto::{GateDecide, GateList, GateState, WfRunList, WfRunStart};
+        #[derive(serde::Deserialize, Debug, PartialEq, Clone, Copy)]
+        #[serde(rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum OldState { Pending, Running, Succeeded, Failed, Skipped, Cancelled, DefectsLeft }
+        #[derive(serde::Deserialize, Debug, PartialEq, Clone, Copy)]
+        #[serde(rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum OldRunState { Running, Done, Failed, Cancelled }
+        #[derive(serde::Deserialize, Debug, PartialEq)]
+        #[serde(rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum OldGateKind { BeforeRun, AfterResult, Stage }
+        #[derive(serde::Deserialize, Debug, PartialEq)]
+        #[serde(rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum OldGateState { Pending, Approved, Rejected }
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct OldStep { id: String, role: String, task: Option<String>, state: OldState, note: Option<String> }
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct OldLoopTask { step: String, round: u32, task: String }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        #[allow(dead_code)]
+        struct OldStage { id: String, name: String, state: OldState, #[serde(default)] round: u32, #[serde(default)] manual: bool, note: Option<String>, steps: Vec<OldStep>, #[serde(default)] loop_tasks: Vec<OldLoopTask> }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        #[allow(dead_code)]
+        struct OldRun { id: String, workflow_id: String, name: String, task_id: String, state: OldRunState, ticket: String, created_at: String, decided_by: String, stages: Vec<OldStage> }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        #[allow(dead_code)]
+        struct OldGate { id: String, task_id: String, kind: OldGateKind, state: OldGateState, execution: Option<String>, created_at: String, run: Option<String>, stage: Option<String> }
+
+        let d = dir("graph-old");
+        let work = dir("graph-old-work");
+        std::fs::create_dir_all(&work).unwrap();
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let data = |cmd: Command| {
+            let r = c.request(cmd).unwrap();
+            assert!(r.ok, "{:?}", r.error);
+            r.data.unwrap()
+        };
+        let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
+        let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
+        let stage = |id: &str| serde_json::json!({ "id": id, "name": id, "arrangement": "sequence", "mode": "auto", "steps": [{ "id": "a", "role": "dev", "task": script }] });
+        // the second stage is passed over (the first one did run), and the third asks for an approval
+        let mut second = stage("s2");
+        second["condition"] = serde_json::json!({ "fact": "stage", "stage": "s1", "is": "passed_over" });
+        let mut third = stage("s3");
+        third["gate"] = "OK?".into();
+        let workflow: Workflow = serde_json::from_value(serde_json::json!({ "id": "wf-old", "name": "wf-old", "description": "", "stages": [stage("s1"), second, third] })).unwrap();
+        let role = Role { id: "dev".into(), name: "Dev".into(), instruction: "You write.".into(), ..Default::default() };
+        data(Command::WorkflowPut(WorkflowPut { workflow, roles: vec![role], seen: None }));
+        let start = WfRunStart { workflow: "wf-old".into(), task: "job".into(), cwd: work.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+        let id = data(Command::WfRunStart(start))["run"]["id"].as_str().unwrap().to_string();
+
+        let gates = || data(Command::GateList(GateList { state: Some(GateState::Pending), ..Default::default() }))["gates"].clone();
+        wait_until(30, "the approval", || gates().as_array().is_some_and(|g| !g.is_empty()));
+        // the host does tell of the stage it passed over: that client has no field for it
+        assert_eq!(gates()[0]["passedOver"][0]["name"], "s2");
+        let asked: Vec<OldGate> = serde_json::from_value(gates()).unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!((&asked[0].kind, &asked[0].state, asked[0].stage.as_deref()), (&OldGateKind::Stage, &OldGateState::Pending, Some("s3")));
+
+        let read = || serde_json::from_value::<OldRun>(data(Command::WfRunGet(IdRef { id: id.clone() }))["run"].clone()).unwrap();
+        let states = |r: &OldRun| r.stages.iter().map(|s| s.state).collect::<Vec<_>>();
+        let held = read();
+        assert_eq!(held.state, OldRunState::Running);
+        assert_eq!(states(&held), [OldState::Succeeded, OldState::Skipped, OldState::Running]);
+        assert_eq!((held.stages[1].steps[0].state, held.stages[1].steps[0].task.as_deref()), (OldState::Skipped, None));
+        let listed: Vec<OldRun> = serde_json::from_value(data(Command::WfRunList(WfRunList::default()))["runs"].clone()).unwrap();
+        assert_eq!(listed.len(), 1);
+
+        // what it sends: the gate and a yes, with no word of what was passed over
+        let yes: GateDecide = serde_json::from_value(serde_json::json!({ "id": asked[0].id, "approve": true })).unwrap();
+        data(Command::GateDecide(yes));
+        wait_until(30, "the run to end", || read().state != OldRunState::Running);
+        let end = read();
+        assert_eq!(end.state, OldRunState::Done);
+        assert_eq!(states(&end), [OldState::Succeeded, OldState::Skipped, OldState::Succeeded]);
+        rt.stop();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
     fn raw_call(stream: &interprocess::local_socket::Stream, id: u64, cmd: Command) -> serde_json::Value {
         write_frame(&mut &*stream, &Frame::Req(Request { id, cmd })).unwrap();
         loop {

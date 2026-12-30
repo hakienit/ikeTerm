@@ -871,7 +871,7 @@ fn a_start_that_can_wait_is_kept_and_starts_once_with_its_settings_when_a_place_
 
     // any other start of this Task, in any mode
     let shell = ExecutionStart { task: task.clone(), session: Some("req-term".into()), cols: Some(80), rows: Some(24), argv: vec!["sh".into()], ..Default::default() };
-    for (what, e) in [("can wait", r.try_wait(&can_wait(&task)).unwrap_err()), ("headless", r.start(&task).unwrap_err()), ("terminal", r.t.start(&shell).unwrap_err()), ("plan", r.t.propose_plan(&PlanPropose { task: task.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap_err())] {
+    for (what, e) in [("can wait", r.try_wait(&can_wait(&task)).unwrap_err()), ("headless", r.start(&task).unwrap_err()), ("terminal", r.t.start(&shell).unwrap_err()), ("plan", r.t.propose_plan(&PlanPropose { task: task.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap_err()), ("interactive", r.t.start(&ExecutionStart { task: task.clone(), runtime: Some("fake".into()), mode: Some(RunMode::Interactive), session: Some("req-talk".into()), cols: Some(80), rows: Some(24), argv: vec!["claude".into()], ..Default::default() }).unwrap_err())] {
         assert!(e.code == ErrorCode::Exists && e.message.contains("chờ chỗ chạy") | e.message.contains("waiting for a place"), "{what}: {e:?}");
     }
     // a client that does not say it can wait is refused and keeps nothing
@@ -1136,6 +1136,65 @@ fn a_waiting_request_can_be_cancelled_and_so_can_its_task_also_a_succeeded_one()
     assert_eq!(r.started(), 2);
 }
 
+/// AC101: a Plan proposal and a sub-task hold a place while they go.
+#[test]
+fn a_going_plan_proposal_and_a_going_sub_task_each_hold_a_place() {
+    let r = rig("counted");
+    r.limit(Some(1));
+    let root = r.task("root");
+    r.t.propose_plan(&PlanPropose { task: root.id, runtime: Some("fake".into()), ..Default::default() }).unwrap();
+    let (proposal, _) = r.nth(0);
+    assert_eq!(r.going(), 1);
+    r.refused_for_a_place();
+    r.end(&proposal);
+    wait_for("the proposal to end", || r.going() == 0);
+
+    r.flow("wf", Arrangement::Sequence, &[("a", "work")], None);
+    let (run, _) = r.run("wf", "desktop");
+    let (a, _) = r.nth(1);
+    r.end_with(&a, Outcome::Succeeded, &answer(&[], Some("Tidy the docs")));
+    wait_for("the proposal of a sub-task", || !r.t.store.api_requests(Some("pending")).unwrap().is_empty());
+    wait_for("the run to end", || r.state(&run) == WfState::Done);
+    let id = r.t.store.api_requests(Some("pending")).unwrap().remove(0).id;
+    r.t.api_request_approve(&ApiRequestApprove { id, run: None }, "desktop").unwrap();
+    r.nth(2);
+    assert_eq!(r.going(), 1);
+    r.refused_for_a_place();
+}
+
+/// AC120: the list holds the newest 200 of what was removed.
+#[test]
+fn the_list_holds_the_newest_200_removed_requests() {
+    let r = rig("req-listed");
+    let mut ids = vec![];
+    for i in 0..201 {
+        let crate::host::store::places::RequestAdd::Added(q) = r.t.store.waiting_add(&format!("tk-{i}"), "{}").unwrap() else { panic!("not kept") };
+        assert!(r.t.store.request_remove(&q.id, "cancelled").unwrap());
+        ids.push(q.id);
+    }
+    let listed: Vec<String> = r.removed().into_iter().map(|x| x.0).collect();
+    let want: Vec<String> = ids.into_iter().skip(1).rev().collect();
+    assert_eq!(listed, want, "newest first, the oldest left out");
+}
+
+/// AC126: an approval of the local API is taken with no place free, as it was before the limit, and the run's step waits.
+#[test]
+fn a_run_approved_from_the_local_api_with_no_place_is_made_and_its_step_waits() {
+    let (r, holder) = full("api-run");
+    r.flow("wf", Arrangement::Sequence, &[("a", "work")], None);
+    let token = r.t.store.api_token_add("bot", "hash", &["run".into()]).unwrap();
+    let body = json!({ "workflow": "wf", "task": "t", "ticket": "", "cwd": r.d.to_string_lossy() });
+    let asked = r.t.store.api_request_add(&token, "run", &body, 20).unwrap().unwrap();
+    let start = WfRunStart { runtime: Some("fake".into()), ..Default::default() };
+    let done = r.t.api_request_approve(&ApiRequestApprove { id: asked.id, run: Some(start) }, "desktop").unwrap();
+    assert_eq!(done.state, "approved");
+    let run = done.result.expect("the run it made");
+    r.waits(&[&Of::Run(run.clone())]);
+    assert_eq!((r.started(), r.state(&run), r.step(&run, "a").state), (1, WfState::Running, StepState::Pending));
+    r.end(&holder.id);
+    r.nth(1);
+}
+
 /// AC123, AC124: a stop removes every request and gives each Việc its line; while stopped none is made; the re-arm starts none.
 #[test]
 fn a_stop_removes_every_request_with_a_line_for_each_and_a_rearm_starts_none() {
@@ -1273,6 +1332,8 @@ fn what_a_request_keeps_names_no_title_and_no_prompt() {
         for (what, text) in [("row", &row), ("store", &store), ("list", &listed), ("log", &lines)] {
             assert!(!text.contains("MARKER"), "{when}, {what}: {text}");
         }
+        // AC120: the folder of the rig is the folder of the Task
+        assert!(!listed.contains("iketerm-places-"), "{when}: the list names a folder: {listed}");
         // the dump reads what is there: the control
         assert!(store.contains(&task), "{when}: {store}");
         row

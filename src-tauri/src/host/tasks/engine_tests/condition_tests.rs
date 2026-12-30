@@ -459,7 +459,12 @@ fn findings_of_the_severity_asked_or_graver_are_counted_and_their_words_reach_no
         let column: String = t.store.conn_for_tests().query_row("SELECT group_concat(condition, '') FROM wf_run_stages WHERE run_id = ?1", [&r.id], |q| q.get(0)).unwrap();
         let shown = serde_json::to_string(&t.wfrun_nodes(&r.id).unwrap()).unwrap();
         let events = serde_json::to_string(&log.tail(0, 2000)).unwrap();
-        for (what, text) in [("the column", &column), ("the nodes", &shown), ("the events", &events)] {
+        let run = serde_json::to_string(&t.wfrun_get(&r.id).unwrap()).unwrap();
+        let gates = serde_json::to_string(&t.gate_list(&GateList::default()).unwrap()).unwrap();
+        let record = format!("{:?}", t.store.audit_rows().unwrap());
+        // so that the look for the canary there is not a look at nothing
+        assert!(record.contains("wfrun.started"), "the record has the run");
+        for (what, text) in [("the column", &column), ("the nodes", &shown), ("the events", &events), ("the run", &run), ("the approvals", &gates), ("the record", &record)] {
             assert!(!text.contains("CANARY"), "{what}");
         }
         stored.push(column);

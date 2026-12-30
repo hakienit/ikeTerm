@@ -122,6 +122,18 @@ test("AC137: a whole number from 1 to 64 is saved, an empty field sends null, an
   await expect(page.getByRole("region", { name: "Cài đặt" })).toBeVisible();
 });
 
+test("AC160: Tab goes from the limit's field to Lưu, and Enter presses it", async ({ page }) => {
+  await boot(page, { places: { local: { going: 0, limit: 3 } } });
+  await settingsOf(page);
+  await expect(limitInput(page)).toHaveValue("3");
+  await limitInput(page).fill("5");
+  await page.keyboard.press("Tab");
+  await expect(limitSave(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(limitLine(page)).toContainText("Đang chạy 0/5");
+  expect(await limits(page)).toEqual([{ limit: 5 }]);
+});
+
 test("AC139, AC157: on a host without the limit the field is off and says what to do", async ({ page }) => {
   await boot(page, { places: {} });
   await settingsOf(page);
