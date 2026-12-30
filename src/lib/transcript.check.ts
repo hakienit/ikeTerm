@@ -339,7 +339,7 @@ for (const [file, wrapper, allowed] of [
     ),
   ],
   ["src/lib/useTranscript.ts", true, ["react", "@tauri-apps/api/core", ...lib("i18n", "tasks", "transcript", "viecPoll", "workflows")]],
-  ["src/lib/transcript.ts", false, ["./automaticStop.ts", "./home.ts", "./hostTasks.ts", "./tasks.ts", "./viec.ts"]],
+  ["src/lib/transcript.ts", false, ["./automaticStop.ts", "./engineNote.ts", "./home.ts", "./hostTasks.ts", "./tasks.ts", "./viec.ts"]],
 ] as const) {
   eq(scan(readFileSync(file, "utf8"), wrapper), [], file);
   eq(imports(readFileSync(file, "utf8"), [...allowed]), [], `imports of ${file}`);
@@ -353,7 +353,7 @@ eq(keepSent(readFileSync("src/lib/useTranscript.ts", "utf8")), false, "keep goes
 for (const m of code(readFileSync("src/components/settings/RecordKeepRow.tsx", "utf8")).matchAll(/\bwriteKeep\s*\(([^)]*)\)/g))
   eq(/^\s*hostId\s*,\s*(true|false)\s*$/.test(m[1]), true, `writeKeep(${m[1]})`);
 
-// IKE-476: only the exact sentence of the host is said in ikeTerm's words, and no other text goes through `tr`
+// IKE-476: only an exact sentence of the host is said in ikeTerm's words; any other stays as it came and is never a key of `tr`
 const LOST = "Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.";
 eq(
   ["claude: the sign-in has ended", "claude: the sign-in has ended.", "Claude: the sign-in has ended", "exit 1 | tee"].map((f) =>

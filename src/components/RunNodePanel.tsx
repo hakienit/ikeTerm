@@ -14,9 +14,9 @@ import { retryLine } from "@/lib/retry";
 import { conditionText, namesOf, resultText, type RunCondition } from "@/lib/condition";
 import { isEngineNote, shownNote } from "@/lib/engineNote";
 import { tr } from "@/lib/i18n";
-import { historyOf, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
+import { historyOf, historyWord, nodeFacts, nodeName, outcomeWord, stateWord, whyWord, type NodeText, type NodeTry, type RunNode } from "@/lib/runGraph";
 import { figure, nodeSum } from "@/lib/runCompare";
-import { visible } from "@/lib/transcript";
+import { failureWords, visible } from "@/lib/transcript";
 import { useNodeText, type useRunLines } from "@/lib/useRunNodes";
 import type { WorkflowRun } from "@/lib/workflows";
 
@@ -269,7 +269,7 @@ export function RunNodePanel({ hostId, run, node, condition, roles, ids, history
           )}
           {answer.failure && (
             <Part title={tr("Lỗi")}>
-              <Plain label={tr("Lỗi")} text={answer.failure} />
+              <Plain label={tr("Lỗi")} text={{ ...answer.failure, text: failureWords(tr, answer.failure.text) }} />
             </Part>
           )}
           {/* the reason line above is the host's reading of its own note: not said twice */}
@@ -298,7 +298,7 @@ export function RunNodePanel({ hostId, run, node, condition, roles, ids, history
                 {rows.map((row, i) => (
                   <li key={i} className="flex flex-wrap gap-x-2 py-1">
                     <span className="font-mono">{when(row.ts)}</span>
-                    <span>{stateWord(tr, row.state).text}</span>
+                    <span>{historyWord(tr, row)}</span>
                   </li>
                 ))}
               </ul>

@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import {
   historyOf,
+  historyWord,
   keptView,
   layoutGraph,
   nodeName,
@@ -355,6 +356,32 @@ eq(
     { ts: "b", state: "succeeded" },
   ],
   "a gate tells its two times without the log",
+);
+
+// the line that begins a wait says so; any other shape of the mark is none
+const marked = (retry: unknown) => historyOf(ui, "wr-1", [line("wfrun.step", { stage: "build", step: "ui", at: "running", retry })], ids);
+const mark = { attempt: 2, after: "failed", wait: 30 };
+const rowsOf = (retry: unknown) => {
+  const got = marked(retry);
+  return Array.isArray(got) ? got.map((r) => [r.state, r.attempt]) : got;
+};
+eq(rowsOf(mark), [["retry", 2]], "a wait begins");
+for (const other of [
+  undefined,
+  null,
+  "failed",
+  { ...mark, after: "stopped" },
+  { ...mark, attempt: "2" },
+  { ...mark, attempt: 0 },
+  { ...mark, wait: -1 },
+  { attempt: 2, after: "failed" },
+])
+  eq(rowsOf(other), [["running", undefined]], `no mark: ${JSON.stringify(other)}`);
+const sayRow = (key: string, p?: Record<string, string | number>) => `${key}|${p?.attempt ?? ""}`;
+eq(
+  [historyWord(sayRow, { ts: "a", state: "retry", attempt: 2 }), historyWord(sayRow, { ts: "a", state: "running" })],
+  ["Chờ thử lại (lần {attempt})|2", "Đang chạy|"],
+  "said",
 );
 
 // the words

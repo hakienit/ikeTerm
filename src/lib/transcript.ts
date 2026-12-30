@@ -1,6 +1,7 @@
 // The record of a headless run (docs/v3-home-operations-spec.md 4G.9, IKE-388): what `host_transcript_get` answers, the round of pages, the rows and the
 // words. Pure code (no Tauri): src/lib/transcript.check.ts runs it under node. Every string an agent chose goes through `visible` here, in `fillPage`.
 import type { Tr } from "./automaticStop.ts";
+import { shownNote } from "./engineNote.ts";
 import { oneLine } from "./home.ts";
 import { OUTCOME } from "./hostTasks.ts";
 import type { Execution } from "./tasks.ts";
@@ -164,9 +165,8 @@ export function stateWord(tr: Tr, state: string): string {
   }
 }
 
-/** The `failure` of a run as the page says it: the one sentence the host words itself for a lost sign-in is ikeTerm's, any other stays as it came. */
-export const failureWords = (tr: Tr, failure: string): string =>
-  failure === "claude: the sign-in has ended" ? tr("Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại.") : failure;
+/** The `failure` of a run as the page says it: a fixed sentence of the host in the page's language, any other as it came. */
+export const failureWords = (tr: Tr, failure: string): string => shownNote(tr, failure) ?? failure;
 
 export function reasonWord(tr: Tr, reason?: string): string {
   switch (reason) {

@@ -5,10 +5,11 @@
 import type { Tr } from "./automaticStop.ts";
 
 /**
- * `host`: the words as the Rust source has them, with a `{…}` for each value it puts in; `file`: where, under src-tauri/src/host.
- * `say`: the key, with `{a}` and `{b}` for those values; null: the page says it already, beside the note.
+ * `host`: the words as the host sends them, with a `{…}` for each value it puts in; `file`: where, under src-tauri/src/host.
+ * `say`: the key, with `{a}` and `{b}` for those values; null: the page says it already, beside the note. `written`: the literals the
+ * source builds `host` from, where it does not hold it whole.
  */
-export const ENGINE_NOTES: readonly { host: string; file: string; say: string | null }[] = [
+export const ENGINE_NOTES: readonly { host: string; file: string; say: string | null; written?: string[] }[] = [
   { host: "the condition is not true", file: "store.rs", say: null },
   { host: "the user rejected the gate of the step", file: "tasks/orchestrator.rs", say: "Bạn đã từ chối." },
   { host: "done by hand", file: "tasks/engine.rs", say: "Đã xong bằng tay." },
@@ -64,6 +65,82 @@ export const ENGINE_NOTES: readonly { host: string; file: string; say: string | 
     file: "tasks/engine/stage_checks.rs",
     say: "Lệnh chuẩn bị chưa chạy lần nào ở thư mục repo. Bấm chạy kiểm tra ở đó một lần rồi chạy tiếp.",
   },
+  // the runtime adapter's own words for how a run failed; the order matters where one sentence starts as another does
+  { host: "claude: the sign-in has ended", file: "runtime/claude.rs", say: "Claude đã hết phiên đăng nhập. Đăng nhập lại rồi chạy lại." },
+  {
+    host: "claude is not signed in (exit code {c})",
+    file: "runtime/claude.rs",
+    say: "Claude chưa đăng nhập (mã thoát {a}).",
+    written: ["claude is not signed in", "{NOT_SIGNED_IN} (exit code {c})"],
+  },
+  { host: "reached the maximum number of turns", file: "runtime/claude.rs", say: "Đã hết số lượt tối đa." },
+  { host: "reached the maximum budget", file: "runtime/claude.rs", say: "Đã hết ngân sách tối đa." },
+  {
+    host: "the run took longer than the maximum time ({n} seconds)",
+    file: "runtime/claude.rs",
+    say: "Lần chạy quá thời gian tối đa ({a} giây).",
+    written: ["the run took longer than the maximum time", "{TOO_LONG} ({} seconds)"],
+  },
+  { host: "claude answered with an error", file: "runtime/claude.rs", say: "Claude trả lời bằng một lỗi." },
+  { host: "claude stopped on an error", file: "runtime/claude.rs", say: "Claude dừng vì lỗi." },
+  { host: "claude reported an error", file: "runtime/claude.rs", say: "Claude báo lỗi." },
+  { host: "claude reported {}", file: "runtime/claude.rs", say: "Claude báo: {a}" },
+  { host: "claude exited with code {c} before it answered", file: "runtime/claude.rs", say: "Claude thoát với mã {a} trước khi trả lời." },
+  { host: "claude was stopped before it answered", file: "runtime/claude.rs", say: "Claude bị dừng trước khi trả lời." },
+  { host: "claude exited with code {n}", file: "runtime/claude/interactive.rs", say: "Claude thoát với mã {a}." },
+  { host: "claude was stopped", file: "runtime/claude/interactive.rs", say: "Claude bị dừng." },
+  { host: "the terminal of the run is gone", file: "runtime/claude/interactive.rs", say: "Terminal của lần chạy không còn." },
+  { host: "the runtime ended without saying how the run ended", file: "runtime/mod.rs", say: "Lần chạy dừng mà không cho biết kết thúc ra sao." },
+  {
+    host: "claude is not installed, or not on the PATH of the user's login shell",
+    file: "runtime/claude.rs",
+    say: "Chưa cài Claude, hoặc PATH của shell đăng nhập không có nó.",
+  },
+  { host: "claude could not be started: {e}", file: "runtime/claude.rs", say: "Không khởi động được Claude: {a}" },
+  { host: "claude could not be started", file: "runtime/claude.rs", say: "Không khởi động được Claude." },
+  { host: "no random id: {e}", file: "runtime/claude.rs", say: "Không tạo được mã ngẫu nhiên: {a}" },
+  { host: "this adapter runs headless", file: "runtime/claude.rs", say: "Chỗ này chỉ chạy được ở chế độ nền." },
+  { host: "the folder {} does not exist", file: "runtime/claude.rs", say: "Thư mục {a} không tồn tại." },
+  { host: "the session to go on from is not valid", file: "runtime/claude.rs", say: "Phiên để chạy tiếp không hợp lệ." },
+  { host: "the model is not valid", file: "runtime/claude.rs", say: "Model không hợp lệ." },
+  { host: "a run does not bypass permissions", file: "runtime/claude.rs", say: "Lần chạy không được bỏ qua quyền." },
+  { host: "lần chạy không dùng chế độ tự duyệt", file: "runtime/claude.rs", say: "Lần chạy không dùng chế độ tự duyệt." },
+  { host: "a run does not use the automatic approval mode", file: "runtime/claude.rs", say: "Lần chạy không dùng chế độ tự duyệt." },
+  { host: "permission mode {word} is not one Claude Code has", file: "runtime/claude.rs", say: "Claude Code không có chế độ quyền {a}." },
+  { host: "a tool name is not valid", file: "runtime/claude.rs", say: "Tên công cụ không hợp lệ." },
+  {
+    host: "một quy tắc cho phép {tool} có đường dẫn ngoài thư mục lần chạy",
+    file: "runtime/claude.rs",
+    say: "Một quy tắc cho phép {a} có đường dẫn ngoài thư mục lần chạy.",
+  },
+  {
+    host: "an allow rule for {tool} names a path outside the run's folder",
+    file: "runtime/claude.rs",
+    say: "Một quy tắc cho phép {a} có đường dẫn ngoài thư mục lần chạy.",
+  },
+  { host: "the effort is not valid", file: "runtime/claude.rs", say: "Effort không hợp lệ." },
+  { host: "the schema is not JSON, or is over 16 KiB", file: "runtime/claude.rs", say: "Schema không phải JSON, hoặc quá 16 KiB." },
+  { host: "the MCP configuration is not JSON, or over 64 KiB", file: "runtime/claude.rs", say: "Cấu hình MCP không phải JSON, hoặc quá 64 KiB." },
+  { host: "the budget is a number above zero", file: "runtime/claude.rs", say: "Ngân sách phải là số lớn hơn 0." },
+  { host: "an agent name is not valid", file: "runtime/claude.rs", say: "Tên agent không hợp lệ.", written: ["{what} is not valid", "an agent name"] },
+  {
+    host: "the account folder is not valid",
+    file: "runtime/claude.rs",
+    say: "Thư mục tài khoản không hợp lệ.",
+    written: ["{what} is not valid", "the account folder"],
+  },
+  {
+    host: "agent của repo gắn với Role này không đọc được tệp; lần chạy không bắt đầu",
+    file: "runtime/claude.rs",
+    say: "Không đọc được tệp của agent repo gắn với Role này; lần chạy không bắt đầu.",
+  },
+  {
+    host: "the repo agent bound to this Role cannot be read from its file; the run does not start",
+    file: "runtime/claude.rs",
+    say: "Không đọc được tệp của agent repo gắn với Role này; lần chạy không bắt đầu.",
+  },
+  { host: "lần chạy này cần hàng rào mà máy này chưa dựng được", file: "runtime/claude.rs", say: "Lần chạy này cần hàng rào mà máy này chưa dựng được." },
+  { host: "this run needs a fence, and this machine has none now", file: "runtime/claude.rs", say: "Lần chạy này cần hàng rào mà máy này chưa dựng được." },
 ];
 
 const escaped = (text: string) => text.replace(/[.*+?^$()|[\]\\]/g, "\\$&");

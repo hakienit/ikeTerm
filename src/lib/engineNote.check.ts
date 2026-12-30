@@ -11,10 +11,11 @@ const eq = (got: unknown, want: unknown, why = "check") => {
 
 // each note is held to the source that writes it: a word the host changes fails here, the name of a value it puts in does not
 const unnamed = (text: string) => text.replace(/\{[\w.:?#]*\}/g, "{}");
-for (const { host, file } of ENGINE_NOTES) {
+for (const { host, file, written } of ENGINE_NOTES) {
   const source = readFileSync(new URL(`../../src-tauri/src/host/${file}`, import.meta.url), "utf8");
   // what stands before the file's own tests
-  if (!unnamed(source.split("\n#[cfg(test)]\nmod ")[0]).includes(`"${unnamed(host)}"`)) throw new Error(`${file} no longer writes "${host}"`);
+  const text = unnamed(source.split(/\n#\[cfg\(test\)\]\nmod \w+ \{/)[0]);
+  for (const part of written ?? [host]) if (!text.includes(`"${unnamed(part)}"`)) throw new Error(`${file} no longer writes "${part}"`);
 }
 
 const vi = (key: string, p?: Record<string, string | number>) => translate("vi", key, p);
@@ -47,5 +48,31 @@ const typed = "the fixer: forgot tests";
 eq([shownNote(vi, typed, true), isEngineNote(typed, true)], [typed, false], "a person's note");
 eq(shownNote(vi, "done by hand", true), "Đã xong bằng tay.", "the engine's own, on a manual stage");
 eq(said("the user rejected the gate of the step"), "Bạn đã từ chối.", "a Plan step's");
+
+// how a run failed, in the adapter's words
+eq(
+  [
+    "claude stopped on an error",
+    "claude reported an error",
+    "claude reported error_new",
+    "claude exited with code 3 before it answered",
+    "claude exited with code 3",
+    "claude was stopped before it answered",
+    "claude is not signed in (exit code 1)",
+    "the run took longer than the maximum time (600 seconds)",
+  ].map(said),
+  [
+    "Claude dừng vì lỗi.",
+    "Claude báo lỗi.",
+    "Claude báo: error_new",
+    "Claude thoát với mã 3 trước khi trả lời.",
+    "Claude thoát với mã 3.",
+    "Claude bị dừng trước khi trả lời.",
+    "Claude chưa đăng nhập (mã thoát 1).",
+    "Lần chạy quá thời gian tối đa (600 giây).",
+  ],
+  "adapter",
+);
+eq(said("claude stopped on an error: disk"), "claude stopped on an error: disk", "as it came");
 
 console.log("engineNote: ok");

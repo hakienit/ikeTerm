@@ -506,6 +506,15 @@ test("AC20: a reason, a cut connection, a failure, a note, and text the host wou
   await expect(ui.getByRole("button", { name: "Xem toàn bộ" })).toHaveCount(0);
 });
 
+test("the panel says the runtime's own sentences for a failure in the page's language", async ({ page }) => {
+  const failed = (failure: string) => ({ state: "ok", execution: "ex-1", round: 0, attempt: 1, failure: kept(failure) });
+  const view = await openGraph(page, {
+    wfTexts: { "wr-1": { "build:qa": failed("claude exited with code 2 before it answered"), "build:ui": failed("claude stopped on an error") } },
+  });
+  await expect((await open(view, "build:qa")).getByRole("group", { name: "Lỗi" })).toHaveText("Claude thoát với mã 2 trước khi trả lời.");
+  await expect((await open(view, "build:ui")).getByRole("group", { name: "Lỗi" })).toHaveText("Claude dừng vì lỗi.");
+});
+
 test("AC21: text is read when a panel opens, for its node, the whole prompt when pressed, and nothing is kept", async ({ page }) => {
   const view = await openGraph(page, { wfTexts: { "wr-1": { "build:ui": UI } } });
   await expect(view.getByTestId("run-node-build:ui")).toBeVisible();
@@ -682,6 +691,16 @@ const line = (seq: number, minute: number, type: string, data: Record<string, un
   data: { run: "wr-1", ...data },
 });
 const local = (page: Page, minute: number) => page.evaluate((m) => new Date(`2026-12-29T07:0${m}:00.000Z`).toLocaleString(), minute);
+
+test("the history of a node says it began to wait to be tried again, on the line the host marks", async ({ page }) => {
+  const step = (seq: number, retry?: object) => line(seq, seq, "wfrun.step", { stage: "build", step: "ui", at: "running", ...(retry && { retry }) });
+  const view = await openGraph(page, {
+    timeline: [step(1), step(2, { attempt: 2, after: "failed", wait: 30 }), step(3, { attempt: 3, after: "something else", wait: 30 })],
+  });
+  const box = await open(view, "build:ui");
+  const rows = box.locator("section", { has: page.getByRole("heading", { name: "Lịch sử" }) }).getByRole("listitem");
+  await expect(rows).toHaveText([`${await local(page, 1)}Đang chạy`, `${await local(page, 2)}Chờ thử lại (lần 2)`, `${await local(page, 3)}Đang chạy`]);
+});
 
 test("AC59: the history of a node, in the order of the log, read once for the run and then what came since", async ({ page }) => {
   const step = (seq: number, minute: number, state: string, name = "ui") => line(seq, minute, "wfrun.step", { stage: "build", step: name, at: state });

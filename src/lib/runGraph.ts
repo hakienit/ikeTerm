@@ -229,7 +229,15 @@ export function nodeOf(line: Pick<RunLine, "type" | "data">, ids: ReadonlySet<st
   return ids.has(of(".wait")) ? of(".wait") : of(step);
 }
 
-export type HistoryRow = { ts: string; state: string };
+/** `attempt`: of a "retry" row, the attempt the step began to wait for. */
+export type HistoryRow = { ts: string; state: string; attempt?: number };
+
+/** The host marks the `wfrun.step` line that begins a wait to try again (17); its `at` stays "running". Any other shape is no mark. */
+function awaited(line: RunLine): number | undefined {
+  const r = line.type === "wfrun.step" ? (line.data.retry as Record<string, unknown> | null | undefined) : undefined;
+  if (!r || r.after !== "failed" || typeof r.wait !== "number" || !(r.wait >= 0)) return;
+  return Number.isInteger(r.attempt) && (r.attempt as number) > 0 ? (r.attempt as number) : undefined;
+}
 
 /**
  * "Lịch sử" of a node of the run `run` (14.6), oldest first. `undefined`: it has none. `"gone"`: the log no longer has a line of this run
@@ -254,7 +262,11 @@ export function historyOf(node: RunNode, run: string, lines: readonly RunLine[],
   // a line may come both pushed and read, and out of order: once each, in the order of the log
   const rows = [...new Map(mine.filter(about).map((l) => [l.seq, l])).values()]
     .sort((a, b) => a.seq - b.seq)
-    .flatMap((l) => (typeof l.data.at === "string" ? [{ ts: l.ts, state: l.data.at }] : []));
+    .flatMap((l): HistoryRow[] => {
+      const attempt = awaited(l);
+      if (attempt) return [{ ts: l.ts, state: "retry", attempt }];
+      return typeof l.data.at === "string" ? [{ ts: l.ts, state: l.data.at }] : [];
+    });
   return rows.length ? rows : undefined;
 }
 
@@ -297,6 +309,8 @@ export function stateWord(tr: Tr, state: string): { text: string; tone: NodeTone
   const known = own(STATES, state);
   return { text: known ? tr(known[0]) : state, tone: known?.[1] ?? "outline", spin: state === "running" };
 }
+export const historyWord = (tr: Tr, row: HistoryRow): string =>
+  row.attempt ? tr("Chờ thử lại (lần {attempt})", { attempt: row.attempt }) : stateWord(tr, row.state).text;
 export const whyWord = (tr: Tr, why: string): string => {
   const known = own(WHY, why);
   return known ? tr(known) : why;
