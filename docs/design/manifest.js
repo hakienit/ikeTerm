@@ -428,6 +428,7 @@ const NO_UI = [
   ["frd/08-host", "FR-H18", "the language of the host (command language.set, the language cap, the file host.lang) has no screen of its own: the language is chosen in Settings, flow A1, and the host follows it"],
   ["frd/08-host", "FR-H19", "what each agent runs (command agent.activity), the flags of host_status and the repo id of a folder: read by the operations view of V3-3 and the repo picker of V3-2b, no screen of its own"],
   ["frd/08-host", "FR-H22", "the check lists have a screen, the card Kiểm tra in Settings, Worktree: its frames are not captured yet, they come with IKE-417"],
+  ["frd/08-host", "FR-H23", "the retry of a failed step (the policy, the wait, the confirmation that the attempt before has ended, store step 45) lives on the host with no screen of its own: the editor, the wait and the approvals are FR-AH3 in the FRD of the Agents view", "IKE-506"],
   ["frd/09-runtime", "FR-RT2", "the adapter contract and its events are inside the host, no screen"],
   ["frd/09-runtime", "FR-RT6", "a workflow run and its stages: agents.run.failed; the Run workflow dialog of a host: agents.host.least-busy"],
   ["frd/09-runtime", "FR-RT9", "execution.start and execution.cancel are host commands; the Run and Cancel buttons are in runtime.plan.proposed and runtime.plan.running"],
