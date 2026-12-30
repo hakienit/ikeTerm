@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>So sánh hai lần chạy (V5-8)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+/* the dark tokens of src/index.css */
+:root{color-scheme:dark;--background:#0e0e13;--foreground:#ececf1;--card:#17171e;--muted:#202029;--muted-fg:#9a9aa8;--primary:oklch(0.58 0.2 277);--border:oklch(1 0 0 / 9%);--input:oklch(1 0 0 / 13%);--ring:oklch(0.64 0.17 277);--waiting:#f5a524;--busy:#3ecf8e;--error:#f87171;--radius:0.625rem}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
+header.doc{padding:12px 16px;border-bottom:1px solid var(--border);display:grid;gap:8px}header.doc h1{margin:0;font-size:15px}
+.note{margin:0;color:var(--muted-fg);font-size:12px;max-width:900px}
+fieldset{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;border:0}legend{font-size:12px;color:var(--muted-fg);padding:0 0 4px}
+fieldset label{padding:2px 10px;border:1px solid var(--border);border-radius:calc(var(--radius) * 0.8);font-size:12px;cursor:pointer}
+fieldset input{position:absolute;opacity:0;pointer-events:none}
+fieldset label:has(:checked){background:var(--muted);border-color:var(--input)}
+fieldset label:has(:focus-visible),button:focus-visible,select:focus-visible,.scroll:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent)}
+main{padding:16px}
+.run{container-type:inline-size;display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+main.narrow .run{width:320px;max-width:100%;outline:1px dashed var(--border);outline-offset:4px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.bar h2{margin:0;font-size:14px;flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+button{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 10px;border:1px solid var(--input);border-radius:min(calc(var(--radius) * 0.8),10px);background:color-mix(in oklch,var(--input) 30%,transparent);color:inherit;font:500 12px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer}
+button:hover{background:color-mix(in oklch,var(--input) 50%,transparent)}
+select{height:32px;min-width:0;max-width:100%;flex:0 1 320px;padding:0 8px;border:1px solid var(--input);border-radius:var(--radius);background:color-mix(in oklch,var(--input) 30%,transparent);color:inherit;font:inherit;font-size:13px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 10px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.busy{background:color-mix(in srgb,var(--busy) 15%,transparent);color:var(--busy)}.badge.error{background:color-mix(in srgb,var(--error) 15%,transparent);color:var(--error)}
+.badge.waiting{background:color-mix(in srgb,var(--waiting) 15%,transparent);color:var(--waiting)}.badge.outline{border-color:var(--border)}
+.i{width:12px;height:12px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.alert{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px;background:var(--card)}
+.alert>span{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.alert.warn{border-color:color-mix(in srgb,var(--waiting) 45%,transparent);background:color-mix(in srgb,var(--waiting) 8%,transparent)}
+.alert.err{border-color:color-mix(in srgb,var(--error) 40%,transparent);background:color-mix(in srgb,var(--error) 8%,transparent)}
+.muted{color:var(--muted-fg);font-size:12px;margin:0}
+.scroll{max-height:62vh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius)}
+table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13px}
+th,td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+thead th{position:sticky;top:0;z-index:1;background:var(--card);font-size:12px;font-weight:500}
+thead th:first-child{width:28%}thead th>*{margin-right:6px}
+tbody th{font-weight:500}
+tr.group th{background:var(--muted);font-size:12px;font-weight:600;padding-top:4px;padding-bottom:4px}
+.diff{display:flex;gap:4px;align-items:flex-start;margin-top:4px;color:var(--muted-fg);font-size:12px;font-weight:400}.diff .i{margin-top:3px}
+.cell{display:grid;gap:3px;justify-items:start;font-variant-numeric:tabular-nums}
+.facts{display:flex;flex-wrap:wrap;gap:0 10px;font-size:12px}.facts span{color:var(--muted-fg)}
+.who{display:none;color:var(--muted-fg);font-size:11px}
+/* a narrow panel: the name of a row on a line of its own, the two runs side by side under it */
+@container (max-width:560px){
+  table,thead,tbody{display:block}
+  tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:1px solid var(--border)}
+  th,td{display:block;border:0;padding:6px 8px}
+  tbody th,thead th:first-child,tr.group th,td[colspan]{grid-column:1/-1;width:auto}
+  thead th:first-child{display:none}
+  thead tr{position:sticky;top:0;z-index:1;background:var(--card)}thead th{position:static}
+  .who{display:block}
+}
+</style>
+
+<header class="doc">
+  <h1>So sánh hai lần chạy (V5-8)</h1>
+  <p class="note">Bản nháp theo mục 15 của <code>docs/v5-run-canvas-spec.md</code>. Dữ liệu tự đặt. Chọn trạng thái; địa chỉ <code>#trạng-thái</code> hoặc <code>#trạng-thái:narrow</code> mở thẳng một trạng thái.</p>
+  <fieldset id="states"><legend>Trạng thái</legend></fieldset>
+  <fieldset id="widths"><legend>Bề rộng</legend></fieldset>
+  <p class="note" id="why"></p>
+</header>
+<main><div class="run" id="run"></div></main>
+
+<script>
+const ICON = {
+  diff: '<path d="M12 3v14M5 10h14M5 21h14"/>',
+};
+const icon = k => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+const NODE_STATE = { done: ["Xong", "busy"], failed: ["Hỏng", "error"], skipped: ["Đã bỏ qua", "outline"], cancelled: ["Đã hủy", "outline"], pending: ["Chưa tới", "outline"], defects: ["Còn lỗi chặn", "error"] };
+const RUN_STATE = { done: ["Xong", "busy"], failed: ["Hỏng", "error"], cancelled: ["Đã hủy", "outline"] };
+const badge = ([text, tone]) => `<span class="badge ${tone}">${text}</span>`;
+
+// Three different things: null is "Không rõ" (nobody knows), a node with no lần chạy has a dash, and a total with a part
+// missing says "ít nhất".
+const UNKNOWN = "Không rõ";
+const money = v => (v == null ? UNKNOWN : `$${v.toFixed(2)}`);
+const time = s => (s == null ? UNKNOWN : s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút ${s % 60} giây`);
+const count = v => (v == null ? UNKNOWN : String(v));
+/** A sum that misses an lần chạy's part says so. */
+const least = (short, text) => (short && text !== UNKNOWN ? `ít nhất ${text}` : text);
+
+/** A node: `n` lần chạy (0: none), seconds of all of them, cost and turns. */
+const nd = (state, n = 0, s = null, cost = null, turns = null, more = {}) => ({ state, n, s, cost, turns, ...more });
+const gate = state => nd(state);
+const row = (name, a, b) => ({ name, a, b });
+
+const RUN_A = { at: "29/12 14:02", state: "done", branch: "demo/bao-cao-2", commit: "4b7e2c1", dur: 1810, cost: 1.42, findings: [0, 1, 2, 0] };
+const RUN_B = { at: "26/12 09:10", state: "failed", branch: "demo/bao-cao", commit: "9a1d0f3", dur: 2465, cost: 1.96, findings: [2, 1, 0, 3] };
+
+const base = () => [
+  { stage: "Kế hoạch", rows: [
+    row("Phân tích", nd("done", 1, 100, 0.11, 6), nd("done", 1, 96, 0.1, 6)),
+    row("Kiến trúc", nd("done", 1, 185, 0.2, 9), nd("done", 1, 201, 0.22, 10)),
+    row("Cổng duyệt của giai đoạn", gate("done"), gate("done")),
+  ] },
+  { stage: "Xây", rows: [
+    row("Chia nhánh", gate("done"), gate("done")),
+    row("Giao diện", nd("done", 1, 372, 0.42, 18), nd("done", 3, 905, 0.91, 41)),
+    row("Máy chủ", nd("done", 1, 291, 0.3, 12), nd("done", 1, 280, 0.29, 12)),
+    row("Gộp nhánh", gate("done"), gate("done")),
+    row("Vòng sửa", nd("done", 1, 88, 0.09, 5), nd("defects", 2, 240, 0.25, 13)),
+    row("Kiểm tra", gate("done"), gate("skipped")),
+  ] },
+  { stage: "Giao", rows: [
+    row("Kiểm thử", nd("done", 1, 150, 0.3, 11), nd("skipped")),
+    row("Duyệt push", gate("done"), gate("skipped")),
+  ] },
+];
+
+const changed = () => {
+  const g = base();
+  g[1].rows[1] = row("Giao diện", nd("done", 1, 372, 0.42, 18, { role: "Giao diện web" }), nd("done", 3, 905, 0.91, 41, { role: "Giao diện" }));
+  g[1].rows.splice(2, 1, row("Máy chủ API", nd("done", 1, 260, 0.27, 11), null), row("Máy chủ", null, nd("done", 1, 280, 0.29, 12)));
+  return g;
+};
+
+const unknown = () => {
+  const g = base();
+  g[0].rows[0] = row("Phân tích", nd("done", 1, null, null, null), nd("done", 1, 96, 0.1, 6));
+  g[1].rows[1] = row("Giao diện", nd("done", 3, null, null, null, { lost: 1 }), nd("done", 3, 905, 0.91, 41));
+  g[1].rows[2] = row("Máy chủ", nd("done", 2, 291, 0.3, 12, { short: true }), nd("done", 1, 280, 0.29, 12));
+  return g;
+};
+
+const long = () => Array.from({ length: 10 }, (_, i) => ({ stage: `Phần ${i + 1}`, rows: [
+  row("Chia nhánh", gate("done"), gate(i < 7 ? "done" : "pending")),
+  row("Giao diện", nd("done", 1, 120 + i, 0.12, 7), i < 7 ? nd(i === 6 ? "failed" : "done", i === 6 ? 2 : 1, 118, 0.11, 7) : nd("pending")),
+  row("Máy chủ", nd("done", 1, 140, 0.15, 8), i < 7 ? nd("done", 1, 139, 0.15, 8) : nd("pending")),
+  row("Gộp nhánh", gate("done"), gate(i < 6 ? "done" : "skipped")),
+  row("Kiểm tra", gate("done"), gate(i < 6 ? "done" : "skipped")),
+  row("Cổng duyệt của giai đoạn", gate("done"), gate(i < 6 ? "done" : "skipped")),
+] }));
+
+function figures(n) {
+  if (!n.n) return `<div class="facts"><div><span>Thời gian, chi phí, lượt</span> —</div></div>`;
+  const tries = `${n.n}${n.lost ? ` (${n.lost} mất liên lạc)` : ""}`;
+  return `<div class="facts"><div><span>Số lần</span> ${tries}</div><div><span>Thời gian</span> ${least(n.lost, time(n.s))}</div><div><span>Chi phí</span> ${least(n.short, money(n.cost))}</div><div><span>Lượt</span> ${least(n.lost, count(n.turns))}</div></div>`;
+}
+
+const who = (i, other) => `<span class="who">${i ? other.at : "Lần chạy này"}</span>`;
+
+function nodeRow(r, other) {
+  const { a, b } = r;
+  const marks = a && b ? [a.state !== b.state && "trạng thái", a.n !== b.n && "số lần"].filter(Boolean) : [];
+  const mark = marks.length ? `<div class="diff">${icon("diff")}<span>Khác: ${marks.join(", ")}</span></div>` : "";
+  const cell = (n, i) => `<td><div class="cell">${who(i, other)}${n ? `${a && b ? "" : `<span class="muted">Chỉ có ở lần chạy này</span>`}${n.role ? `<span>${n.role}</span>` : ""}${badge(NODE_STATE[n.state])}${figures(n)}` : `<span class="muted">Không có bước này</span>`}</div></td>`;
+  return `<tr><th scope="row">${r.name}${mark}</th>${cell(a, 0)}${cell(b, 1)}</tr>`;
+}
+
+function runRow(name, a, b, other, { mark = false, note = "", show = v => v } = {}) {
+  const diff = mark && a !== b ? `<div class="diff">${icon("diff")}<span>Khác nhau</span></div>` : "";
+  const cell = (v, i) => `<td><div class="cell">${who(i, other)}<div>${show(v)}</div></div></td>`;
+  return `<tr><th scope="row">${name}${note ? `<div class="muted">${note}</div>` : ""}${diff}</th>${cell(a, 0)}${cell(b, 1)}</tr>`;
+}
+
+const SEVERITY = ["blocker", "high", "medium", "low"];
+
+function table({ a = RUN_A, b = RUN_B, groups = base(), findings = "ok" } = {}) {
+  const head = (r, mine) => `<th scope="col"><span>${mine ? "Lần chạy này" : r.at}</span>${mine ? "" : ` <button aria-label="Mở lần chạy này: ${r.at}">Mở lần chạy này</button>`}</th>`;
+  const found =
+    findings === "ok" ? SEVERITY.map((s, i) => runRow(`Lỗi ${s}`, a.findings[i], b.findings[i], b, { mark: true, show: count })).join("")
+    : findings === "error" ? `<tr><td colspan="3"><div class="alert err" role="alert"><span>Chưa đếm được lỗi: mất kết nối tới host.</span><button>Thử lại</button></div></td></tr>`
+    : `<tr><td colspan="3"><div class="alert warn"><span>Host này chưa đếm được lỗi và chưa biết quy trình có bị sửa hay không. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.</span></div></td></tr>`;
+  const cost = r => (r.atLeast ? `ít nhất ${money(r.cost)}` : money(r.cost));
+  return `<div class="scroll" tabindex="0" role="region" aria-label="Bảng so sánh hai lần chạy"><table>
+    <thead><tr><th scope="col">Bước<div class="muted">Thời gian của một bước là tổng mọi lần chạy.</div></th>${head(a, true)}${head(b, false)}</tr></thead>
+    <tbody>
+      <tr class="group"><th colspan="3" scope="colgroup">Cả lần chạy</th></tr>
+      ${runRow("Kết thúc", a.state, b.state, b, { mark: true, show: v => badge(RUN_STATE[v]) })}
+      ${runRow("Nhánh", a.branch, b.branch, b, { show: v => v ?? UNKNOWN })}
+      ${runRow("Commit", a.commit, b.commit, b, { show: v => v ?? UNKNOWN })}
+      ${runRow("Thời gian", a.dur, b.dur, b, { show: time, note: "Gồm cả thời gian chờ bạn." })}
+      <tr><th scope="row">Chi phí</th><td><div class="cell">${who(0, b)}<div>${cost(a)}</div></div></td><td><div class="cell">${who(1, b)}<div>${cost(b)}</div></div></td></tr>
+      ${found}
+      ${groups.map(g => `<tr class="group"><th colspan="3" scope="colgroup">Giai đoạn: ${g.stage}</th></tr>${g.rows.map(r => nodeRow(r, b)).join("")}`).join("")}
+    </tbody></table></div>`;
+}
+
+const header = (state = "done", button = "") => `<div class="bar"><h2>Thêm nút xuất báo cáo · ${RUN_A.at}</h2>${state === "running" ? `<span class="badge busy">Đang chạy</span>` : badge(RUN_STATE[state])}${button}</div>`;
+const picker = (chosen = true, older = false) => `<div class="bar"><label for="other">So sánh với…</label><select id="other">
+  ${chosen ? "" : '<option value="" selected>Chọn một lần chạy đã kết thúc</option>'}
+  <option value="diff"${chosen ? " selected" : ""}>26/12 09:10 · Hỏng · DEMO-7</option><option value="diff">22/12 16:45 · Xong · DEMO-5</option><option value="diff">18/12 10:20 · Đã hủy</option>
+</select>${chosen ? '<button data-go="start">Đóng so sánh</button>' : ""}</div>${older ? `<p class="muted">Chỉ xét 200 lần chạy mới nhất của quy trình; lần cũ hơn không có trong danh sách.</p>` : ""}`;
+const compared = opts => header("done") + picker() + table(opts);
+const say = (text, more = "") => `<div class="alert${more}"><span>${text}</span></div>`;
+
+const STATES = {
+  diff: ["Hai lần khác nhau", "Hai lần chạy đã kết thúc. Chỉ đánh dấu khác ở trạng thái, số lần, lỗi theo mức và trạng thái kết thúc.", () => compared()],
+  changed: ["Quy trình đã sửa", "Một bước được thay bằng bước mang id khác (hai dòng), một bước đổi Role (một dòng).", () => header("done") + picker() + say("Quy trình đã sửa giữa hai lần chạy", " warn") + table({ groups: changed() })],
+  running: ["Đang chạy", "Mục 15.3: chỉ so sánh lần chạy đã kết thúc, nên chưa có nút. Lần chạy đang chạy cũng không có trong danh sách chọn.", () => header("running") + `<p class="muted">So sánh được khi lần chạy đã kết thúc.</p>`],
+  unknown: ["Thiếu số liệu", "Không rõ, không bao giờ là 0. Gạch ngang: bước không có lần chạy. \"ít nhất\": tổng chi phí thiếu một phần.", () => compared({ a: { ...RUN_A, cost: 0.89, atLeast: true, branch: null, commit: null }, groups: unknown() })],
+  pick: ["Chọn lần chạy", "Sau khi bấm \"So sánh với…\".", () => header("done") + picker(false)],
+  older: ["Hơn 200 lần chạy", "Danh sách nhận về đủ 200: nói rằng lần cũ hơn không có ở đây.", () => header("done") + picker(false, true)],
+  start: ["Chưa mở", "Nút đứng trên một lần chạy đã kết thúc.", () => header("done", '<button data-go="pick">So sánh với…</button>')],
+  none: ["Không có gì để so", "Quy trình không còn lần chạy nào khác đã kết thúc.", () => header("done") + say("Chưa có lần chạy nào khác của quy trình này đã kết thúc.")],
+  loading: ["Đang đọc", "", () => header("done") + picker() + `<p class="muted" role="status">Đang đọc…</p>`],
+  error: ["Lỗi khi đếm", "wfrun.compare hỏng: bảng vẫn còn, lỗi đứng ở chỗ số lỗi.", () => compared({ findings: "error" })],
+  oldcompare: ["Host chưa đếm được", "Host có wfrun.nodes nhưng chưa có wfrun.compare.", () => compared({ findings: "old" })],
+  oldnodes: ["Host cũ", "Câu của AC25, dùng lại nguyên văn.", () => header("done") + say("Host này chưa vẽ được sơ đồ của lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.", " warn")],
+  deleted: ["Lần kia đã bị xóa", "Lỗi của nó, và ô chọn mở lại.", () => header("done") + `<div class="alert err" role="alert"><span>Không còn lần chạy đã chọn: nó vừa bị xóa.</span></div>` + picker(false)],
+  down: ["Host chưa sẵn sàng", "", () => header("done") + say("Host chưa sẵn sàng.", " warn")],
+  long: ["Bảng dài", "Khoảng 60 bước: hàng tiêu đề đứng yên khi cuộn; vùng bảng nhận tiêu điểm để cuộn bằng phím.", () => compared({ groups: long() })],
+};
+const WIDTHS = { wide: "Cả bề rộng", narrow: "Khung 320 px" };
+
+const radios = (box, name, entries) => box.insertAdjacentHTML("beforeend", entries.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}">${t}</label>`).join(""));
+radios(document.getElementById("states"), "state", Object.entries(STATES).map(([k, v]) => [k, v[0]]));
+radios(document.getElementById("widths"), "width", Object.entries(WIDTHS));
+
+function draw() {
+  const [s, w] = decodeURIComponent(location.hash.slice(1)).split(":");
+  const state = STATES[s] ? s : "diff", width = w === "narrow" ? "narrow" : "wide";
+  document.querySelector(`[name=state][value=${state}]`).checked = true;
+  document.querySelector(`[name=width][value=${width}]`).checked = true;
+  document.querySelector("main").className = width;
+  document.getElementById("why").textContent = STATES[state][1];
+  document.getElementById("run").innerHTML = STATES[state][2]();
+}
+const go = (state, width = document.querySelector("[name=width]:checked").value) => (location.hash = width === "narrow" ? `${state}:narrow` : state);
+document.querySelector("header").addEventListener("change", () => go(document.querySelector("[name=state]:checked").value));
+document.getElementById("run").addEventListener("click", e => {
+  const b = e.target.closest("[data-go]");
+  if (!b) return;
+  go(b.dataset.go);
+  // the focus stays on what took the place of the pressed button
+  setTimeout(() => document.querySelector("#other, [data-go]")?.focus());
+});
+document.getElementById("run").addEventListener("change", e => e.target.id === "other" && e.target.value && (go("diff"), setTimeout(() => document.getElementById("other").focus())));
+addEventListener("hashchange", draw);
+draw();
+</script>
+</html>

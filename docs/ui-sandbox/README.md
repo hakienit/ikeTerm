@@ -614,3 +614,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Run canvas (2026-12-29)
 
 `2026-12-29-run-canvas.html`: V5-5 (IKE-429, `docs/v5-run-canvas-spec.md`). "Sơ đồ" of a workflow run: a run going on (sequence, parallel, check, approval, fix loop in round 2), the panel of a node, a failed run, a run whose events are gone, about 60 nodes, 320 px, every state word, loading, empty, error and an old host; keyboard works in the draft. Status: Draft; no wait for layout approval, the design system is the gate.
+
+## Comparing two runs (2026-12-30)
+
+`2026-12-30-run-compare.html`: V5-8 (IKE-494, `docs/v5-run-canvas-spec.md`, section 15). One table of two runs of one workflow, a row per node, the numbers of each run and no text of an agent: differences, a changed workflow, a running run, unknown figures, the choice of the other run, more than 200 runs, nothing to compare with, loading, errors, old hosts, about 60 nodes and 320 px. A state is picked on the page or by `#state` / `#state:narrow`. Status: Draft.
