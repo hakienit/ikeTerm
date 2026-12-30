@@ -136,18 +136,18 @@ mod tests {
 
     #[test]
     fn auth_status_lists_each_host_with_its_user_or_error() {
-        let glab = "gitlab.com\n  x gitlab.com: API call failed: GET https://gitlab.com/api/v4/user: 401\n  ✓ REST API Endpoint: x\n  ! No token found (checked config file).\ngitlab.vinova.sg\n  ✓ Logged in to gitlab.vinova.sg as ike.hakien (keyring)\n  ✓ Token found: ****\n          \n   ERROR  \n  X could not authenticate to one or more of the configured GitLab instances.\n";
+        let glab = "gitlab.com\n  x gitlab.com: API call failed: GET https://gitlab.com/api/v4/user: 401\n  ✓ REST API Endpoint: x\n  ! No token found (checked config file).\ngitlab.example.org\n  ✓ Logged in to gitlab.example.org as alex.kim (keyring)\n  ✓ Token found: ****\n          \n   ERROR  \n  X could not authenticate to one or more of the configured GitLab instances.\n";
         let host = |h: &str, u: Option<&str>, e: Option<&str>| AuthHost { host: h.into(), user: u.map(Into::into), error: e.map(Into::into) };
-        assert_eq!(auth_hosts(glab), vec![host("gitlab.com", None, Some("no token")), host("gitlab.vinova.sg", Some("ike.hakien"), None)]);
+        assert_eq!(auth_hosts(glab), vec![host("gitlab.com", None, Some("no token")), host("gitlab.example.org", Some("alex.kim"), None)]);
         let bad = "gitlab.example.com\n  x gitlab.example.com: API call failed: 401 Unauthorized\n";
         assert_eq!(auth_hosts(bad), vec![host("gitlab.example.com", None, Some("API call failed: 401 Unauthorized"))]);
-        let gh = "github.com\n  ✓ Logged in to github.com account hakienit (keyring)\n  - Active account: true\n";
-        assert_eq!(auth_hosts(gh), vec![host("github.com", Some("hakienit"), None)]);
+        let gh = "github.com\n  ✓ Logged in to github.com account demo-user (keyring)\n  - Active account: true\n";
+        assert_eq!(auth_hosts(gh), vec![host("github.com", Some("demo-user"), None)]);
     }
 
     #[test]
     fn auth_status_detail_drops_token_lines() {
-        let text = "gitlab.vinova.sg\n  ✓ Logged in to gitlab.vinova.sg as ike\n  ✓ Token found: ****\n";
-        assert_eq!(auth_detail(text), "gitlab.vinova.sg\n✓ Logged in to gitlab.vinova.sg as ike");
+        let text = "gitlab.example.org\n  ✓ Logged in to gitlab.example.org as alex\n  ✓ Token found: ****\n";
+        assert_eq!(auth_detail(text), "gitlab.example.org\n✓ Logged in to gitlab.example.org as alex");
     }
 }

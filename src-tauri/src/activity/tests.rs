@@ -224,18 +224,18 @@ fn script_phases_reads_the_meta_titles_only() {
 #[test]
 fn finished_run_lists_phases_in_order_and_maps_agent_states() {
     let v: serde_json::Value = serde_json::from_str(
-        r#"{"runId":"wf_1","workflowName":"hba-run","status":"killed","summary":"s",
+        r#"{"runId":"wf_1","workflowName":"demo-run","status":"killed","summary":"s",
         "phases":[{"title":"Plan"},{"title":"Deliver"}],
         "workflowProgress":[
           {"type":"workflow_phase","index":1,"title":"Plan"},
-          {"type":"workflow_phase","index":3,"title":"▸ hba-deliver","kind":"child"},
-          {"type":"workflow_agent","agentId":"a1","label":"build","agentType":"hba-frontend-engineer","phaseTitle":"▸ hba-deliver","state":"done","attempt":2,"tokens":10,"toolCalls":2,"durationMs":5,"lastToolSummary":"Edit x"},
-          {"type":"workflow_agent","agentId":"a2","label":"qa","phaseTitle":"▸ hba-deliver","state":"progress"},
+          {"type":"workflow_phase","index":3,"title":"▸ demo-deliver","kind":"child"},
+          {"type":"workflow_agent","agentId":"a1","label":"build","agentType":"demo-frontend-engineer","phaseTitle":"▸ demo-deliver","state":"done","attempt":2,"tokens":10,"toolCalls":2,"durationMs":5,"lastToolSummary":"Edit x"},
+          {"type":"workflow_agent","agentId":"a2","label":"qa","phaseTitle":"▸ demo-deliver","state":"progress"},
           {"type":"workflow_agent","agentId":"a3","label":"review","phaseTitle":"Review","state":"error"}]}"#,
     )
     .unwrap();
     let run = workflows::finished_run(&v);
-    assert_eq!(run.phases, ["Plan", "Deliver", "▸ hba-deliver", "Review"]);
+    assert_eq!(run.phases, ["Plan", "Deliver", "▸ demo-deliver", "Review"]);
     let states: Vec<&str> = run.agents.iter().map(|a| a.state.as_str()).collect();
     // the run was killed, so the agent still in progress stopped with it
     assert_eq!(states, ["done", "stopped", "failed"]);
@@ -392,7 +392,7 @@ fn a_finished_run_keeps_its_result_trimmed_so_a_gate_can_be_read_from_it() {
     let long = "x".repeat(9000);
     let many: Vec<u32> = (0..200).collect();
     let v: serde_json::Value = serde_json::json!({
-        "runId": "wf_1", "workflowName": "hba-run", "status": "completed",
+        "runId": "wf_1", "workflowName": "demo-run", "status": "completed",
         "result": { "stage": "gate1", "status": "GATE1", "plan": { "title": "CSV", "text": long, "build": many, "deep": { "a": { "b": { "c": { "d": { "e": { "f": { "g": { "h": 1 } } } } } } } } } }
     });
     let run = workflows::finished_run(&v);

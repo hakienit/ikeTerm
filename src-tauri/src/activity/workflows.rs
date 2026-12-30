@@ -25,7 +25,7 @@ pub struct WorkflowRun {
     /// "running", "completed", "failed", "killed", or "stopped" for a run that went quiet without finishing.
     pub status: String,
     pub summary: String,
-    /// Phase titles in order: the script's own, then nested workflows' phases as they appear (`▸ hba-deliver`).
+    /// Phase titles in order: the script's own, then nested workflows' phases as they appear (`▸ demo-deliver`).
     pub phases: Vec<String>,
     pub agents: Vec<WorkflowAgent>,
     pub updated: Option<u64>,

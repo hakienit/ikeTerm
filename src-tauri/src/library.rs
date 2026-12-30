@@ -585,9 +585,9 @@ mod tests {
     #[test]
     fn reads_a_workflow_meta_with_joined_strings_quotes_and_nested_phases() {
         let src = r#"export const meta = {
-  name: "hba-deliver",
+  name: "demo-deliver",
   description:
-    "HBA team delivery after Gate 1: build, verify, " +
+    "Demo team delivery after Gate 1: build, verify, " +
     'fix until no blocker {or} high finding is left',
   "whenToUse": `Team mode ON. Args: task, risk`,
   phases: [
@@ -599,8 +599,8 @@ mod tests {
 };
 const name = "not this";"#;
         let (name, description, when, phases) = workflow_meta(src).unwrap();
-        assert_eq!(name, "hba-deliver");
-        assert_eq!(description, "HBA team delivery after Gate 1: build, verify, fix until no blocker {or} high finding is left");
+        assert_eq!(name, "demo-deliver");
+        assert_eq!(description, "Demo team delivery after Gate 1: build, verify, fix until no blocker {or} high finding is left");
         assert_eq!(when.as_deref(), Some("Team mode ON. Args: task, risk"));
         let titles: Vec<_> = phases.iter().map(|p| (p.title.as_str(), p.detail.as_str())).collect();
         assert_eq!(
