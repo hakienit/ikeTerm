@@ -14,6 +14,8 @@
 //! | `finished` | `outcome`: `succeeded`, `failed`, `cancelled`, `limit_reached`; `reason`, `result`, `exit_code` | `Finished` |
 //! | `die` | | nothing: the run ends without saying how (what a vanished process looks like) |
 //! | `hang` | | nothing, until the run is cancelled |
+//! | `fence` | `held` | what `Fence` says at the start; `false` without this line |
+//! | `gone` | `answer`: `notyet`, `never`, `other`, `notsure`; `n` | what `gone` answers for this run, started with `track` |
 //!
 //! A script that is not one is refused when the run starts. Cancelling ends the run with `Cancelled` at the next step (or at once, in a delay
 //! or a `hang`).
@@ -30,6 +32,31 @@ enum Step {
     Say(RunEvent),
     Die,
     Hang,
+    /// Not steps: what the run is from its start.
+    Fence(bool),
+    Gone(Answer),
+}
+
+/// What `gone` answers for a followed run.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    /// `NotYet` this many times more, then `Yes`.
+    NotYet(u32),
+    Never,
+    Other(u32),
+    NotSure,
+}
+
+struct Followed {
+    ended: bool,
+    answer: Answer,
+}
+
+/// The runs started with `track`, by execution. Only the names: there is no process.
+static FOLLOWED: Mutex<BTreeMap<String, Followed>> = Mutex::new(BTreeMap::new());
+
+fn followed() -> std::sync::MutexGuard<'static, BTreeMap<String, Followed>> {
+    FOLLOWED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -89,6 +116,17 @@ fn parse_step(v: &Value, resume: &Option<String>) -> Result<(u64, Step), Runtime
             result: text(v, "result"),
             exit_code: v.get("exit_code").and_then(Value::as_i64).map(|c| c as i32),
         }),
+        "fence" => Step::Fence(v.get("held").and_then(Value::as_bool).ok_or_else(|| bad("fence has no held".into()))?),
+        "gone" => {
+            let n = || v.get("n").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad("gone has no n".into()));
+            Step::Gone(match v.get("answer").and_then(Value::as_str) {
+                Some("notyet") => Answer::NotYet(n()?),
+                Some("never") => Answer::Never,
+                Some("other") => Answer::Other(n()?),
+                Some("notsure") => Answer::NotSure,
+                other => return Err(bad(format!("gone answer {other:?}"))),
+            })
+        }
         "die" => Step::Die,
         "hang" => Step::Hang,
         other => return Err(bad(format!("unknown event {other:?}"))),
@@ -155,20 +193,48 @@ impl RuntimeAdapter for FakeAdapter {
             Some((_, task)) => task.split("\nTicket: ").next().unwrap_or(""),
             None => own,
         };
-        let steps = parse(own, &req.resume)?;
+        let mut steps = parse(own, &req.resume)?;
+        let (mut held, mut answer) = (false, Answer::NotYet(0));
+        steps.retain(|(_, step)| match step {
+            Step::Fence(h) => {
+                held = *h;
+                false
+            }
+            Step::Gone(a) => {
+                answer = *a;
+                false
+            }
+            _ => true,
+        });
+        let execution = req.execution.clone();
+        if req.track {
+            followed().insert(execution.clone(), Followed { ended: false, answer });
+        } else {
+            followed().remove(&execution);
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         std::thread::Builder::new()
             .name(format!("fake-run-{}", req.execution))
             .spawn(move || {
-                let cancel = || sink.event(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, exit_code: None });
+                let end = |e: RunEvent| {
+                    if matches!(e, RunEvent::Finished { .. })
+                        && let Some(run) = followed().get_mut(&execution)
+                    {
+                        run.ended = true;
+                    }
+                    sink.event(e);
+                };
+                let cancel = || end(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, exit_code: None });
+                sink.event(RunEvent::Fence { held });
                 for (after, step) in steps {
                     if !wait(after, &flag) {
                         return cancel();
                     }
                     match step {
-                        Step::Say(e) => sink.event(e),
+                        Step::Say(e) => end(e),
                         Step::Die => return,
+                        Step::Fence(_) | Step::Gone(_) => {}
                         Step::Hang => {
                             while wait(50, &flag) {}
                             return cancel();
@@ -179,5 +245,26 @@ impl RuntimeAdapter for FakeAdapter {
             })
             .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
         Ok(Arc::new(Cancel(cancelled)))
+    }
+
+    fn gone(&self, execution: &str) -> Gone {
+        let mut runs = followed();
+        match runs.get_mut(execution) {
+            Some(Followed { ended: true, answer }) => match answer {
+                Answer::NotYet(0) => Gone::Yes,
+                Answer::NotYet(n) => {
+                    *n -= 1;
+                    Gone::NotYet { other: None }
+                }
+                Answer::Never => Gone::NotYet { other: None },
+                Answer::Other(n) => Gone::NotYet { other: Some(*n) },
+                Answer::NotSure => Gone::NotSure,
+            },
+            _ => Gone::NotSure,
+        }
+    }
+
+    fn confirms_ends(&self) -> bool {
+        true
     }
 }

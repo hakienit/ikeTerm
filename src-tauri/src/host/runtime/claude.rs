@@ -14,6 +14,7 @@ use super::*;
 use crate::host::ceiling::Word;
 use crate::host::command_run::Left;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -65,18 +66,35 @@ pub struct ClaudeAdapter {
     runs: Arc<interactive::Runs>,
     /// What runs of a host that died left and is not gone yet.
     left: std::sync::Mutex<Option<Left>>,
+    kept: Arc<Kept>,
+    /// What a test says the check at the start found, so that it does not rest on how busy the machine is.
+    #[cfg(test)]
+    checked: Option<bool>,
+}
+
+/// The followed runs that failed, by execution, until `gone` says `Yes` or nobody has asked for `KEPT`.
+/// Each behind a lock of its own: a look takes a `ps`, and the runs that end meanwhile do not wait for it.
+type Kept = Mutex<HashMap<String, (Instant, Arc<Mutex<ends::Agent>>)>>;
+const KEPT: Duration = Duration::from_secs(5 * 60);
+
+fn keep(kept: &Kept, execution: String, agent: ends::Agent) {
+    let mut all = kept.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, (asked, _)| asked.elapsed() < KEPT);
+    all.insert(execution, (Instant::now(), Arc::new(Mutex::new(agent))));
 }
 
 impl ClaudeAdapter {
     /// The adapter of a host: the `claude` found on the user's PATH.
     pub fn system(options: RegistryOptions) -> ClaudeAdapter {
         let left = options.state_dir.as_deref().and_then(old_runs);
-        ClaudeAdapter { launcher: None, state_dir: options.state_dir, timing: Timing::default(), sessions: options.sessions, data_dir: options.data_dir, hook_exe: None, runs: Default::default(), left: left.into() }
+        // settled when the host starts, before it listens
+        ends::confirms();
+        ClaudeAdapter { launcher: None, state_dir: options.state_dir, timing: Timing::default(), sessions: options.sessions, data_dir: options.data_dir, hook_exe: None, runs: Default::default(), left: left.into(), kept: Default::default(), #[cfg(test)] checked: None }
     }
 
     /// The adapter with a given way to start `claude` (tests).
     pub fn with_launcher(launcher: Launcher, state_dir: Option<PathBuf>) -> ClaudeAdapter {
-        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default(), sessions: None, data_dir: None, hook_exe: None, runs: Default::default(), left: Default::default() }
+        ClaudeAdapter { launcher: Some(launcher), state_dir, timing: Timing::default(), sessions: None, data_dir: None, hook_exe: None, runs: Default::default(), left: Default::default(), kept: Default::default(), #[cfg(test)] checked: None }
     }
 
     /// The terminals of a host and the folder the hooks find it in, for `interactive` runs (tests); `hook_exe` is the program the hooks run.
@@ -90,6 +108,21 @@ impl ClaudeAdapter {
     pub fn with_timing(mut self, timing: Timing) -> ClaudeAdapter {
         self.timing = timing;
         self
+    }
+
+    #[cfg(test)]
+    fn with_check(mut self, said: bool) -> ClaudeAdapter {
+        self.checked = Some(said);
+        self
+    }
+
+    /// Whether the check at the start of the host passed.
+    fn checked(&self) -> bool {
+        #[cfg(test)]
+        if let Some(said) = self.checked {
+            return said;
+        }
+        ends::confirms()
     }
 
     #[cfg(test)]
@@ -514,6 +547,17 @@ fn conversation(v: &mut Value, agent: bool, out: &mut Vec<RunEvent>) {
 
 /// The failure of a run whose sign-in has ended. The page knows this exact text and says it in its own words.
 const SIGN_IN_ENDED: &str = "claude: the sign-in has ended";
+const NOT_SIGNED_IN: &str = "claude is not signed in";
+const TURNS: &str = "reached the maximum number of turns";
+const BUDGET: &str = "reached the maximum budget";
+const TOO_LONG: &str = "the run took longer than the maximum time";
+
+/// Whether a run that failed with `failure` may be tried again. Not one that reached a limit of its own (turns, money, time) or has no
+/// sign-in; a text that is not known here may.
+#[allow(dead_code)] // the engine asks once a step can be tried again
+pub fn again_helps(failure: &str) -> bool {
+    !(failure == SIGN_IN_ENDED || failure == TURNS || failure == BUDGET || failure.starts_with(TOO_LONG) || failure.starts_with(NOT_SIGNED_IN))
+}
 
 /// The message of Claude Code when the sign-in has ended and it cannot renew it, at the start of the answer of a run.
 fn sign_in_ended(text: &str) -> bool {
@@ -617,8 +661,8 @@ impl Parser {
             match subtype.as_str() {
                 "success" if !failed => Outcome::Succeeded,
                 "success" => Outcome::Failed("claude answered with an error".into()),
-                "error_max_turns" => Outcome::Failed("reached the maximum number of turns".into()),
-                "error_max_budget_usd" => Outcome::Failed("reached the maximum budget".into()),
+                "error_max_turns" => Outcome::Failed(TURNS.into()),
+                "error_max_budget_usd" => Outcome::Failed(BUDGET.into()),
                 "error_during_execution" => Outcome::Failed("claude stopped on an error".into()),
                 "" => Outcome::Failed("claude reported an error".into()),
                 other => Outcome::Failed(format!("claude reported {}", other.chars().take(60).collect::<String>())),
@@ -680,33 +724,6 @@ fn stop_step(pid: u32, step: u8) {
     let _ = cmd.output();
 }
 
-#[cfg(windows)]
-mod job {
-    //! A job object that ends its processes when the host that made it ends, however it ends: a run does not outlive its host.
-    use std::sync::OnceLock;
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::System::JobObjects::*;
-
-    static JOB: OnceLock<isize> = OnceLock::new();
-
-    pub fn assign(process: HANDLE) {
-        let job = *JOB.get_or_init(|| unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if !job.is_null() {
-                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
-            }
-            job as isize
-        });
-        if job != 0 {
-            unsafe {
-                AssignProcessToJobObject(job as HANDLE, process);
-            }
-        }
-    }
-}
-
 /// A note of a started process, so a host that starts again can end the ones a host that died left. Unix; Windows has the job object.
 fn note_path(dir: &Path, execution: &str) -> PathBuf {
     dir.join(format!("{execution}.json"))
@@ -742,7 +759,7 @@ fn old_runs(dir: &Path) -> Option<Left> {
 }
 
 /// Starts the process with an empty environment, then the host's variables `envallow` lets through, then what the request sets (IKE-272).
-fn start_process(spec: &CommandSpec, host_env: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> std::io::Result<std::process::Child> {
+fn start_process(spec: &CommandSpec, host_env: Vec<(std::ffi::OsString, std::ffi::OsString)>, track: bool) -> std::io::Result<ends::Agent> {
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.env_clear().envs(host_env);
@@ -750,35 +767,7 @@ fn start_process(spec: &CommandSpec, host_env: Vec<(std::ffi::OsString, std::ffi
         cmd.env_remove(k);
     }
     cmd.envs(&spec.env);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // SAFETY: only async-signal-safe calls between fork and exec.
-        unsafe {
-            cmd.pre_exec(|| {
-                // Its own group, so that a stop reaches what it started; on Linux it also ends when the host does.
-                // Only it does: a child of it that lives on reads "not known" to the next host, which holds checks up to 10 minutes (12.4).
-                libc::setsid();
-                #[cfg(target_os = "linux")]
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                Ok(())
-            });
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
-    let child = cmd.spawn()?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        job::assign(child.as_raw_handle() as _);
-    }
-    Ok(child)
+    ends::start(cmd, track)
 }
 
 enum Msg {
@@ -791,9 +780,8 @@ enum Msg {
 
 /// The run, on its own thread: starts the process, feeds it the prompt, reads what it says, and ends the run exactly as it ended.
 #[allow(clippy::too_many_arguments)]
-fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timing, state_dir: Option<PathBuf>, sink: Arc<dyn RunSink>, cancelled: Arc<AtomicBool>, child: std::process::Child) {
-    let mut child = child;
-    let pid = child.id();
+fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timing, state_dir: Option<PathBuf>, sink: Arc<dyn RunSink>, cancelled: Arc<AtomicBool>, mut agent: ends::Agent, kept: Arc<Kept>) {
+    let pid = agent.number();
     if let Some(dir) = &state_dir {
         let _ = std::fs::create_dir_all(dir);
         crate::host::owner_only::dir(dir);
@@ -801,14 +789,14 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
         crate::host::command_run::write_run_note(&note_path(dir, &execution), pid, &execution);
     }
     let prompt = spec.stdin;
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = agent.child().stdin.take() {
         // On its own thread: a prompt larger than the pipe waits for the process to read it.
         std::thread::spawn(move || {
             let _ = stdin.write_all(prompt.as_bytes());
         });
     }
     let (tx, rx) = mpsc::channel::<Msg>();
-    if let Some(out) = child.stdout.take() {
+    if let Some(out) = agent.child().stdout.take() {
         let tx = tx.clone();
         std::thread::spawn(move || {
             // Bytes, not `lines()`: one line that is not UTF-8 must not end the reading (the pipe would fill and Claude block).
@@ -842,7 +830,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     }
     // What it wrote on stderr is read so that it never fills the pipe, and the end of it kept to tell an exit apart; it is not shown.
     let stderr_tail = Arc::new(Mutex::new(String::new()));
-    let stderr_reader = child.stderr.take().map(|mut err| {
+    let stderr_reader = agent.child().stderr.take().map(|mut err| {
         let tail = stderr_tail.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 2048];
@@ -873,17 +861,22 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     let mut stop_started = Instant::now();
     let mut step: u8 = 0;
     let mut exited_at: Option<Instant> = None;
-    let mut exit: Option<std::process::ExitStatus> = None;
+    let mut exit: Option<Option<i32>> = None;
     let mut eof = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(Msg::Line(l)) => {
                 let p = parser.line(&l);
+                // Written after the run was told to stop, that error is the stop's own doing: why it was stopped is how it ended.
+                let last = p.ended.is_some() && ended.is_none() && !(p.error_during_execution && stopping != Stopping::No);
+                if last {
+                    // its last line: what it has started is still below it, and it is looked at before anyone hears the line
+                    agent.look(true);
+                }
                 for e in p.events {
                     sink.event(e);
                 }
-                // Written after the run was told to stop, that error is the stop's own doing: why it was stopped is how it ended.
-                if p.ended.is_some() && ended.is_none() && !(p.error_during_execution && stopping != Stopping::No) {
+                if last {
                     ended = p.ended;
                     ended_at = Some(Instant::now());
                 }
@@ -893,7 +886,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if exit.is_none() {
-            exit = child.try_wait().ok().flatten();
+            exit = agent.ended();
             if exit.is_some() {
                 exited_at = Some(Instant::now());
                 // What the process started and left (a child that ignores an interrupt, a server a tool began) goes with it: the group is ended.
@@ -910,6 +903,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
             break;
         }
         if exit.is_none() {
+            agent.look(false);
             // why the process has to be stopped, if it does
             if stopping == Stopping::No {
                 if cancelled.load(Ordering::Relaxed) {
@@ -932,18 +926,18 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     }
     if exit.is_none() {
         stop_step(pid, 2);
-        exit = child.wait().ok();
+        exit = agent.child().wait().ok().map(|s| s.code());
     }
     if let Some(dir) = &state_dir {
         let _ = std::fs::remove_file(note_path(dir, &execution));
         let _ = std::fs::remove_file(settings_path(dir, &execution));
     }
-    let code = exit.and_then(|s| s.code());
+    let code = exit.flatten();
     // The end is what Claude said when it said it of the run; otherwise why the process ended.
     let (outcome, result) = match (ended, stopping) {
         (Some(done), _) => done,
         (None, Stopping::Cancel) => (Outcome::Cancelled, None),
-        (None, Stopping::Timeout) => (Outcome::Failed(format!("the run took longer than the maximum time ({} seconds)", max.as_secs())), None),
+        (None, Stopping::Timeout) => (Outcome::Failed(format!("{TOO_LONG} ({} seconds)", max.as_secs())), None),
         (None, Stopping::No) => {
             // the exit and the end of stdout do not say that stderr is read, and it is what tells why. A child may hold that pipe: not for ever
             let until = Instant::now() + STDERR_WAIT;
@@ -952,13 +946,17 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
             }
             let said = stderr_tail.lock().unwrap().to_ascii_lowercase();
             let why = match code {
-                Some(c) if said.contains("not logged in") || said.contains("please run /login") || said.contains("invalid api key") => format!("claude is not signed in (exit code {c})"),
+                Some(c) if said.contains("not logged in") || said.contains("please run /login") || said.contains("invalid api key") => format!("{NOT_SIGNED_IN} (exit code {c})"),
                 Some(c) => format!("claude exited with code {c} before it answered"),
                 None => "claude was stopped before it answered".to_string(),
             };
             (Outcome::Failed(why), None)
         }
     };
+    // before the end is said, so that `gone` can be asked as soon as it is
+    if agent.over(matches!(outcome, Outcome::Failed(_)), &|| cancelled.load(Ordering::Relaxed)) {
+        keep(&kept, execution, agent);
+    }
     sink.event(RunEvent::Finished { outcome, result, exit_code: code });
 }
 
@@ -983,6 +981,28 @@ impl RuntimeAdapter for ClaudeAdapter {
         self.runs.secrets()
     }
 
+    fn confirms_ends(&self) -> bool {
+        self.checked()
+    }
+
+    fn gone(&self, execution: &str) -> Gone {
+        if !self.checked() {
+            return Gone::NotSure;
+        }
+        let agent = {
+            let mut all = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|_, (asked, _)| asked.elapsed() < KEPT);
+            let Some((asked, agent)) = all.get_mut(execution) else { return Gone::NotSure };
+            *asked = Instant::now();
+            agent.clone()
+        };
+        let said = agent.lock().unwrap_or_else(|e| e.into_inner()).gone();
+        if said == Gone::Yes {
+            self.kept.lock().unwrap_or_else(|e| e.into_inner()).remove(execution);
+        }
+        said
+    }
+
     fn left_behind(&self) -> bool {
         let mut left = self.left.lock().unwrap_or_else(|e| e.into_inner());
         if left.as_mut().is_some_and(|l| l.look(Instant::now())) {
@@ -1002,6 +1022,7 @@ impl RuntimeAdapter for ClaudeAdapter {
         if req.must_fence && !fence.as_ref().is_some_and(sandbox::fences) {
             return Err(RuntimeError::Unavailable(crate::lang::tr("lần chạy này cần hàng rào mà máy này chưa dựng được", "this run needs a fence, and this machine has none now")));
         }
+        let held = fence.as_ref().is_some_and(sandbox::fences);
         if req.mode == RunMode::Interactive {
             return interactive::start(self, req, sink, fence.as_ref());
         }
@@ -1052,6 +1073,7 @@ impl RuntimeAdapter for ClaudeAdapter {
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
         let cancelled = Arc::new(AtomicBool::new(false));
         let (flag, dir, execution, timing, go_left) = (cancelled.clone(), self.state_dir.clone(), req.execution.clone(), self.timing, go.clone());
+        let (track, kept) = (req.track, self.kept.clone());
         // The process is started on the thread that supervises it, not on the caller's: on Linux `PDEATHSIG` fires when the thread that started
         // the process ends, and the caller is a connection of a Desktop that may close while the run goes on.
         let (ready, started) = mpsc::channel::<Result<(), String>>();
@@ -1060,11 +1082,12 @@ impl RuntimeAdapter for ClaudeAdapter {
             .spawn(move || {
                 // `vars_os`, not `vars`: a name or a value that is not UTF-8 must not panic the host
                 let built = envallow::clean_env(std::env::vars_os(), &spec.env_extra, cfg!(windows));
-                match start_process(&spec, built.env) {
-                Ok(child) => {
+                match start_process(&spec, built.env, track) {
+                Ok(agent) => {
                     let _ = ready.send(Ok(()));
+                    sink.event(RunEvent::Fence { held });
                     sink.event(RunEvent::EnvDropped { names: built.dropped });
-                    run_process(spec, execution, max, timing, dir, sink, flag, child);
+                    run_process(spec, execution, max, timing, dir, sink, flag, agent, kept);
                     drop_go(&go_left);
                 }
                 Err(e) => {
@@ -1106,6 +1129,7 @@ fn drop_go(go: &Option<PathBuf>) {
     }
 }
 
+mod ends;
 pub mod interactive;
 pub mod agentfile;
 pub mod envallow;

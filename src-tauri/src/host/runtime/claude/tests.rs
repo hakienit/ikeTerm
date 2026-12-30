@@ -418,12 +418,39 @@ fn a_plan_schema_reaches_an_npm_installed_claude_as_written() {
     let mut req = RunRequest::new("ex-argv", &d.to_string_lossy(), "p", RunMode::Headless);
     req.json_schema = Some(crate::host::plan::SCHEMA.into());
     let spec = build(&Launcher { program, lead: vec![] }, &req).unwrap();
-    let mut child = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env).unwrap();
+    let mut agent = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env, false).unwrap();
+    let child = agent.child();
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
     assert_eq!(got, spec.args, "every argument, the schema with its quotes among them, arrives unchanged");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_host_whose_check_failed_confirms_nothing() {
+    let adapter = ClaudeAdapter::with_launcher(launcher(), None).with_check(false);
+    assert!(!adapter.confirms_ends());
+    assert_eq!(adapter.gone("ex-1"), Gone::NotSure);
+    // and no system but macOS confirms
+    #[cfg(not(target_os = "macos"))]
+    assert!(!ClaudeAdapter::with_launcher(launcher(), None).confirms_ends());
+}
+
+/// Every text a run can fail with, as the file writes it: only a limit of its own and a missing sign-in are not tried again.
+#[test]
+fn what_is_worth_trying_again() {
+    for (subtype, again) in [("success", true), ("error_max_turns", false), ("error_max_budget_usd", false), ("error_during_execution", true), ("", true), ("error_of_a_new_kind", true)] {
+        let line = serde_json::json!({ "type": "result", "subtype": subtype, "is_error": true, "result": "x" }).to_string();
+        let Some((Outcome::Failed(text), _)) = Parser::default().line(&line).ended else { panic!("{subtype}: not a failure") };
+        assert_eq!(again_helps(&text), again, "{text}");
+    }
+    for text in [SIGN_IN_ENDED.to_string(), format!("{TOO_LONG} (7200 seconds)"), format!("{NOT_SIGNED_IN} (exit code 1)")] {
+        assert!(!again_helps(&text), "{text}");
+    }
+    for text in ["claude exited with code 1 before it answered", "claude was stopped before it answered", "the runtime ended without saying how the run ended"] {
+        assert!(again_helps(text), "{text}");
+    }
 }
 
 /// The host's settings reach an npm `claude` whole (IKE-227): on Windows, where the tools' rules pass the 8191 characters cmd.exe takes,
@@ -844,9 +871,12 @@ mod process {
 
     /// The events of a run, and apart from them the names of the variables it was not given (`EnvDropped`).
     #[derive(Default)]
-    struct Collect(Mutex<Vec<RunEvent>>, Mutex<Option<Vec<String>>>);
+    struct Collect(Mutex<Vec<RunEvent>>, Mutex<Option<Vec<String>>>, Mutex<Vec<bool>>);
     impl RunSink for Collect {
         fn event(&self, e: RunEvent) {
+            if let RunEvent::Fence { held } = e {
+                return self.2.lock().unwrap().push(held);
+            }
             if let RunEvent::EnvDropped { names } = e {
                 *self.1.lock().unwrap() = Some(names);
                 return;
@@ -890,6 +920,81 @@ mod process {
 
     fn quick() -> Timing {
         Timing { exit_grace: Duration::from_millis(600), step: Duration::from_millis(500) }
+    }
+
+    /// A look takes a `ps`: while one goes on, the other runs' ends are put away.
+    #[cfg(unix)]
+    #[test]
+    fn a_look_at_one_run_holds_no_other() {
+        let adapter = Arc::new(ClaudeAdapter::with_launcher(launcher(), None).with_check(true));
+        let agent = || ends::start(Command::new("true"), false).unwrap();
+        keep(&adapter.kept, "ex-a".into(), agent());
+        let held = adapter.kept.lock().unwrap()["ex-a"].1.clone();
+        let looking = held.lock().unwrap();
+        let other = adapter.clone();
+        let asking = std::thread::spawn(move || other.gone("ex-a"));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(adapter.kept.try_lock().is_ok(), "the lock of all the runs is not held while one is looked at");
+        drop(looking);
+        assert_eq!(asking.join().unwrap(), Gone::NotSure);
+        let _ = held.lock().unwrap().child().wait();
+    }
+
+    /// Only a followed run that failed has what it started ended, and only for it does `gone` answer.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_followed_run_that_failed_ends_what_it_started() {
+        let d = dir("followed");
+        let there = |pid: &str| Command::new("ps").args(["-o", "stat=", "-p", pid]).output().is_ok_and(|o| !o.stdout.is_empty() && !o.stdout.starts_with(b"Z"));
+        /// Lets the script go on once the result is heard: the run has looked by then.
+        struct Heard(Arc<Collect>, PathBuf);
+        impl RunSink for Heard {
+            fn event(&self, e: RunEvent) {
+                if matches!(e, RunEvent::Usage { .. }) {
+                    std::fs::write(&self.1, "").unwrap();
+                }
+                self.0.event(e);
+            }
+        }
+        for (name, failed, track, checked) in [("ex-followed", true, true, true), ("ex-fine", false, true, true), ("ex-plain", true, false, true), ("ex-unchecked", true, true, false)] {
+            let file = d.join(name);
+            let go = d.join(format!("{name}-go"));
+            let script = format!(
+                r#"cat >/dev/null; perl -MPOSIX -e 'POSIX::setsid(); open F, ">", $ARGV[0]; print F "$$\n"; close F; exec "sleep", "30"' "{0}" </dev/null >/dev/null 2>&1 & while [ ! -s "{0}" ]; do sleep 0.02; done; printf '%s\n' '{{"type":"result","subtype":"{1}","is_error":{failed},"result":"x","num_turns":1}}'; while [ ! -e "{2}" ]; do sleep 0.02; done"#,
+                file.display(),
+                if failed { "error_during_execution" } else { "success" },
+                go.display(),
+            );
+            let mut registry = Registry::new();
+            registry.register(Arc::new(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_check(checked)));
+            assert_eq!(registry.confirms_ends("claude"), checked);
+            let sink = Arc::new(Collect::default());
+            let mut req = req_in(&d, "p");
+            req.execution = name.into();
+            req.track = track;
+            registry.start("claude", req, Arc::new(Heard(sink.clone(), go))).unwrap();
+            sink.wait(20);
+            let left = std::fs::read_to_string(&file).unwrap().trim().to_string();
+            let mut said = registry.gone("claude", name);
+            // a process of another program that goes while it is looked at is a "not yet" with no name: asked again, as the engine does
+            let asked = Instant::now();
+            while said == (Gone::NotYet { other: None }) && asked.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(100));
+                said = registry.gone("claude", name);
+            }
+            // what a failed followed run started is ended before the end of the run is said; anything else is left as before
+            assert_eq!(there(&left), !(failed && track), "{name}");
+            if failed && track && checked {
+                // another program's orphan may block on this machine; not sure would be wrong
+                assert!(matches!(said, Gone::Yes | Gone::NotYet { other: Some(_) }), "{said:?}");
+            } else {
+                assert_eq!(said, Gone::NotSure, "{name}");
+            }
+            if there(&left) {
+                let _ = Command::new("kill").arg(&left).status();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A temporary home for the headless runs of the host whose data folder is `data` (through the seam), outside the run's folder: the machine's
@@ -1061,6 +1166,7 @@ mod process {
         assert_eq!(std::fs::read_to_string(d.join("prompt")).unwrap(), "say pong, please", "the prompt reached stdin");
         assert!(!std::fs::read_to_string(d.join("args")).unwrap().contains("pong"), "and not the argument list");
         assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(s), .. } if s == "s-123"));
+        assert_eq!(*sink.2.lock().unwrap(), [false], "no data folder, so no fence, said once");
         // the run says which of the host's variables it was not given, by name (IKE-272)
         let dropped = sink.1.lock().unwrap().clone().expect("EnvDropped is said once the process has started");
         assert!(!dropped.iter().any(|n| n == "PATH" || n == "HOME"), "what is on the list is given, not dropped");
@@ -1365,7 +1471,8 @@ fn real_claude_headless_haiku() {
     // the same command, run once by hand to keep what it prints
     let spec = build(&launcher, &req).unwrap();
     if let Ok(capture) = std::env::var("IKETERM_CLAUDE_CAPTURE") {
-        let mut child = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env).unwrap();
+        let mut agent = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env, false).unwrap();
+        let child = agent.child();
         child.stdin.take().unwrap().write_all(spec.stdin.as_bytes()).unwrap();
         let mut out = String::new();
         child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
@@ -1390,7 +1497,7 @@ fn real_claude_headless_haiku() {
     println!("{events:#?}");
     // the names of the variables the run was not given are said once, apart from the run's own events (IKE-272)
     assert!(events.iter().any(|e| matches!(e, RunEvent::EnvDropped { .. })));
-    let events: Vec<RunEvent> = events.into_iter().filter(|e| !matches!(e, RunEvent::EnvDropped { .. })).collect();
+    let events: Vec<RunEvent> = events.into_iter().filter(|e| !matches!(e, RunEvent::EnvDropped { .. } | RunEvent::Fence { .. })).collect();
     assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(_), version: Some(_) }), "started with a session and a version: {:?}", events[0]);
     let Some(RunEvent::Finished { outcome, result, exit_code }) = events.last() else { panic!() };
     assert_eq!(*outcome, Outcome::Succeeded, "{events:?}");
@@ -1587,7 +1694,8 @@ fn a_started_process_does_not_inherit_the_environment_of_the_host() {
     let mut env = BTreeMap::new();
     env.insert("IKETERM_EXPLICIT".to_string(), "yes".to_string());
     let spec = CommandSpec { program, args, env, env_remove: vec![], env_extra: vec![], cwd: std::env::temp_dir().to_string_lossy().into_owned(), stdin: String::new() };
-    let mut child = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env).unwrap();
+    let mut agent = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env, false).unwrap();
+    let child = agent.child();
     drop(child.stdin.take());
     let mut out = String::new();
     std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();

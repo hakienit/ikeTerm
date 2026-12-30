@@ -6,10 +6,15 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Collect {
     events: Mutex<Vec<RunEvent>>,
+    /// What each `Fence` said, apart from the events of the script.
+    fences: Mutex<Vec<bool>>,
 }
 
 impl RunSink for Collect {
     fn event(&self, e: RunEvent) {
+        if let RunEvent::Fence { held } = e {
+            return self.fences.lock().unwrap().push(held);
+        }
         self.events.lock().unwrap().push(e);
     }
 }
@@ -278,4 +283,55 @@ fn no_part_of_a_word_before_a_mark_stays() {
     // no mark, nothing goes
     let whole = "a … b [cut] c\n[cut: x more characters not shown]";
     assert_eq!(drop_cut_words(whole), whole);
+}
+
+/// `gone` speaks only for a run that was given with `track` and has ended; the fake's script sets what it answers.
+#[test]
+fn what_gone_answers_for_a_run_of_the_fake_adapter() {
+    let registry = Registry::standard(RegistryOptions::default());
+    let run = |id: &str, track: bool, script: &str| {
+        let sink = Arc::new(Collect::default());
+        let mut req = RunRequest::new(id, "/", script, RunMode::Headless);
+        req.track = track;
+        let handle = registry.start("fake", req, sink.clone()).unwrap();
+        (sink, handle)
+    };
+    let done = r#"{"event":"finished","outcome":"failed"}"#;
+    for (id, line, answers) in [
+        ("gone-yes", "", vec![Gone::Yes]),
+        ("gone-later", r#"{"event":"gone","answer":"notyet","n":2},"#, vec![Gone::NotYet { other: None }, Gone::NotYet { other: None }, Gone::Yes]),
+        ("gone-never", r#"{"event":"gone","answer":"never"},"#, vec![Gone::NotYet { other: None }; 3]),
+        ("gone-other", r#"{"event":"gone","answer":"other","n":4711},"#, vec![Gone::NotYet { other: Some(4711) }; 2]),
+        ("gone-unsure", r#"{"event":"gone","answer":"notsure"},"#, vec![Gone::NotSure]),
+    ] {
+        run(id, true, &format!("[{line}{done}]")).0.wait_finished();
+        let got: Vec<Gone> = answers.iter().map(|_| registry.gone("fake", id)).collect();
+        assert_eq!(got, answers, "{id}");
+    }
+    run("gone-untracked", false, &format!("[{done}]")).0.wait_finished();
+    let (sink, handle) = run("gone-running", true, r#"[{"event":"hang"}]"#);
+    for id in ["gone-untracked", "gone-running", "gone-nobody"] {
+        assert_eq!(registry.gone("fake", id), Gone::NotSure, "{id}");
+    }
+    handle.cancel();
+    sink.wait_finished();
+    assert_eq!(registry.gone("fake", "gone-running"), Gone::Yes);
+    run("gone-died", true, r#"[{"event":"die"}]"#).0.wait_finished();
+    assert_eq!(registry.gone("fake", "gone-died"), Gone::NotSure, "it ended without a word");
+    // a kind the host does not have
+    assert_eq!(registry.gone("nothing", "gone-yes"), Gone::NotSure);
+    assert!(!registry.confirms_ends("nothing"));
+    assert!(registry.confirms_ends("fake"));
+    registry.set_confirms_ends(false);
+    assert!(!registry.confirms_ends("fake") && !registry.confirms_ends("claude"));
+}
+
+#[test]
+fn a_start_says_its_fence_once() {
+    for (script, held) in [(r#"[{"event":"finished","outcome":"succeeded"}]"#, false), (r#"[{"event":"fence","held":true},{"event":"finished","outcome":"succeeded"}]"#, true)] {
+        let (sink, _handle) = run(script);
+        sink.wait_finished();
+        assert_eq!(*sink.fences.lock().unwrap(), [held]);
+    }
+    assert!(matches!(run(r#"[{"event":"fence"}]"#).1, Err(RuntimeError::Invalid(_))), "a line that says nothing is refused");
 }

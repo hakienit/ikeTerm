@@ -505,7 +505,7 @@ impl Running {
 /// What is below `leader`, but never the process `me`, what it runs under or what runs under it: a left agent may be what started
 /// this host.
 #[cfg(unix)]
-fn strays_of(leader: u32, me: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+pub(in crate::host) fn strays_of(leader: u32, me: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
     let mut below = crate::platform::descendants_of(leader, pairs);
     if below.contains(&me) {
         let mut ours: std::collections::HashSet<u32> = crate::platform::descendants_of(me, pairs).into_iter().chain([me]).collect();
@@ -547,38 +547,54 @@ fn kill_group(leader: u32) {
 }
 
 #[cfg(unix)]
-struct Process {
-    pid: u32,
-    parent: u32,
-    started: String,
+pub(in crate::host) struct Process {
+    pub(in crate::host) pid: u32,
+    pub(in crate::host) parent: u32,
+    /// Its process group. Read where the processes of a headless run are followed.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(in crate::host) group: u32,
+    pub(in crate::host) started: String,
 }
 
 /// Every process of the machine with its start time, as the kernel holds it: ticks since the machine started.
 #[cfg(target_os = "linux")]
-fn processes() -> Option<Vec<Process>> {
+pub(in crate::host) fn processes() -> Option<Vec<Process>> {
     let all = std::fs::read_dir("/proc").inspect_err(|_| eprintln!("checks: the list of processes cannot be read")).ok()?;
     let one = |e: std::fs::DirEntry| {
         let pid = e.file_name().to_str()?.parse().ok()?;
-        let (parent, started) = stat(&String::from_utf8_lossy(&std::fs::read(e.path().join("stat")).ok()?))?;
-        Some(Process { pid, parent, started })
+        let (parent, group, started) = stat(&String::from_utf8_lossy(&std::fs::read(e.path().join("stat")).ok()?))?;
+        Some(Process { pid, parent, group, started })
     };
     Some(all.flatten().filter_map(one).collect())
 }
 
-/// The parent and the start time of a `/proc/<pid>/stat` line: its 4th and 22nd fields. The 2nd, the name, may hold anything.
+/// The parent, the group and the start time of a `/proc/<pid>/stat` line: its 4th, 5th and 22nd fields. The 2nd, the name, may hold anything.
 #[cfg(any(target_os = "linux", all(unix, test)))]
-fn stat(line: &str) -> Option<(u32, String)> {
+fn stat(line: &str) -> Option<(u32, u32, String)> {
     let mut after_name = line.rsplit_once(')')?.1.split_whitespace();
     let parent = after_name.nth(1)?.parse().ok()?;
-    Some((parent, after_name.nth(17)?.to_owned()))
+    let group = after_name.next()?.parse().ok()?;
+    Some((parent, group, after_name.nth(16)?.to_owned()))
 }
 
 /// Every process of the machine, by one `ps`; its start time in the same words on every start of the host. `None`: `ps` did not answer.
+/// A line that is not understood is left out.
 #[cfg(all(unix, not(target_os = "linux")))]
-fn processes() -> Option<Vec<Process>> {
+pub(in crate::host) fn processes() -> Option<Vec<Process>> {
+    asked(false)
+}
+
+/// `processes` for who has to know that none is missing: `None` also for a line that is not understood.
+#[cfg(target_os = "macos")]
+pub(in crate::host) fn every_process() -> Option<Vec<Process>> {
+    asked(true)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn asked(whole: bool) -> Option<Vec<Process>> {
     let listed = hardened::own_program("ps").ok().and_then(|mut ps| {
-        ps.args(["-A", "-o", "pid=,ppid=,lstart="]).env("LC_ALL", "C").env("TZ", "UTC");
-        listed(ps, PS_WAIT)
+        ps.args(["-A", "-o", "pid=,ppid=,pgid=,lstart="]).env("LC_ALL", "C").env("TZ", "UTC");
+        listed(ps, PS_WAIT, whole)
     });
     if listed.is_none() {
         eprintln!("checks: the list of processes cannot be read");
@@ -591,14 +607,18 @@ const PS_WAIT: Duration = Duration::from_secs(5);
 
 /// The processes `ps` prints, when it ends well within `wait`.
 #[cfg(all(unix, any(not(target_os = "linux"), test)))]
-fn listed(ps: Command, wait: Duration) -> Option<Vec<Process>> {
+fn listed(ps: Command, wait: Duration, whole: bool) -> Option<Vec<Process>> {
     let out = crate::fetch::run_capped(ps, None, wait).ok().filter(|o| o.code == Some(0))?;
     let of = |line: &str| {
         let mut words = line.split_whitespace();
-        let (pid, parent) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
-        Some(Process { pid, parent, started: words.collect::<Vec<_>>().join(" ") })
+        let (pid, parent, group) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+        Some(Process { pid, parent, group, started: words.collect::<Vec<_>>().join(" ") })
     };
-    Some(out.stdout.lines().filter_map(of).collect())
+    if whole {
+        out.stdout.lines().map(|line| of(line).filter(|p| !p.started.is_empty())).collect()
+    } else {
+        Some(out.stdout.lines().filter_map(of).collect())
+    }
 }
 
 #[cfg(windows)]

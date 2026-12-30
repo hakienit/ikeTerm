@@ -523,11 +523,15 @@ mod started {
             cmd
         };
         let began = Instant::now();
-        assert!(listed(sh("sleep 30"), Duration::from_millis(200)).is_none());
+        assert!(listed(sh("sleep 30"), Duration::from_millis(200), false).is_none());
         assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
-        assert!(listed(sh("echo '7 1 x'; exit 1"), Duration::from_secs(5)).is_none(), "one that failed");
-        let all = listed(sh("echo '7 1 Mon Dec 27 09:00:00 2027'; echo junk"), Duration::from_secs(5)).unwrap();
-        assert_eq!(all.iter().map(|p| (p.pid, p.parent, p.started.as_str())).collect::<Vec<_>>(), [(7, 1, "Mon Dec 27 09:00:00 2027")]);
+        assert!(listed(sh("echo '7 1 7 x'; exit 1"), Duration::from_secs(5), false).is_none(), "one that failed");
+        for odd in ["junk", "", "8 1 3"] {
+            let said = format!("echo '7 1 3 Mon Dec 27 09:00:00 2027'; echo '{odd}'");
+            assert!(listed(sh(&said), Duration::from_secs(5), true).is_none(), "who needs every one gets none: {odd:?}");
+        }
+        let all = listed(sh("echo '7 1 3 Mon Dec 27 09:00:00 2027'; echo junk"), Duration::from_secs(5), false).unwrap();
+        assert_eq!(all.iter().map(|p| (p.pid, p.parent, p.group, p.started.as_str())).collect::<Vec<_>>(), [(7, 1, 3, "Mon Dec 27 09:00:00 2027")]);
     }
 
     /// A group as a check's: a leader in a session of its own and a child of it.
@@ -1078,8 +1082,8 @@ mod started {
 
     #[test]
     fn the_start_time_of_a_process_is_read_past_any_name() {
-        let line = "4321 (a ) b (c) S 17 4321 4321 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 987654 12 3";
-        assert_eq!(stat(line), Some((17, "987654".into())));
+        let line = "4321 (a ) b (c) S 17 4300 4321 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 987654 12 3";
+        assert_eq!(stat(line), Some((17, 4300, "987654".into())));
         assert_eq!(stat("4321 (short) S 17"), None);
         let own = std::process::id();
         assert_eq!(started_of(own), started_of(own), "the same words each time it is asked");

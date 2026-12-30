@@ -930,8 +930,6 @@ impl Tasks {
         let offer = self.offer(a, runtime, mode, purpose, &effective, &e.id);
         // the model asked, for the Evaluations view (IKE-241)
         let _ = self.store.execution_model_set(&e.id, effective.model.as_deref().unwrap_or("default"));
-        // whether a fence held, as known now: the run list must not recompute it from the settings of later (IKE-271)
-        let _ = self.store.execution_fenced_set(&e.id, super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::run_state(self.store.dir())));
         let Effective { permissions: perms, limits, model, cwd } = effective;
         let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = model;
@@ -1102,6 +1100,11 @@ impl Tasks {
             }
             RunEvent::Usage { cost_usd, turns } => (ExecutionPatch { cost_usd: Some(cost_usd), turns: Some(turns), ..Default::default() }, "execution.usage", None),
             RunEvent::Limit { kind, resets_at } => (ExecutionPatch { limit_kind: Some(kind), limit_resets_at: resets_at, ..Default::default() }, "execution.limit", None),
+            // whether a fence holds, as the adapter read it for this run: the run list must not recompute it from the settings of later (IKE-271)
+            RunEvent::Fence { held } => {
+                let _ = self.store.execution_fenced_set(id, held);
+                return;
+            }
             RunEvent::EnvDropped { names } => {
                 let _ = self.store.execution_env_dropped_set(id, &names);
                 let corr = self.corr_of(&e.task_id);
@@ -1327,6 +1330,33 @@ mod tests {
         t.store.conn_for_tests().trace_v2(TraceEventCodes::empty(), None);
         assert_eq!(said, (0, 0));
         assert!(control > 0, "the control: what changes the run is read");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn whether_a_fence_holds_a_run_is_what_its_adapter_says_and_nothing_before_that() {
+        let (t, _log, d) = rig("fence-said");
+        let task = t.create(&new_task("p")).unwrap();
+        for held in [true, false] {
+            let run = t.store.execution_create_with(&task.id, "", "claude", RunMode::Headless, Some("desktop")).unwrap();
+            assert_eq!(t.execution(&run.id).unwrap().fenced, None, "nothing is claimed until the runtime says");
+            t.run_event(&run.id, RunEvent::Fence { held });
+            assert_eq!(t.execution(&run.id).unwrap().fenced, Some(held));
+        }
+        // from a start to the row: the adapter says it on its own thread
+        let task = t.create(&new_task("p")).unwrap();
+        let ask = |script: &str| ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), mode: Some(RunMode::Headless), prompt: Some(script.into()), ..Default::default() };
+        let latest = || t.store.executions_of(&task.id).unwrap().into_iter().max_by_key(|e| e.attempt).unwrap();
+        // a start that the adapter refuses says nothing
+        assert!(t.start(&ask("not a script")).is_err());
+        assert_eq!((latest().runtime.as_str(), latest().fenced), ("fake", None));
+        t.start(&ask(r#"[{"event":"fence","held":true},{"event":"finished","outcome":"succeeded"}]"#)).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while latest().outcome.is_none() {
+            assert!(std::time::Instant::now() < until, "the run did not end");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(latest().fenced, Some(true));
         let _ = std::fs::remove_dir_all(&d);
     }
 

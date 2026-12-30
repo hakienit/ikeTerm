@@ -160,6 +160,9 @@ pub struct RunRequest {
     /// The run must be fenced (V3-4, D7: a stored start that was asked behind a fence). The adapter refuses it when it reads no fence, and asks
     /// the runtime to refuse shell commands where the sandbox does not start. Set only by the host's own start path.
     pub must_fence: bool,
+    /// The processes of this run are followed, so that `gone` can answer for it. Set only by the host's own start path.
+    #[allow(dead_code)] // nothing sets it until a step can be tried again
+    pub track: bool,
 }
 
 impl RunRequest {
@@ -177,6 +180,7 @@ impl RunRequest {
             account: None,
             limits: Limits::default(),
             must_fence: false,
+            track: false,
             env: BTreeMap::new(),
             env_remove: vec![],
             interactive: None,
@@ -217,6 +221,8 @@ pub enum RunEvent {
     Started { runtime_session: Option<String>, version: Option<String> },
     /// The names (never the values) of the host's environment variables the run was not given (IKE-272). Said once, after the process has started.
     EnvDropped { names: Vec<String> },
+    /// Whether a fence holds this run, from the one reading its fence was built from. Said once by each start.
+    Fence { held: bool },
     State(RunState),
     /// A tool call was refused because it was not allowed. The name only: the arguments may hold secrets.
     ToolDenied { tool: String },
@@ -372,6 +378,16 @@ pub struct RegistryOptions {
     pub data_dir: Option<std::path::PathBuf>,
 }
 
+/// What an adapter knows of the processes of a run that has ended. `Yes` says that everything that descends from it has ended, and no
+/// more: work it handed to a program that ran before is outside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    Yes,
+    /// `other`: the number of one process that blocks the answer and is not known to be the run's, when there is one.
+    NotYet { other: Option<u32> },
+    NotSure,
+}
+
 pub trait RuntimeAdapter: Send + Sync {
     /// `claude`, `fake`: the word `execution.start` names it by.
     fn kind(&self) -> &'static str;
@@ -393,6 +409,17 @@ pub trait RuntimeAdapter: Send + Sync {
     /// Whether anything that a host before this one started is still there (12.4). Looking may end what is known to be its. Asked
     /// again every 10 s while it answers `true`.
     fn left_behind(&self) -> bool {
+        false
+    }
+    /// Whether all that descends from a run started with `track`, which has ended, has ended too. Asking looks again and ends what is
+    /// known to be the run's.
+    #[allow(dead_code)] // the engine asks once a step can be tried again
+    fn gone(&self, _execution: &str) -> Gone {
+        Gone::NotSure
+    }
+    /// Whether this system can give a `Yes` at all. Settled once for the process, before the host listens.
+    #[allow(dead_code)]
+    fn confirms_ends(&self) -> bool {
         false
     }
 }
@@ -436,6 +463,9 @@ impl Drop for Guard {
 #[derive(Default)]
 pub struct Registry {
     adapters: BTreeMap<&'static str, Arc<dyn RuntimeAdapter>>,
+    /// What a test says `confirms_ends` answers, so that what depends on it is tested on every system.
+    #[cfg(test)]
+    confirms: Mutex<Option<bool>>,
 }
 
 impl Registry {
@@ -484,6 +514,27 @@ impl Registry {
     /// Every secret the adapters hold in memory now.
     pub fn secrets(&self) -> Vec<String> {
         self.adapters.values().flat_map(|a| a.secrets()).collect()
+    }
+
+    /// `RuntimeAdapter::gone` of `kind`; a kind the host does not have is not sure.
+    #[allow(dead_code)]
+    pub fn gone(&self, kind: &str, execution: &str) -> Gone {
+        self.adapters.get(kind).map_or(Gone::NotSure, |a| a.gone(execution))
+    }
+
+    /// `RuntimeAdapter::confirms_ends` of `kind`.
+    #[allow(dead_code)]
+    pub fn confirms_ends(&self, kind: &str) -> bool {
+        #[cfg(test)]
+        if let Some(said) = *self.confirms.lock().unwrap_or_else(|e| e.into_inner()) {
+            return said;
+        }
+        self.adapters.get(kind).is_some_and(|a| a.confirms_ends())
+    }
+
+    #[cfg(test)]
+    pub fn set_confirms_ends(&self, yes: bool) {
+        *self.confirms.lock().unwrap_or_else(|e| e.into_inner()) = Some(yes);
     }
 
     pub fn caps(&self, kind: &str) -> Option<AdapterCaps> {

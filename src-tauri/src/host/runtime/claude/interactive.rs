@@ -387,10 +387,12 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
     let (flag, session, execution, runs, host, step) = (cancelled.clone(), spawn.session.clone(), req.execution.clone(), adapter.runs.clone(), sessions.clone(), adapter.timing.step);
     let poll = step.min(Duration::from_millis(200));
     let (spilled_t, go_t) = (spilled.clone(), go.clone());
+    let held = fence.is_some_and(sandbox::fences);
     std::thread::Builder::new()
         .name(format!("claude-session-{execution}"))
         .spawn(move || {
             // the session has started: the names of the host's variables it was not given
+            sink.event(RunEvent::Fence { held });
             sink.event(RunEvent::EnvDropped { names: dropped });
             let (end, code) = loop {
                 match host.state(&session) {
@@ -526,6 +528,11 @@ mod tests {
 
     impl RunSink for Collect {
         fn event(&self, e: RunEvent) {
+            // no run of these tests has a data folder, so no fence: said once, and apart
+            if let RunEvent::Fence { held } = e {
+                assert!(!held);
+                return;
+            }
             if let RunEvent::EnvDropped { names } = e {
                 *self.1.lock().unwrap() = Some(names);
                 return;
