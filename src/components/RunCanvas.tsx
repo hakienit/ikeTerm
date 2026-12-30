@@ -339,14 +339,16 @@ export function RunCanvas({ hostId, run, off, actions }: Props) {
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    const flow = rf.current;
-    if (!flow || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const id = (e.target as HTMLElement).dataset.id;
+    // opening asks nothing of React Flow, which hands itself over (`onInit`) a moment after its nodes can take a key
     if (id && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       setOpen(id);
       return;
     }
+    const flow = rf.current;
+    if (!flow) return;
     const move = { ArrowUp: [0, PAN], ArrowDown: [0, -PAN], ArrowLeft: [PAN, 0], ArrowRight: [-PAN, 0] }[e.key];
     const at = flow.getViewport();
     if (move) void flow.setViewport({ ...at, x: at.x + move[0], y: at.y + move[1] });

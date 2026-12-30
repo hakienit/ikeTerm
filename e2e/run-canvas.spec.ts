@@ -877,3 +877,20 @@ test("AC25: in the narrow form a diagram that could not be read anew says so ove
   await push(page, { hostId: "local", kind: "wfrun.updated", run: run(["build"]) });
   await expect(view.getByTestId("run-graph-error")).toBeInViewport();
 });
+
+// React Flow hands itself to the page a moment after its nodes are there (a timer of its own): a busy machine gets a key in between.
+test("AC20: Enter on a node as soon as it is drawn opens its panel", async ({ page }) => {
+  const view = await openRun(page, {});
+  await page.evaluate((id) => {
+    const watch = new MutationObserver(() => {
+      const node = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`);
+      if (!node) return;
+      watch.disconnect();
+      node.focus();
+      node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+  }, "build:ui");
+  await pick(view, "Sơ đồ").click();
+  await expect(panel(view)).toBeVisible();
+});
