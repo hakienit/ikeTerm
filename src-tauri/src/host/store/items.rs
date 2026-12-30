@@ -308,7 +308,8 @@ fn check_parent(c: &Connection, id: Option<&str>, parent: &str) -> Result<(), St
 
 /// The page of `item_list` on a connection the caller holds (the read model of a Việc reads its page and what hangs on it in one hold).
 pub(super) fn list_in(c: &Connection, status: Option<ItemStatus>, parent: Option<&str>, limit: u32, before: Option<&str>) -> Result<Vec<WorkItem>, String> {
-    // the cursor is the current `updated_at` of the `before` row: an edit between two pages can repeat rows, never skip one
+    // The cursor is the current `updated_at` of the `before` row. An edit of that row between two pages repeats rows; an edit of a row not yet
+    // read moves it above the cursor, so this read misses it (IKE-348). A reader that needs every row reads again from the first page.
     let after: Option<(String, String)> = match before {
         None => None,
         Some(b) => Some(c.query_row("SELECT updated_at, id FROM work_items WHERE id = ?1", [b], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?.ok_or_else(|| tr("Việc để lật trang sau nó không tồn tại", "the Việc to page after is not there"))?),
