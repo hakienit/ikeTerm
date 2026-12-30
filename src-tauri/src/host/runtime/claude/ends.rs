@@ -16,6 +16,17 @@ mod windows;
 #[cfg(windows)]
 use windows as system;
 
+/// What a start check answers; `None` when it is not there within `limit`.
+#[cfg(any(windows, target_os = "macos"))]
+fn within(limit: std::time::Duration, check: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
+    let (say, heard) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new().name("ends-check".into()).spawn(move || {
+        let _ = say.send(check());
+    });
+    started.ok()?;
+    heard.recv_timeout(limit).ok()
+}
+
 /// A started run. Only one given with `track` is followed; for another, `gone` is `NotSure` and nothing is ended that was not before.
 pub(super) struct Agent {
     child: Child,

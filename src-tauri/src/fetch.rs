@@ -139,7 +139,7 @@ pub(crate) fn run_captured(mut cmd: Command, input: Option<String>, timeout: Dur
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
-    let (mut child, job) = crate::platform::spawn_in_job(cmd, false).map_err(cannot)?;
+    let (mut child, job) = crate::platform::spawn_in_job(&mut cmd, false, 0).map_err(cannot)?;
     #[cfg(not(windows))]
     let mut child = cmd.spawn().map_err(cannot)?;
     let out = read_capped(child.stdout.take().ok_or("no stdout")?, max);

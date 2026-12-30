@@ -2,11 +2,14 @@
 //! orphan of the host's coalition that was not there when the run began. What is ended is only what was seen to be the run's: below the
 //! agent while it ran, below something already seen, or in a group one of these leads.
 
+use super::within;
 use crate::host::command_run::{every_process, strays_of, Process};
 use crate::host::runtime::Gone;
 use std::collections::HashSet;
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How often a running agent is looked at.
@@ -401,16 +404,6 @@ fn check(os: &dyn System) -> bool {
         eprintln!("runs: the coalition of this host, of a child of it and of the first process read {read:?}");
     }
     said
-}
-
-/// The answer of `check`; `None` when it is not there within `limit`.
-fn within(limit: Duration, check: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
-    let (say, heard) = mpsc::channel();
-    let started = std::thread::Builder::new().name("ends-check".into()).spawn(move || {
-        let _ = say.send(check());
-    });
-    started.ok()?;
-    heard.recv_timeout(limit).ok()
 }
 
 /// The call is not a documented one, so it is checked once for the life of the process.

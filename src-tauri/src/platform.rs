@@ -163,13 +163,45 @@ unsafe impl Sync for Job {}
 impl Job {
     /// Whether no process of the job is left.
     pub(crate) fn empty(&self) -> bool {
+        self.active() == Some(0)
+    }
+
+    /// How many processes of the job have not ended; `None`: the system does not say.
+    pub(crate) fn active(&self) -> Option<u32> {
+        self.counted().map(|c| c.ActiveProcesses)
+    }
+
+    /// How many processes the job has had.
+    #[cfg(test)]
+    pub(crate) fn total(&self) -> Option<u32> {
+        self.counted().map(|c| c.TotalProcesses)
+    }
+
+    fn counted(&self) -> Option<windows_sys::Win32::System::JobObjects::JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
         use windows_sys::Win32::System::JobObjects::*;
         // SAFETY: a plain call on the job held by this value, with a struct of this function and its own size.
         unsafe {
             let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
             let size = std::mem::size_of_val(&info) as u32;
-            QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation, std::ptr::from_mut(&mut info).cast(), size, std::ptr::null_mut()) != 0 && info.ActiveProcesses == 0
+            (QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation, std::ptr::from_mut(&mut info).cast(), size, std::ptr::null_mut()) != 0).then_some(info)
         }
+    }
+
+    /// Whether the process of `handle` is in this job.
+    pub(crate) fn holds(&self, handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+        let mut there = 0;
+        // SAFETY: the job held by this value, a handle of the caller and a place for the answer.
+        unsafe { windows_sys::Win32::System::JobObjects::IsProcessInJob(handle, self.0, &mut there) != 0 && there != 0 }
+    }
+
+    /// Whether a program this process starts would get the handle of the job.
+    #[cfg(test)]
+    pub(crate) fn inherited(&self) -> bool {
+        use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+        let mut flags = 0;
+        // SAFETY: the job held by this value and a place for the answer.
+        let read = unsafe { GetHandleInformation(self.0, &mut flags) } != 0;
+        !read || flags & HANDLE_FLAG_INHERIT != 0
     }
 
     /// Ends every process of the job.
@@ -187,15 +219,45 @@ impl Drop for Job {
     }
 }
 
-/// Starts `cmd` suspended, puts it in a job of its own and only then lets it run, so that nothing it starts is outside. With
-/// `ends_with_job`, dropping the job ends what is left in it.
+/// The steps of `spawn_in_job` that a test makes fail: none, making the job, setting its limit, putting the program in it.
 #[cfg(windows)]
-pub(crate) fn spawn_in_job(mut cmd: std::process::Command, ends_with_job: bool) -> std::io::Result<(std::process::Child, Job)> {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum JobStep {
+    #[cfg_attr(not(test), allow(dead_code))]
+    None,
+    Make,
+    Limit,
+    Join,
+}
+
+#[cfg(all(windows, test))]
+thread_local! {
+    pub(crate) static JOB_FAILS: std::cell::Cell<JobStep> = const { std::cell::Cell::new(JobStep::None) };
+    /// The creation flags `spawn_in_job` gave the last program of this thread.
+    pub(crate) static JOB_FLAGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(windows)]
+fn fails(_step: JobStep) -> bool {
+    #[cfg(test)]
+    return JOB_FAILS.get() == _step;
+    #[cfg(not(test))]
+    false
+}
+
+/// Starts `cmd` suspended, puts it in a job of its own and only then lets it run, so that nothing it starts is outside. With
+/// `ends_with_job`, dropping the job ends what is left in it. `flags`: the creation flags the caller adds. The handle of the job is not
+/// inherited, and no process may leave it: neither limit that lets one is ever set.
+#[cfg(windows)]
+pub(crate) fn spawn_in_job(cmd: &mut std::process::Command, ends_with_job: bool, flags: u32) -> std::io::Result<(std::process::Child, Job)> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::JobObjects::*;
     use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
-    cmd.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | flags;
+    cmd.creation_flags(flags);
+    #[cfg(test)]
+    JOB_FLAGS.set(flags);
     // SAFETY: plain calls on a struct of this function and on a handle checked here.
     let job = unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
@@ -203,10 +265,13 @@ pub(crate) fn spawn_in_job(mut cmd: std::process::Command, ends_with_job: bool) 
             return Err(std::io::Error::last_os_error());
         }
         let job = Job(job);
+        if fails(JobStep::Make) {
+            return Err(std::io::Error::other("no job"));
+        }
         if ends_with_job {
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
+            if fails(JobStep::Limit) || SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
                 return Err(std::io::Error::last_os_error());
             }
         }
@@ -214,7 +279,7 @@ pub(crate) fn spawn_in_job(mut cmd: std::process::Command, ends_with_job: bool) 
     };
     let mut child = cmd.spawn()?;
     // SAFETY: both handles are held here.
-    let joined = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as _) } != 0;
+    let joined = !fails(JobStep::Join) && unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as _) } != 0;
     if !joined || !resume(child.id()) {
         let e = std::io::Error::other("the command could not be put in its job");
         let _ = child.kill();
@@ -244,7 +309,8 @@ fn resume(process: u32) -> bool {
             if entry.th32OwnerProcessID == process {
                 let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
                 if !thread.is_null() {
-                    resumed |= ResumeThread(thread) != u32::MAX;
+                    // the answer is the count before: only a thread that was held by one, and so runs now, counts
+                    resumed |= ResumeThread(thread) == 1;
                     CloseHandle(thread);
                 }
             }
@@ -259,6 +325,22 @@ fn resume(process: u32) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_program_that_was_held_counts_as_resumed() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        for (flags, was_held) in [(CREATE_NO_WINDOW, false), (CREATE_NO_WINDOW | CREATE_SUSPENDED, true)] {
+            let mut cmd = std::process::Command::new("ping");
+            cmd.args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(flags);
+            let mut child = cmd.spawn().unwrap();
+            let answer = resume(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            assert_eq!(answer, was_held);
+        }
+    }
 
     fn argv(command: &[&str], windows: bool, resolve: impl Fn(&str) -> PathBuf) -> Vec<String> {
         launch(&command.iter().map(|s| s.to_string()).collect::<Vec<_>>(), windows, resolve)

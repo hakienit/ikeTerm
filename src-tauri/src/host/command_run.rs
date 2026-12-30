@@ -634,8 +634,8 @@ struct Running {
 
 #[cfg(windows)]
 impl Running {
-    fn start(cmd: Command, _fenced: bool, _filter: Option<&[u8]>) -> std::io::Result<Running> {
-        let (child, job) = crate::platform::spawn_in_job(cmd, true)?;
+    fn start(mut cmd: Command, _fenced: bool, _filter: Option<&[u8]>) -> std::io::Result<Running> {
+        let (child, job) = crate::platform::spawn_in_job(&mut cmd, true, 0)?;
         Ok(Running { child, job: Arc::new(job) })
     }
 
