@@ -130,7 +130,11 @@ Ngoài phạm vi:
 - Mỗi lần đọc ghi một dòng `agent.tool_read` vào nhật ký sự kiện (giữ 30 ngày), chỉ có tên công cụ, kết quả, số bản ghi và số byte; không có chữ nào của người dùng hay của bot, và không vào sổ kiểm toán. Host đếm: tối đa 10 lần đọc cho một tin nhắn và 120 mỗi giờ; ở đợt này mỗi tin nhắn có một lần đọc, là bản tổng quan.
 - Cạnh panel có ghi chú: bot thấy repo nào, và rằng tên, tiêu đề và các file bot mở đi tới nhà cung cấp model qua đăng nhập của người dùng.
 - Kiểm: các tiêu chí AC3, AC6, AC8 đến AC15, AC18 đến AC20, AC23 đến AC27 của `docs/v6-bot-tools-spec.md`; test của đợt này nằm ở `host/tasks/bot_tests.rs` (Rust) và `e2e/bot.spec.ts` (e2e).
-- Chưa làm ở đợt này: các công cụ đọc khác ngoài `overview`, vòng nhiều lượt hỏi model, dòng "Bot đã đọc", thẻ giao, hủy và lập Plan.
+- Ngoài `overview`, bot được xin đọc thêm bằng tám công cụ: `board.list`, `item.get`, `item.history` (Việc), `run.list`, `run.get`, `run.nodes` (lần chạy), `task.list`, `task.get` (Task). Cùng lệnh `bot.read`, cùng giới hạn repo và bộ lọc. Bot thấy tiêu đề của Việc, không thấy mô tả. Danh sách dài được cắt và đọc tiếp theo trang.
+- Mỗi tin nhắn: tối đa 4 lượt hỏi model và 10 lần đọc, nên câu trả lời có thể chậm hơn và tốn hạn mức hơn.
+- Từ mà host không hiểu thì bot nhận "không đọc được", không đoán là đã xong. Sơ đồ, chữ của một bước và màn so sánh trên Desktop cũng từ chối một lần chạy có kết quả ghi bằng từ lạ.
+- Dưới mỗi câu trả lời có một dòng "Bot đã đọc", lập từ câu trả lời của host, không từ lời của bot. Timeline ghi tên công cụ, kết quả và số lượng.
+- Chưa làm ở đợt này: `workflow.list`, `assignee.options`, `audit.list`, `check.results`, `queue.get`, thẻ giao, hủy và lập Plan.
 
 ## Giới hạn
 
