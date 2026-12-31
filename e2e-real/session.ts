@@ -250,7 +250,7 @@ export function removeFolder(path: string) {
   for (;;) {
     try {
       rmSync(path, { recursive: true, force: true });
-      if (busy) console.log(`${path} was busy (${busy}) for ${Date.now() - began} ms`);
+      if (Date.now() - began > 1000) console.log(`${path} was busy (${busy}) for ${Date.now() - began} ms`);
       return;
     } catch (e: any) {
       if (!["EBUSY", "ENOTEMPTY", "EPERM"].includes(e.code) || Date.now() - began > 20000) throw e;
