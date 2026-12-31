@@ -13,6 +13,7 @@ import { eventDevices, lineWords, NO_PHONES, phoneWords, type Phones } from "@/l
 import { usePhones } from "@/lib/usePhones";
 import { useTaskTitles } from "@/lib/useTaskTitles";
 import { taskName, untitledTask } from "@/lib/eventTask";
+import { toolReadLine } from "@/lib/bot";
 import { tr } from "@/lib/i18n";
 import { placeLine } from "@/lib/places";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
@@ -70,6 +71,7 @@ export function summary(e: LogEvent, phones: Phones = NO_PHONES, titles: Readonl
   // a line that names its Task by the id alone reads with the Task's name
   const task = untitledTask(e);
   const named = task && taskName(task, titles);
+  if (e.type === "agent.tool_read") return toolReadLine(tr, d);
   const place = placeLine(tr, e.type, d, named);
   if (place !== null) return place;
   const x = d.execution ?? {};

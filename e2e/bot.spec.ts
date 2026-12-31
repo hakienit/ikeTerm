@@ -918,3 +918,92 @@ for (const [action, cmd] of [
     expect(await count(page, cmd)).toBe(0);
   });
 }
+
+test("Bot panel: a card dismissed here that a second copy of the app has sent reads as unknown", async ({ page }) => {
+  const panel = await asked(page, [TASK]);
+  await settle(page, no(card(panel)));
+  await otherCopySends(page, "1:0");
+  await push(no(card(panel)));
+  await expect(card(panel)).toContainText(UNKNOWN);
+  await expect(card(panel)).not.toContainText(DECLINED);
+});
+
+test("Bot panel: a save for anything else keeps the marks a second copy of the app wrote", async ({ page }) => {
+  const panel = await asked(page, [TASK, SECOND, TASK]);
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("iketerm.bot")!);
+    localStorage.setItem(
+      "iketerm.bot",
+      JSON.stringify({
+        ...s,
+        done: { "1:0": "Đã tạo task tk-kia" },
+        watch: [{ key: "1:0", kind: "task", id: "tk-kia", what: "x" }],
+        declined: ["1:1"],
+        pressing: ["1:2"],
+      }),
+    );
+  });
+  // a message is an ordinary save: it does not press a card
+  // a later time than the first message's, on the stopped clock
+  await page.clock.runFor(1000);
+  await say(panel, "tiếp");
+  await expect(card(panel)).toContainText("Đã tạo task tk-kia");
+  await expect(card(panel, 1)).toContainText(DECLINED);
+  await expect(card(panel, 2)).toContainText(UNKNOWN);
+  // the answer to it has the same words and its own cards: no mark of the earlier ones is theirs
+  for (const n of [3, 4, 5]) await expect(no(card(panel, n))).toBeVisible();
+  await expect
+    .poll(async () => JSON.parse(await stored(page)))
+    .toMatchObject({ done: { "1:0": "Đã tạo task tk-kia" }, watch: [{ id: "tk-kia" }], declined: ["1:1"], pressing: ["1:2"] });
+  expect(await count(page, "task_create")).toBe(0);
+
+  await panel.getByRole("button", { name: "Cuộc trò chuyện mới" }).click();
+  await expect.poll(async () => JSON.parse(await stored(page))).toMatchObject({ turns: [], done: {}, watch: [], declined: [], pressing: [] });
+});
+
+/** What the page returns beside a reply for what was read. */
+const READS = [{ tool: "overview", count: 14, keys: ["APP-7"] }];
+
+test("Bot panel: the line under an answer says what was read, from the app's words and not the reply's", async ({ page }) => {
+  await boot(page, { botAnswer: { reply: "zz-canary-zz đã đọc Việc APP-99.", reads: READS, seen: [], files: true } } as any);
+  const panel = await openBot(page);
+  await say(panel, "chào");
+  await expect(panel.getByTestId("bot-reads")).toHaveText("Bot đã đọc: tổng quan · có thể đã đọc tệp trong repo");
+
+  await setFake(page, { botAnswer: { reply: "Không đọc gì.", reads: [], seen: [], files: false } } as any);
+  await say(panel, "nữa");
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(2);
+  await expect(panel.getByTestId("bot-reads")).toHaveCount(1);
+
+  await setFake(page, { botAnswer: { reply: "Chỉ tệp.", reads: [], seen: [], files: true } } as any);
+  await say(panel, "nữa");
+  await expect(panel.getByTestId("bot-reads").nth(1)).toHaveText("Bot có thể đã đọc tệp trong repo");
+});
+
+test("Bot panel: in English, the line of what was read is English", async ({ page }) => {
+  const turns = [
+    { from: "user", text: "q" },
+    { from: "bot", text: "a", reads: [...READS, { tool: "item.get", count: 3, keys: ["APP-12"] }, { tool: "run.list", count: 1, keys: [] }], files: true },
+  ];
+  await english(page);
+  await page.addInitScript((v) => localStorage.setItem("iketerm.bot", v), JSON.stringify({ turns }));
+  await boot(page);
+  await page.keyboard.press("Meta+Shift+KeyK");
+  await expect(page.getByTestId("bot-reads")).toHaveText("The bot read: overview, Task APP-12, 1 workflow run · may have read files in the repo");
+});
+
+test("Bot panel: the timeline says which tool the bot read, how it went and how many", async ({ page }) => {
+  const line = (seq: number, data: object) => ({ seq, day: "2026-12-07", ts: "2026-12-07T01:00:00Z", session: null, type: "agent.tool_read", data });
+  await boot(page, {
+    timeline: [
+      line(2, { tool: "overview", id: null, outcome: "ok", count: 46, bytes: 900, turn: "bot-1" }),
+      line(1, { tool: "unknown", id: null, outcome: "invalid", count: 0, bytes: 70, turn: "bot-1" }),
+    ],
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Dòng thời gian", exact: true }).click();
+  const rows = page.getByTestId("timeline-event");
+  await expect(rows.nth(0)).toContainText("Bot đọc tổng quan · được · 46 mục");
+  await expect(rows.nth(1)).toContainText("Bot đọc công cụ khác · yêu cầu không hợp lệ");
+  await expect(rows.nth(1)).not.toContainText("0 mục");
+});

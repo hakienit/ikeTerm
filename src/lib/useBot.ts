@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { botConversation, botTurn, ended, readsWorkflows, type BotTurn, type HostState } from "@/lib/bot";
-import { elsewhere, outcomes, tail, type Saved } from "@/lib/botPress";
+import { cardState, outcomes, tail, theirMarks, type Saved } from "@/lib/botPress";
 import { tr } from "@/lib/i18n";
 
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
@@ -91,6 +91,7 @@ export function useBot() {
       }
       if (!over.length) return;
       const told = over.filter((o) => o.text);
+      for (const o of over) closed.current.add(o.m.key);
       setDone((d) => ({ ...d, ...Object.fromEntries(told.map((o) => [o.m.key, o.text!])) }));
       setTurns((t) => [...t, ...told.map((o) => ({ from: "bot" as const, text: o.text! }))]);
       setWatch((w) => w.filter((x) => !over.some((o) => o.m.key === x.key)));
@@ -105,13 +106,39 @@ export function useBot() {
   });
   const [declined, setDeclined] = useState<string[]>(() => stored().declined);
   const sent = useRef(new Set(pressing));
+  /** Cards this page stopped watching: the words it has for them are the last ones. */
+  const closed = useRef(new Set<string>());
+  /**
+   * Takes in what storage holds of this conversation's cards, and gives what to write: a save does not erase what a second copy of the
+   * app wrote. A card sent there and not finished is not known here; what it watches stays on disk and is not watched twice.
+   */
+  const join = (disk: Saved<Made>) => {
+    const more = theirMarks(turns, { done, declined, watch }, disk, sent.current, closed.current);
+    for (const k of more.theirs) sent.current.add(k);
+    if (more.theirs.length) {
+      setPressing((p) => [...p, ...more.theirs]);
+      setLost((l) => [...l, ...more.theirs]);
+    }
+    if (Object.keys(more.done).length) setDone((d) => ({ ...d, ...more.done }));
+    if (more.declined.length) setDeclined((d) => [...d, ...more.declined]);
+    return {
+      done: { ...done, ...more.done },
+      pressing: [...pressing, ...more.theirs],
+      lost: [...lost, ...more.theirs],
+      declined: [...declined, ...more.declined],
+      watch: [...watch, ...more.watch],
+    };
+  };
+
   // kept across restarts
   useEffect(() => {
     try {
-      save({ turns, done, watch, pressing, declined });
+      save({ turns, ...join(stored()) });
     } catch {
       /* full: the conversation stays in memory */
     }
+    // `join` reads these states and no other that changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turns, done, watch, pressing, declined]);
   async function ask(message: string, repos: string[], base: BotTurn[] = turns) {
     const m = message.trim();
@@ -137,7 +164,7 @@ export function useBot() {
       const workflows = readsWorkflows(answer) ? await invoke<WorkflowSummary[]>("workflow_list").then(readable, () => null) : null;
       if (stopped()) return;
       setNames((n) => ({ ...n, ...Object.fromEntries((workflows ?? []).map((w) => [w.id, w.name])) }));
-      setTurns((t) => [...t, botTurn(answer, { repos, workflows: workflows && workflows.map((w) => w.id) })]);
+      setTurns((t) => [...t, { ...botTurn(answer, { repos, workflows: workflows && workflows.map((w) => w.id) }), id }]);
     } catch (e) {
       if (!stopped()) setError(String(e));
     } finally {
@@ -177,19 +204,17 @@ export function useBot() {
     press: (key: string) => {
       if (sent.current.has(key)) return false;
       // read again right before the write: a second copy of the app reads and writes the same place
-      const other = elsewhere(key, turns, stored());
-      const theirs = [...new Set(other.taken ? [...other.sent, key] : other.sent)].filter((k) => !sent.current.has(k) && !(k in done));
-      const next = [...new Set([...pressing, ...theirs, key])];
+      const all = join(stored());
+      // sent, decided or finished there: this press sends nothing
+      if (cardState(key, all) !== "waiting") return false;
       try {
-        save({ turns, done, watch, pressing: next, declined });
+        save({ turns, ...all, pressing: [...all.pressing, key] });
       } catch {
         return false;
       }
-      for (const k of [...theirs, key]) sent.current.add(k);
-      setPressing(next);
-      // what the other copy sent has no result here
-      if (theirs.length) setLost((l) => [...l, ...theirs]);
-      return !other.taken;
+      sent.current.add(key);
+      setPressing((p) => [...p, key]);
+      return true;
     },
     /** To ask after a read: whether the conversation is still the one it was made for. */
     here: () => {
@@ -213,6 +238,7 @@ export function useBot() {
       setLost([]);
       setDeclined([]);
       sent.current.clear();
+      closed.current.clear();
       setError(null);
     },
   };

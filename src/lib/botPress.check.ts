@@ -1,5 +1,6 @@
 // Run: node --experimental-strip-types src/lib/botPress.check.ts
-import { cardSize, cardState, cardText, elsewhere, keyIn, outcomes, settled, SETTLE_MS, tail, type Decided } from "./botPress.ts";
+import { cardSize, cardState, cardText, keyIn, outcomes, settled, SETTLE_MS, tail, theirMarks, type Decided, type Saved } from "./botPress.ts";
+import type { BotTurn } from "./bot.ts";
 
 function eq(a: unknown, b: unknown, what: string) {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -13,7 +14,7 @@ eq(
   ["done", "declined", "unknown", "sending", "waiting"],
   "states",
 );
-eq(outcomes(d), { "1:0": "made", "1:2": "the result is unknown", "1:1": "dismissed by the user" }, "what the bot is told");
+eq(outcomes(d), { "1:1": "dismissed by the user", "1:0": "made", "1:2": "the result is unknown" }, "what the bot is told");
 
 const turns = Array.from({ length: 4 }, (_, i) => ({ from: "bot" as const, text: `${i}` }));
 eq(
@@ -35,10 +36,32 @@ const [ask, offer, more] = [
 ];
 eq([keyIn("1:0", [ask, offer], [ask, offer]), keyIn("1:0", [ask, offer, more], [offer]), keyIn("1:0", [ask, offer], [ask])], ["1:0", "0:0", null], "moved");
 eq(keyIn("0:1", [offer, offer], [ask, offer, offer]), "1:1", "of two equal turns, the same one");
-const disk = { turns: [offer, more, offer], done: { "0:1": "made" }, watch: [], pressing: ["2:0"], declined: ["2:1"] };
+const disk: Saved<{ key: string; id: string }> = { turns: [offer, more, offer], done: { "0:1": "made" }, watch: [], pressing: ["2:0"], declined: ["2:1"] };
 const mine = [ask, offer, more, offer];
-eq(elsewhere("3:0", mine, disk), { taken: true, sent: ["3:0", "1:1"] }, "sent there");
-eq([elsewhere("3:1", mine, disk).taken, elsewhere("1:1", mine, disk).taken, elsewhere("1:0", mine, disk).taken], [true, true, false], "decided there");
-eq(elsewhere("1:0", [ask, offer], { ...disk, turns: [] }), { taken: false, sent: [] }, "a copy that started again");
-
+const none = { done: {}, declined: [], watch: [] };
+const nobody = new Set<string>();
+const from = (turns: BotTurn[], there: typeof disk, mineNow: object = {}, sent = nobody, closed = nobody) =>
+  theirMarks(turns, { ...none, ...mineNow }, there, sent, closed);
+eq(from(mine, disk), { done: { "1:1": "made" }, theirs: ["3:0"], declined: ["3:1"], watch: [] }, "the marks, under my keys");
+eq(from(mine, disk, { declined: ["3:1"] }, new Set(["3:0"])), { done: { "1:1": "made" }, theirs: [], declined: [], watch: [] }, "nothing twice");
+eq(from([ask, offer], { ...disk, turns: [] }), { done: {}, theirs: [], declined: [], watch: [] }, "a copy that started again");
+// words and what is watched: the last words of a card stay, and the other copy's watch is carried
+const card = [ask, offer];
+const over = { turns: card, done: { "1:0": "ended" }, watch: [], pressing: [], declined: [] };
+const running = { ...over, done: { "1:0": "made" }, watch: [{ key: "1:0", id: "tk-1" }] };
+eq(from(card, over, { done: { "1:0": "made" } }).done, { "1:0": "ended" }, "their last words replace mine");
+eq(from(card, running, { done: { "1:0": "ended" } }).done, {}, "words from before the end do not");
+eq(from(card, { ...running, watch: [] }, { done: { "1:0": "ended" } }, nobody, new Set(["1:0"])).done, {}, "nor on a card I closed");
+eq(from(card, running).watch, [{ key: "1:0", id: "tk-1" }], "their watch is kept");
+eq([from(card, running, {}, nobody, new Set(["1:0"])).watch, from(card, running, { watch: running.watch }).watch], [[], []], "not mine twice");
+// the same answer to a later message has its own id: a mark of the earlier one is not taken for it
+const [one, two] = [
+  { ...offer, id: "bot-1" },
+  { ...offer, id: "bot-2" },
+];
+const earlier = { turns: [ask, one, ask], done: {}, watch: [], pressing: ["1:0"], declined: ["1:1"] };
+eq(from([ask, one, ask, two], earlier), { done: {}, theirs: ["1:0"], declined: ["1:1"], watch: [] }, "of two equal answers");
+// sent by one copy and dismissed in another: unknown, for the page and for the bot
+const both = { done: {}, declined: ["1:0"], pressing: ["1:0"], lost: ["1:0"] };
+eq([cardState("1:0", both), outcomes(both)["1:0"]], ["unknown", "the result is unknown"], "never dismissed");
 console.log("botPress.check: ok");

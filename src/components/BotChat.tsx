@@ -8,7 +8,7 @@ import { CodeBlock } from "@/components/ui/code-block";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
-import { gist, hostNote, reposLine, type BotAction } from "@/lib/bot";
+import { gist, hostNote, readsLine, reposLine, type BotAction } from "@/lib/bot";
 import { cardSize, cardState, cardText, settled, SETTLE_MS, type CardState } from "@/lib/botPress";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
@@ -157,6 +157,14 @@ function Answering() {
 /** The bot (Phase 7, B1): ask in plain words; what it proposes waits for the user's approval here. Its words are plain text. */
 type Props = { bot: BotState; fw: Framework; repos: string[]; /** Goes up when this machine's host is replaced. */ epoch: number; focus: number };
 
+/** What was read for one answer; nothing when nothing was. */
+const BotReads = ({ line }: { line: string | null }) =>
+  line && (
+    <span className="px-0.5 text-xs [overflow-wrap:anywhere] text-muted-foreground" data-testid="bot-reads">
+      {line}
+    </span>
+  );
+
 function BotChat({ bot, fw, repos, epoch, focus }: Props) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -299,6 +307,7 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
               ) : (
                 <div key={i} className="flex min-w-0 flex-col gap-2 self-stretch" data-testid="bot-turn-bot">
                   <p className="px-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
+                  <BotReads line={readsLine(tr, t.reads, t.files)} />
                   {t.actions?.map((a, j) => (
                     <ActionCard
                       key={j}

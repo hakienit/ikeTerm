@@ -25,15 +25,16 @@ export type Decided = { done: Record<string, string>; declined: string[]; pressi
 
 export function cardState(key: string, d: Decided): CardState {
   if (key in d.done) return "done";
-  if (d.declined.includes(key)) return "declined";
+  // a card sent by one copy of the app and dismissed in another was sent: it never reads as dismissed
   if (d.lost.includes(key)) return "unknown";
+  if (d.declined.includes(key)) return "declined";
   return d.pressing.includes(key) ? "sending" : "waiting";
 }
 
 /** What the bot is told became of its proposals, by key. */
 export const outcomes = (d: Decided): Record<string, string> => ({
-  ...Object.fromEntries(d.lost.map((k) => [k, "the result is unknown"])),
   ...Object.fromEntries(d.declined.map((k) => [k, "dismissed by the user"])),
+  ...Object.fromEntries(d.lost.map((k) => [k, "the result is unknown"])),
   ...d.done,
 });
 
@@ -68,14 +69,33 @@ export function keyIn(key: string, from: BotTurn[], to: BotTurn[]): string | nul
 }
 
 /**
- * A press held against what is on disk, which a second copy of the app may have written since this one read it. `taken`: the card was sent or
- * decided there. `sent`: the cards sent there, as keys of this copy, so that they stay on disk when this copy writes.
+ * What storage holds of the cards of `turns` that this page (`mine`) lacks, under its own keys: a second copy of the app writes there too.
+ * `theirs`: sent there, with no result. `sent`: the cards this page sent or knows as sent. `closed`: the cards it stopped watching.
  */
-export function elsewhere<M extends { key: string }>(key: string, turns: BotTurn[], disk: Saved<M>): { taken: boolean; sent: string[] } {
-  const there = keyIn(key, turns, disk.turns);
-  const out = [...disk.pressing, ...Object.keys(disk.done)];
+export function theirMarks<M extends { key: string }>(
+  turns: BotTurn[],
+  mine: Pick<Saved<M>, "done" | "declined" | "watch">,
+  disk: Saved<M>,
+  sent: ReadonlySet<string>,
+  closed: ReadonlySet<string>,
+) {
+  const here = (k: string) => keyIn(k, disk.turns, turns) ?? [];
+  const watched = disk.watch.flatMap((m) => {
+    const key = keyIn(m.key, disk.turns, turns);
+    return key ? [{ ...m, key }] : [];
+  });
+  const done: Record<string, string> = {};
+  for (const [k, words] of Object.entries(disk.done)) {
+    const key = keyIn(k, disk.turns, turns);
+    if (!key || mine.done[key] === words) continue;
+    // words of a card watched no more are its last ones: they replace those this page has from before
+    if (!(key in mine.done) || (!closed.has(key) && !watched.some((m) => m.key === key))) done[key] = words;
+  }
+  const free = (k: string) => !sent.has(k) && !(k in mine.done) && !(k in done);
   return {
-    taken: there !== null && (out.includes(there) || disk.declined.includes(there)),
-    sent: out.flatMap((k) => keyIn(k, disk.turns, turns) ?? []),
+    done,
+    theirs: disk.pressing.flatMap(here).filter(free),
+    declined: disk.declined.flatMap(here).filter((k) => free(k) && !mine.declined.includes(k)),
+    watch: watched.filter((m) => !closed.has(m.key) && !mine.watch.some((w) => w.key === m.key)),
   };
 }

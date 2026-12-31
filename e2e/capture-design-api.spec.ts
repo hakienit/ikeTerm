@@ -218,6 +218,8 @@ test("api.bot.panel", async ({ page }) => {
     repo: "/r/app",
     botAnswer: {
       reply: "Two jobs look worth doing.",
+      reads: [{ tool: "overview", count: 12, keys: [] }],
+      files: true,
       actions: [
         { type: "task", title: "Fix the flaky test", prompt: "Look at the stages test", cwd: "/r/app" },
         { type: "run", workflow: "wf-ship", task: "Ship the login fix", ticket: "IKE-9", cwd: "/r/app" },

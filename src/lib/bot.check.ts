@@ -10,11 +10,14 @@ import {
   HISTORY_BYTES,
   HISTORY_TURNS,
   hostNote,
+  readsLine,
   readsWorkflows,
+  toolReadLine,
   reposLine,
   REPOS_SEEN,
   type BotTurn,
 } from "./bot.ts";
+import { translate } from "./translate.ts";
 import { DEFAULT_RUN_SETTINGS, settingsArgs } from "./workflows.ts";
 
 function eq(a: unknown, b: unknown, what: string) {
@@ -183,4 +186,66 @@ for (const c of shared.proposals) {
 // a run the phone approves starts as the Run workflow dialog does by default (`default_start` in the host)
 eq(sorted(JSON.parse(JSON.stringify(settingsArgs(DEFAULT_RUN_SETTINGS)))), sorted(shared.defaultStart), "the default start");
 
+// the line under an answer: the overview is one word whatever it counts, Việc keys once each and ten at most, numbers by kind
+const vi = (key: string, params?: Record<string, string | number>) => translate("vi", key, params);
+const overview = { tool: "overview", count: 14, keys: ["APP-1"] };
+eq(readsLine(vi, [overview, overview]), "Bot đã đọc: tổng quan", "the overview");
+eq(
+  readsLine(vi, [overview, { tool: "item.get", count: 6, keys: ["APP-12"] }, { tool: "run.list", count: 3, keys: ["APP-12"] }], true),
+  "Bot đã đọc: tổng quan, Việc APP-12, 3 lần chạy quy trình · có thể đã đọc tệp trong repo",
+  "keys and numbers",
+);
+const one = (tool: string, count = 2) => readsLine(vi, [{ tool, count, keys: [] }]);
+eq(
+  ["board.list", "item.history", "run.list", "run.get", "run.nodes", "task.list", "task.get", "item.get", "made-up"].map((t) => one(t)),
+  [
+    "bảng Việc",
+    "lịch sử Việc",
+    "2 lần chạy quy trình",
+    "chi tiết lần chạy quy trình",
+    "các bước của lần chạy quy trình",
+    "2 Lượt giao",
+    "chi tiết Lượt giao",
+    "2 mục",
+    "2 mục",
+  ].map((w) => `Bot đã đọc: ${w}`),
+  "words of each tool, never its name",
+);
+const keysOf = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `A-${from + i}`);
+const board = { tool: "board.list", count: 20, keys: keysOf(10) };
+const rest = (reads: (typeof board)[]) => readsLine(vi, reads)!.match(/và (\d+) Việc khác/)?.[1] ?? null;
+eq(
+  [rest([board]), rest([board, board]), rest([board, { tool: "item.get", count: 1, keys: ["A-15"] }]), rest([{ ...board, count: 10 }])],
+  ["10", "10", "10", null],
+  "the Việc with no key shown",
+);
+eq(
+  [
+    rest([
+      { ...board, count: 10 },
+      { ...board, count: 2, keys: keysOf(2, 10) },
+    ]),
+  ],
+  ["2"],
+  "more keys than are shown",
+);
+eq([readsLine(vi), readsLine(vi, []), readsLine(vi, [], true)], [null, null, "Bot có thể đã đọc tệp trong repo"], "nothing read");
+eq(toolReadLine(vi, { tool: "run.list", outcome: "ok", count: 3 }), "Bot đọc lần chạy quy trình · được · 3 mục", "the same words in the log");
+eq(
+  readsLine(vi, [overview, board]),
+  `Bot đã đọc: tổng quan, bảng Việc, ${keysOf(10)
+    .map((k) => `Việc ${k}`)
+    .join(", ")}, và 10 Việc khác`,
+  "a board longer than its keys",
+);
+const inEnglish = (key: string, params?: Record<string, string | number>) => translate("en", key, params);
+eq(readsLine(inEnglish, [], true), "The bot may have read files in the repo", "files only, in English");
+eq(toolReadLine(inEnglish, { tool: "overview", outcome: "ok", count: 1 }), "The bot read: overview · done · 1 item", "a read in the log, in English");
+eq(toolReadLine(vi, { tool: "overview", outcome: "ok", count: 46 }), "Bot đọc tổng quan · được · 46 mục", "a read in the log");
+eq(toolReadLine(vi, { tool: "unknown", outcome: "invalid", count: 0 }), "Bot đọc công cụ khác · yêu cầu không hợp lệ", "a refused read");
+eq(toolReadLine(vi, { tool: "overview", outcome: "new" }), "Bot đọc tổng quan · kết quả khác", "an outcome not known here");
+for (const tool of ["board.list", "item.get", "item.history", "run.list", "run.get", "run.nodes", "task.list", "task.get"]) {
+  const words = [readsLine(inEnglish, [{ tool, count: 2, keys: ["APP-1"] }]), toolReadLine(inEnglish, { tool, outcome: "ok", count: 2 })].join();
+  if (/[À-ỹ]/.test(words)) throw new Error(`not English: ${words}`);
+}
 console.log("bot.check: ok");

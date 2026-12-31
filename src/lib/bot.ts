@@ -14,7 +14,17 @@ export type Refusal = { text: string; params?: Record<string, string> };
 export type BotRead = { tool: string; count: number; keys: string[] };
 /** A record that the reads of an answer returned. */
 export type BotSeen = { kind: string; id: string };
-export type BotTurn = { from: "user" | "bot"; text: string; actions?: BotAction[]; refused?: Refusal[]; reads?: BotRead[]; seen?: BotSeen[]; files?: boolean };
+/** `id`: the message an answer is for. It keeps two answers of the same words apart, so that a mark stored for one is not taken for the other. */
+export type BotTurn = {
+  from: "user" | "bot";
+  text: string;
+  id?: string;
+  actions?: BotAction[];
+  refused?: Refusal[];
+  reads?: BotRead[];
+  seen?: BotSeen[];
+  files?: boolean;
+};
 /** Whether the bot can read this machine's host. `old`: the host has no read tools. `unread`: the values its filter hides could not be read. */
 export type HostState = "ok" | "old" | "no_host" | "unread";
 
@@ -68,6 +78,78 @@ export function botConversation(history: BotTurn[], done: Record<string, string>
 export function readsWorkflows(answer: unknown): boolean {
   const a = answer as { host?: unknown; actions?: unknown } | null;
   return a?.host === "ok" && Array.isArray(a.actions) && (a.actions as (BotProposal | null)[]).some((p) => p?.type === "run");
+}
+
+/** The words of each read tool, in the line under an answer and in the timeline's. */
+const TOOL_WORDS = new Map([
+  ["overview", "tổng quan"],
+  ["board.list", "bảng Việc"],
+  ["item.get", "Việc"],
+  ["item.history", "lịch sử Việc"],
+  ["run.list", "lần chạy quy trình"],
+  ["run.get", "chi tiết lần chạy quy trình"],
+  ["run.nodes", "các bước của lần chạy quy trình"],
+  ["task.list", "Lượt giao"],
+  ["task.get", "chi tiết Lượt giao"],
+]);
+/** The tools whose words in the line under an answer say how many. */
+const COUNTED = new Map([
+  ["run.list", "{count} lần chạy quy trình"],
+  ["task.list", "{count} Lượt giao"],
+]);
+
+/** The line under an answer: from the names of the tools, the keys and the numbers the app returned, never from the reply. */
+export function readsLine(tr: Tr, reads: BotRead[] = [], files = false): string | null {
+  const keys = new Set<string>();
+  const counts = new Map<string, number>();
+  let overview = false;
+  let unnamed = 0;
+  for (const r of reads) {
+    if (r.tool === "overview") {
+      overview = true;
+      continue;
+    }
+    for (const k of r.keys) keys.add(k);
+    // one Việc is said by its key alone
+    if (r.tool === "item.get" && r.keys.length) continue;
+    // a list of Việc can be longer than the keys that come with it
+    if (r.tool === "board.list" && r.keys.length) unnamed = Math.max(unnamed, r.count - r.keys.length);
+    const words = r.tool === "item.get" ? "{count} mục" : (COUNTED.get(r.tool) ?? TOOL_WORDS.get(r.tool) ?? "{count} mục");
+    counts.set(words, (counts.get(words) ?? 0) + r.count);
+  }
+  // the larger of the two, not their sum: the same Việc may be in both
+  const more = Math.max(unnamed, keys.size - 10);
+  // the board is said before the Việc on it
+  const board = counts.delete("bảng Việc");
+  const what = [
+    ...(overview ? [tr("tổng quan")] : []),
+    ...(board ? [tr("bảng Việc")] : []),
+    ...[...keys].slice(0, 10).map((key) => tr("Việc {key}", { key })),
+    ...(more > 0 ? [tr("và {count} Việc khác", { count: more })] : []),
+    ...[...counts].map(([words, count]) => tr(words, { count })),
+  ];
+  if (!what.length) return files ? tr("Bot có thể đã đọc tệp trong repo") : null;
+  const line = tr("Bot đã đọc: {what}", { what: what.join(", ") });
+  return files ? `${line} · ${tr("có thể đã đọc tệp trong repo")}` : line;
+}
+
+const OUTCOMES: Record<string, string> = {
+  ok: "được",
+  not_found: "không tìm thấy",
+  invalid: "yêu cầu không hợp lệ",
+  limit: "quá giới hạn",
+  unread: "chưa đọc được",
+  unavailable: "không đọc được",
+};
+
+/** The timeline's words for one read of the bot (`agent.tool_read`): what, how it went, and how many when it gave any. */
+export function toolReadLine(tr: Tr, data: Record<string, unknown>): string {
+  const what = tr(TOOL_WORDS.get(String(data.tool)) ?? "công cụ khác");
+  return [
+    tr("Bot đọc {what}", { what }),
+    tr(OUTCOMES[String(data.outcome)] ?? "kết quả khác"),
+    ...(data.outcome === "ok" ? [tr("{count} mục", { count: Number(data.count) || 0 })] : []),
+  ].join(" · ");
 }
 
 /** What the chat says of the host, null when the bot reads it. */
