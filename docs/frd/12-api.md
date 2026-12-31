@@ -127,14 +127,16 @@ Ngoài phạm vi:
 - Host cũ chưa có `bot.read` (còn chạy từ trước khi cập nhật app): bot vẫn trả lời từ hội thoại và các file của repo đã mở, không có bản tổng quan, và chat nói "Host này chưa có công cụ đọc cho bot. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." Panel ghi rõ rằng trên host đó chữ chưa được lọc.
 - Không có đường nối tới host: không chạy `claude`; chat nói "Host chưa sẵn sàng. Thử lại sau." Host chưa đọc được các giá trị cần che: "Host chưa đọc được các giá trị cần che nên bot chưa trả lời. Thử lại sau." Bot chỉ hỏi host của máy này, không hỏi host từ xa.
 - Bấm thẻ: "Duyệt" và "Bỏ qua" chỉ nhận cú bấm thật của người dùng, sau khi thẻ đứng yên một giây; thẻ có chữ dài phải bấm "Xem hết" trước; ký tự ẩn hiện ra bằng mã. "Bỏ qua" được nhớ cùng hội thoại. Thẻ đã gửi mà không có câu trả lời, hay còn đang gửi lúc app đóng, đọc "Không rõ kết quả" và không bấm lại được: xem danh sách Task hoặc lần chạy trước khi nhờ bot lại (AC28 đến AC30, AC53).
-- Mỗi lần đọc ghi một dòng `agent.tool_read` vào nhật ký sự kiện (giữ 30 ngày), chỉ có tên công cụ, kết quả, số bản ghi và số byte; không có chữ nào của người dùng hay của bot, và không vào sổ kiểm toán. Host đếm: tối đa 10 lần đọc cho một tin nhắn và 120 mỗi giờ; ở đợt này mỗi tin nhắn có một lần đọc, là bản tổng quan.
+- Mỗi lần đọc ghi một dòng `agent.tool_read` vào nhật ký sự kiện (giữ 30 ngày), chỉ có tên công cụ, mã được hỏi khi đọc được, kết quả, số bản ghi và số byte; không có chữ nào của người dùng hay của bot, và không vào sổ kiểm toán. Host đếm: tối đa 10 lần đọc cho một tin nhắn và 120 mỗi giờ.
 - Cạnh panel có ghi chú: bot thấy repo nào, và rằng tên, tiêu đề và các file bot mở đi tới nhà cung cấp model qua đăng nhập của người dùng.
 - Kiểm: các tiêu chí AC3, AC6, AC8 đến AC15, AC18 đến AC20, AC23 đến AC27 của `docs/v6-bot-tools-spec.md`; test của đợt này nằm ở `host/tasks/bot_tests.rs` (Rust) và `e2e/bot.spec.ts` (e2e).
 - Ngoài `overview`, bot được xin đọc thêm bằng tám công cụ: `board.list`, `item.get`, `item.history` (Việc), `run.list`, `run.get`, `run.nodes` (lần chạy), `task.list`, `task.get` (Task). Cùng lệnh `bot.read`, cùng giới hạn repo và bộ lọc. Bot thấy tiêu đề của Việc, không thấy mô tả. Danh sách dài được cắt và đọc tiếp theo trang.
 - Mỗi tin nhắn: tối đa 4 lượt hỏi model và 10 lần đọc, nên câu trả lời có thể chậm hơn và tốn hạn mức hơn.
 - Từ mà host không hiểu thì bot nhận "không đọc được", không đoán là đã xong. Sơ đồ, chữ của một bước và màn so sánh trên Desktop cũng từ chối một lần chạy có kết quả ghi bằng từ lạ.
 - Dưới mỗi câu trả lời có một dòng "Bot đã đọc", lập từ câu trả lời của host, không từ lời của bot. Timeline ghi tên công cụ, kết quả và số lượng.
-- Chưa làm ở đợt này: `workflow.list`, `assignee.options`, `audit.list`, `check.results`, `queue.get`, thẻ giao, hủy và lập Plan.
+- Năm công cụ đọc nữa: `workflow.list` (quy trình), `assignee.options` (người nhận: agent, Đội, Cách dùng quy trình), `audit.list` (nhật ký của Việc, Task, lần chạy, Plan và cổng), `check.results` (kết quả kiểm tra của một repo, chỉ khi host có chạy kiểm tra), `queue.get` (giới hạn, hàng đợi và "Dừng mọi việc tự động"). Mục ngoài các repo đang mở bị bỏ ra và bot chỉ được biết là có mục không hiện. Đội có gắn repo chưa được nêu tên (IKE-520).
+- `check.results` có thể chạy `git` tối đa 30 giây để biết kết quả còn đúng với code trong thư mục không; việc này chỉ đọc repo.
+- Chưa làm ở đợt này: thẻ giao, hủy và lập Plan.
 
 ## Giới hạn
 
