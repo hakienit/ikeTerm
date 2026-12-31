@@ -119,9 +119,9 @@ export function limitFrom(text: string): number | null | undefined {
   return n >= 1 && n <= 64 ? n : undefined;
 }
 
-/** AC156: the text of a `place.*` line of the event log; null for any other type, and for a `place.` type it does not know. No request id, no Desktop id. */
-export function placeLine(tr: Tr, type: string, data: Record<string, unknown>): string | null {
-  const about = (what: string) => [str(data.task), what].filter(Boolean).join(" · ");
+/** AC156: the text of a `place.*` line of the event log; null for any other type, and for a `place.` type it does not know. No request id, no Desktop id. `name`: how the line's Task reads, when the caller knows (IKE-492); else its id. */
+export function placeLine(tr: Tr, type: string, data: Record<string, unknown>, name?: string): string | null {
+  const about = (what: string) => [name ?? str(data.task), what].filter(Boolean).join(" · ");
   if (type === "place.asked") return about(tr("Chờ chỗ chạy"));
   if (type === "place.removed")
     return about(data.reason === "cancelled" ? tr("Đã hủy lệnh chờ") : tr("Không chạy: {reason}", { reason: reasonWord(tr, str(data.reason)) }));

@@ -867,10 +867,11 @@ impl Tasks {
                     .collect();
                 let pin = self.store.phone_web_pin().map_err(|e| fail(500, e))?;
                 let why = Self::phone_web_cannot_decide(&pin, lan);
+                let title_out = self.titles_out();
                 let gates: Vec<Value> = gates
                     .iter()
                     .map(|g| {
-                        let title = self.task(&g.task_id).map(|t| t.title).unwrap_or_default();
+                        let title = self.task(&g.task_id).map(|t| title_out(&t)).unwrap_or_default();
                         let run = g.run.as_deref().and_then(|r| self.wfrun_get(r).ok()).map(|r| r.name);
                         let mut v = json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.label.as_ref().or(g.stage.as_ref()), "createdAt": g.created_at });
                         // that a check fixer changed files, and whether deciding ones are among them: no check's name
@@ -891,7 +892,7 @@ impl Tasks {
                 let mut v = json!({
                         "device": { "id": device.id, "name": device.name },
                         "runs": runs.iter().map(run_summary).collect::<Vec<_>>(),
-                        "tasks": tasks.iter().map(|t| json!({ "id": t.id, "title": t.title, "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>(),
+                        "tasks": tasks.iter().map(|t| json!({ "id": t.id, "title": title_out(t), "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>(),
                         "gates": gates,
                         "proposals": proposals,
                         "profileRev": phone_profile_rev(&self.phone_profile()),
@@ -1261,6 +1262,44 @@ mod tests {
         assert_eq!((status, v["code"].as_str()), (409, Some("decided")));
         // an empty PIN takes it away
         assert!(!set(&t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap().pin_set);
+    }
+
+    #[test]
+    fn a_title_leaves_for_the_phone_through_the_filter_of_a_run_record() {
+        let (t, d, port) = on("titles", json!({ "reply": "", "actions": [] }));
+        let token = pair(&t, port, "Pixel");
+        let value = ["zq", "title", "canary", "7f3a"].join("-");
+        let known = value.clone();
+        t.records_knows(move || Ok([known.clone()].into_iter().collect()));
+        let make = |title: String| t.create(&NewTask { title, prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        let whole = make(format!("say {value} now"));
+        // the cut falls inside the value: its first half stands before the mark
+        let cut = make(crate::host::runtime::cut_text(&format!("send {value} on"), "send ".len() + 8 + crate::host::runtime::CUT_MARK.len()));
+        assert!(cut.title.contains("zq-title"), "{}", cut.title);
+        t.store.gate_ensure(&whole.id, GateKind::BeforeRun, None).unwrap();
+        let page = get(port, "/v1/overview", &token).1;
+        {
+            let c = t.store.conn_for_tests();
+            c.execute("INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at) VALUES ('wr-1', 'wf', ?1, '{}', ?2, 'done', ?3, '[]', 'desktop', '2026-01-01T00:00:00Z')", rusqlite::params![format!("name {value}"), whole.id, format!("ticket {value}")]).unwrap();
+            // the value starts before the place where the words of a proposal are cut
+            let long = format!("{} {value}", "x".repeat(130));
+            for (id, kind, body) in [("req-1", "task", json!({ "title": format!("title {value}") })), ("req-2", "run", json!({ "workflow": "wf", "task": long }))] {
+                c.execute("INSERT INTO api_requests (id, token_id, token_name, kind, body, state, created_at) VALUES (?1, ?2, 'n', ?3, ?4, 'pending', '2026-01-01T00:00:00Z')", rusqlite::params![id, crate::host::store::PHONE_TOKEN, kind, body.to_string()]).unwrap();
+            }
+        }
+        let snap = t.phone_snapshot(crate::host::store::PHONE_TOKEN, &t.texts_out());
+        assert_eq!((&snap["runs"][0]["name"], &snap["runs"][0]["ticket"]), (&json!("name ***"), &json!("ticket ***")));
+        assert_eq!(snap["proposals"].as_array().unwrap().len(), 2);
+        assert!(snap["proposals"].to_string().contains("title ***"));
+        let bare = t.phone_snapshot(crate::host::store::PHONE_TOKEN, &|_| None);
+        assert!(bare["runs"][0]["name"].is_null() && bare["runs"][0]["ticket"].is_null() && bare["proposals"][0]["what"].is_null(), "no filter: none of the words");
+        let chat = snap.to_string();
+        for (exit, said) in [("page", &page), ("chat", &chat)] {
+            assert!(said.contains("say *** now") && said.contains("send … [cut]") && !said.contains("zq-title"), "{exit}");
+        }
+        let v: Value = serde_json::from_str(&page).unwrap();
+        assert_eq!(v["gates"][0]["title"], "say *** now");
+        assert_eq!(t.task(&whole.id).unwrap().title, whole.title, "the app is given the title as it is");
     }
 
     /// A gate says on the phone that a check fixer changed files, with the name of no check.

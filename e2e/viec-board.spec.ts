@@ -433,6 +433,20 @@ test("a card shows a pull request link only when it has one", async ({ page }) =
 
 // ---------- Detail ----------
 
+test("IKE-492: a line of the Việc's timeline that names a Lượt giao by its id alone reads with its title", async ({ page }) => {
+  const a = card("wi-a", "doing");
+  await openViec(page, {
+    viec: {
+      cards: [a],
+      details: { "wi-a": detailOf(a, { tasks: [chainTask("tk-1", "Lượt giao một")] }) },
+      events: { "wi-a": [{ seq: 1, ts: T0, day: "2026-12-13", type: "task.created", data: { task: "tk-1", observed: "new" } }] },
+    },
+  });
+  const detail = await openDetail(page, "VIEC-A");
+  await detail.getByRole("button", { name: "Dòng thời gian" }).click();
+  await expect(detail.getByRole("region", { name: "Dòng thời gian" })).toContainText("Lượt giao một · new");
+});
+
 test("the detail shows the chain of the Việc and names a cut list", async ({ page }) => {
   const a = card("wi-a", "doing", { description: "Make the login redirect work", criteria: "The redirect keeps the query" });
   await openViec(page, {

@@ -1035,6 +1035,46 @@ test("Agents, Đánh giá: a host's runs are counted by workflow, role or model,
   await expect.poll(async () => (await callsTo(page, "eval_stats")).at(-1)?.args).toEqual({ days: 7, by: "model" });
 });
 
+test("IKE-492: a line that names a Task by its id alone reads with the Task's title, or its short id when the list does not hold it", async ({ page }) => {
+  const ev = (seq: number, type: string, data: object) => ({ seq, day: "2026-12-07", ts: `2026-12-07T0${seq}:00:00Z`, session: null, type, data });
+  await boot(page, {
+    hostTasks: [{ id: "tk-0123456789ab", title: "Fix login" }],
+    timeline: [
+      ev(1, "task.created", { task: "tk-ffffffffffff", observed: "new" }),
+      ev(2, "execution.exited", { task: "tk-0123456789ab", execution: { outcome: "succeeded", costUsd: 0.25, turns: 2 } }),
+      ev(3, "plan.step", { task: "tk-0123456789ab", plan: "pl-0123456789ab", state: "running", step: "read" }),
+      ev(4, "place.asked", { request: "rq-1", task: "tk-0123456789ab" }),
+    ],
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Dòng thời gian", exact: true }).click();
+  const rows = page.getByTestId("host-timeline").getByTestId("timeline-event");
+  await expect(rows.nth(0)).toContainText("Fix login · Chờ chỗ chạy");
+  // the orchestrator's line: the Task, not the Plan's id
+  await expect(rows.nth(1)).toContainText("Fix login · running · read");
+  await expect(rows.nth(1)).not.toContainText("pl-");
+  await expect(rows.nth(2)).toContainText("Fix login · succeeded · $0.25 · 2 lượt");
+  await expect(rows.nth(3)).toContainText("tk-fffff · new");
+  await expect(rows.nth(3)).not.toContainText("tk-ffffff");
+  // the list is only the newest Tasks: one that is not in it is not said to be gone
+  await expect(rows.nth(3)).not.toContainText(/không còn|đã xóa|đã gỡ/);
+  // one read for all the lines, the Task it does not hold included
+  await page.waitForTimeout(5500);
+  expect((await callsTo(page, "task_list")).filter((c) => (c.args as any).limit === 500)).toHaveLength(1);
+});
+
+test("IKE-492: a line that holds its title reads with it, and no Task list is read for it", async ({ page }) => {
+  const data = { task: "tk-0123456789ab", title: "Old name", observed: "new" };
+  await boot(page, {
+    hostTasks: [{ id: "tk-0123456789ab", title: "Fix login" }],
+    timeline: [{ seq: 1, day: "2026-12-07", ts: "2026-12-07T01:00:00Z", session: null, type: "task.created", data }],
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Dòng thời gian", exact: true }).click();
+  await expect(page.getByTestId("timeline-event")).toContainText("Old name · new");
+  expect((await callsTo(page, "task_list")).filter((c) => (c.args as any).limit === 500)).toEqual([]);
+});
+
 test("IKE-317: a line of the phone page says its phone, by the name it holds or the paired one, never by an id", async ({ page }) => {
   const [named, gone] = ["dev-0123456789ab", "dev-ffffffffffff"];
   const ev = (seq: number, type: string, data: object) => ({ seq, day: "2026-12-07", ts: `2026-12-07T0${seq}:00:00Z`, session: null, type, data });
@@ -1099,11 +1139,11 @@ test("Agents, Dòng thời gian: the host's events newest first under their day 
   await view.getByRole("group", { name: "Loại sự kiện" }).getByRole("button", { name: "Task và lần chạy" }).click();
   await expect(rows).toHaveCount(4);
   expect((await callsTo(page, "events_page")).at(-1)!.args.page).toMatchObject({ kinds: ["task.", "execution.", "review.", "place."], search: "" });
-  await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("login");
+  await view.getByRole("textbox", { name: "Tìm theo id hoặc chữ đã ghi" }).fill("login");
   await expect(rows).toHaveCount(1);
-  await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("title");
+  await view.getByRole("textbox", { name: "Tìm theo id hoặc chữ đã ghi" }).fill("title");
   await expect(view.getByText("Không có sự kiện nào khớp")).toBeVisible();
-  await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("");
+  await view.getByRole("textbox", { name: "Tìm theo id hoặc chữ đã ghi" }).fill("");
   await expect(rows).toHaveCount(4);
   // a run that ends now comes in with the host's push
   await setFake(page, { timeline: [...timeline, exited(105, "2026-12-07", "Hot fix", 1), ev(106, "2026-12-07", "agent.status")] } as any);

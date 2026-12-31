@@ -845,6 +845,8 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
 /// `PRAGMA application_id` of a store whose files hold only current rows: it was made by a build that zeroes what it frees, or it was
 /// rewritten since. A delete of a run sets it back to 0: the store is then owed a rewrite.
 const SCRUBBED: i64 = 0x696B_5401;
+/// How many decided proposals that made no run are kept.
+const DECIDED_KEPT: i64 = 200;
 /// Above this the store is rewritten only at start: the rewrite holds the store, and a command-line stop waits 5 s for the file.
 /// 200 MB took 2 s on a fast disk: this size leaves room for a disk close to ten times as slow.
 const HOURLY_REWRITE_MOST: u64 = 50_000_000;
@@ -2096,7 +2098,43 @@ impl Store {
         }
     }
 
-    /// Rewrites a store that is owed it (`SCRUBBED`), so that its files hold only current rows. Not while anything runs or waits to
+    /// What the proposals no longer need goes: the words of one whose asking Task, or whose made Task or run, is gone, and of the decided
+    /// ones that made no run all but the newest `DECIDED_KEPT`. One that waits, or is being made, is never touched. As after a deleted
+    /// run, the store is then owed a rewrite and the log is emptied.
+    fn tidy_proposals(&self, c: &Connection) {
+        let decided = "state <> 'pending' AND NOT (state = 'approved' AND result IS NULL)";
+        let tidy = || -> rusqlite::Result<bool> {
+            let tx = c.unchecked_transaction()?;
+            let emptied = tx.execute(
+                &format!(
+                    "UPDATE api_requests SET body = '{{}}' WHERE body <> '{{}}' AND {decided}
+                     AND ((token_id LIKE '{AGENT_PREFIX}%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = substr(api_requests.token_id, {})))
+                       OR (result LIKE 'wr-%' AND NOT EXISTS (SELECT 1 FROM wf_runs WHERE id = api_requests.result))
+                       OR (result LIKE 'tk-%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = api_requests.result)))",
+                    AGENT_PREFIX.len() + 1
+                ),
+                [],
+            )?;
+            let gone = tx.execute(
+                &format!(
+                    "DELETE FROM api_requests WHERE rowid IN (SELECT rowid FROM api_requests WHERE {decided} AND (result IS NULL OR result NOT LIKE 'wr-%')
+                     ORDER BY COALESCE(decided_at, created_at) DESC, rowid DESC LIMIT -1 OFFSET ?1)"
+                ),
+                [DECIDED_KEPT],
+            )?;
+            let changed = emptied + gone > 0;
+            if changed {
+                tx.pragma_update(None, "application_id", 0)?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        };
+        if tidy().unwrap_or(false) {
+            self.empty_log(c);
+        }
+    }
+
+    /// Tidies the proposals, then rewrites a store that is owed it (`SCRUBBED`), so that its files hold only current rows. No rewrite while anything runs or waits to
     /// start: a start and a stop both need the store, and it is held from that look to the end of the rewrite. Where it cannot be done
     /// now, the next hourly pass or start tries again. The size of the store when it is above what this pass rewrites.
     pub fn scrub(&self, at_start: bool) -> Option<u64> {
@@ -2106,6 +2144,7 @@ impl Store {
     /// `scrub` with `free` bytes on the store's volume (`None`, the system does not say, and it is tried), for a store up to `most` bytes.
     fn scrub_with(&self, free: Option<u64>, most: u64) -> Option<u64> {
         let c = self.conn.lock().unwrap();
+        self.tidy_proposals(&c);
         if c.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).unwrap_or(SCRUBBED) == SCRUBBED {
             return None;
         }
@@ -2941,11 +2980,12 @@ impl Store {
     }
 
     /// Moves a request from `from` to `to`, only if it is in `from` now: two who approve at once cannot both. False when it was not.
+    /// One that goes back to wait has no time of a decision any more, so that its age counts from the next one.
     pub fn api_request_move(&self, id: &str, from: &str, to: &str, result: Option<&str>, reason: Option<&str>) -> Result<bool, String> {
         let c = self.conn.lock().unwrap();
         let n = c
             .execute(
-                "UPDATE api_requests SET state = ?3, result = COALESCE(?4, result), reason = COALESCE(?5, reason), decided_at = COALESCE(decided_at, ?6) WHERE id = ?1 AND state = ?2",
+                "UPDATE api_requests SET state = ?3, result = COALESCE(?4, result), reason = COALESCE(?5, reason), decided_at = CASE WHEN ?3 = 'pending' THEN NULL ELSE COALESCE(decided_at, ?6) END WHERE id = ?1 AND state = ?2",
                 params![id, from, to, result, reason, now_iso()],
             )
             .map_err(db_err)?;
@@ -5335,6 +5375,21 @@ mod tests {
     }
 
     #[test]
+    fn a_proposal_that_goes_back_to_wait_loses_the_time_of_its_decision() {
+        let d = dir("api-back");
+        let s = Store::open(&d).unwrap();
+        s.conn.lock().unwrap().execute("INSERT INTO api_requests (id, token_id, token_name, kind, body, state, created_at) VALUES ('req-1', 't', 'n', 'task', '{}', 'pending', ?1)", [now_iso()]).unwrap();
+        let decided = || s.api_request("req-1").unwrap().unwrap().decided_at;
+        assert!(s.api_request_move("req-1", "pending", "approved", None, None).unwrap());
+        assert!(decided().is_some());
+        assert!(s.api_request_move("req-1", "approved", "pending", None, None).unwrap());
+        assert_eq!(decided(), None);
+        assert!(s.api_request_move("req-1", "pending", "rejected", None, None).unwrap());
+        assert!(decided().is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_deleted_run_takes_the_words_of_its_proposals_and_a_waiting_one_stays_whole() {
         let d = dir("wf-scrub-proposals");
         let s = Store::open(&d).unwrap();
@@ -5353,6 +5408,49 @@ mod tests {
         assert_eq!(kept("req-made"), ("approved".to_string(), "{}".to_string()));
         assert_eq!(kept("req-asked"), ("rejected".to_string(), "{}".to_string()));
         assert!(kept("req-waits").1.contains(&waits), "a proposal that waits is not touched");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pass_keeps_the_newest_decided_proposals_and_empties_those_whose_work_is_gone() {
+        let d = dir("tidy-proposals");
+        let s = Store::open(&d).unwrap();
+        let (oldest, lost) = (marker("oldest"), marker("lost"));
+        let (run, task) = said_run(&s, "t", "p");
+        let add = |id: &str, token: &str, text: &str, state: &str, made: Option<&str>, at: &str| {
+            s.conn.lock().unwrap().execute("INSERT INTO api_requests (id, token_id, token_name, kind, body, state, result, created_at, decided_at) VALUES (?1, ?2, 'n', 'run', ?3, ?4, ?5, ?6, ?6)", params![id, token, serde_json::json!({ "task": text }).to_string(), state, made, at]).unwrap();
+        };
+        let (old, new) = ("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z");
+        add("waits", "t", "w", "pending", None, old);
+        add("being-made", "agent:tk-gone", "m", "approved", None, old);
+        add("oldest", "t", &oldest, "rejected", None, "2025-01-01T00:00:00Z");
+        add("failed-old", "t", "f", "failed", None, old);
+        add("note-old", "t", "n", "approved", Some("nt-0"), old);
+        for n in 0..DECIDED_KEPT - 3 {
+            add(&format!("r{n}"), "t", "r", "rejected", None, new);
+        }
+        add("asker-gone", "agent:tk-gone", &lost, "rejected", None, new);
+        add("run-gone", "t", &lost, "approved", Some("wr-gone"), old);
+        add("task-gone", "t", &lost, "approved", Some("tk-gone"), new);
+        add("asker-here", &format!("{AGENT_PREFIX}{}", task.id), "a", "approved", Some(&run.id), old);
+        add("note", "t", "n", "approved", Some("nt-1"), new);
+        assert_eq!(mark(&s), SCRUBBED);
+        // no room to rewrite now: the store stays owed
+        s.scrub_with(Some(0), HOURLY_REWRITE_MOST);
+        assert_ne!(mark(&s), SCRUBBED, "what went owes the store a rewrite");
+        let body = |id: &str| s.api_request(id).unwrap().map(|r| r.body.to_string());
+        for id in ["waits", "being-made", "asker-here", "note"] {
+            assert!(body(id).is_some_and(|b| b != "{}"), "{id} is left as it was");
+        }
+        for id in ["asker-gone", "run-gone", "task-gone"] {
+            assert_eq!(body(id).as_deref(), Some("{}"), "{id}");
+        }
+        // 197 newer ones, the asker's that is gone, the made Task and the note make 200: the three older go
+        assert_eq!((body("oldest"), body("failed-old"), body("note-old")), (None, None, None));
+        assert!(body("r0").is_some());
+        assert!(!in_files(&d, &oldest) && !in_files(&d, &lost), "words that went are still in a file");
+        s.scrub(false);
+        assert_eq!(mark(&s), SCRUBBED, "the next pass rewrites it");
         let _ = std::fs::remove_dir_all(&d);
     }
 

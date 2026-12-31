@@ -616,15 +616,15 @@ impl Tasks {
     }
 
     /// What Claude is shown of this host: its workflows, runs, Tasks and gates that wait. The repos are the folders the app allowed the phone.
-    pub(super) fn phone_snapshot(&self, owner: &str) -> Value {
+    pub(super) fn phone_snapshot(&self, owner: &str, out: &dyn Fn(&str) -> Option<String>) -> Value {
         let workflows: Vec<Value> = self.workflow_list_held().unwrap_or_default().iter().map(|w| json!({ "id": w.id, "name": w.name, "description": w.description })).collect();
         let runs: Vec<Value> = self
             .wfrun_list(&WfRunList { workflow: None, state: None, limit: Some(20) })
             .unwrap_or_default()
             .iter()
-            .map(|r| json!({ "id": r.id, "workflow": r.workflow_id, "name": r.name, "state": r.state, "ticket": r.ticket, "progress": r.progress.as_ref().map(|p| format!("{}/{}", p.done, p.total)) }))
+            .map(|r| json!({ "id": r.id, "workflow": r.workflow_id, "name": out(&r.name), "state": r.state, "ticket": out(&r.ticket), "progress": r.progress.as_ref().map(|p| format!("{}/{}", p.done, p.total)) }))
             .collect();
-        let tasks: Vec<Value> = self.store.task_list(None, 30, None).unwrap_or_default().iter().map(|t| json!({ "id": t.id, "title": t.title, "state": t.observed })).collect();
+        let tasks: Vec<Value> = self.store.task_list(None, 30, None).unwrap_or_default().iter().map(|t| json!({ "id": t.id, "title": out(&t.title).unwrap_or_else(|| t.id.clone()), "state": t.observed })).collect();
         let gates: Vec<Value> = self.gate_list(&GateList { task: None, state: Some(GateState::Pending), limit: Some(20) }).unwrap_or_default().iter().map(|g| json!({ "id": g.id, "kind": g.kind, "task": g.task_id })).collect();
         // what was proposed before and what became of it, so a decided proposal is not made again and "do it" has a meaning
         let proposals: Vec<Value> = self
@@ -632,7 +632,9 @@ impl Tasks {
             .phone_proposals_recent(owner, 10)
             .unwrap_or_default()
             .iter()
-            .map(|r| json!({ "what": super::phone_ops::gist(&r.kind, &r.body), "state": if r.reason.as_deref() == Some("expired") { "expired" } else { r.state.as_str() }, "made": r.result, "outcome": if r.state == "approved" { self.made_state(r) } else { None } }))
+            // the words of one can be gone, with the run it made: there is nothing to call it by
+            .filter(|r| r.body != json!({}))
+            .map(|r| json!({ "what": super::phone_ops::gist_out(&r.kind, &r.body, out), "state": if r.reason.as_deref() == Some("expired") { "expired" } else { r.state.as_str() }, "made": r.result, "outcome": if r.state == "approved" { self.made_state(r) } else { None } }))
             .collect();
         json!({ "repos": self.phone_profile().dirs, "workflows": workflows, "runs": runs, "tasks": tasks, "gates": gates, "proposals": proposals })
     }
@@ -917,8 +919,9 @@ impl Tasks {
     pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask, owner: &crate::host::store::Owner) -> Vec<Said> {
         let started = Instant::now();
         let answer = {
+            let out = self.texts_out();
             let _one = self.phone.asking.lock().unwrap_or_else(|e| e.into_inner());
-            ask(&input_of(&self.phone_snapshot(owner.id), &convo.0, text))
+            ask(&input_of(&self.phone_snapshot(owner.id, &out), &convo.0, text))
         };
         // one event for each call: how long it took and how it ended, so a slow or failing bot can be told from the log (IKE-256)
         let _ = self.log.append(None, "phone.asked", json!({ "ms": started.elapsed().as_millis() as u64, "ok": answer.is_ok(), "error": answer.as_ref().err().map(|e| cut(e, 200)) }));
@@ -1362,10 +1365,13 @@ mod tests {
         let out = r.t.phone_answer(&mut convo, "fix it", &ask, &crate::host::store::DISCORD);
         // the line says what the host did: one filed, one dropped; never what the model merely asked for
         assert_eq!(convo.0[1].1, "ok\n[Proposed task \"Fix login\" - waiting for the user]\n[A proposal was dropped: the folder is not one the phone may use]", "{:?}", convo.0[1].1);
-        let snap = |owner: &str| r.t.phone_snapshot(owner)["proposals"].clone();
+        r.t.records_knows(|| Ok([].into_iter().collect()));
+        let snap = |owner: &str| r.t.phone_snapshot(owner, &r.t.texts_out())["proposals"].clone();
         let mine = snap(crate::host::store::PHONE_TOKEN);
         assert_eq!((mine[0]["what"].as_str(), mine[0]["state"].as_str(), mine.as_array().unwrap().len()), (Some("task \"Fix login\""), Some("pending"), 1));
         assert!(snap("phone-web:other").as_array().unwrap().is_empty(), "another asker's proposals are not shown");
+        r.t.store.conn_for_tests().execute("INSERT INTO api_requests (id, token_id, token_name, kind, body, state, created_at) VALUES ('req-empty', ?1, 'n', 'run', '{}', 'rejected', '2000-01-01T00:00:00Z')", [crate::host::store::PHONE_TOKEN]).unwrap();
+        assert_eq!(snap(crate::host::store::PHONE_TOKEN).as_array().unwrap().len(), 1, "one whose words are gone is not shown");
         // approved: it says what was made
         let code = out.iter().find_map(|m| m.code.clone()).unwrap();
         approve(&r, &code);
@@ -1849,12 +1855,12 @@ mod tests {
         let id = r.t.list(&TaskList::default()).unwrap()[0].id.clone();
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(r.sent().len(), 4, "not ended: not told");
-        assert_eq!(r.t.phone_snapshot(crate::host::store::PHONE_TOKEN)["proposals"][0]["outcome"], "new");
+        assert_eq!(r.t.phone_snapshot(crate::host::store::PHONE_TOKEN, &r.t.texts_out())["proposals"][0]["outcome"], "new");
         r.t.store.task_set(&id, None, Some(TaskObserved::Failed)).unwrap();
         r.wait("reported", |r| r.sent().len() == 5);
         let said = r.sent()[4].clone();
         assert!(said.contains("Fix login") && said.contains(&id) && (said.contains("lỗi") || said.contains("failed")), "{said}");
-        assert_eq!(r.t.phone_snapshot(crate::host::store::PHONE_TOKEN)["proposals"][0]["outcome"], "failed");
+        assert_eq!(r.t.phone_snapshot(crate::host::store::PHONE_TOKEN, &r.t.texts_out())["proposals"][0]["outcome"], "failed");
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(r.sent().len(), 5, "told once");
         r.t.phone_stop();

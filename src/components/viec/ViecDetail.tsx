@@ -263,6 +263,8 @@ export function ViecDetail({
     [...(detail?.gates ?? []).map((g) => deviceOf(g.decidedBy)), ...(audit?.rows ?? []).map(auditDevice), ...events.flatMap(eventDevices)],
     detail,
   );
+  // a line that names a Task by its id alone reads with the title of the Lượt giao linked here
+  const titles = new Map((detail?.tasks ?? []).map((t) => [t.id, t.title]));
   const flight = useRef<{ kind: "poll" | "older"; p: Promise<ItemEventsOk | null> } | null>(null);
   // the "Cũ hơn" button is off while a read is going (the ref is the guard, the state only draws the button)
   const [evBusy, setEvBusy] = useState(false);
@@ -667,7 +669,7 @@ export function ViecDetail({
                     <li key={e.seq} className="flex min-w-0 flex-wrap gap-x-2 text-xs">
                       <span className="font-mono text-muted-foreground">#{e.seq}</span>
                       <span className="text-muted-foreground">{when(e.ts)}</span>
-                      <span className="min-w-0 flex-1 break-words">{summary(e, phones)}</span>
+                      <span className="min-w-0 flex-1 break-words">{summary(e, phones, titles)}</span>
                     </li>
                   ))}
                 </ul>

@@ -495,7 +495,7 @@ impl Tasks {
     /// Log and push one change of a Plan. The log holds ids, states and the step key (which is plain characters), never a prompt, a title the
     /// agent wrote or a note. The push carries the Plan without its steps.
     pub(super) fn announce_plan(&self, kind: &str, task: &Task, plan: &Plan, step: Option<(&str, StepState)>) {
-        let mut data = json!({ "task": task.id, "title": task.title, "plan": plan.id, "state": plan.state });
+        let mut data = json!({ "task": task.id, "plan": plan.id, "state": plan.state });
         if let Some((key, state)) = step {
             data["step"] = json!(key);
             data["stepState"] = json!(state);

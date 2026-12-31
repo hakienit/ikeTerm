@@ -211,9 +211,14 @@ pub(super) fn card(a: &Action, code: &str, start: &PhoneStart, warn: Option<&str
 
 /// A proposal in a few words for the bot: what it is, as the host filed it.
 pub(super) fn gist(kind: &str, body: &Value) -> String {
+    gist_out(kind, body, &|t| Some(t.to_string())).unwrap_or_default()
+}
+
+/// `gist` with its text through `out`, asked before the text is cut.
+pub(super) fn gist_out(kind: &str, body: &Value, out: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let b = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default();
     let what = if kind == "task" { format!("task \"{}\"", b("title")) } else { format!("run of {}: {}", b("workflow"), b("task")) };
-    what.chars().take(150).collect()
+    Some(out(&what)?.chars().take(150).collect())
 }
 
 /// One message to send the phone. `code` is set on a card only, by the host: a Discord client shows buttons for it (C4), never for words

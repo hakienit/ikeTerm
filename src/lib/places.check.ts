@@ -131,6 +131,11 @@ const lines = [
   ["place.limit", { limit: null, by: "desktop-secret" }, "Giới hạn lần chạy: không giới hạn"],
 ] as const;
 for (const [type, data, text] of lines) eq(placeLine(tr, type, data), text, `${type} ${JSON.stringify(data)}`);
+eq(
+  placeLine(tr, "place.asked", { request: "rq-secret", task: "tk-0123456789ab" }, "Fix login"),
+  "Fix login · Chờ chỗ chạy",
+  "the Task by the name the caller knows",
+);
 eq([placeLine(tr, "task.created", { task: "t" }), placeLine(tr, "place.new", { task: "t" })], [null, null], "not a line of this file");
 
 // ---- the host for a new run (IKE-383): a free place counts before the runs going ----

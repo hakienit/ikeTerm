@@ -354,7 +354,8 @@ impl Tasks {
             ("GET", ["v1", "tasks"]) => {
                 scope("read")?;
                 let l = self.list(&TaskList { observed: None, limit: Some(50), before: None }).map_err(e)?;
-                Ok((200, json!({ "tasks": l.iter().map(|t| json!({ "id": t.id, "title": t.title, "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>() })))
+                let title = self.titles_out();
+                Ok((200, json!({ "tasks": l.iter().map(|t| json!({ "id": t.id, "title": title(t), "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>() })))
             }
             ("POST", ["v1", "tasks"]) => {
                 scope("task")?;
@@ -582,6 +583,39 @@ mod tests {
         }
     }
 
+    /// What GET /v1/tasks and task.list say of one Task, with `read` as the reading of the saved values.
+    fn titles(name: &str, title: &str, read: impl Fn() -> Result<crate::host::known::Values, crate::host::known::Unread> + Send + Sync + 'static) -> (String, String, String) {
+        let (t, _log, d) = rig(name);
+        t.records_knows(read);
+        let task = t.create(&NewTask { title: title.into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        t.api_enable();
+        let secret = token(&t, &["read"]);
+        let (code, body) = call(port(&t), "GET", "/v1/tasks", Some(&secret), None);
+        assert_eq!(code, 200, "{body}");
+        let own = t.list(&TaskList::default()).unwrap()[0].title.clone();
+        t.api_stop();
+        let _ = std::fs::remove_dir_all(&d);
+        (body["tasks"][0]["title"].as_str().unwrap().to_string(), task.id, own)
+    }
+
+    #[test]
+    fn a_title_leaves_for_the_api_filtered_and_is_the_id_when_nothing_can_be_shown() {
+        let value = ["zq", "title", "canary", "7f3a"].join("-");
+        let known = |v: &str| {
+            let v = v.to_string();
+            move || Ok([v.clone()].into_iter().collect())
+        };
+        let title = format!("say {value} now");
+        let (said, _, own) = titles("title", &title, known(&value));
+        assert_eq!((said.as_str(), own.as_str()), ("say *** now", title.as_str()), "task.list, the app's, is as it was");
+        // saved values that cannot be read
+        let (said, id, _) = titles("title-unread", &title, || Err(crate::host::known::Unread));
+        assert_eq!(said, id);
+        // a cut that leaves no word
+        let (said, id, _) = titles("title-gone", &format!("{}{}", &value[..8], crate::host::runtime::CUT_MARK), known(&value));
+        assert_eq!(said, id);
+    }
+
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("iketerm-api-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -635,7 +669,7 @@ mod tests {
         // the API names the extension of a workflow too, and a graph has none
         let (code, list) = call(p, "GET", "/v1/workflows", Some(&secret), None);
         assert_eq!((code, list), (200, json!({ "workflows": [{ "id": "wf-g", "name": "Graph", "description": "about", "extension": null }] })));
-        assert_eq!(t.phone_snapshot(PHONE_TOKEN)["workflows"], json!([{ "id": "wf-g", "name": "Graph", "description": "about" }]), "the phone's snapshot");
+        assert_eq!(t.phone_snapshot(PHONE_TOKEN, &t.texts_out())["workflows"], json!([{ "id": "wf-g", "name": "Graph", "description": "about" }]), "the phone's snapshot");
 
         let asked = json!({ "workflow": "wf-g", "task": "ship it", "ticket": "", "cwd": d.to_string_lossy() });
         let (code, said) = call(p, "POST", "/v1/runs", Some(&secret), Some(asked.clone()));
@@ -771,6 +805,7 @@ mod tests {
     fn a_request_waits_for_the_user_is_decided_once_and_dies_with_its_token() {
         let (t, log, d) = rig("requests");
         let cwd = d.to_string_lossy().to_string();
+        t.records_knows(|| Ok([].into_iter().collect()));
         t.api_enable();
         let (a, b) = (token(&t, &["task", "read"]), token(&t, &["task"]));
         let p = port(&t);

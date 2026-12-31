@@ -330,8 +330,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -372,8 +371,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -386,8 +384,7 @@
       "kind": "stage",
       "state": "approved"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.decided"
    },
@@ -1344,8 +1341,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: t"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -1358,8 +1354,7 @@
       "kind": "stage",
       "state": "approved"
      },
-     "task": "<tk>",
-     "title": "Flow wf: t"
+     "task": "<tk>"
     },
     "type": "gate.decided"
    },
@@ -2482,8 +2477,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -2496,8 +2490,7 @@
       "kind": "stage",
       "state": "approved"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.decided"
    },
@@ -4403,8 +4396,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -4417,8 +4409,7 @@
       "kind": "stage",
       "state": "approved"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.decided"
    },
@@ -5533,8 +5524,7 @@
       "run": "<wr>",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -5548,8 +5538,7 @@
       "run": "<wr>",
       "state": "rejected"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.decided"
    }
@@ -6496,8 +6485,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -7471,8 +7459,7 @@
       "kind": "stage",
       "state": "pending"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.created"
    },
@@ -7485,8 +7472,7 @@
       "kind": "stage",
       "state": "rejected"
      },
-     "task": "<tk>",
-     "title": "Flow wf: IKE-9"
+     "task": "<tk>"
     },
     "type": "gate.decided"
    },

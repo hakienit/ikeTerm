@@ -11,6 +11,8 @@ import { PickSelect } from "@/components/PickSelect";
 import { decidedText } from "@/components/HostTasksView";
 import { eventDevices, lineWords, NO_PHONES, phoneWords, type Phones } from "@/lib/phoneDecider";
 import { usePhones } from "@/lib/usePhones";
+import { useTaskTitles } from "@/lib/useTaskTitles";
+import { taskName, untitledTask } from "@/lib/eventTask";
 import { tr } from "@/lib/i18n";
 import { placeLine } from "@/lib/places";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
@@ -62,14 +64,17 @@ const NAMES = ["title", "run", "plan", "task", "monitor", "branch"];
 const STATES = ["status", "state", "at", "stepState", "observed", "outcome", "reason"];
 
 /** What a line says in a few words: what it is about (a title, else an id), its state, what a run cost; else its plain fields. */
-export function summary(e: LogEvent, phones: Phones = NO_PHONES): string {
+export function summary(e: LogEvent, phones: Phones = NO_PHONES, titles: ReadonlyMap<string, string | null> = new Map()): string {
   const d = e.data ?? {};
   // a wait for a place reads in words: its ids of requests and Desktops are not for the eye
-  const place = placeLine(tr, e.type, d);
+  // a line that names its Task by the id alone reads with the Task's name
+  const task = untitledTask(e);
+  const named = task && taskName(task, titles);
+  const place = placeLine(tr, e.type, d, named);
   if (place !== null) return place;
   const x = d.execution ?? {};
   const g = d.gate ?? {};
-  const name = NAMES.map((k) => d[k]).find((v) => typeof v === "string") ?? e.session?.slice(0, 8) ?? "";
+  const name = named ?? NAMES.map((k) => d[k]).find((v) => typeof v === "string") ?? e.session?.slice(0, 8) ?? "";
   const step = typeof d.step === "string" ? [d.stage, d.step].filter(Boolean).join("/") : null;
   const states = [x.outcome ?? x.observed, g.kind && `${g.kind} ${g.state ?? ""}`.trim(), ...STATES.map((k) => d[k]), step].filter(
     (v) => typeof v === "string" && v,
@@ -114,6 +119,7 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
   const [old, setOld] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const phones = usePhones(hostId, (events ?? []).flatMap(eventDevices));
+  const titles = useTaskTitles(hostId, (events ?? []).map(untitledTask));
   // what the newest call was for: an answer to an older one is dropped
   const want = useRef("");
   const newest = useRef(0);
@@ -240,8 +246,8 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
         />
         <Input
           className="h-8 w-56"
-          aria-label={tr("Tìm theo id hoặc tên")}
-          placeholder={tr("Tìm theo id hoặc tên")}
+          aria-label={tr("Tìm theo id hoặc chữ đã ghi")}
+          placeholder={tr("Tìm theo id hoặc chữ đã ghi")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -279,7 +285,7 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
                   <Badge variant={e.type.endsWith("failed") || e.type.endsWith("lost") ? "error" : "outline"} className="shrink-0 font-mono">
                     {e.type}
                   </Badge>
-                  <span className="min-w-0 truncate">{summary(e, phones)}</span>
+                  <span className="min-w-0 truncate">{summary(e, phones, titles)}</span>
                 </div>
               </li>
             );

@@ -2842,7 +2842,7 @@ export const en: Record<string, string> = {
   "Task và lần chạy": "Tasks and runs",
   "Quy trình và Plan": "Workflows and Plans",
   "Host và tích hợp": "Host and integrations",
-  "Tìm theo id hoặc tên": "Search by id or name",
+  "Tìm theo id hoặc chữ đã ghi": "Search by id or logged text",
   "Host này chưa có dòng thời gian": "This host has no timeline yet",
   "Không có sự kiện nào khớp": "No events match",
   "{cost} cho {runs} lần chạy": "{cost} for {runs} runs",

@@ -490,9 +490,9 @@ fn a_node_is_named_in_the_log_and_the_push_and_not_to_a_reaction() {
     for what in ["instruction", "answer", "trace"] {
         assert!(!logged.contains(&mark(what)), "{what} is in the log");
     }
-    // the root Task's title is the first line of the run's task: no line of the run holds it, and the rest of the task is in no line at all
+    // the root Task's title is the first line of the run's task: it is pushed, no line of the log holds it, and the rest of the task neither
     assert!(!serde_json::to_string(&lines()).unwrap().contains(&mark("task")), "the task is in a line of the run");
-    assert!(logged.contains(&mark("task")) && sent.contains(&mark("task")), "the title is read from where it stands");
+    assert!(!logged.contains(&mark("task")) && sent.contains(&mark("task")), "the title is pushed and is not in the log");
     assert!(!logged.contains(&mark("second")), "line two is in the log");
     for what in ["instruction", "answer", "trace", "second"] {
         assert!(!sent.contains(&mark(what)), "{what} is in a push");
