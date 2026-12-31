@@ -39,11 +39,13 @@ fn repo(d: &Path, name: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// A linked worktree of `main`, as git writes one.
+/// A linked worktree of `main`, as git writes one: with the real paths, also when the temporary folder is behind a link (macOS).
 fn linked_tree(main: &str, tree: &Path) {
-    let link = Path::new(main).join(".git").join("worktrees").join("tree");
-    std::fs::create_dir_all(&link).unwrap();
     std::fs::create_dir_all(tree).unwrap();
+    let real = |p: &Path| if cfg!(unix) { p.canonicalize().unwrap() } else { p.to_path_buf() };
+    let (main, tree) = (real(Path::new(main)), real(tree));
+    let link = main.join(".git").join("worktrees").join("tree");
+    std::fs::create_dir_all(&link).unwrap();
     std::fs::write(link.join("commondir"), "../..\n").unwrap();
     std::fs::write(link.join("gitdir"), format!("{}\n", tree.join(".git").display())).unwrap();
     std::fs::write(tree.join(".git"), format!("gitdir: {}\n", link.display())).unwrap();
