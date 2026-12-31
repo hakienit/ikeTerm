@@ -667,7 +667,9 @@ export function WorkflowRunsView({
           <DialogContent className="max-w-sm">
             <DialogHeader>
               <DialogTitle>{tr("Xóa lần chạy?")}</DialogTitle>
-              <DialogDescription>{tr("Lần chạy này, các Task và kết quả của các bước sẽ bị xóa khỏi host. Không hoàn tác được.")}</DialogDescription>
+              <DialogDescription>
+                {tr("Lần chạy này, các Task, kết quả của các bước và chữ trong đề xuất đã tạo ra nó sẽ bị xóa khỏi host. Không hoàn tác được.")}
+              </DialogDescription>
             </DialogHeader>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setDeleting(null)}>

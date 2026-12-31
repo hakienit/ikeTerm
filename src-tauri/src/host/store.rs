@@ -886,6 +886,11 @@ fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
             return Err(format!("run {id} still has an Execution that has not ended"));
         }
     }
+    // the proposal that made the run (or a Task of it), and those its agents asked, hold a copy of its words: the copy goes with the run,
+    // the row and what became of it stay. One that still waits is left whole
+    for of in std::iter::once(id).chain(tasks.iter().map(String::as_str)) {
+        tx.execute("UPDATE api_requests SET body = '{}' WHERE state <> 'pending' AND (result = ?1 OR token_id = ?2)", params![of, format!("{AGENT_PREFIX}{of}")]).map_err(db_err)?;
+    }
     // the one thing a deletion keeps (IKE-308): the newest pull request address of the chain, on the Việc it is linked to now. The cost needs
     // nothing: `item_costs` is not touched here.
     items::item_pr_keep_in(tx, &root_id, &tasks)?;
@@ -5326,6 +5331,28 @@ mod tests {
         assert_eq!(mark(&s), SCRUBBED);
         assert!(!in_files(&d, &title) && !in_files(&d, &long));
         assert!(in_files(&d, &kept), "another run stays");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_deleted_run_takes_the_words_of_its_proposals_and_a_waiting_one_stays_whole() {
+        let d = dir("wf-scrub-proposals");
+        let s = Store::open(&d).unwrap();
+        let (said, waits) = (marker("said"), marker("waits"));
+        let (run, task) = said_run(&s, "t", "p");
+        let asked = format!("{AGENT_PREFIX}{}", task.id);
+        // the proposal that made the run, one its agent asked and was refused, and one that still waits
+        for (id, token, text, state, made) in [("req-made", "t", &said, "approved", Some(&run.id)), ("req-asked", asked.as_str(), &said, "rejected", None), ("req-waits", asked.as_str(), &waits, "pending", None)] {
+            s.conn.lock().unwrap().execute("INSERT INTO api_requests (id, token_id, token_name, kind, body, state, result, created_at) VALUES (?1, ?2, 'n', 'run', ?3, ?4, ?5, ?6)", params![id, token, serde_json::json!({ "task": text }).to_string(), state, made, now_iso()]).unwrap();
+        }
+        assert!(in_files(&d, &said));
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap());
+        s.scrub(false);
+        assert!(!in_files(&d, &said), "words of the deleted run are still in a file");
+        let kept = |id: &str| s.api_request(id).unwrap().map(|r| (r.state, r.body.to_string())).unwrap();
+        assert_eq!(kept("req-made"), ("approved".to_string(), "{}".to_string()));
+        assert_eq!(kept("req-asked"), ("rejected".to_string(), "{}".to_string()));
+        assert!(kept("req-waits").1.contains(&waits), "a proposal that waits is not touched");
         let _ = std::fs::remove_dir_all(&d);
     }
 

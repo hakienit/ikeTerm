@@ -2369,8 +2369,8 @@ export const en: Record<string, string> = {
   "Tùy chỉnh": "Custom",
   "Xóa lần chạy": "Delete run",
   "Xóa lần chạy?": "Delete run?",
-  "Lần chạy này, các Task và kết quả của các bước sẽ bị xóa khỏi host. Không hoàn tác được.":
-    "This run, its Tasks and the results of its steps are deleted from the host. This cannot be undone.",
+  "Lần chạy này, các Task, kết quả của các bước và chữ trong đề xuất đã tạo ra nó sẽ bị xóa khỏi host. Không hoàn tác được.":
+    "This run, its Tasks, the results of its steps and the text of the proposal that made it are deleted from the host. This cannot be undone.",
   "ikeTerm chưa biết khóa SSH của host này, hoặc khóa đã đổi. Chạy lệnh dưới đây trong một terminal, xác nhận khóa, rồi bấm Thử kết nối lại. ikeTerm không bao giờ tắt việc kiểm tra khóa.":
     "ikeTerm does not know this host's SSH key yet, or the key has changed. Run the line below in a terminal, confirm the key, then press Test connection again. ikeTerm never turns the key check off.",
   "Host này từ chối khóa SSH. ikeTerm không hỏi mật khẩu: dùng ssh-agent, hoặc điền tệp khóa trong mục Nâng cao.":
