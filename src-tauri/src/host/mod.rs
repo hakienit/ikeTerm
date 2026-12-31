@@ -240,4 +240,6 @@ impl Host {
 }
 
 #[cfg(test)]
+mod terminal_end_tests;
+#[cfg(test)]
 mod tests;

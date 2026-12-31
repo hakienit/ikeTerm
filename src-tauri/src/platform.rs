@@ -149,7 +149,7 @@ impl Awake {
     }
 }
 
-/// A Windows job object: a process put in one, and all it starts, end together.
+/// A Windows job object: the processes in it are counted and ended together. What they start is in it too, unless its limits say not.
 #[cfg(windows)]
 pub(crate) struct Job(windows_sys::Win32::Foundation::HANDLE);
 
@@ -161,6 +161,44 @@ unsafe impl Sync for Job {}
 
 #[cfg(windows)]
 impl Job {
+    /// A new job with these limit flags (0: none). Its handle is not inherited.
+    fn with_limits(limits: u32) -> std::io::Result<Job> {
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: plain calls on a struct of this function and on a handle checked here.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let job = Job(job);
+            if fails(JobStep::Make) {
+                return Err(std::io::Error::other("no job"));
+            }
+            if limits != 0 {
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = limits;
+                if fails(JobStep::Limit) || SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(job)
+        }
+    }
+
+    /// The job of a terminal's own program. Dropping it ends that program, at the latest when this process ends, however it ends.
+    /// What the program starts is not in the job: an editor or a browser opened from a terminal stays.
+    pub(crate) fn for_terminal() -> std::io::Result<Job> {
+        use windows_sys::Win32::System::JobObjects::*;
+        // the first of the two breakaway limits so that a program that asks to leave is not refused
+        Job::with_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)
+    }
+
+    /// Puts a process in the job; `false`: the system refused.
+    pub(crate) fn join(&self, process: windows_sys::Win32::Foundation::HANDLE) -> bool {
+        // SAFETY: the job is held by `self`; a handle that names no process is refused by the call.
+        !fails(JobStep::Join) && unsafe { windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(self.0, process) } != 0
+    }
+
     /// Whether no process of the job is left.
     pub(crate) fn empty(&self) -> bool {
         self.active() == Some(0)
@@ -219,7 +257,7 @@ impl Drop for Job {
     }
 }
 
-/// The steps of `spawn_in_job` that a test makes fail: none, making the job, setting its limit, putting the program in it.
+/// The steps of making and filling a job that a test makes fail: none, making the job, setting its limit, putting the program in it.
 #[cfg(windows)]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum JobStep {
@@ -247,40 +285,20 @@ fn fails(_step: JobStep) -> bool {
 
 /// Starts `cmd` suspended, puts it in a job of its own and only then lets it run, so that nothing it starts is outside. With
 /// `ends_with_job`, dropping the job ends what is left in it. `flags`: the creation flags the caller adds. The handle of the job is not
-/// inherited, and no process may leave it: neither limit that lets one is ever set.
+/// inherited, and no process may leave this job: neither limit that lets one is set on it.
 #[cfg(windows)]
 pub(crate) fn spawn_in_job(cmd: &mut std::process::Command, ends_with_job: bool, flags: u32) -> std::io::Result<(std::process::Child, Job)> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::JobObjects::*;
+    use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
     let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | flags;
     cmd.creation_flags(flags);
     #[cfg(test)]
     JOB_FLAGS.set(flags);
-    // SAFETY: plain calls on a struct of this function and on a handle checked here.
-    let job = unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-        let job = Job(job);
-        if fails(JobStep::Make) {
-            return Err(std::io::Error::other("no job"));
-        }
-        if ends_with_job {
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if fails(JobStep::Limit) || SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        job
-    };
+    let job = Job::with_limits(if ends_with_job { JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } else { 0 })?;
     let mut child = cmd.spawn()?;
-    // SAFETY: both handles are held here.
-    let joined = !fails(JobStep::Join) && unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as _) } != 0;
-    if !joined || !resume(child.id()) {
+    if !job.join(child.as_raw_handle() as _) || !resume(child.id()) {
         let e = std::io::Error::other("the command could not be put in its job");
         let _ = child.kill();
         let _ = child.wait();

@@ -279,7 +279,19 @@ impl Session {
         if let Some(dir) = &a.cwd {
             cmd.cwd(dir);
         }
+        // Windows: the program itself, not what it starts, goes into a job that ends with this host however the host ends
+        // (IKE-512). Closing the console alone can miss a program that is still starting. The job is made before the start, so
+        // that only joining it stands between the start and the job holding the program.
+        #[cfg(windows)]
+        let job = crate::platform::Job::for_terminal();
         let child = pair.slave.spawn_command(cmd).map_err(fail)?;
+        // a system that refuses does not keep the terminal from opening
+        #[cfg(windows)]
+        let job = job.ok().filter(|j| child.as_raw_handle().is_some_and(|h| j.join(h as _)));
+        #[cfg(windows)]
+        if job.is_none() {
+            eprintln!("terminal: its program is in no job of the host");
+        }
         drop(pair.slave);
         let reader = pair.master.try_clone_reader().map_err(fail)?;
         let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(fail)?));
@@ -326,7 +338,12 @@ impl Session {
         let s = session.clone();
         std::thread::spawn(move || s.read_loop(reader));
         let s = session.clone();
-        std::thread::spawn(move || s.watch(child));
+        std::thread::spawn(move || {
+            s.watch(child);
+            // held until the program has ended
+            #[cfg(windows)]
+            drop(job);
+        });
         Ok(session)
     }
 
