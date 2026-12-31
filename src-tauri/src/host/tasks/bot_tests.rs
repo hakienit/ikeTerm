@@ -16,11 +16,11 @@ use std::path::Path;
 /// A host on a temporary folder with two repos of one `origin`: `a`, which the reads name, and `b`, which they do not.
 pub(super) struct Rig {
     pub(super) t: Arc<Tasks>,
-    log: Arc<EventLog>,
+    pub(super) log: Arc<EventLog>,
     pub(super) d: std::path::PathBuf,
     pub(super) a: String,
     pub(super) b: String,
-    desk: ItemDecider,
+    pub(super) desk: ItemDecider,
 }
 
 impl Drop for Rig {
@@ -29,12 +29,12 @@ impl Drop for Rig {
     }
 }
 
-fn saved() -> String {
+pub(super) fn saved() -> String {
     format!("saved-{}-value", "Zq7".repeat(5))
 }
 
 /// A folder that reads as a repo of one `origin`, made with no process.
-fn repo(d: &Path, name: &str) -> String {
+pub(super) fn repo(d: &Path, name: &str) -> String {
     let p = d.join(name);
     std::fs::create_dir_all(p.join(".git")).unwrap();
     std::fs::write(p.join(".git").join("config"), "[remote \"origin\"]\n\turl = https://example.invalid/one/same.git\n").unwrap();
@@ -42,7 +42,7 @@ fn repo(d: &Path, name: &str) -> String {
 }
 
 /// A linked worktree of `main`, as git writes one: with the real paths, also when the temporary folder is behind a link (macOS).
-fn linked_tree(main: &str, tree: &Path) {
+pub(super) fn linked_tree(main: &str, tree: &Path) {
     std::fs::create_dir_all(tree).unwrap();
     let real = |p: &Path| if cfg!(unix) { p.canonicalize().unwrap() } else { p.to_path_buf() };
     let (main, tree) = (real(Path::new(main)), real(tree));
@@ -58,7 +58,7 @@ fn saved_hex() -> String {
     "5f3a9c1e".repeat(5)
 }
 
-fn rig_with(name: &str, values: Result<(), ()>) -> Rig {
+pub(super) fn rig_with(name: &str, values: Result<(), ()>) -> Rig {
     let d = std::env::temp_dir().join(format!("iketerm-botread-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -107,7 +107,7 @@ pub(super) fn run(r: &Rig, root: &Task, name: &str, ticket: &str) -> WorkflowRun
     r.t.store.wfrun_create(&new, &Signer::test()).unwrap()
 }
 
-fn gate(r: &Rig, task: &Task) -> Gate {
+pub(super) fn gate(r: &Rig, task: &Task) -> Gate {
     r.t.store.gate_ensure(&task.id, GateKind::BeforeRun, None).unwrap().0
 }
 
@@ -117,12 +117,12 @@ pub(super) fn sql(r: &Rig, text: &str, value: &str, id: &str) {
     assert_eq!(c.execute(text, [value, id]).unwrap(), 1, "{text}");
 }
 
-fn workflow(r: &Rig, id: &str) {
+pub(super) fn workflow(r: &Rig, id: &str) {
     r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "INSTRUCTION-CANARY".into(), ..Default::default() }).unwrap();
     save(&r.t, id, vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "STEP-CANARY")])]);
 }
 
-fn ask(r: &Rig, turn: &str) -> BotRead {
+pub(super) fn ask(r: &Rig, turn: &str) -> BotRead {
     BotRead { tool: "overview".into(), args: Value::Null, repos: vec![r.a.clone()], turn: turn.into() }
 }
 
@@ -144,7 +144,7 @@ pub(super) fn row<'a>(out: &'a BotReadOk, list_of: &str, id: &str) -> &'a Value 
     list(out, list_of).iter().find(|v| v["id"] == id).unwrap()
 }
 
-fn keys_of(v: &Value) -> Vec<&str> {
+pub(super) fn keys_of(v: &Value) -> Vec<&str> {
     let mut keys: Vec<&str> = v.as_object().map(Map::keys).unwrap().map(String::as_str).collect();
     keys.sort_unstable();
     keys
@@ -222,7 +222,7 @@ fn the_overview_gives_the_records_of_the_named_repos_and_of_no_other() {
     assert_eq!(out.count as usize, list(&out, "workflows").len() + 4 + 1 + 1);
     assert!(out.seen.iter().any(|s| s.kind == "item" && s.id == mine.id));
     assert_eq!(out.seen.iter().collect::<HashSet<_>>().len(), out.seen.len(), "no doubles");
-    assert_eq!(out.tools, Some(TOOLS_ABOUT_WORK.map(String::from).to_vec()));
+    assert_eq!(out.tools, Some(super::bot_more_tests::offered()));
 
     // no repo named: no Task, run or gate
     let none = r.t.bot_read(&BotRead { repos: vec![], ..ask(&r, "m2") }, &r.desk).unwrap();
@@ -335,7 +335,7 @@ fn a_message_has_ten_reads_and_one_overview_and_an_hour_has_120() {
 fn a_word_or_an_argument_the_host_does_not_know_is_an_answer_and_is_counted() {
     let r = rig("words");
     let asked = |tool: &str, args: Value| r.t.bot_read(&BotRead { tool: tool.into(), args, ..ask(&r, "m1") }, &r.desk).unwrap();
-    for tool in ["gate.decide", "workflow.list", "../", "unknown"] {
+    for tool in ["gate.decide", "workflow.save", "../", "unknown"] {
         let out = asked(tool, Value::Null);
         assert_eq!(out.answer, json!({ "origin": "host", "tool": "unknown", "outcome": "invalid" }), "{tool}");
         assert_eq!((out.tools, out.count), (None, 0));
@@ -519,7 +519,7 @@ fn stored(tool: &str) -> HashSet<String> {
     all.into_iter().collect()
 }
 
-fn paths(v: &Value, at: &str, out: &mut HashSet<String>) {
+pub(super) fn paths(v: &Value, at: &str, out: &mut HashSet<String>) {
     match v {
         Value::Object(map) => {
             for (key, inside) in map {
@@ -554,13 +554,13 @@ fn a_record(answer: &mut Value) -> &mut Map<String, Value> {
     found.unwrap().as_object_mut().unwrap()
 }
 
-fn db(r: &Rig) -> rusqlite::Connection {
+pub(super) fn db(r: &Rig) -> rusqlite::Connection {
     let c = rusqlite::Connection::open(db_path(&r.d)).unwrap();
     c.busy_timeout(Duration::from_secs(10)).unwrap();
     c
 }
 
-fn exec(r: &Rig, text: &str, values: &[&str]) {
+pub(super) fn exec(r: &Rig, text: &str, values: &[&str]) {
     assert!(db(r).execute(text, rusqlite::params_from_iter(values)).unwrap() > 0, "{text}");
 }
 
@@ -598,14 +598,14 @@ fn canaries(r: &Rig, which: impl Fn(&str) -> bool) -> usize {
 /// The texts of records that an answer may give.
 const SHOWN: [&str; 7] = ["shown-title", "shown-label", "shown-assignee", "shown-run", "shown-stage", "shown-role", "feature/shown-branch"];
 
-struct Full {
-    item: String,
-    task: String,
-    run: String,
+pub(super) struct Full {
+    pub(super) item: String,
+    pub(super) task: String,
+    pub(super) run: String,
 }
 
 /// One record of everything the tools read, in the repo `a`, with a value for every key an answer can hold.
-fn full(r: &Rig) -> Full {
+pub(super) fn full(r: &Rig) -> Full {
     const AT: &str = "2026-03-01T10:00:00Z";
     const LATER: &str = "2026-03-01T10:05:00Z";
     workflow(r, "wf-ship");

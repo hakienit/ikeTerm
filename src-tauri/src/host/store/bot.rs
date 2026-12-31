@@ -1,10 +1,25 @@
 //! The rows the bot's read is made of (IKE-514). The state words come back as they are stored, so one that this host does not know is
 //! shown as such and does not fail the list; prompts, results and failures are not read into a row.
+pub(in crate::host) use super::agent_defs::now_word;
+use super::agent_defs::{rows, ENDED, GOING, LAST_ROWS};
+use super::audit::{read, COLUMNS};
 use super::item_view::CHAIN;
 pub(in crate::host) use super::item_view::effective_state;
 use super::{db_err, run_progress, Store, RUN_SELECT, TASK_SELECT};
+use crate::host::audit as au;
 use crate::host_proto::RunProgress;
 use rusqlite::{params, params_from_iter, OptionalExtension, Params, Row};
+
+/// One lần chạy of an agent, its words as stored.
+pub(in crate::host) struct BotAgentRun {
+    pub agent: String,
+    pub task: String,
+    pub observed: String,
+    /// Of one that has not ended its phase, of one that has its outcome.
+    pub word: Option<String>,
+    /// When it ended, and its row: the order of last results.
+    pub ended: Option<(String, i64)>,
+}
 
 pub(in crate::host) struct BotTask {
     pub id: String,
@@ -185,6 +200,12 @@ pub(in crate::host) fn signal_sql(of_tasks: bool) -> String {
     )
 }
 
+/// The condition is built here so that each form keeps to an index or to the row numbers.
+pub(in crate::host) fn audit_sql(of_item: bool) -> String {
+    let of = if of_item { "item_id = ?3" } else { "(item_id IS NOT NULL OR task_id IS NOT NULL)" };
+    format!("SELECT {COLUMNS} FROM audit_log WHERE {of} AND num < ?1 ORDER BY num DESC LIMIT ?2")
+}
+
 impl Store {
     fn bot_rows<T>(&self, sql: &str, args: impl Params, row: fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>, String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -311,5 +332,37 @@ impl Store {
     /// The runs whose root is one of `tasks`, newest first.
     pub(in crate::host) fn bot_runs_of(&self, tasks: &[String]) -> Result<Vec<BotRun>, String> {
         self.bot_rows(&format!("{RUN_SELECT} WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY created_at DESC, rowid DESC LIMIT 20"), [ids(tasks)], run_of)
+    }
+
+    /// The Task of the lần chạy, gate, Plan or run `id`; `None`: there is no such record, or `kind` is none of those.
+    pub(in crate::host) fn bot_task_of(&self, kind: &str, id: &str) -> Result<Option<String>, String> {
+        let table = match kind {
+            "execution" => "executions",
+            "gate" => "gates",
+            "plan" => "plans",
+            "run" => "wf_runs",
+            _ => return Ok(None),
+        };
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        c.query_row(&format!("SELECT task_id FROM {table} WHERE id = ?1"), [id], |r| r.get(0)).optional().map_err(db_err)
+    }
+
+    /// What `agent_activity` reads, with the Task of each lần chạy: the bot counts only those of a Task in scope.
+    pub(in crate::host) fn bot_agent_runs(&self) -> Result<Vec<BotAgentRun>, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = rows(&c, GOING, [], |r| Ok(BotAgentRun { agent: r.get(0)?, task: r.get(2)?, observed: r.get(5)?, word: r.get(6)?, ended: None }))?;
+        all.extend(rows(&c, ENDED, [LAST_ROWS], |r| Ok(BotAgentRun { agent: r.get(0)?, task: r.get(5)?, observed: r.get(3)?, word: r.get(4)?, ended: Some((r.get(2)?, r.get(1)?)) }))?);
+        Ok(all)
+    }
+
+    /// Rows of the decision log that name a Việc or a Task, newest first, below `before`. With `item`, those of that Việc.
+    pub(in crate::host) fn bot_audit_page(&self, item: Option<&str>, before: Option<i64>, limit: usize) -> Result<Vec<au::Row>, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let sql = audit_sql(item.is_some());
+        let (before, limit) = (before.unwrap_or(i64::MAX), i64::try_from(limit).unwrap_or(i64::MAX));
+        match item {
+            Some(item) => rows(&c, &sql, params![before, limit, item], read),
+            None => rows(&c, &sql, params![before, limit], read),
+        }
     }
 }

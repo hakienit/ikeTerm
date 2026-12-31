@@ -978,6 +978,14 @@ test("Bot panel: the line under an answer says what was read, from the app's wor
   await setFake(page, { botAnswer: { reply: "Chỉ tệp.", reads: [], seen: [], files: true } } as any);
   await say(panel, "nữa");
   await expect(panel.getByTestId("bot-reads").nth(1)).toHaveText("Bot có thể đã đọc tệp trong repo");
+
+  const lists = ["workflow.list", "workflow.list", "assignee.options", "audit.list", "check.results", "queue.get"];
+  const counts = [2, 2, 3, 1, 4, 0];
+  await setFake(page, { botAnswer: { reply: "Đã xem.", reads: lists.map((tool, i) => ({ tool, count: counts[i], keys: [] })), seen: [] } } as any);
+  await say(panel, "nữa");
+  await expect(panel.getByTestId("bot-reads").nth(2)).toHaveText(
+    "Bot đã đọc: 2 quy trình, 3 người nhận, 1 quyết định, kết quả kiểm tra (4 kiểm tra), hàng chờ chỗ chạy (0 mục đang chờ hoặc không chạy)",
+  );
 });
 
 test("Bot panel: in English, the line of what was read is English", async ({ page }) => {

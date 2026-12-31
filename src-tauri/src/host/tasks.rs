@@ -13,6 +13,9 @@ mod agent_defs;
 mod api;
 mod audit;
 mod bot;
+mod bot_more;
+#[cfg(test)]
+mod bot_more_tests;
 #[cfg(test)]
 pub(crate) mod bot_tests;
 mod bot_tools;

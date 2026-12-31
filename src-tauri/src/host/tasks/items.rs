@@ -96,7 +96,7 @@ fn no_viec() -> ErrorBody {
 }
 
 /// The words a check's state has in `check.unmet`, each with what the owner reads.
-const UNMET_STATES: [(&str, &str, &str); 10] = [
+pub(super) const UNMET_STATES: [(&str, &str, &str); 10] = [
     ("never", "Chưa chạy", "Not started"),
     ("waiting", "Chờ chạy", "Queued"),
     ("running", "Đang chạy", "Running"),
@@ -751,7 +751,7 @@ impl Tasks {
 
 #[cfg(test)]
 #[path = "assignee_tests.rs"]
-mod assignee_tests;
+pub(super) mod assignee_tests;
 
 #[cfg(test)]
 mod tests {

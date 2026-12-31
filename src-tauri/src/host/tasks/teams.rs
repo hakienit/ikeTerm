@@ -139,6 +139,12 @@ impl Tasks {
         Ok((teams, departments))
     }
 
+    /// For the bot's options: the id of every Đội that reads, and whether one does not.
+    pub(super) fn bot_team_ids(&self) -> Result<(Vec<String>, bool), ErrorBody> {
+        let listed = self.store.teams_read().map_err(from_store)?;
+        Ok((listed.rows.into_iter().map(|t| t.id).collect(), !listed.unreadable.is_empty()))
+    }
+
     fn team_view(&self, row: TeamRow) -> Result<Team, ErrorBody> {
         let ids: Vec<String> = row.members.iter().chain(std::iter::once(&row.lead)).cloned().collect();
         let reads = self.store.agent_reads(&ids).map_err(from_store)?;

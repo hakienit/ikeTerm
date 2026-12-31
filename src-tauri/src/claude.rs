@@ -251,7 +251,7 @@ started or ran anything.";
 
 /// The host's tools the model may ask the app to read, each with the line that tells it what the tool gives. The app offers those
 /// the host lists. No line break in a text: the command line of an npm `claude.cmd` goes through `cmd.exe`.
-pub(crate) const BOT_TOOLS: [(&str, &str); 8] = [
+pub(crate) const BOT_TOOLS: [(&str, &str); 13] = [
     ("board.list", "{status?, after?, limit?}: the Việc of the board, newest change first; status is backlog, todo, doing, review, done or cancelled"),
     ("item.get", "{id}: one Việc with its Tasks, attempts, Plans, gates and runs"),
     ("item.history", "{id, after?, limit?}: what happened to one Việc, newest first"),
@@ -260,6 +260,11 @@ pub(crate) const BOT_TOOLS: [(&str, &str); 8] = [
     ("run.nodes", "{id}: the nodes of one run's graph and their tries"),
     ("task.list", "{state?, after?, limit?}: Tasks, newest first; state is new, running, succeeded, failed or cancelled"),
     ("task.get", "{id}: one Task with its attempts"),
+    ("workflow.list", "{}: the workflows of this host, each with how many stages it has"),
+    ("assignee.options", "{}: who a Việc can be given to, each agent, Đội and way of using a workflow, with its state and whether it can be given now"),
+    ("audit.list", "{item?, after?, limit?}: the decisions recorded about Việc and Tasks, newest first"),
+    ("check.results", "{repo}: the last results of the approved checks of one repo; repo is one of the overview's repos"),
+    ("queue.get", "{}: the starts that wait for a place, those taken off the line and why, and whether automatic work is stopped"),
 ];
 
 /// The schema of one answer: with `tools`, it may ask for reads of them.

@@ -982,7 +982,7 @@ mod tests {
 
 
     /// V2-4 (AC139 a, S8): the files of the host as they are pinned for the string `"workflows"` (JSON keys and a folder name in a list), by file and count.
-    const WORKFLOWS_WORD: [(&str, usize); 5] = [("host/runtime/claude/sandbox.rs", 1), ("host/tasks/api.rs", 2), ("host/tasks/phone.rs", 1), ("host/tasks/workflows.rs", 2), ("host_proto/msg.rs", 1)];
+    const WORKFLOWS_WORD: [(&str, usize); 6] = [("host/runtime/claude/sandbox.rs", 1), ("host/tasks/api.rs", 2), ("host/tasks/bot_more.rs", 1), ("host/tasks/phone.rs", 1), ("host/tasks/workflows.rs", 2), ("host_proto/msg.rs", 1)];
 
     /// What the scan finds wrong in `files` (production text of the host and its wire crate): a read of a repo's workflow folder in any spelling.
     fn repo_workflow_findings(files: &[(String, String)]) -> Vec<String> {

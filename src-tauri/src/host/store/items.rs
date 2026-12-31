@@ -476,6 +476,16 @@ impl Store {
         pairs.iter().map(|(k, id)| ((k.clone(), id.clone()), now_of(&c, k, id).unwrap_or_else(|_| unread_now(k, id)))).collect()
     }
 
+    /// For the bot's options: the name a typed assignee is written with and whether the write takes it now, both by the write's own check.
+    /// `kind` is "agent", "team" or "use". Nothing is written.
+    pub(in crate::host) fn bot_target(&self, kind: &str, id: &str) -> Result<(Option<String>, bool), String> {
+        let Some(kind) = AssigneeKind::parse(kind) else { return Ok((None, false)) };
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let target = AssigneeRef { kind, id: id.into() };
+        let name = target_in(&c, &target, false)?.ok().flatten();
+        Ok((name, target.shape() && target_in(&c, &target, true)?.is_ok()))
+    }
+
     pub(in crate::host) fn item_get(&self, id: &str) -> Result<Option<WorkItem>, String> {
         get(&self.conn.lock().unwrap(), id)
     }

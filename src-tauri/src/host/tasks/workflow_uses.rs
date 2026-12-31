@@ -147,6 +147,13 @@ impl Tasks {
         Ok(rows.into_iter().filter(|u| !(u.folders.is_empty() && u.repo_id.is_some()) && keep(&u.folders)).map(|u| u.id).collect())
     }
 
+    /// For the bot's options: the id of every use that reads with whether its workflow is gone, and whether one does not read.
+    pub(super) fn bot_use_ids(&self) -> Result<(Vec<(String, bool)>, bool), ErrorBody> {
+        let listed = self.store.uses_read().map_err(from_store)?;
+        let gone = |w: &Option<String>| w.as_ref().is_some_and(|w| listed.gone.contains(w));
+        Ok((listed.rows.iter().map(|r| (r.id.clone(), gone(&r.workflow))).collect(), !listed.unreadable.is_empty()))
+    }
+
     pub fn workflow_use_list(&self, by: &ItemDecider) -> Result<WorkflowUsesOk, ErrorBody> {
         self.item_check(by, false)?;
         let listed = self.store.uses_read().map_err(from_store)?;

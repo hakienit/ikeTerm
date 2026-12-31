@@ -682,6 +682,13 @@ impl Tasks {
         Ok(AgentActivityOk { agents: self.store.agent_activity().map_err(from_store)? })
     }
 
+    /// For the bot's options: each definition's Role and the state it is shown in, `None` for one that cannot be read.
+    pub(super) fn bot_agents(&self, by: &ItemDecider) -> Result<Vec<(String, Option<&'static str>)>, ErrorBody> {
+        let listed = self.agent_def_list(by)?;
+        let read = listed.agents.into_iter().map(|a| (a.role, Some(a.state.as_str())));
+        Ok(read.chain(listed.unreadable.into_iter().map(|a| (a.role, None))).collect())
+    }
+
     pub fn agent_def_list(&self, by: &ItemDecider) -> Result<AgentDefsOk, ErrorBody> {
         self.item_check(by, false)?;
         let roles = self.store.wf_roles().map_err(from_store)?;

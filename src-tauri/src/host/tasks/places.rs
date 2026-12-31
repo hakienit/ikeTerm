@@ -132,6 +132,12 @@ impl Places {
         self.line.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Tests only: one entry in the line, with no pass asked.
+    #[cfg(test)]
+    pub(super) fn line_up(&self, of: Of, task: &str, asked_at: &str) {
+        self.line().push(Entry { of, task: task.into(), asked_at: asked_at.into(), asked: false, passed: false });
+    }
+
     /// Tests only: no pass runs while this is held.
     #[cfg(test)]
     pub(super) fn hold_passes(&self) -> std::sync::MutexGuard<'_, ()> {

@@ -167,7 +167,7 @@ pub(super) fn seen(out: &mut Vec<BotSeen>, kind: &str, id: Option<&str>) {
 }
 
 #[derive(Serialize)]
-struct WorkflowRow {
+pub(super) struct WorkflowRow {
     id: String,
     name: String,
     kind: &'static str,
@@ -432,7 +432,7 @@ impl Tasks {
         Ok(Units { teams, departments, uses })
     }
 
-    fn bot_workflows(&self, filter: &Filter) -> Result<Vec<WorkflowRow>, ErrorBody> {
+    pub(super) fn bot_workflows(&self, filter: &Filter) -> Result<Vec<WorkflowRow>, ErrorBody> {
         let row = |kind: &'static str| {
             move |w: WorkflowSummary| {
                 let id = id(&w.id);

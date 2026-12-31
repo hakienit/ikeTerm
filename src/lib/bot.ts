@@ -91,12 +91,25 @@ const TOOL_WORDS = new Map([
   ["run.nodes", "các bước của lần chạy quy trình"],
   ["task.list", "Lượt giao"],
   ["task.get", "chi tiết Lượt giao"],
+  ["workflow.list", "quy trình"],
+  ["assignee.options", "người nhận"],
+  ["audit.list", "quyết định"],
+  ["check.results", "kết quả kiểm tra"],
+  ["queue.get", "hàng chờ chỗ chạy"],
 ]);
 /** The tools whose words in the line under an answer say how many. */
 const COUNTED = new Map([
   ["run.list", "{count} lần chạy quy trình"],
   ["task.list", "{count} Lượt giao"],
+  ["workflow.list", "{count} quy trình"],
+  ["assignee.options", "{count} người nhận"],
+  ["audit.list", "{count} quyết định"],
+  // a check may have no result yet, and the queue also holds what was taken off it: the number is of neither results nor waits
+  ["check.results", "kết quả kiểm tra ({count} kiểm tra)"],
+  ["queue.get", "hàng chờ chỗ chạy ({count} mục đang chờ hoặc không chạy)"],
 ]);
+/** Lists the host gives whole: two reads of one are the same records. */
+const WHOLE = new Set(["workflow.list", "assignee.options", "queue.get"]);
 
 /** The line under an answer: from the names of the tools, the keys and the numbers the app returned, never from the reply. */
 export function readsLine(tr: Tr, reads: BotRead[] = [], files = false): string | null {
@@ -115,7 +128,8 @@ export function readsLine(tr: Tr, reads: BotRead[] = [], files = false): string 
     // a list of Việc can be longer than the keys that come with it
     if (r.tool === "board.list" && r.keys.length) unnamed = Math.max(unnamed, r.count - r.keys.length);
     const words = r.tool === "item.get" ? "{count} mục" : (COUNTED.get(r.tool) ?? TOOL_WORDS.get(r.tool) ?? "{count} mục");
-    counts.set(words, (counts.get(words) ?? 0) + r.count);
+    const before = counts.get(words) ?? 0;
+    counts.set(words, WHOLE.has(r.tool) ? Math.max(before, r.count) : before + r.count);
   }
   // the larger of the two, not their sum: the same Việc may be in both
   const more = Math.max(unnamed, keys.size - 10);

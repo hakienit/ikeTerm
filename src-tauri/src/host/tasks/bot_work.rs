@@ -14,7 +14,7 @@ use std::collections::HashSet;
 const EXECUTIONS: u32 = 100;
 const RUNTIMES: [&str; 3] = ["terminal", "claude", "fake"];
 const LIMIT_KINDS: [&str; 2] = ["five_hour", "limit"];
-const PLACE_REASONS: [&str; 5] = ["gone", "stopped", "cancelled", "item", "assignee"];
+pub(super) const PLACE_REASONS: [&str; 5] = ["gone", "stopped", "cancelled", "item", "assignee"];
 const NODE_STATES: [&str; 9] = ["pending", "running", "waiting", "retry", "succeeded", "failed", "defects_left", "skipped", "cancelled"];
 const NODE_REASONS: [&str; 9] = ["condition", "before", "result_gate", "gate_before", "rejected", "restarted", "push_failed", "not_pushed", "nothing_to_push"];
 const TRY_OUTCOMES: [&str; 6] = ["running", "lost", "succeeded", "failed", "cancelled", "limit_reached"];
@@ -28,13 +28,15 @@ pub(super) struct Want {
     /// The place a list goes on from.
     pub(super) after: Option<String>,
     pub(super) limit: usize,
+    /// The repo a tool was asked about, checked against the app's own strings before anything is read.
+    pub(super) repo: String,
 }
 
 /// What a tool found: its part of the answer, and whether a record was left out by scope. `None`: no such record in scope.
 pub(super) type Found = Option<(Box<dyn Body>, bool)>;
 
 /// The word of `list` that `s` is, else `unreadable`.
-fn one_of(s: &str, list: &[&'static str]) -> &'static str {
+pub(super) fn one_of(s: &str, list: &[&'static str]) -> &'static str {
     list.iter().find(|w| **w == s).copied().unwrap_or(UNREADABLE)
 }
 
@@ -85,7 +87,7 @@ fn as_written(filter: &Filter, s: &str, shape: fn(&str) -> String) -> String {
 /// The first `limit` rows that `row` makes of `found` (newest first, with one more than is looked at when more are there), each with
 /// the place of its record; the place of the last record looked at when more are there; and whether `row` left one out.
 #[allow(clippy::type_complexity)]
-fn page<C, R>(found: Vec<C>, limit: usize, place: impl Fn(&C) -> String, mut row: impl FnMut(C) -> Result<Option<R>, ErrorBody>) -> Result<(Vec<(String, R)>, Option<String>, bool), ErrorBody> {
+pub(super) fn page<C, R>(found: Vec<C>, limit: usize, place: impl Fn(&C) -> String, mut row: impl FnMut(C) -> Result<Option<R>, ErrorBody>) -> Result<(Vec<(String, R)>, Option<String>, bool), ErrorBody> {
     let total = found.len();
     let (mut rows, mut more, mut hidden) = (vec![], None, false);
     for (n, record) in found.into_iter().enumerate() {
@@ -102,7 +104,7 @@ fn page<C, R>(found: Vec<C>, limit: usize, place: impl Fn(&C) -> String, mut row
     Ok((rows, more, hidden))
 }
 
-fn list<R: Row + 'static>(name: &'static str, (rows, more, hidden): (Vec<(String, R)>, Option<String>, bool)) -> Found {
+pub(super) fn list<R: Row + 'static>(name: &'static str, (rows, more, hidden): (Vec<(String, R)>, Option<String>, bool)) -> Found {
     Some((Box::new(List { name, rows, more, cut: false }), hidden))
 }
 
@@ -568,6 +570,9 @@ impl Tasks {
             "run.nodes" => self.bot_run_nodes(want, scope),
             "task.list" => self.bot_task_list(want, scope),
             "task.get" => self.bot_task_get(want, scope),
+            "workflow.list" => self.bot_workflow_list(filter),
+            "audit.list" => self.bot_audit_list(want, scope),
+            "queue.get" => self.bot_queue(scope),
             _ => Ok(None),
         }
     }

@@ -229,6 +229,24 @@ eq(
   ["2"],
   "more keys than are shown",
 );
+eq(
+  ["workflow.list", "assignee.options", "audit.list", "check.results", "queue.get"].map((t) => one(t, 0)),
+  ["0 quy trình", "0 người nhận", "0 quyết định", "kết quả kiểm tra (0 kiểm tra)", "hàng chờ chỗ chạy (0 mục đang chờ hoặc không chạy)"].map(
+    (w) => `Bot đã đọc: ${w}`,
+  ),
+  "words of the other tools, with nothing to give",
+);
+const twice = (tool: string) =>
+  readsLine(
+    vi,
+    [3, 4].map((count) => ({ tool, count, keys: [] })),
+  );
+eq(
+  [twice("workflow.list"), twice("queue.get"), twice("audit.list")],
+  ["4 quy trình", "hàng chờ chỗ chạy (4 mục đang chờ hoặc không chạy)", "7 quyết định"].map((w) => `Bot đã đọc: ${w}`),
+  "a whole list read twice is not counted twice, two pages are",
+);
+eq(toolReadLine(vi, { tool: "queue.get", outcome: "ok", count: 0 }), "Bot đọc hàng chờ chỗ chạy · được · 0 mục", "an empty queue in the log");
 eq([readsLine(vi), readsLine(vi, []), readsLine(vi, [], true)], [null, null, "Bot có thể đã đọc tệp trong repo"], "nothing read");
 eq(toolReadLine(vi, { tool: "run.list", outcome: "ok", count: 3 }), "Bot đọc lần chạy quy trình · được · 3 mục", "the same words in the log");
 eq(
@@ -244,7 +262,21 @@ eq(toolReadLine(inEnglish, { tool: "overview", outcome: "ok", count: 1 }), "The 
 eq(toolReadLine(vi, { tool: "overview", outcome: "ok", count: 46 }), "Bot đọc tổng quan · được · 46 mục", "a read in the log");
 eq(toolReadLine(vi, { tool: "unknown", outcome: "invalid", count: 0 }), "Bot đọc công cụ khác · yêu cầu không hợp lệ", "a refused read");
 eq(toolReadLine(vi, { tool: "overview", outcome: "new" }), "Bot đọc tổng quan · kết quả khác", "an outcome not known here");
-for (const tool of ["board.list", "item.get", "item.history", "run.list", "run.get", "run.nodes", "task.list", "task.get"]) {
+for (const tool of [
+  "board.list",
+  "item.get",
+  "item.history",
+  "run.list",
+  "run.get",
+  "run.nodes",
+  "task.list",
+  "task.get",
+  "workflow.list",
+  "assignee.options",
+  "audit.list",
+  "check.results",
+  "queue.get",
+]) {
   const words = [readsLine(inEnglish, [{ tool, count: 2, keys: ["APP-1"] }]), toolReadLine(inEnglish, { tool, outcome: "ok", count: 2 })].join();
   if (/[À-ỹ]/.test(words)) throw new Error(`not English: ${words}`);
 }

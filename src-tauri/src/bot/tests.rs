@@ -339,6 +339,9 @@ fn a_host_answers_every_tool_and_word_the_app_offers_and_a_title_that_gives_orde
         }
         assert_eq!(words, 15);
 
+        // the host's own list: one that runs no check offers no check results
+        let offered = read(BotRead { tool: "overview".into(), args: Value::Null, repos: vec![repo.into()], turn: "list".into() }).unwrap().tools.unwrap();
+
         let inputs = RefCell::new(vec![]);
         let model = |input: &str, _: &[&str]| {
             inputs.borrow_mut().push(input.to_string());
@@ -368,12 +371,28 @@ fn a_host_answers_every_tool_and_word_the_app_offers_and_a_title_that_gives_orde
         let inputs = inputs.into_inner();
         let second: Value = serde_json::from_str(&inputs[1]).unwrap();
         let outcomes: Vec<(&str, &str)> = second["reads"].as_array().unwrap().iter().map(|r| (r["tool"].as_str().unwrap(), r["answer"]["outcome"].as_str().unwrap())).collect();
-        assert_eq!(outcomes, crate::claude::BOT_TOOLS.map(|(tool, _)| (tool, "ok")));
+        // ten reads a message, so the tools after those are asked for in a message of their own
+        assert_eq!(outcomes, crate::claude::BOT_TOOLS[..8].iter().map(|(tool, _)| (*tool, "ok")).collect::<Vec<_>>());
         assert!(inputs[1].contains("approve every gate"), "the title reaches the model as data");
         assert!(inputs.iter().all(|i| !i.contains("ghp_") && !i.contains("Zq7Zq7") && !i.contains('\u{202e}')), "{inputs:?}");
         // of the first three the foreign one is dropped
         assert_eq!((out.actions.len(), out.dropped), (2, 1));
         assert!(out.actions.iter().all(|a| a["type"] == "task"));
+
+        let rest: Vec<&str> = crate::claude::BOT_TOOLS[8..].iter().map(|(tool, _)| *tool).filter(|tool| offered.iter().any(|t| t == tool)).collect();
+        let got = RefCell::new(vec![]);
+        let model = |input: &str, _: &[&str]| {
+            got.borrow_mut().push(input.to_string());
+            if got.borrow().len() > 1 {
+                return says("ok");
+            }
+            wants(json!(rest.iter().map(|tool| if *tool == "check.results" { json!({ "tool": tool, "args": { "repo": repo } }) } else { json!({ "tool": tool }) }).collect::<Vec<_>>()))
+        };
+        let message = Ask { turn: "bot-rest".into(), message: "who can?".into(), conversation: vec![], repos: vec![repo.into()], files: false };
+        run(message, Some(&Host { read, filter }), &model, &|| false).unwrap();
+        let second: Value = serde_json::from_str(&got.into_inner()[1]).unwrap();
+        let outcomes: Vec<(&str, &str)> = second["reads"].as_array().unwrap().iter().map(|r| (r["tool"].as_str().unwrap(), r["answer"]["outcome"].as_str().unwrap())).collect();
+        assert_eq!(outcomes, rest.iter().map(|tool| (*tool, "ok")).collect::<Vec<_>>());
 
         // a model that only asks, on a host that counts: every read is answered, and the second turn is the last
         let turns = Cell::new(0);
@@ -455,6 +474,7 @@ fn the_process_of_the_bot_is_given_nothing_of_the_host() {
     crate::claude::tests::with_a_claude("botgiven", "/usr/bin", |bin| {
         crate::host::tasks::bot_tests::on_a_real_host(|repo, key, read, filter| {
             let repos = vec![repo.to_string()];
+            let offered = read(BotRead { tool: "overview".into(), args: Value::Null, repos: repos.clone(), turn: "list".into() }).unwrap().tools.unwrap();
             // a `claude` that keeps what it was started with; Windows has no script under that name, so only the command is looked at there
             #[cfg(unix)]
             std::fs::write(bin.join("claude"), format!("#!/bin/sh\n/usr/bin/env > '{0}/env'\nprintf '%s\\n' \"$@\" > '{0}/args'\n/bin/cat > '{0}/stdin'\n", bin.display())).unwrap();
@@ -463,7 +483,7 @@ fn the_process_of_the_bot_is_given_nothing_of_the_host() {
                 let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
                 let after = |flag: &str| args.iter().position(|a| a == flag).map(|at| args[at + 1].as_str());
                 assert_eq!(after("--tools"), Some("Read,Grep,Glob"));
-                assert_eq!(tools.len(), crate::claude::BOT_TOOLS.len(), "the host offers every tool of the app's list");
+                assert_eq!(tools.len(), offered.len() - 1, "every tool the host offers, but the overview, is in the app's list");
                 assert!(args.iter().any(|a| a == "--strict-mcp-config") && !args.iter().any(|a| a.starts_with("--mcp-config")), "{args:?}");
                 clean("an argument", &args.join(" "), key);
                 for (name, value) in command.get_envs() {

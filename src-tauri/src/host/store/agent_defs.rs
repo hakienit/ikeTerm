@@ -323,12 +323,7 @@ impl Store {
             // `agent_id` sits after `result`: its value is loaded only for the few rows that have not ended
             let going = rows(&c, GOING, [], |r| {
                 let observed: String = r.get(5)?;
-                let state = match (observed.as_str(), r.get::<_, Option<String>>(6)?.as_deref()) {
-                    ("starting", _) => AgentNowWord::Starting,
-                    ("running", Some("waiting")) => AgentNowWord::Waiting,
-                    ("running", _) => AgentNowWord::Running,
-                    _ => AgentNowWord::Unreadable,
-                };
+                let state = now_word(&observed, r.get::<_, Option<String>>(6)?.as_deref());
                 Ok((r.get::<_, String>(0)?, AgentGoing { execution: r.get(1)?, task: r.get(2)?, run: r.get(3)?, started_at: r.get(4)?, state }))
             })?;
             let ended = rows(&c, ENDED, [LAST_ROWS], |r| {
@@ -369,18 +364,28 @@ impl Store {
 }
 
 /// The lần chạy of an agent that have not ended, oldest first. "Not ended" and not "starting or running", so an unknown word is seen.
-const GOING: &str = "SELECT e.agent_id, e.id, e.task_id, t.run_id, e.started_at, e.observed, e.run_phase FROM executions e LEFT JOIN tasks t ON t.id = e.task_id \
+pub(super) const GOING: &str = "SELECT e.agent_id, e.id, e.task_id, t.run_id, e.started_at, e.observed, e.run_phase FROM executions e LEFT JOIN tasks t ON t.id = e.task_id \
     WHERE e.observed NOT IN ('exited', 'lost') AND e.agent_id IS NOT NULL ORDER BY e.started_at, e.rowid";
 
 /// The ended lần chạy of agents among the newest `?1` of the host, with or without an agent. There is no index on `agent_id`, and it sits after the
 /// result text, so a search of all history would walk every result.
-const ENDED: &str = "SELECT agent_id, rowid, ended_at, observed, outcome FROM executions WHERE rowid IN (SELECT rowid FROM executions ORDER BY rowid DESC LIMIT ?1) \
+pub(super) const ENDED: &str = "SELECT agent_id, rowid, ended_at, observed, outcome, task_id FROM executions WHERE rowid IN (SELECT rowid FROM executions ORDER BY rowid DESC LIMIT ?1) \
     AND observed IN ('exited', 'lost') AND agent_id IS NOT NULL AND ended_at IS NOT NULL";
 
 /// How far back an agent's last result is looked for.
-const LAST_ROWS: u32 = 500;
+pub(super) const LAST_ROWS: u32 = 500;
 
-fn rows<T>(c: &Connection, sql: &str, params: impl rusqlite::Params, read: impl FnMut(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>, String> {
+/// What a lần chạy that has not ended is doing.
+pub(in crate::host) fn now_word(observed: &str, phase: Option<&str>) -> AgentNowWord {
+    match (observed, phase) {
+        ("starting", _) => AgentNowWord::Starting,
+        ("running", Some("waiting")) => AgentNowWord::Waiting,
+        ("running", _) => AgentNowWord::Running,
+        _ => AgentNowWord::Unreadable,
+    }
+}
+
+pub(super) fn rows<T>(c: &Connection, sql: &str, params: impl rusqlite::Params, read: impl FnMut(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>, String> {
     let mut st = c.prepare(sql).map_err(db_err)?;
     let rows = st.query_map(params, read).map_err(db_err)?;
     rows.collect::<Result<_, _>>().map_err(db_err)

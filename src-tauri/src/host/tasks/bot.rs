@@ -14,7 +14,9 @@ use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// The tools this host offers. `overview` is the app's own: the model cannot name it.
-const TOOLS: [&str; 9] = ["overview", "board.list", "item.get", "item.history", "run.list", "run.get", "run.nodes", "task.list", "task.get"];
+const TOOLS: [&str; 14] = ["overview", "board.list", "item.get", "item.history", "run.list", "run.get", "run.nodes", "task.list", "task.get", "workflow.list", "assignee.options", "audit.list", "check.results", "queue.get"];
+/// The tool offered only by a host that runs checks.
+const CHECKS_TOOL: &str = "check.results";
 /// The most records of one page of a list.
 const PAGE_MAX: u64 = 50;
 /// The longest answer to the model, as it is written.
@@ -121,15 +123,22 @@ fn wanted(tool: &str, args: &Value) -> Option<(Want, Option<String>, String)> {
         "run.list" | "task.list" => &["state", "after", "limit"],
         "item.history" => &["id", "after", "limit"],
         "item.get" | "run.get" | "run.nodes" | "task.get" => &["id"],
+        "audit.list" => &["item", "after", "limit"],
+        CHECKS_TOOL => &["repo"],
         _ => &[],
     };
     let given = [("id", a.id.is_some()), ("status", a.status.is_some()), ("state", a.state.is_some()), ("after", a.after.is_some()), ("limit", a.limit.is_some()), ("item", a.item.is_some()), ("repo", a.repo.is_some())];
     if given.iter().any(|(key, there)| *there && !takes.contains(key)) {
         return None;
     }
-    let id = match a.id {
+    let id = match a.id.or(a.item) {
         Some(id) if is_id(&id) => id,
         None if !takes.contains(&"id") => String::new(),
+        _ => return None,
+    };
+    let repo = match a.repo {
+        Some(repo) if !repo.is_empty() && repo.len() <= PATH_MAX => repo,
+        None if !takes.contains(&"repo") => String::new(),
         _ => return None,
     };
     let state = match (tool, a.status.as_deref().or(a.state.as_deref())) {
@@ -144,7 +153,7 @@ fn wanted(tool: &str, args: &Value) -> Option<(Want, Option<String>, String)> {
         _ => return None,
     };
     let of = format!("{id}/{}", state.unwrap_or_default());
-    Some((Want { id, state, after: None, limit: limit as usize }, a.after, of))
+    Some((Want { id, state, after: None, limit: limit as usize, repo }, a.after, of))
 }
 
 #[derive(Serialize)]
@@ -214,22 +223,29 @@ impl Tasks {
         if a.repos.len() > REPOS_MAX || a.repos.iter().any(|r| r.len() > PATH_MAX) || !is_id(&a.turn) {
             return Err(invalid());
         }
+        // a host that runs no check has no check results: there the name is as unknown as any
+        let off = self.checks_off();
         // a word of the model's is never kept: what is not on the list is `unknown`, in the answer and in the log
-        let tool = TOOLS.into_iter().find(|t| *t == a.tool).unwrap_or("unknown");
-        let out = self.bot_answer(a, tool);
+        let tool = TOOLS.into_iter().find(|t| *t == a.tool && !(off && *t == CHECKS_TOOL)).unwrap_or("unknown");
+        let out = self.bot_answer(a, tool, by);
         // an id is kept of a read that was answered, else the fixed word
-        let asked = a.args.get("id").filter(|v| !v.is_null()).map(|v| v.as_str().filter(|s| out.outcome == "ok" && is_id(s)).unwrap_or("invalid"));
+        let given = ["id", "item"].into_iter().find_map(|key| a.args.get(key).filter(|v| !v.is_null()));
+        let asked = given.map(|v| v.as_str().filter(|s| out.outcome == "ok" && is_id(s)).unwrap_or("invalid"));
         // an `ok` answer is given only with its line in the log
         let line = json!({ "tool": tool, "id": asked, "outcome": out.outcome, "count": out.count, "bytes": out.bytes, "turn": a.turn });
         let written = self.log.append(None, "agent.tool_read", line).is_ok();
-        Ok(if written || out.outcome != "ok" { out } else { refused(tool, "unavailable") })
+        let mut out = if written || out.outcome != "ok" { out } else { refused(tool, "unavailable") };
+        if off && let Some(tools) = &mut out.tools {
+            tools.retain(|t| t != CHECKS_TOOL);
+        }
+        Ok(out)
     }
 
     fn reads(&self) -> std::sync::MutexGuard<'_, Reads> {
         self.bot.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn bot_answer(&self, a: &BotRead, tool: &'static str) -> BotReadOk {
+    fn bot_answer(&self, a: &BotRead, tool: &'static str, by: &ItemDecider) -> BotReadOk {
         if !self.reads().take(&a.turn, tool == TOOLS[0], Instant::now()) {
             return refused(tool, "limit");
         }
@@ -239,7 +255,7 @@ impl Tasks {
             want.after = Some(place);
         }
         let Some(filter) = self.filter_out() else { return refused(tool, "unread") };
-        match self.bot_found(tool, &want, &a.repos, &filter) {
+        match self.bot_found(tool, &want, &a.repos, &filter, by) {
             Ok(Some((body, hidden))) => fit(tool, body, hidden, |place| self.reads().cursor(&a.turn, tool, &of, place)),
             Ok(None) => refused(tool, "not_found"),
             // a record that went away between two reads is as good as one that was never there
@@ -248,10 +264,13 @@ impl Tasks {
         }
     }
 
-    fn bot_found(&self, tool: &str, want: &Want, repos: &[String], filter: &Filter) -> Result<Found, ErrorBody> {
+    fn bot_found(&self, tool: &str, want: &Want, repos: &[String], filter: &Filter, by: &ItemDecider) -> Result<Found, ErrorBody> {
         let mut scope = Scope::new(repos);
-        if tool != TOOLS[0] {
-            return self.bot_work(tool, want, &mut scope, filter);
+        match tool {
+            CHECKS_TOOL => return self.bot_check_results(&want.repo, repos, &mut scope, filter, by),
+            "assignee.options" => return self.bot_options(&mut scope, filter, by),
+            t if t != TOOLS[0] => return self.bot_work(tool, want, &mut scope, filter),
+            _ => {}
         }
         let (overview, hidden) = self.bot_overview(repos, &mut scope, filter)?;
         Ok(Some((Box::new(overview), hidden)))

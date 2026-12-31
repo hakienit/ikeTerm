@@ -5,7 +5,7 @@ use crate::host::audit::{self as au, Head, KeyState, NewRow, Signer, Verdict, CH
 use crate::host_proto::audit::AuditStatus;
 use rusqlite::Transaction;
 
-const COLUMNS: &str = "num, id, at, host_uid, kind, actor, decider_id, target_kind, target_id, item_id, task_id, execution_id, from_state, to_state, rev_before, rev_after, \
+pub(super) const COLUMNS: &str = "num, id, at, host_uid, kind, actor, decider_id, target_kind, target_id, item_id, task_id, execution_id, from_state, to_state, rev_before, rev_after, \
     outcome, keyed, key_id, cp_first, cp_last, cp_count, cp_link, prev, link";
 
 /// What a text column that holds anything else (a blob, a number, bytes that are no UTF-8) reads as: a value no row was ever written with, so the row
@@ -34,7 +34,7 @@ fn oint(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Option<i64>> {
     })
 }
 
-fn read(r: &rusqlite::Row) -> rusqlite::Result<au::Row> {
+pub(super) fn read(r: &rusqlite::Row) -> rusqlite::Result<au::Row> {
     // `keyed` is 0 or 1; anything else reads as unchained with a key id no row has, which is `broken` (the table's CHECK is what keeps it so)
     let (keyed, wrong) = match oint(r, 17)? {
         Some(1) => (true, false),

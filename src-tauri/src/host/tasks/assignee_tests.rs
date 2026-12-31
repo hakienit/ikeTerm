@@ -1651,3 +1651,55 @@ fn a_name_with_a_hidden_format_character_is_a_name_that_cannot_be_read() {
         assert_eq!(again.assignee, texts[i], "a kept target keeps its text");
     }
 }
+
+// ----- what the tests of the bot's read are made of: only the files of these records name them -----
+
+pub(in crate::host::tasks) fn made_agent(t: &Tasks, by: &ItemDecider, id: &str) {
+    t.role_save(&Role { id: id.into(), name: format!("shown-agent {id}"), instruction: "INSTRUCTION-CANARY".into(), ..Default::default() }).unwrap();
+    let limits = AgentLimits {
+        runtime: "fake".into(),
+        ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec!["Bash".into()] },
+        budget: AgentBudget { max_seconds: Some(600), ..Default::default() },
+    };
+    let notes = AgentNotes { system_prompt: "SYSTEM-CANARY".into(), memory: "MEMORY-CANARY".into(), ..Default::default() };
+    let made = t.agent_def_save(&AgentDefSave { role: id.into(), version: 0, limits, notes }, by).unwrap();
+    t.agent_def_move(&AgentDefMove { role: id.into(), version: made.version, to: AgentState::Available }, by).unwrap();
+}
+
+/// An Đội of the agent `dev`.
+pub(in crate::host::tasks) fn made_team(t: &Tasks, by: &ItemDecider, name: &str, repos: &[&str]) -> String {
+    let a = TeamSave { id: String::new(), version: 0, name: name.into(), description: "TEAM-CANARY".into(), lead: "dev".into(), members: vec!["dev".into()], repos: repos.iter().map(|s| s.to_string()).collect(), department: None };
+    t.team_save(&a, by).unwrap().id
+}
+
+pub(in crate::host::tasks) fn made_department(t: &Tasks, by: &ItemDecider, name: &str) -> String {
+    t.department_save(&DepartmentSave { id: String::new(), version: 0, name: name.into(), description: "DEPT-CANARY".into(), lead: "dev".into(), repos: vec![] }, by).unwrap().id
+}
+
+pub(in crate::host::tasks) fn made_use(t: &Tasks, by: &ItemDecider, department: &str, folders: &[&str]) -> String {
+    let a = WorkflowUseSave { department: department.into(), workflow: Some("wf-ship".into()), folders: folders.iter().map(|f| f.to_string()).collect(), ..Default::default() };
+    t.workflow_use_save(&a, by).unwrap().id
+}
+
+/// A use of a workflow file of a repo, which names the repo by its id.
+pub(in crate::host::tasks) fn made_own_file_use(t: &Tasks, by: &ItemDecider, department: &str, repo_id: &str, file: &str) -> String {
+    let a = WorkflowUseSave { department: department.into(), repo_id: Some(repo_id.into()), file_name: Some(file.into()), ..Default::default() };
+    t.workflow_use_save(&a, by).unwrap().id
+}
+
+/// Takes the Đội or the use `id` out of the store.
+pub(in crate::host::tasks) fn drop_unit(t: &Tasks, id: &str) {
+    let c = t.store.conn_for_tests();
+    let gone = c.execute("DELETE FROM teams WHERE id = ?1", [id]).unwrap() + c.execute("DELETE FROM workflow_uses WHERE id = ?1", [id]).unwrap();
+    assert_eq!(gone, 1, "{id}");
+}
+
+/// Makes the stored list of repos of the Đội `id` one that cannot be read.
+pub(in crate::host::tasks) fn spoil_team(t: &Tasks, id: &str) {
+    assert_eq!(t.store.conn_for_tests().execute("UPDATE teams SET repos = 'not json' WHERE id = ?1", [id]).unwrap(), 1);
+}
+
+/// Makes the stored state of the agent `id` a word the host does not know.
+pub(in crate::host::tasks) fn spoil_agent(t: &Tasks, id: &str) {
+    assert_eq!(t.store.conn_for_tests().execute("UPDATE agent_defs SET state = 'zz' WHERE role_id = ?1", [id]).unwrap(), 1);
+}
