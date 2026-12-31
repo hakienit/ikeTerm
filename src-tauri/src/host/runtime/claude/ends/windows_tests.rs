@@ -92,10 +92,7 @@ fn helper() {
 
 /// Starts a run as `ends::start` does.
 fn run(cmd: Command, track: bool) -> (Child, Followed) {
-    let mut followed = Followed::before(track);
-    let child = spawn(cmd).unwrap();
-    followed.started(child.id());
-    (child, followed)
+    super::super::own::start(cmd, track).unwrap()
 }
 
 /// A process by its number, held so that the number stays its own.

@@ -1129,6 +1129,9 @@ fn drop_go(go: &Option<PathBuf>) {
 }
 
 mod ends;
+pub(crate) use ends::reap_run;
+/// The word of a command line that runs the process a followed run is held by (Linux).
+pub(crate) const REAP_RUN: &str = "--reap-run";
 pub mod interactive;
 pub mod agentfile;
 pub mod envallow;

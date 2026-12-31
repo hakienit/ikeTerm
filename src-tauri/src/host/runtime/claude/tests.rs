@@ -949,7 +949,7 @@ mod process {
     }
 
     /// Only a followed run that failed has what it started ended, and only for it does `gone` answer.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_followed_run_that_failed_ends_what_it_started() {
         let d = dir("followed");
@@ -990,7 +990,12 @@ mod process {
                 std::thread::sleep(Duration::from_millis(100));
                 said = registry.gone("claude", name);
             }
-            // what a failed followed run started is ended before the end of the run is said; anything else is left as before
+            // on Linux the reaper ends it after the end of the run is said
+            #[cfg(target_os = "linux")]
+            while failed && track && there(&left) && asked.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // what a failed followed run started is ended (on macOS before the end of the run is said); anything else is left as before
             assert_eq!(there(&left), !(failed && track), "{name}");
             if failed && track && checked {
                 // another program's orphan may block on this machine; not sure would be wrong

@@ -86,6 +86,8 @@ pub(crate) fn host_data_dir(args: &[String], home: Option<std::ffi::OsString>, u
 pub fn host_cli(args: Vec<String>) -> i32 {
     let dir = || host_data_dir(&args, std::env::var_os("HOME"), std::env::var_os("USERPROFILE"));
     match args.first().map(String::as_str) {
+        // the process a followed run is held by (Linux): before anything else is read
+        Some(host::runtime::claude::REAP_RUN) => host::runtime::claude::reap_run(args.get(1).map(String::as_str)),
         // `--host` too: `ensure_host` starts any binary as `<exe> --host --data-dir <dir>`
         Some("run" | "--host") => {
             let mut rest = args[1..].to_vec();
@@ -134,6 +136,10 @@ pub fn cli() -> Option<i32> {
 /// `cli` over the given arguments (the program's name first), so a test can ask what the app does with a command line.
 #[cfg(feature = "gui")]
 pub(crate) fn cli_with(args: &[String]) -> Option<i32> {
+    // the process a followed run is held by (Linux): before anything else is read
+    if args.get(1).map(String::as_str) == Some(host::runtime::claude::REAP_RUN) {
+        return Some(host::runtime::claude::reap_run(args.get(2).map(String::as_str)));
+    }
     if args.get(1).map(String::as_str) == Some("--host") {
         forget_hook_env();
         return Some(host::run_cli(&args[2..], true));
@@ -646,5 +652,21 @@ mod dependency_tests {
         let two = serde_json::json!({ RAW: one }).to_string();
         assert!(serde_json::from_str::<serde_json::Value>(&one).is_ok());
         assert!(serde_json::from_str::<serde_json::Value>(&two).is_err());
+    }
+}
+
+#[cfg(test)]
+mod reap_word_tests {
+    use super::*;
+
+    #[test]
+    fn both_command_lines_take_the_word_and_refuse_it_from_anyone() {
+        let word = host::runtime::claude::REAP_RUN.to_string();
+        assert_eq!(host_cli(vec![word.clone(), "999999".into()]), 2);
+        #[cfg(feature = "gui")]
+        for rest in [vec![], vec!["x".to_string()], vec!["999999".to_string()]] {
+            let args = [vec!["ikeTerm".to_string(), word.clone()], rest].concat();
+            assert_eq!(cli_with(&args), Some(2), "the app starts no window for it");
+        }
     }
 }

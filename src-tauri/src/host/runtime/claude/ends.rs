@@ -17,7 +17,7 @@ mod windows;
 use windows as system;
 
 /// What a start check answers; `None` when it is not there within `limit`.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn within(limit: std::time::Duration, check: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
     let (say, heard) = std::sync::mpsc::channel();
     let started = std::thread::Builder::new().name("ends-check".into()).spawn(move || {
@@ -84,10 +84,23 @@ pub(super) struct Agent {
     followed: system::Followed,
 }
 
-/// Starts the program of `cmd` as this system does for a headless run: followed with `track`, else as it is.
+/// Starts the program of `cmd` as this system does for a headless run: followed with `track`, else as it is. `cmd` is taken to have
+/// all three streams as pipes and its own variables as the whole environment (`env_clear`): neither can be read back from a `Command`,
+/// and a system that starts the program through another process gives it just that.
 pub(super) fn start(cmd: Command, track: bool) -> std::io::Result<Agent> {
     let (run, followed) = system::start(cmd, track)?;
     Ok(Agent { run, track, followed })
+}
+
+/// The whole work of the word `--reap-run`, as the code to exit with. Only Linux starts it; elsewhere it is refused.
+#[cfg(target_os = "linux")]
+pub(crate) fn reap_run(word: Option<&str>) -> i32 {
+    system::reap_run(word)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn reap_run(_word: Option<&str>) -> i32 {
+    2
 }
 
 /// `RuntimeAdapter::confirms_ends` of Claude.
