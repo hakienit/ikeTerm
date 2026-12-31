@@ -135,7 +135,7 @@ pub struct Task {
     /// Quy trình.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_root: bool,
-    /// Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`. Set by the
+    /// Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<device id>`, `extension:<id>` or `plan:<id>`. Set by the
     /// host, never by a client; none for a Task from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_by: Option<String>,
@@ -191,7 +191,7 @@ pub struct Gate {
     pub execution: Option<String>,
     pub created_at: String,
     pub decided_at: Option<String>,
-    /// Who decided: `desktop`, `phone:<name>`, or `host` for a gate its run left pending.
+    /// Who decided: `desktop`, `phone:<device id>`, or `host` for a gate its run left pending.
     pub decided_by: Option<String>,
     /// For `stage`: the run, the stage it ends, and the label the workflow gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

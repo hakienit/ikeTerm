@@ -37,6 +37,9 @@ import {
 import { canGive, runLeftOpen } from "@/lib/viecGive";
 import { createPoller, createRereads, pollEvents } from "@/lib/viecPoll";
 import { LOCAL_HOST } from "@/lib/workflows";
+import { decidedText } from "@/components/HostTasksView";
+import { auditDevice, deviceOf, eventDevices, phoneWords, type Phones } from "@/lib/phoneDecider";
+import { usePhones } from "@/lib/usePhones";
 
 const when = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString() : "—");
 
@@ -55,14 +58,14 @@ function Region({ name, cut, children }: { name: string; cut?: ReactNode; childr
 
 // ---- audit rows ----
 
-function AuditRows({ rows }: { rows: AuditEntry[] }) {
+function AuditRows({ rows, phones }: { rows: AuditEntry[]; phones: Phones }) {
   return (
     <ul className="grid gap-1">
       {rows.map((r) => (
         <li key={r.num} className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
           <span className="font-mono text-muted-foreground">#{r.num}</span>
           <span className="break-all font-medium">{r.kind}</span>
-          <span className="break-all">{r.actor}</span>
+          <span className="break-all">{r.actor === "phone" ? phoneWords(tr, auditDevice(r) ?? "", phones) : r.actor}</span>
           <span className="text-muted-foreground">{when(r.at)}</span>
           {(r.from || r.to) && (
             <span className="break-all text-muted-foreground">
@@ -80,6 +83,7 @@ function BeforeLink({ id }: { id: string }) {
   const [state, setState] = useState<{ rows: AuditEntry[]; next: number | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const phones = usePhones(LOCAL_HOST, (state?.rows ?? []).map(auditDevice));
   async function read(before?: number) {
     if (busy) return;
     setBusy(true);
@@ -103,7 +107,11 @@ function BeforeLink({ id }: { id: string }) {
       </Button>
       {message && <span className="text-xs break-words text-state-error">{message}</span>}
       {state &&
-        (state.rows.length === 0 ? <span className="text-xs text-muted-foreground">{tr("Chưa có quyết định nào.")}</span> : <AuditRows rows={state.rows} />)}
+        (state.rows.length === 0 ? (
+          <span className="text-xs text-muted-foreground">{tr("Chưa có quyết định nào.")}</span>
+        ) : (
+          <AuditRows rows={state.rows} phones={phones} />
+        ))}
       {state?.next != null && (
         <Button size="xs" variant="ghost" className="w-fit" disabled={busy} onClick={() => void read(state.next!)}>
           {tr("Thêm")}
@@ -250,6 +258,11 @@ export function ViecDetail({
   const [events, setEvents] = useState<LogEvent[]>([]);
   const [older, setOlder] = useState<number | null | undefined>(undefined);
   const [evError, setEvError] = useState<string | null>(null);
+  const phones = usePhones(
+    LOCAL_HOST,
+    [...(detail?.gates ?? []).map((g) => deviceOf(g.decidedBy)), ...(audit?.rows ?? []).map(auditDevice), ...events.flatMap(eventDevices)],
+    detail,
+  );
   const flight = useRef<{ kind: "poll" | "older"; p: Promise<ItemEventsOk | null> } | null>(null);
   // the "Cũ hơn" button is off while a read is going (the ref is the guard, the state only draws the button)
   const [evBusy, setEvBusy] = useState(false);
@@ -543,11 +556,7 @@ export function ViecDetail({
                       <b>{word(GATE_WORD, g.kind)}</b>
                       <Badge variant="outline">{word(STATE_WORD, g.state)}</Badge>
                       {g.label && <span className="break-words">{g.label}</span>}
-                      {g.decidedBy && (
-                        <span className="text-muted-foreground">
-                          {tr("duyệt bởi")} {g.decidedBy}
-                        </span>
-                      )}
+                      {g.decidedBy && <span className="text-muted-foreground">{decidedText(g.decidedBy, null, phones)}</span>}
                     </span>
                     {g.push && (
                       <span className="grid gap-0.5 text-muted-foreground">
@@ -632,7 +641,7 @@ export function ViecDetail({
                   (audit.rows.length === 0 ? (
                     <span className="text-xs text-muted-foreground">{tr("Chưa có quyết định nào.")}</span>
                   ) : (
-                    <AuditRows rows={audit.rows} />
+                    <AuditRows rows={audit.rows} phones={phones} />
                   ))}
                 {audit?.next != null && (
                   <Button size="xs" variant="ghost" className="w-fit" disabled={auditBusy} onClick={() => void moreAudit()}>
@@ -658,7 +667,7 @@ export function ViecDetail({
                     <li key={e.seq} className="flex min-w-0 flex-wrap gap-x-2 text-xs">
                       <span className="font-mono text-muted-foreground">#{e.seq}</span>
                       <span className="text-muted-foreground">{when(e.ts)}</span>
-                      <span className="min-w-0 flex-1 break-words">{summary(e)}</span>
+                      <span className="min-w-0 flex-1 break-words">{summary(e, phones)}</span>
                     </li>
                   ))}
                 </ul>

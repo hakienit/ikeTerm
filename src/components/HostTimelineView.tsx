@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { PickSelect } from "@/components/PickSelect";
 import { decidedText } from "@/components/HostTasksView";
+import { eventDevices, lineWords, NO_PHONES, phoneWords, type Phones } from "@/lib/phoneDecider";
+import { usePhones } from "@/lib/usePhones";
 import { tr } from "@/lib/i18n";
 import { placeLine } from "@/lib/places";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
@@ -60,7 +62,7 @@ const NAMES = ["title", "run", "plan", "task", "monitor", "branch"];
 const STATES = ["status", "state", "at", "stepState", "observed", "outcome", "reason"];
 
 /** What a line says in a few words: what it is about (a title, else an id), its state, what a run cost; else its plain fields. */
-export function summary(e: LogEvent): string {
+export function summary(e: LogEvent, phones: Phones = NO_PHONES): string {
   const d = e.data ?? {};
   // a wait for a place reads in words: its ids of requests and Desktops are not for the eye
   const place = placeLine(tr, e.type, d);
@@ -74,12 +76,19 @@ export function summary(e: LogEvent): string {
   );
   const parts = [name, ...new Set(states)];
   // who decided the work (IKE-223): on `task.created` and `execution.started`
-  if (typeof d.decidedBy === "string") parts.push(decidedText(d.decidedBy, typeof d.origin === "string" ? d.origin : null));
+  if (typeof d.decidedBy === "string") parts.push(decidedText(d.decidedBy, typeof d.origin === "string" ? d.origin : null, phones));
+  // the phone of a line of the phone page: before the plain fields, so the four shown never cut it
+  const phone = lineWords(tr, e, phones);
+  if (phone) parts.push(phone);
   if (e.type === "execution.exited" && typeof x.costUsd === "number") parts.push(tr("{cost} · {turns} lượt", { cost: usd(x.costUsd), turns: x.turns ?? 0 }));
   if (states.length === 0) {
     // a kind with no state: its plain fields, as the host wrote them (a pid, an exit code, a count)
-    const plain = Object.entries(d).filter(([k, v]) => !NAMES.includes(k) && v !== null && typeof v !== "object");
-    parts.push(...plain.slice(0, 4).map(([k, v]) => `${k} ${v}`));
+    // who decided is said above; a phone in any other field is said in the same words, never by its id
+    const plain = Object.entries(d).filter(
+      ([k, v]) => !NAMES.includes(k) && k !== "decidedBy" && !(phone && (k === "device" || k === "name")) && v !== null && typeof v !== "object",
+    );
+    const said = (v: unknown) => (typeof v === "string" && v.startsWith("phone:") ? phoneWords(tr, v.slice(6), phones) : v);
+    parts.push(...plain.slice(0, 4).map(([k, v]) => `${k} ${said(v)}`));
   }
   return parts.filter(Boolean).join(" · ");
 }
@@ -104,6 +113,7 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
   const [more, setMore] = useState(true);
   const [old, setOld] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const phones = usePhones(hostId, (events ?? []).flatMap(eventDevices));
   // what the newest call was for: an answer to an older one is dropped
   const want = useRef("");
   const newest = useRef(0);
@@ -269,7 +279,7 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
                   <Badge variant={e.type.endsWith("failed") || e.type.endsWith("lost") ? "error" : "outline"} className="shrink-0 font-mono">
                     {e.type}
                   </Badge>
-                  <span className="min-w-0 truncate">{summary(e)}</span>
+                  <span className="min-w-0 truncate">{summary(e, phones)}</span>
                 </div>
               </li>
             );

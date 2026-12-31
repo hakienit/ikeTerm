@@ -30,7 +30,7 @@ The owner, away from the Desktop, opens the paired phone page, sees the Việc t
 2. Then, under one mutex (`:401`): the home-network refusal (403 `lan`), no PIN set (403 `no_pin`), locked at 5 wrong tries (423 `locked`) (`phone_web_cannot_decide`, `:366-376`); then the PIN compare, a wrong PIN counts for every phone and every kind together (403 `wrong_pin` with `left`, and 423 on the fifth), a right PIN sets the count back to 0 (`:409-423`). This is the order of `p7-phone-web-spec.md:171-177`.
 3. Only then the kind: 404 `not_found`, 409 `decided`, 409 `profile_changed`, 403 `app_only` (`:425-457`).
 4. It answers `200 {message, state}` and logs `phone.web_decided` {device, kind, id, approve} (`:459-460`).
-5. **`by` is `phone:{name}`** (`:424`): the device's **name**, which the host does not keep unique (`phone_device_add` is a plain insert, `store.rs:1882-1886`; the name is 1 to 60 characters, `:595`). A gate decided by a phone stores `phone:Pixel` (test at `:1025`).
+5. **`by` is `phone:{name}`** (`:424`): the device's **name**, which the host does not keep unique (`phone_device_add` is a plain insert, `store.rs:1882-1886`; the name is 1 to 60 characters, `:595`). A gate decided by a phone stores `phone:Pixel` (test at `:1025`). Changed 2026-12-31 (IKE-317): a gate and a proposal record `phone:<device id>` too, and the name stands in the `phone.web_decided` line.
 
 ### 2.3 What V1-1 left for the phone
 
@@ -218,7 +218,7 @@ V1-7's phone action (parent `:87`, order `:97`, `:99`) is a PIN-confirmed action
 - Creating, importing or giving a Việc from the phone; a second PIN, a biometric or a per-device PIN; a per-device or a per-Việc rate limit (the PIN lock is the limit); a new "Cho duyệt qua mạng nội bộ"-style switch for Việc (D2).
 - Changing the PIN rules, the lock count, the pairing, the revoke, or what a phone may do with gates and proposals (`v1-work-item-spec.md:85`: "May not change: gates and proposals on the page; the PIN rules").
 - Making a device name unique (the name is not an id here; the id is used).
-- The gate and proposal path still records `by = phone:{name}` (`phone_web.rs:424`). Changing it is outside this step (the parent's "may not change: gates and proposals on the page"); the EM filed IKE-317 (security review N7). As built, gates still record `phone:{name}` (`phone_web.rs:507`).
+- The gate and proposal path still records `by = phone:{name}` (`phone_web.rs:424`). Changing it is outside this step (the parent's "may not change: gates and proposals on the page"); the EM filed IKE-317 (security review N7). As built, gates still recorded `phone:{name}` (`phone_web.rs:507`). Changed 2026-12-31 (IKE-317): a gate and a proposal record `phone:<device id>` too, and the name stands in the `phone.web_decided` line.
 - The Desktop's close rule: D14 applies to the phone only; the Desktop keeps `item_going` (V1-1).
 
 ## 7. Defaults taken (not asked)
@@ -620,7 +620,7 @@ The key, the title and the status line are siblings in that order, all set with 
 - **Not verified:** that no existing test calls `phone_web_route` or `phone_web_decide` directly (a grep of `src-tauri/src` finds only the two production call sites, `phone_web.rs:584`, `:722`, so the `&PhoneDevice` signature touches no test); whether an existing test pins the `phone.device_paired` row's shape (N4; AC24 says existing tests pass unmodified); that `test_desktop` and `Tasks::new` are all a Việc write needs from `phone_web.rs`'s tests (the `items.rs` rig at `:539-545` needs nothing more); that `PhoneItem`, `PhoneNewest`, `PhoneClose` and `Asked` clash with nothing (a grep of `src-tauri/src` finds none of the four today); the code reviewer's 3000-Việc timing.
 - **The words** (12.6) are the architect's, since the team has no designer. They follow the app's terms (Việc, Lượt giao, Đang làm, Chờ duyệt, Chưa giao) and avoid "việc số N" (Discord) and the page's "Task" heading. The EM or PM may change them before P1 merges; Q1 matches by code and id, and only AC21's sentences would follow.
 - **R11 holds:** V1-7 waits for this merge (same `phone_web.rs`, `app.js`, `index.html`).
-- **`by = phone:{name}` stays on the gate path** (`phone_web.rs:424`). It is outside this step (the parent forbids changing gates on the page). **Open note (security N7): IKE-317**; as built, gates still record `phone:{name}` (`phone_web.rs:507`). Until then a gate decided by a phone names the device by its name, which is not unique; N4 (the name in the pairing log row) lets an owner map a name back to the devices that had it.
+- **`by = phone:{name}` stays on the gate path** (`phone_web.rs:424`). It is outside this step (the parent forbids changing gates on the page). **Open note (security N7): IKE-317**; as built, gates still record `phone:{name}` (`phone_web.rs:507`). Until then a gate decided by a phone names the device by its name, which is not unique; N4 (the name in the pairing log row) lets an owner map a name back to the devices that had it. Changed 2026-12-31 (IKE-317): a gate and a proposal record `phone:<device id>` too, and the name stands in the `phone.web_decided` line.
 
 ### 12.10 Where this section reads or changes the spec
 

@@ -746,7 +746,7 @@ pub struct RunStageSeed {
 /// Who decided that work starts, set by the host from the path a command came in by, never by a client (IKE-223).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decider {
-    /// `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`.
+    /// `desktop`, `rule:<id>`, `discord`, `phone:<device id>`, `extension:<id>` or `plan:<id>`.
     pub by: String,
     /// The queue a proposal waited in before someone approved it, if it did.
     pub origin: Option<String>,

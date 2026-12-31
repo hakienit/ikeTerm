@@ -26,6 +26,8 @@ import { executionsOf, gateLabel, taskAction } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
 import type { Plan, PlanState, StageState, TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
+import { deviceOf, NO_PHONES, phoneWords, type Phones } from "@/lib/phoneDecider";
+import { usePhones } from "@/lib/usePhones";
 import { useHasRecords } from "@/lib/useTranscript";
 import { RecordButton, RunRecord, type RecordAt } from "@/components/RunRecord";
 import { basename } from "@/lib/worktrees";
@@ -34,7 +36,7 @@ import { useReveal } from "@/lib/useReveal";
 import { cn } from "@/lib/utils";
 
 /** Who decided a Task or a run, and the queue it waited in (IKE-223), in words. Nothing recorded: a Task from before. */
-export function decidedText(by?: string | null, origin?: string | null): string {
+export function decidedText(by?: string | null, origin?: string | null, phones: Phones = NO_PHONES): string {
   if (!by) return tr("Duyệt bởi: không rõ");
   const [kind, ...rest] = by.split(":");
   const id = rest.join(":");
@@ -44,7 +46,7 @@ export function decidedText(by?: string | null, origin?: string | null): string 
       : by === "discord"
         ? tr("bạn, qua Discord")
         : kind === "phone"
-          ? tr("bạn, trên điện thoại {name}", { name: id })
+          ? phoneWords(tr, id, phones)
           : kind === "rule"
             ? tr("quy tắc của monitor {id}", { id })
             : kind === "extension"
@@ -114,6 +116,10 @@ export function HostTasksView({
   target?: { hostId: string; task?: string; gate?: string; plan?: string };
 }) {
   const w = useHostTasks(epoch);
+  const phones = usePhones(
+    w.hostId,
+    [w.detail?.task, ...(w.detail?.executions ?? [])].map((x) => deviceOf(x?.decidedBy)),
+  );
   // `aim` picks the host and the Task once; `shown` is the gate or Plan card asked for, kept until the user picks something else
   const aim = useRef(target);
   const [shown, setShown] = useState(target);
@@ -256,7 +262,7 @@ export function HostTasksView({
                       {hostName(w.hostId)} · {w.detail.task.cwd} · {when(w.detail.task.createdAt)}
                     </p>
                     <p className="text-xs text-muted-foreground" data-testid="task-decided">
-                      {decidedText(w.detail.task.decidedBy, w.detail.task.origin)}
+                      {decidedText(w.detail.task.decidedBy, w.detail.task.origin, phones)}
                     </p>
                     {wait && (
                       <p className="text-xs text-muted-foreground" data-testid="task-waiting">
@@ -316,7 +322,7 @@ export function HostTasksView({
                           <RecordButton what={tr("Lần {n}", { n: e.attempt })} id={e.id} onOpen={(el) => openRecord(w.detail!.task.id, el, e.id)} />
                         )}
                       </span>
-                      {e.decidedBy && <span className="text-muted-foreground">{decidedText(e.decidedBy)}</span>}
+                      {e.decidedBy && <span className="text-muted-foreground">{decidedText(e.decidedBy, null, phones)}</span>}
                       {e.fenced === false && (
                         <span className="text-state-waiting" data-testid={`task-exec-${e.attempt}-unfenced`}>
                           {tr("Chạy không có hàng rào")}

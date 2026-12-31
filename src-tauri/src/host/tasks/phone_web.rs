@@ -524,7 +524,8 @@ impl Tasks {
             Asked::Proposal { id, approve, body, .. } => ("proposal", id.as_str(), *approve, body),
             Asked::Gate { id, approve, body, .. } => ("gate", id.as_str(), *approve, body),
         };
-        let by = format!("phone:{}", device.name);
+        let me = Self::phone_web_me(device);
+        let by = me.by();
         let missing = || refuse(404, "not_found", "nothing waits by that id");
         let decided = |m: String| refuse(409, "decided", m);
         let (text, state) = if kind == "proposal" {
@@ -545,21 +546,21 @@ impl Tasks {
                     return Err(refuse(409, "profile_changed", "the run profile changed"));
                 }
             }
-            let text = self.phone_decide_request(&r, approve, &by, shown_rev).map_err(decided)?;
+            let text = self.phone_decide_request(&r, approve, by, shown_rev).map_err(decided)?;
             // what it ended as: made ("approved"), "rejected", or approved but not made ("failed", the text says why)
             (text, self.store.api_request(id).ok().flatten().map(|r| r.state).unwrap_or_default())
         } else {
             // what the page showed of a push gate binds the approval (IKE-273)
             let shown = |k: &str| body[k].as_str().map(str::to_owned);
             let a = GateDecide { id: id.into(), approve, head: shown("head"), stamp: shown("stamp"), text_hash: shown("textHash") };
-            match self.gate_decide_by(&a, &by) {
+            match self.gate_decide_by(&a, by) {
                 Ok(g) => (tr(if approve { "Đã duyệt gate." } else { "Đã từ chối gate." }, if approve { "Gate approved." } else { "Gate rejected." }).to_string(), g.state.as_str().to_string()),
                 Err(e) if e.code == ErrorCode::NotFound => return Err(missing()),
                 Err(e) if e.code == ErrorCode::Exists => return Err(decided(e.message)),
                 Err(e) => return Err(fail(status_of(&e), e.message)),
             }
         };
-        let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "kind": kind, "id": id, "approve": approve }));
+        let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "name": device.name, "kind": kind, "id": id, "approve": approve }));
         Ok((200, json!({ "message": text, "state": state })))
     }
 
@@ -586,6 +587,11 @@ impl Tasks {
         }
     }
 
+    /// The one decider of a phone, for every kind: the id of the device the token proved. The name was chosen by the phone and two may share it.
+    fn phone_web_me(device: &PhoneDevice) -> ItemDecider {
+        ItemDecider::phone(&device.id)
+    }
+
     /// The close of a Việc by this phone, after the body and the PIN passed. `device` is the row the token proved (`phone_device_use`); only its
     /// id is used, never its name. In order: still paired, a status that can close, the phone's own going check (D14), then the close.
     fn phone_web_close(&self, device: &PhoneDevice, id: &str, shown: ItemStatus, rev: u32) -> Result<Reply, Reply> {
@@ -604,7 +610,7 @@ impl Tasks {
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => return Err(refuse(409, "closing", tr("Đang đóng một Việc. Thử lại sau một chút.", "A Việc is being closed. Try again shortly."))),
         };
-        match self.item_close_by(id, &ItemDecider::phone(&device.id), shown, rev, None) {
+        match self.item_close_by(id, &Self::phone_web_me(device), shown, rev, None) {
             Ok(item) => Ok((200, json!({ "message": tr(format!("Đã đóng {}.", item.key), format!("{} closed.", item.key)), "state": "done" }))),
             Err(e) => Err(self.phone_web_refused(device, id, shown, e)),
         }
@@ -1183,6 +1189,11 @@ mod tests {
         (status, serde_json::from_str(&b).unwrap_or(Value::Null))
     }
 
+    /// The device behind a token.
+    fn paired(t: &Tasks, token: &str) -> PhoneDevice {
+        t.store.phone_device_use(&sha256_hex(token), false).unwrap().unwrap()
+    }
+
     /// The profile revision the overview carries now: what a page sends back with an approval.
     fn profile_rev(port: u16, token: &str) -> String {
         serde_json::from_str::<Value>(&get(port, "/v1/overview", token).1).unwrap()["profileRev"].as_str().unwrap().to_string()
@@ -1245,7 +1256,7 @@ mod tests {
         let (status, v) = ask("482913");
         assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{v}");
         let done = t.store.gate_get(&g).unwrap().unwrap();
-        assert_eq!((done.state, done.decided_by.as_deref()), (GateState::Approved, Some("phone:Pixel")));
+        assert_eq!((done.state, done.decided_by.as_deref()), (GateState::Approved, Some(format!("phone:{}", paired(&t, &token).id).as_str())));
         let (status, v) = ask("482913");
         assert_eq!((status, v["code"].as_str()), (409, Some("decided")));
         // an empty PIN takes it away
@@ -1322,7 +1333,7 @@ mod tests {
         assert_eq!(t.store.gate_get(&g.id).unwrap().unwrap().state, GateState::Pending);
         let (status, v) = decide(port, &host, &token, json!({ "kind": "gate", "id": g.id, "approve": false, "pin": "482913" }));
         assert_eq!((status, v["state"].as_str()), (200, Some("rejected")), "{v}");
-        assert_eq!(t.store.gate_get(&g.id).unwrap().unwrap().decided_by.as_deref(), Some("phone:Pixel"));
+        assert_eq!(t.store.gate_get(&g.id).unwrap().unwrap().decided_by.as_deref(), Some(format!("phone:{}", paired(&t, &token).id).as_str()));
     }
 
     /// 17.9: both cards of a proposed run say what a step that is tried again can cost, and a workflow that cannot be read is not taken
@@ -1603,6 +1614,51 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_a_task_and_a_run_are_decided_by_the_device_id_and_the_line_has_the_name() {
+        let (t, d, port) = on("deciders", json!({ "reply": "", "actions": [] }));
+        let cwd = d.to_string_lossy().into_owned();
+        t.phone_enable_host();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        // one manual stage: the run waits for the user, so nothing is launched
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let step = WorkflowStep { retry: None, id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let stage = Stage { condition: None, checks: Default::default(), id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
+        t.workflow_save(&Workflow { id: "wf-hand".into(), name: "Hand".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        // two phones of one name, and one named as the first one's id
+        let (first, second) = (pair(&t, port, "Pixel"), pair(&t, port, "Pixel"));
+        let third = pair(&t, port, &paired(&t, &first).id);
+        let host = format!("127.0.0.1:{port}");
+        let propose = |kind: &str, body: Value| t.store.phone_proposal_add(&crate::host::store::DISCORD, kind, &body, None, 20).unwrap().unwrap().id;
+        let line = |id: &str| t.log.tail(0, 1000).into_iter().find(|e| e["type"] == "phone.web_decided" && e["data"]["id"] == id).unwrap()["data"].clone();
+        let mut seen = Vec::new();
+        for token in [&first, &second, &third] {
+            let phone = paired(&t, token);
+            let by = format!("phone:{}", phone.id);
+            let approve = |kind: &str, id: &str| {
+                let (status, v) = decide(port, &host, token, json!({ "kind": kind, "id": id, "approve": true, "pin": "482913", "profileRev": profile_rev(port, token) }));
+                assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{kind}: {v}");
+                assert_eq!(line(id), json!({ "device": phone.id, "name": phone.name, "kind": kind, "id": id, "approve": true }));
+            };
+            let g = gate(&t);
+            approve("gate", &g);
+            assert_eq!(t.store.gate_get(&g).unwrap().unwrap().decided_by.as_deref(), Some(by.as_str()));
+            let task = propose("task", json!({ "title": "One", "prompt": "p", "cwd": cwd }));
+            approve("proposal", &task);
+            let made = t.store.api_request(&task).unwrap().unwrap().result.unwrap();
+            assert_eq!(t.task(&made).unwrap().decided_by.as_deref(), Some(by.as_str()));
+            let run = propose("run", json!({ "workflow": "wf-hand", "task": "t", "ticket": "", "cwd": cwd }));
+            approve("proposal", &run);
+            let made = t.store.api_request(&run).unwrap().unwrap().result.unwrap();
+            assert_eq!(t.wfrun_get(&made).unwrap().decided_by, by);
+            seen.push(by);
+        }
+        assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), 3, "{seen:?}");
+        let launched = |e: &Value| e["type"].as_str().is_some_and(|k| k.starts_with("execution."));
+        assert!(!t.log.tail(0, 1000).iter().any(launched), "nothing was launched");
+    }
+
+    #[test]
     fn a_phone_cannot_flood_the_one_claude_call() {
         let (t, _d, port) = on("flood", json!({ "reply": "ok", "actions": [] }));
         // a Claude that does not answer until told
@@ -1661,7 +1717,7 @@ mod tests {
         assert_eq!((status, v2["state"].as_str()), (200, Some("approved")), "{v2}");
         let made = t.store.api_request(&id).unwrap().unwrap();
         let task = t.task(made.result.as_deref().unwrap()).unwrap();
-        assert_eq!((task.title.as_str(), task.decided_by.as_deref(), task.origin.as_deref(), task.observed), ("From the bot", Some("phone:iPhone"), Some("phone-bot"), TaskObserved::New), "made, not run, by the phone that held the PIN");
+        assert_eq!((task.title.as_str(), task.decided_by.as_deref(), task.origin.as_deref(), task.observed), ("From the bot", Some(format!("phone:{}", paired(&t, &iphone).id).as_str()), Some("phone-bot"), TaskObserved::New), "made, not run, by the phone that held the PIN");
         // the other device decides the other one (reject needs no revision); neither may touch the first phone's own proposal from the other
         let second = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Second").unwrap().id;
         let (status, _) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": second, "approve": false, "pin": "482913" }));

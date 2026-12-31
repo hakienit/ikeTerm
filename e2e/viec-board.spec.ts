@@ -1760,3 +1760,47 @@ test("IKE-448: a press on a notice leaves an open dialog and what is typed in it
   await expect(dialog.getByLabel("Tiêu đề")).toHaveValue("Đang gõ dở một hai");
   expect(await page.evaluate(() => (window as any).__heard)).toEqual([]);
 });
+
+test("IKE-317: a decider of the phone page reads as the paired phone's name, or a removed one, never as its id", async ({ page }) => {
+  const a = card("wi-a", "doing");
+  const gate = (id: string, decidedBy: string) => ({
+    id,
+    task: "tk-1",
+    kind: "stage",
+    state: "approved",
+    execution: null,
+    createdAt: T0,
+    decidedAt: T0,
+    decidedBy,
+    run: "wr-1",
+    stage: "ship",
+  });
+  await openViec(page, {
+    phoneWeb: { devices: [{ id: "dev-0123456789ab", name: "Pixel của An", createdAt: T0 }] },
+    // the list of phones cannot be read at first
+    hostFault: { local: { phone_web_status: { error: { code: "internal", message: "no" } } } },
+    viec: {
+      cards: [a],
+      details: { "wi-a": detailOf(a, { gates: [gate("gt-1", "phone:dev-0123456789ab"), gate("gt-2", "phone:dev-ffffffffffff")] }) },
+      audit: { "wi-a": { rows: [auditRow(1, { actor: "phone", deciderId: "dev-0123456789ab" })], flag: flagOk } },
+    },
+  } as any);
+  const detail = await openDetail(page, "VIEC-A");
+  const gates = detail.getByRole("region", { name: "Gate", exact: true });
+  await expect(gates).toContainText("Duyệt bởi bạn, trên điện thoại");
+  await expect(detail).not.toContainText("dev-");
+  // read again with the detail
+  await setFake(page, { hostFault: {} });
+  await detail.getByRole("button", { name: "Tải lại chi tiết" }).click();
+  await expect(gates).toContainText("Duyệt bởi bạn, trên điện thoại Pixel của An");
+  await expect(gates).toContainText("Duyệt bởi bạn, trên điện thoại đã gỡ");
+  await expect(detail).toContainText("#1item.movedbạn, trên điện thoại Pixel của An");
+  await expect(detail).not.toContainText("dev-");
+  // ids looked up are not asked for again when the detail reads again
+  const reads = async (cmd: RegExp) => (await calls(page, cmd)).length;
+  const [listed, got] = [await reads(/^phone_web_status$/), await reads(/^host_item_detail$/)];
+  await detail.getByRole("button", { name: "Tải lại chi tiết" }).click();
+  await expect.poll(() => reads(/^host_item_detail$/)).toBeGreaterThan(got);
+  await expect(gates).toContainText("Duyệt bởi bạn, trên điện thoại Pixel của An");
+  expect(await reads(/^phone_web_status$/)).toBe(listed);
+});

@@ -120,7 +120,7 @@ Ngoài phạm vi:
 
 ### FR-RT7. Người quyết
 
-- Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
+- Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<mã thiết bị>` (bản ghi trước 2026-12-31 là tên điện thoại), `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
 - Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `gate.push_edit`, `gate.push_retry`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `wfrun.nodes`, `wfrun.node_text`, `wfrun.compare`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`, `host.load`.
 - Nhật ký ghi người quyết trong sự kiện.

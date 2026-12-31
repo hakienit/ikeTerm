@@ -36,7 +36,7 @@ impl ItemDecider {
     }
 
     /// A paired phone, by the id of the device whose token the phone page checked (`phone_device_use`), never its name. `item_check` accepts it
-    /// only while that id is a row of `phone_devices`. One non-test caller: the close of the phone page (`phone_web.rs`).
+    /// only while that id is a row of `phone_devices`. One non-test caller: the phone page (`phone_web.rs`), whose decider this is for every kind.
     pub(super) fn phone(device_id: &str) -> ItemDecider {
         ItemDecider { by: format!("phone:{device_id}"), id: device_id.into() }
     }

@@ -1035,6 +1035,34 @@ test("Agents, Đánh giá: a host's runs are counted by workflow, role or model,
   await expect.poll(async () => (await callsTo(page, "eval_stats")).at(-1)?.args).toEqual({ days: 7, by: "model" });
 });
 
+test("IKE-317: a line of the phone page says its phone, by the name it holds or the paired one, never by an id", async ({ page }) => {
+  const [named, gone] = ["dev-0123456789ab", "dev-ffffffffffff"];
+  const ev = (seq: number, type: string, data: object) => ({ seq, day: "2026-12-07", ts: `2026-12-07T0${seq}:00:00Z`, session: null, type, data });
+  await boot(page, {
+    phoneWeb: { devices: [{ id: named, name: "Pixel của An", createdAt: "2026-12-01T00:00:00Z" }] },
+    timeline: [
+      ev(1, "phone.web_decided", { approve: true, device: gone, id: "req-1", kind: "proposal", name: "Máy cũ" }),
+      ev(2, "phone.web_decided", { device: named, id: "wi-a", kind: "item" }),
+      ev(3, "phone.pin_wrong", { device: gone, wrong: 2 }),
+      ev(4, "phone.pin_wrong", { device: named, wrong: 1 }),
+    ],
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Dòng thời gian", exact: true }).click();
+  const view = page.getByTestId("host-timeline");
+  const rows = view.getByTestId("timeline-event");
+  // a wrong PIN is not something "you" did: only the phone is said
+  await expect(rows.nth(0)).toContainText("điện thoại Pixel của An · wrong 1");
+  await expect(rows.nth(1)).toContainText("điện thoại đã gỡ · wrong 2");
+  await expect(rows.nth(0)).not.toContainText("bạn");
+  await expect(rows.nth(1)).not.toContainText("bạn");
+  await expect(rows.nth(2)).toContainText("bạn, trên điện thoại Pixel của An · id wi-a · kind item");
+  // the line holds the name of that time: said, once, though the phone is no longer paired
+  await expect(rows.nth(3)).toContainText("bạn, trên điện thoại Máy cũ · approve true · id req-1 · kind proposal");
+  await expect(rows.nth(3)).not.toContainText("name ");
+  await expect(view).not.toContainText("dev-");
+});
+
 test("Agents, Dòng thời gian: the host's events newest first under their day with its cost, filtered on the host, older ones loaded, and a new one shown live", async ({
   page,
 }) => {

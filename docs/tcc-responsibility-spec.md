@@ -11,7 +11,7 @@ Screen Recording, folders). Terminals the user opens keep them. Since IKE-356 a 
 
 "By hand" is the existing `sandbox::by_hand` (`src-tauri/src/host/runtime/claude/sandbox.rs:386-388`), with no second definition: `by` is `desktop`
 or starts with `plan:`. Everything else is not by hand, also an empty or unknown value (`sandbox.rs:390-393`: `rule:<id>`, `discord`,
-`phone:<name>`, `extension:<id>`, `bot`). So a `plan:<id>` step keeps the grants.
+`phone:<device id>`, `extension:<id>`, `bot`). So a `plan:<id>` step keeps the grants.
 
 Affected: macOS users whose rules, phone or extensions start runs. Windows and Linux: no change.
 

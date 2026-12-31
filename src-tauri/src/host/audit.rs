@@ -98,7 +98,7 @@ impl NewRow {
     }
 }
 
-/// The actor of a row from the text a path records in `Decider.by`: `phone:<name>` is stored as `phone` (a device name is not a row's to hold).
+/// The actor of a row from the text a path records in `Decider.by`: `phone:<device id>` (a name in older text) is stored as `phone`.
 pub fn actor(by: &str) -> String {
     if by.starts_with("phone:") { "phone".into() } else { by.into() }
 }

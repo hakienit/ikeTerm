@@ -112,7 +112,7 @@ Phần lớn đạt. Bảng các đường bắt đầu việc:
 - **Giới hạn đã biết, ghi lại cho đủ:**
   - Host từ xa chưa có khóa nào thì Desktop chứng minh trước được nhận (IKE-203: "otherwise first connect (first come)").
   - Đóng một chặng làm tay chỉ Desktop làm được, nhưng không ghi người quyết định, chỉ ghi chú thích (`engine.rs` dòng 616 đến 620).
-  - `decided_by` của trang điện thoại là `phone:<tên>`, và tên do điện thoại tự đặt lúc ghép (`phone_web.rs` dòng 551). Tên có thể trùng. Id của thiết bị chỉ nằm trong nhật ký.
+  - `decided_by` của trang điện thoại là `phone:<tên>`, và tên do điện thoại tự đặt lúc ghép (`phone_web.rs` dòng 551). Tên có thể trùng. Id của thiết bị chỉ nằm trong nhật ký. Đã sửa 2026-12-31 (IKE-317): ghi mã thiết bị.
 
 ## 3. Mốc M1 đến M9
 
