@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 mod agent_defs;
 mod audit;
+pub(in crate::host) mod bot;
 mod checks;
 mod column_rules;
 mod graphs;
@@ -806,6 +807,13 @@ fn gate_passed_over(before: &str) -> Vec<PassedOver> {
     named
 }
 
+/// The progress of a row of `RUN_SELECT`; none for a run with no stages.
+fn run_progress(r: &Row) -> rusqlite::Result<Option<RunProgress>> {
+    let skipped: Vec<String> = serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default();
+    let passed = skipped.iter().filter(|c| passed_over(StepState::Skipped, Some(c))).count() as u32;
+    Ok(Some(RunProgress { done: r.get::<_, u32>(11)? + passed, total: r.get(12)? }).filter(|p| p.total > 0))
+}
+
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
     let settings: Option<String> = r.get(10)?;
@@ -828,11 +836,7 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
         // a passed-over stage is done with
-        progress: {
-            let skipped: Vec<String> = serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default();
-            let passed = skipped.iter().filter(|c| passed_over(StepState::Skipped, Some(c))).count() as u32;
-            Some(RunProgress { done: r.get::<_, u32>(11)? + passed, total: r.get(12)? }).filter(|p| p.total > 0)
-        },
+        progress: run_progress(r)?,
         node: None,
         stages: vec![],
         failed_checks: match r.get::<_, String>(4)?.as_str() {

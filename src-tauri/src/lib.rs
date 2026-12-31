@@ -11,6 +11,8 @@ mod browser;
 #[cfg(feature = "gui")]
 mod phone_sim;
 #[cfg(feature = "gui")]
+mod bot;
+#[cfg(feature = "gui")]
 mod claude;
 #[cfg(feature = "gui")]
 mod claude_admin;
@@ -608,7 +610,8 @@ pub fn run() {
             activity::task_stop,
             activity::background_session_stop,
             claude::ask_claude,
-            claude::bot_ask,
+            bot::bot_ask,
+            bot::bot_state,
             claude::cancel_claude,
             claude::claude_version,
             claude_admin::claude_admin,

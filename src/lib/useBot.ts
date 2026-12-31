@@ -1,37 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { botInput, botTurn, ended, type BotSnapshot, type BotTurn } from "@/lib/bot";
+import { botConversation, botTurn, ended, readsWorkflows, type BotTurn, type HostState } from "@/lib/bot";
 import { tr } from "@/lib/i18n";
 
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
 import { readable } from "./framework.ts";
 
 type HostTask = { id: string; title: string; observed: string };
-type HostGate = { id: string; kind: string; taskId: string };
-
-/** What the bot is shown of this machine's host. A part the host cannot give (an older host, no workflows) is left empty. */
-async function snapshot(repos: string[]): Promise<BotSnapshot> {
-  const [workflows, runs, tasks, gates] = await Promise.all([
-    invoke<WorkflowSummary[]>("workflow_list").catch(() => []),
-    invoke<WorkflowRun[]>("wfrun_list", { limit: 20 }).catch(() => []),
-    invoke<HostTask[]>("task_list", { limit: 30 }).catch(() => []),
-    invoke<HostGate[]>("gate_list", { state: "pending" }).catch(() => []),
-  ]);
-  return {
-    repos,
-    workflows: readable(workflows).map((w) => ({ id: w.id, name: w.name, description: w.description })),
-    runs: runs.map((r) => ({
-      id: r.id,
-      workflow: r.workflowId,
-      name: r.name,
-      state: r.state,
-      ticket: r.ticket || undefined,
-      progress: r.progress ? `${r.progress.done}/${r.progress.total}` : undefined,
-    })),
-    tasks: tasks.map((t) => ({ id: t.id, title: t.title, state: t.observed })),
-    gates: gates.map((g) => ({ id: g.id, kind: g.kind, task: g.taskId })),
-  };
-}
 
 /**
  * The bot's conversation (Phase 7, B1): kept in localStorage (IKE-255), one message at a time. Held by the app, so closing the Bot panel
@@ -58,11 +33,33 @@ export function useBot() {
   const [error, setError] = useState<string | null>(null);
   /** Proposals approved, by "turn:action": each is approved once. */
   const [done, setDone] = useState<Record<string, string>>(() => stored().done);
-  /** The host's workflow names, by id, as the last snapshot gave them: a proposal card names its workflow as the user knows it. */
+  /** The host's workflow names, by id, as last read for a proposed run: a proposal card names its workflow as the user knows it. */
   const [names, setNames] = useState<Record<string, string>>({});
   /** What approved cards made and has not ended: looked at until it has (IKE-259). */
   const [watch, setWatch] = useState<Made[]>(() => stored().watch);
   const job = useRef<string | null>(null);
+  /** What is known of the host: from `look`, then from each answer. */
+  const [host, setHost] = useState<HostState | "loading" | null>(null);
+  /** The host epoch a `bot_state` is out for. */
+  const looking = useRef<number | null>(null);
+  /** Asked as the panel opens, and again when the host is replaced: the host reads what its filter hides ahead of the first message. */
+  function look(epoch: number) {
+    if (looking.current === epoch) return;
+    looking.current = epoch;
+    setHost("loading");
+    void invoke<{ state: HostState }>("bot_state")
+      .then(
+        (r) => r?.state ?? null,
+        () => null,
+      )
+      .then((state) => {
+        // a later epoch asks for itself
+        if (looking.current !== epoch) return;
+        looking.current = null;
+        // an answer that came first knows better
+        setHost((h) => (h === "loading" ? state : h));
+      });
+  }
   // what the user approved is told in the chat when it ends, in the host's words and with no call to the model; the card and the
   // conversation line say it too, so the next question knows
   useEffect(() => {
@@ -121,12 +118,14 @@ export function useBot() {
     // stopped by the user: `job` no longer names this message, and what comes back of it is dropped
     const stopped = () => job.current !== id;
     try {
-      const snap = await snapshot(repos);
+      const answer = await invoke<{ host?: HostState }>("bot_ask", { id, message: m, conversation: botConversation(history, done), repos });
       if (stopped()) return;
-      setNames(Object.fromEntries(snap.workflows.map((w) => [w.id, w.name])));
-      const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m, done), repos });
+      if (answer?.host) setHost(answer.host);
+      // null: not read, so a proposed run cannot be checked
+      const workflows = readsWorkflows(answer) ? await invoke<WorkflowSummary[]>("workflow_list").then(readable, () => null) : null;
       if (stopped()) return;
-      setTurns((t) => [...t, botTurn(answer, { repos, workflows: snap.workflows.map((w) => w.id) })]);
+      setNames((n) => ({ ...n, ...Object.fromEntries((workflows ?? []).map((w) => [w.id, w.name])) }));
+      setTurns((t) => [...t, botTurn(answer, { repos, workflows: workflows && workflows.map((w) => w.id) })]);
     } catch (e) {
       if (!stopped()) setError(String(e));
     } finally {
@@ -143,6 +142,8 @@ export function useBot() {
     error,
     done,
     names,
+    host,
+    look,
     ask,
     /** Sends the last message again after a failure: it takes the place of the turn that got no answer. */
     retry: (repos: string[]) => {

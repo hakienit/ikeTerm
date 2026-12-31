@@ -233,5 +233,7 @@ test("api.bot.panel", async ({ page }) => {
   await chat.getByLabel(t("Tin nhắn cho bot")).fill("anything to do?");
   await chat.getByLabel(t("Tin nhắn cho bot")).press("Enter");
   await expect(chat.getByTestId("bot-action")).toHaveCount(2);
-  await saveFrame(page, "api.bot.panel", { "FR-P6": chat.getByTestId("bot-action").first() });
+  // the frame holds the repos the bot sees and the note on the model provider
+  for (const id of ["bot-repos", "bot-provider-note"]) await expect(chat.getByTestId(id)).toBeVisible();
+  await saveFrame(page, "api.bot.panel", { "FR-P6": chat.getByTestId("bot-action").first(), "FR-P9": page.getByTestId("bot-repos") });
 });

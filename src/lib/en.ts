@@ -2614,6 +2614,20 @@ export const en: Record<string, string> = {
   "task cần prompt tối đa 128 KiB": "a task needs a prompt of at most 128 KiB",
   "không có quy trình {id}": "there is no workflow {id}",
   "lần chạy cần việc tối đa 16 KiB": "a run needs a task of at most 16 KiB",
+  "Đang kiểm tra host…": "Checking the host…",
+  "Host này chưa có công cụ đọc cho bot. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host has no read tools for the bot yet. Stop its terminals, then open ikeTerm again to use the new host.",
+  "Cho tới khi đó, tin nhắn, câu trả lời và đề xuất trên host này không qua bộ lọc bí mật.":
+    "Until then, messages, replies and proposals on this host do not go through the secret filter.",
+  "Host chưa sẵn sàng. Thử lại sau.": "The host is not ready. Try again later.",
+  "Host chưa đọc được các giá trị cần che nên bot chưa trả lời. Thử lại sau.":
+    "The host could not read the values it has to hide, so the bot did not answer. Try again later.",
+  "Bot thấy: {repos}": "The bot sees: {repos}",
+  "Bot chưa thấy repo nào.": "The bot sees no repo yet.",
+  "Tiêu đề, tên và các tệp bot mở được gửi tới nhà cung cấp model bằng đăng nhập Claude của bạn.":
+    "Titles, names and the files the bot opens go to the model provider with your Claude login.",
+  "nội dung đề xuất đã bị bộ lọc thay đổi": "the filter changed what it proposed",
+  "không đọc được danh sách quy trình, nên không đề xuất chạy quy trình được": "the list of workflows could not be read, so a run cannot be proposed",
   "ticket tối đa 200 byte": "a ticket is at most 200 bytes",
   "đề xuất chỉ là task hoặc lần chạy": "a proposal is a task or a run",
   "Cuộc trò chuyện mới": "New conversation",

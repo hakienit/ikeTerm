@@ -369,7 +369,7 @@ const FRAMES = [
   ["api.bot.pairing", "API and phone", "Bot: pairing", "frd/12-api", ["FR-P6"]],
   ["api.bot.paired", "API and phone", "Bot: paired", "frd/12-api", ["FR-P6","FR-P8"]],
   ["api.bot.voice", "API and phone", "Bot: voice messages", "frd/12-api", ["FR-P8"]],
-  ["api.bot.panel", "API and phone", "Bot: panel", "frd/12-api", ["FR-P6"]],
+  ["api.bot.panel", "API and phone", "Bot: panel", "frd/12-api", ["FR-P6","FR-P9"]],
   ["api.web.on", "API and phone", "Phone page: on", "frd/12-api", ["FR-P7"]],
   ["api.web.pairing", "API and phone", "Phone page: pairing", "frd/12-api", ["FR-P7"]],
   ["api.web.revoke-confirm", "API and phone", "Phone page: revoke confirm", "frd/12-api", ["FR-P7"]],

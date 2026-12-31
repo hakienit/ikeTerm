@@ -176,7 +176,9 @@ pub fn need(cmd: &Command) -> Need {
         | Command::WorkflowUseSave(_)
         | Command::WorkflowUseDelete(_)
         | Command::AuditList(_)
-        | Command::AuditVerify(_) => Need::Desktop,
+        | Command::AuditVerify(_)
+        | Command::BotRead(_)
+        | Command::BotFilter(_) => Need::Desktop,
     }
 }
 
@@ -367,6 +369,18 @@ mod tests {
     #[test]
     fn the_transcript_commands_are_the_desktops_only() {
         for c in [cmd(serde_json::json!({ "cmd": "transcript.get", "args": { "execution": "ex-1" } })), cmd(serde_json::json!({ "cmd": "transcript.keep", "args": {} })), cmd(serde_json::json!({ "cmd": "transcript.keep", "args": { "keep": false } }))] {
+            assert_eq!(need(&c), Need::Desktop, "{c:?}");
+            assert_eq!(refusal(&Role::Desktop, &c), None);
+            assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
+            assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
+            assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
+        }
+    }
+
+    /// `bot.read` and `bot.filter` (IKE-514) are the proven Desktop's alone.
+    #[test]
+    fn the_bot_commands_are_the_desktops_only() {
+        for c in [cmd(serde_json::json!({ "cmd": "bot.read", "args": { "tool": "overview" } })), cmd(serde_json::json!({ "cmd": "bot.filter", "args": { "texts": [] } }))] {
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
             assert_eq!(refusal(&Role::Desktop, &c), None);
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));

@@ -1442,3 +1442,37 @@ fn the_store_refuses_a_team_delete_a_department_delete_and_a_team_move_while_a_u
     r.t.workflow_use_delete(&del(&alone.id, alone.version), &r.desk).unwrap();
     assert!(matches!(r.t.store.department_delete(&other.id, other.version, &s, &template).unwrap(), TeamWrite::Deleted { .. }));
 }
+
+#[test]
+fn a_run_names_its_use_department_and_doi_only_where_the_read_may_speak_of_them() {
+    use crate::host::store::db_path;
+    use crate::host::tasks::bot_tests::{read, rig, row, run, task};
+    let r = rig("units");
+    let c = rusqlite::Connection::open(db_path(&r.d)).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    let with_repo = format!("[\"{}\"]", "a".repeat(32));
+    let folders = |repo: &str| serde_json::to_string(&[repo]).unwrap();
+    for (id, repos) in [("dp-000000000001", "[]"), ("dp-000000000002", with_repo.as_str())] {
+        c.execute("INSERT INTO departments (id, version, name, name_key, description, lead, repos, created_at, updated_at) VALUES (?1, 1, ?1, ?1, '', 'dev', ?2, 'x', 'x')", [id, repos]).unwrap();
+    }
+    for (id, repos) in [("tm-000000000001", "[]"), ("tm-000000000002", with_repo.as_str())] {
+        c.execute("INSERT INTO teams (id, version, name, name_key, description, lead, members, repos, department, created_at, updated_at) VALUES (?1, 1, ?1, ?1, '', 'dev', '[]', ?2, NULL, 'x', 'x')", [id, repos]).unwrap();
+    }
+    for (id, folder) in [("wu-000000000001", &r.a), ("wu-000000000002", &r.b)] {
+        c.execute("INSERT INTO workflow_uses (id, version, department, team, workflow, folders, repo, file_name, created_at, updated_at) VALUES (?1, 1, ?1, '', 'wf-1', ?2, '', '', 'x', 'x')", [id, &folders(folder)]).unwrap();
+    }
+    let root = task(&r, &r.a, "t");
+    let of = |n: u8| {
+        let made = run(&r, &root, "Ship", "");
+        c.execute("UPDATE wf_runs SET use_id = ?1, department_id = ?2, team_id = ?3 WHERE id = ?4", [format!("wu-00000000000{n}"), format!("dp-00000000000{n}"), format!("tm-00000000000{n}"), made.id.clone()]).unwrap();
+        made.id
+    };
+    let (named, not_named) = (of(1), of(2));
+
+    let out = read(&r, "m1");
+    let first = row(&out, "runs", &named);
+    assert_eq!((&first["workflowUse"], &first["department"], &first["team"]), (&json!("wu-000000000001"), &json!("dp-000000000001"), &json!("tm-000000000001")));
+    let second = row(&out, "runs", &not_named);
+    assert!(["workflowUse", "department", "team"].iter().all(|k| second.get(k).is_none()), "{second}");
+    assert!(out.seen.iter().any(|s| s.kind == "team" && s.id == "tm-000000000001") && !out.seen.iter().any(|s| s.id == "tm-000000000002" || s.id == "wu-000000000002"));
+}

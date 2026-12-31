@@ -4,6 +4,7 @@ use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanStat
 use super::agent_def::{AgentDefMove, AgentDefSave};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
+use super::bot::{BotFilter, BotRead};
 use super::check::{CheckListArgs, CheckResultsArgs, CheckRunArgs, CheckSave, CheckUnmetArgs};
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
@@ -415,6 +416,11 @@ pub enum Command {
     AuditList(AuditList),
     #[serde(rename = "audit.verify")]
     AuditVerify(Empty),
+    // The bot of the app (IKE-514, cap "bot.read"), the Desktop only.
+    #[serde(rename = "bot.read")]
+    BotRead(BotRead),
+    #[serde(rename = "bot.filter")]
+    BotFilter(BotFilter),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -618,6 +624,8 @@ pub const CAP_RETRIES: &str = "retries";
 pub const CAP_WORKFLOW_CHECKS: &str = "workflow.checks";
 /// `check.unmet` and the refusal of "Xong".
 pub const CAP_ITEM_CLOSE_UNMET: &str = "item.close_unmet";
+/// `bot.read` and `bot.filter` (IKE-514). Without it the app gives its bot nothing of this host.
+pub const CAP_BOT_READ: &str = "bot.read";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).

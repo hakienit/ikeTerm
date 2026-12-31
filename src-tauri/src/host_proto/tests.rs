@@ -2301,3 +2301,28 @@ fn what_a_condition_came_to_and_the_stages_passed_over_go_as_the_design_writes_t
     assert!(sent["passedOver"] == true && sent.get("condition").is_none(), "{sent}");
     assert_eq!(serde_json::from_value::<RunStage>(sent).unwrap(), RunStage { condition: None, ..read });
 }
+
+/// `bot.read` and `bot.filter` (IKE-514): the frames, and the answers a client reads.
+#[test]
+fn the_bot_commands_have_their_wire_shape_and_their_answers_come_back_equal() {
+    assert_eq!((PROTO, CAP_BOT_READ), (1, "bot.read"));
+    for c in [
+        json!({ "cmd": "bot.read", "args": { "tool": "board.list", "args": { "status": "doing", "limit": 20 }, "repos": ["/r/app"], "turn": "bot-1798700000000" } }),
+        json!({ "cmd": "bot.filter", "args": { "texts": ["a", ""] } }),
+    ] {
+        let cmd: Command = serde_json::from_value(c.clone()).unwrap_or_else(|e| panic!("{c}: {e}"));
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), c);
+        roundtrip(req(1, cmd));
+    }
+    // a word or a key the host does not know still decodes, so it can be answered
+    let Command::BotRead(read) = serde_json::from_value(json!({ "cmd": "bot.read", "args": { "tool": "no.such" } })).unwrap() else { panic!("bot.read") };
+    assert_eq!(read, BotRead { tool: "no.such".into(), ..Default::default() });
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "bot.filter", "args": { "texts": "a" } })).is_err());
+
+    let answer = json!({ "origin": "host", "tool": "overview", "outcome": "ok" });
+    let out = BotReadOk { outcome: "ok".into(), count: 1, bytes: 2, keys: vec!["IKE-1".into()], seen: vec![BotSeen { kind: "item".into(), id: "wi-1".into() }], answer, tools: Some(vec!["overview".into()]) };
+    assert_eq!(serde_json::from_value::<BotReadOk>(serde_json::to_value(&out).unwrap()).unwrap(), out);
+    let unread = BotFilterOk { state: "unread".into(), texts: None };
+    assert_eq!(serde_json::to_value(&unread).unwrap(), json!({ "state": "unread" }));
+    assert_eq!(serde_json::from_value::<BotFilterOk>(json!({ "state": "ok", "texts": [] })).unwrap().texts, Some(vec![]));
+}

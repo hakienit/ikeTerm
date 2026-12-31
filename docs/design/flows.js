@@ -527,6 +527,7 @@ const FLOW_IDS = {
   "FR-P5",
   "FR-P6",
   "FR-P7",
-  "FR-P8"
+  "FR-P8",
+  "FR-P9"
  ]
 };

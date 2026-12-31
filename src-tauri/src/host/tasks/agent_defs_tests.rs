@@ -1939,14 +1939,14 @@ fn the_cut_of_the_test_module_and_the_field_count_read_what_they_say() {
 }
 
 /// AC139 (d): the argument of the start is decided in one place and routed and refused early in two others: `.workflow_use` is read as a field in the
-/// three production places and nowhere else, `wfrun_start_item` reads none.
+/// four production places and nowhere else, `wfrun_start_item` reads none.
 #[test]
-fn the_use_field_is_read_in_three_pinned_production_places() {
+fn the_use_field_is_read_in_four_pinned_production_places() {
     let files = host_files();
     let prod: Vec<(String, String)> = files.iter().filter(|(p, _)| !p.ends_with("tests.rs")).map(|(p, t)| (p.clone(), without_test_module(t))).collect();
     let mut got: Vec<(String, usize)> = prod.iter().map(|(p, t)| (p.clone(), field_reads(t, "workflow_use"))).filter(|(_, n)| *n > 0).collect();
     got.sort();
-    assert_eq!(got, [("server.rs".to_string(), 1), ("tasks/api.rs".to_string(), 1), ("tasks/engine.rs".to_string(), 1)], "the route, the approve guard and the one `match`");
+    assert_eq!(got, [("server.rs".to_string(), 1), ("tasks/api.rs".to_string(), 1), ("tasks/bot_tools.rs".to_string(), 2), ("tasks/engine.rs".to_string(), 1)], "the route, the approve guard, the row and the seen ids of the bot's read, and the one `match`");
     // `wfrun_start_item` reads no use: its body holds no `.workflow_use`
     let engine = &prod.iter().find(|(p, _)| p == "tasks/engine.rs").unwrap().1;
     let from = engine.find("fn wfrun_start_item(").expect("the function");
@@ -1957,8 +1957,8 @@ fn the_use_field_is_read_in_three_pinned_production_places() {
     fake.push(("tasks/phone_ops.rs".to_string(), "if a.workflow_use.is_some() {}".to_string()));
     let mut with: Vec<(String, usize)> = fake.iter().map(|(p, t)| (p.clone(), field_reads(t, "workflow_use"))).filter(|(_, n)| *n > 0).collect();
     with.sort();
-    assert_ne!(with, got, "a fourth read is seen");
-    assert_eq!(with.len(), 4);
+    assert_ne!(with, got, "a fifth read is seen");
+    assert_eq!(with.len(), 5);
 }
 
 // ============================ V2-5: the typed assignee (AC172, 20.7, 20.14) ============================

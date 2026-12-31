@@ -1700,7 +1700,7 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
-          {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} focus={botAsked} onClose={toggleBot} />}
+          {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} epoch={hostEpoch} focus={botAsked} onClose={toggleBot} />}
           {previewOpen && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
           {quickOpen && !settingsOpen && (
             <QuickActionsPanel

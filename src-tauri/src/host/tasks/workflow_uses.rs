@@ -141,6 +141,12 @@ fn use_of(row: UseRow, gone: bool) -> WorkflowUse {
 }
 
 impl Tasks {
+    /// The ids of the uses `keep` takes by their folders. One of a repo's own file has none, only a repo id, and is not among them.
+    pub(super) fn use_ids_where(&self, mut keep: impl FnMut(&[String]) -> bool) -> Result<HashSet<String>, ErrorBody> {
+        let rows = self.store.uses_read().map_err(from_store)?.rows;
+        Ok(rows.into_iter().filter(|u| !(u.folders.is_empty() && u.repo_id.is_some()) && keep(&u.folders)).map(|u| u.id).collect())
+    }
+
     pub fn workflow_use_list(&self, by: &ItemDecider) -> Result<WorkflowUsesOk, ErrorBody> {
         self.item_check(by, false)?;
         let listed = self.store.uses_read().map_err(from_store)?;

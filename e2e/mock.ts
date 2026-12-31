@@ -405,8 +405,10 @@ export type Fake = {
     /** The host hears voice messages (C3); absent: true. */
     voice?: boolean;
   };
-  /** What `bot_ask` answers (Phase 7, B1): the object of the schema, or a string it throws. */
+  /** What `bot_ask` answers: the parts of a `BotAnswer` a test names (the rest is filled empty, `host` "ok"), or a string it throws. */
   botAnswer?: any;
+  /** What `bot_state` answers; absent: "ok". */
+  botState?: "ok" | "old" | "no_host" | "unread";
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
   /** IKE-366: `retry` of the `hostDown` status, whether the app tries again by itself; absent: false. */
@@ -2805,9 +2807,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           });
           return state.holdHost ? hostGate.then(status) : status();
         },
-        bot_ask: () => {
+        bot_state: () => ({ state: state.botState ?? "ok" }),
+        bot_ask: (a) => {
+          // the shape the app takes: a page that sends another one gets no answer
+          if (typeof a.id !== "string" || typeof a.message !== "string" || !Array.isArray(a.conversation) || !Array.isArray(a.repos))
+            throw "bot_ask: wrong arguments";
           if (typeof state.botAnswer === "string") throw state.botAnswer;
-          return state.botAnswer ?? { reply: "", actions: [] };
+          return clone({ reply: "", actions: [], dropped: 0, reads: [], seen: [], files: false, host: "ok", ...state.botAnswer });
         },
         phone_status: () => {
           const p = state.phone;

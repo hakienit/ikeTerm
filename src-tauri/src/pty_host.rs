@@ -260,6 +260,9 @@ pub fn not_accepted_text() -> String {
 /// The wait for an answer the host measures a folder for (10.5).
 const MEASURED: Duration = Duration::from_secs(75);
 
+/// How long `bot.read` and `bot.filter` are waited for.
+const BOT_WAIT: Duration = Duration::from_secs(90);
+
 impl LinkCore {
     /// Takes the connection to this machine's host and starts reading what the host pushes.
     pub fn start(client: HostClient, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
@@ -896,6 +899,19 @@ impl LinkCore {
     /// `unreadable` of the list reaches the page as the host wrote it.
     pub fn agent_def_list(&self) -> Result<AgentDefsOk, HostError> {
         self.viec(CAP_AGENT_DEFS, Command::AgentDefList(Empty {}))
+    }
+    /// The bot's read and its filter (IKE-514): this machine's host only, the cap first, `host_too_old` with no frame without it.
+    pub fn bot_ready(&self) -> Result<(), HostError> {
+        self.viec_ready(CAP_BOT_READ)
+    }
+    /// Both may wait for the host's key store, longer than `call` does.
+    pub fn bot_read(&self, a: BotRead) -> Result<BotReadOk, HostError> {
+        self.bot_ready()?;
+        self.client.call_within::<BotReadOk>(Command::BotRead(a), BOT_WAIT).map_err(coded)
+    }
+    pub fn bot_filter(&self, a: BotFilter) -> Result<BotFilterOk, HostError> {
+        self.bot_ready()?;
+        self.client.call_within::<BotFilterOk>(Command::BotFilter(a), BOT_WAIT).map_err(coded)
     }
     /// What each agent definition runs now (V3-2): read only, `host_too_old` with no frame on a host without the cap `agent_activity`.
     pub fn agent_activity(&self) -> Result<AgentActivityOk, HostError> {
@@ -2771,7 +2787,7 @@ pub fn quit_app(app: AppHandle, link: State<HostLink>, keep: bool) {
 // ---- the Việc and the audit record (IKE-308): typed commands, this machine's host only. The first line of each is `local`, which refuses a named
 // remote host before any link is made to it (D-J); the page calls `invoke("host_item_move", { hostId, args: { id, to, shownStatus, shownRev } })`.
 
-fn local(link: &HostLink, host_id: Option<&str>) -> Result<Arc<LinkCore>, HostError> {
+pub(crate) fn local(link: &HostLink, host_id: Option<&str>) -> Result<Arc<LinkCore>, HostError> {
     local_only(host_id)?;
     link.core_for(None).map_err(|m| host_error("no_host", m))
 }
@@ -4061,6 +4077,35 @@ mod tests {
             }
         });
         (d, heard)
+    }
+
+    /// `bot.read` and `bot.filter` (IKE-514) go to this machine's host only, and only to one that lists the cap: no frame otherwise.
+    #[test]
+    fn the_bot_commands_go_to_this_machines_host_only_and_only_when_it_lists_them() {
+        let answers = |_: &str, _: &Value| Ok(json!({ "state": "ok", "texts": [] }));
+        let sent = |heard: &Mutex<Vec<Value>>| heard.lock().unwrap().iter().filter(|f| f["cmd"].as_str().is_some_and(|c| c.starts_with("bot."))).count();
+        let connect = |d: &Path| Arc::new(HostClient::connect(d).unwrap());
+
+        let (d, heard) = fake_host("bot-new", &[CAP_BOT_READ], answers);
+        let core = LinkCore::start(HostClient::connect(&d).unwrap(), Arc::new(Page::default()), false);
+        assert_eq!(core.bot_filter(BotFilter::default()).unwrap().state, "ok");
+        assert_eq!(sent(&heard), 1);
+
+        let (far, far_heard) = fake_host("bot-far", &[CAP_BOT_READ], answers);
+        let remote = LinkCore::over(connect(&far), "host-2", Arc::new(Page::default()));
+        assert_eq!(remote.bot_read(BotRead::default()).unwrap_err().code, "not_local");
+        assert_eq!(remote.bot_filter(BotFilter::default()).unwrap_err().code, "not_local");
+        assert_eq!(sent(&far_heard), 0);
+
+        let (old, old_heard) = fake_host("bot-old", &[CAP_WORK_ITEMS], answers);
+        let older = LinkCore::start(HostClient::connect(&old).unwrap(), Arc::new(Page::default()), false);
+        assert_eq!(older.bot_ready().unwrap_err().code, "host_too_old");
+        assert_eq!(older.bot_read(BotRead::default()).unwrap_err().code, "host_too_old");
+        assert_eq!(older.bot_filter(BotFilter::default()).unwrap_err().code, "host_too_old");
+        assert_eq!(sent(&old_heard), 0);
+        for d in [d, far, old] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 
     fn a_viec() -> WorkItem {

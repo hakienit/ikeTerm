@@ -6,6 +6,7 @@ pub mod agent_def;
 pub mod api;
 pub mod audit;
 pub mod auth;
+pub mod bot;
 pub mod check;
 pub mod column_rule;
 pub mod frame;
@@ -24,6 +25,7 @@ pub mod workflow_use;
 
 pub use agent_def::*;
 pub use api::*;
+pub use bot::*;
 pub use check::*;
 pub use graph::*;
 pub use run_nodes::*;

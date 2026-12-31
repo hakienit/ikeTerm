@@ -450,7 +450,7 @@ fn table(row: Option<RecordRow>, going: bool, page: Option<&Page>) -> (Option<Tr
 }
 
 /// `None`: nothing of the text is left. A text that was cut loses the word before the mark first.
-fn text_out(filter: &Filter, text: &str) -> Option<String> {
+pub(super) fn text_out(filter: &Filter, text: &str) -> Option<String> {
     let text = filter.tail(&drop_cut_words(text), 0);
     let left = text.strip_suffix(CUT_MARK).unwrap_or(&text);
     (!left.trim().is_empty()).then_some(text)
@@ -490,8 +490,13 @@ impl Tasks {
     /// A short text as it goes to the phone page, the phone's chat and the local API: through the filter of a run's record. `None` with no
     /// filter, or with nothing left. One for each answer, taken with no lock held: it may wait for the key store.
     pub(super) fn texts_out(&self) -> impl Fn(&str) -> Option<String> {
-        let filter = self.records_run().and_then(|mut r| r.filter(&self.registry.secrets()));
+        let filter = self.filter_out();
         move |t| filter.as_deref().and_then(|f| text_out(f, t))
+    }
+
+    /// The filter itself, for a caller that must tell "no filter" from "nothing left". Taken with no lock held: it may wait for the key store.
+    pub(super) fn filter_out(&self) -> Option<Arc<Filter>> {
+        self.records_run().and_then(|mut r| r.filter(&self.registry.secrets()))
     }
 
     /// `texts_out` for the title of a Task: its id where there is no text.

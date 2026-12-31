@@ -16,6 +16,7 @@ Trong phạm vi:
 - Yêu cầu chờ duyệt trong app. Duyệt hoặc từ chối từ Agents › Task.
 - Bot Discord nghe tin nhắn riêng: chat, đề xuất task hay chạy quy trình, từ chối bằng mã hay nút, dừng việc đang chạy. Chat không duyệt được.
 - Trang web điện thoại (PWA) qua Tailscale hoặc mạng nhà: chat, xem task, duyệt bằng PIN, cả đề xuất của bot Discord.
+- Bot trong app (panel Bot): bot được cho xem một bản tổng quan của host máy này, đã lọc; việc bot đề xuất do người dùng duyệt trong khung chat (FR-P9).
 - Tin nhắn thoại trên Discord: chuyển sang chữ bằng whisper.cpp chạy trên máy.
 
 Ngoài phạm vi:
@@ -117,6 +118,19 @@ Ngoài phạm vi:
   - Chuyển sang chữ được cắt ở 2 phút hoặc 1 MiB. Rust: `a_clip_becomes_16k_mono_wav_cut_at_two_minutes`.
   - Phần whisper ghi trong ngoặc (như tiếng ồn) bị bỏ khỏi chữ. Rust: `whispers_text_drops_what_is_in_brackets`.
 
+### FR-P9. Bot trong app: bot được cho xem gì (V6-1, IKE-514, đợt đầu)
+
+- Panel Bot trong app trả lời bằng `claude` qua đăng nhập của người dùng. Bot đề xuất thẻ; người dùng duyệt bằng một cú bấm trong khung chat. Chat không duyệt được.
+- Mỗi tin nhắn, app xin host máy này một bản tổng quan qua lệnh `bot.read` (công cụ `overview`, chỉ Desktop đã chứng minh được gọi, năng lực `bot.read` trong `hello`): tên các quy trình, tối đa 20 lần chạy mới nhất, 30 Task mới nhất và các cổng đang chờ, chỉ của các repo gần đây mà app đang mở (tối đa 64) và của Việc chưa có repo. Mỗi bản ghi chỉ có mã, trạng thái, con số và từ do ikeTerm viết. Không có tiêu đề của Task, không có mô tả của quy trình, không có lời nhắc hay kết quả của agent, không có mã thiết bị. Một bản ghi ngoài các repo đó không có trong bản tổng quan.
+- Chữ đi tới model đều qua lệnh `bot.filter` của host: lịch sử hội thoại, tin nhắn, câu trả lời của bot và chữ của từng thẻ đề xuất. Host che các giá trị bí mật đã lưu và chuỗi có dạng token. Thẻ có chữ bị bộ lọc đổi thì bị bỏ và chat nói "nội dung đề xuất đã bị bộ lọc thay đổi".
+- Khi mở panel, app gọi `bot_state` để host đọc trước các giá trị cần che. Lần đầu việc này có thể mất tới 90 giây: chat hiện dòng chờ, ô nhập vẫn dùng được và "Dừng" có tác dụng ngay.
+- Host cũ chưa có `bot.read` (còn chạy từ trước khi cập nhật app): bot vẫn trả lời từ hội thoại và các file của repo đã mở, không có bản tổng quan, và chat nói "Host này chưa có công cụ đọc cho bot. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." Panel ghi rõ rằng trên host đó chữ chưa được lọc.
+- Không có đường nối tới host: không chạy `claude`; chat nói "Host chưa sẵn sàng. Thử lại sau." Host chưa đọc được các giá trị cần che: "Host chưa đọc được các giá trị cần che nên bot chưa trả lời. Thử lại sau." Bot chỉ hỏi host của máy này, không hỏi host từ xa.
+- Mỗi lần đọc ghi một dòng `agent.tool_read` vào nhật ký sự kiện (giữ 30 ngày), chỉ có tên công cụ, kết quả, số bản ghi và số byte; không có chữ nào của người dùng hay của bot, và không vào sổ kiểm toán. Host đếm: tối đa 10 lần đọc cho một tin nhắn và 120 mỗi giờ; ở đợt này mỗi tin nhắn có một lần đọc, là bản tổng quan.
+- Cạnh panel có ghi chú: bot thấy repo nào, và rằng tên, tiêu đề và các file bot mở đi tới nhà cung cấp model qua đăng nhập của người dùng.
+- Kiểm: các tiêu chí AC3, AC6, AC8 đến AC15, AC18 đến AC20, AC23 đến AC27 của `docs/v6-bot-tools-spec.md`; test của đợt này nằm ở `host/tasks/bot_tests.rs` (Rust) và `e2e/bot.spec.ts` (e2e).
+- Chưa làm ở đợt này: các công cụ đọc khác ngoài `overview`, vòng nhiều lượt hỏi model, dòng "Bot đã đọc", thẻ giao, hủy và lập Plan, các luật mới khi bấm thẻ.
+
 ## Giới hạn
 
 - API chỉ nghe 127.0.0.1, nên chỉ chương trình trên máy này gọi được.
@@ -125,3 +139,4 @@ Ngoài phạm vi:
 - Mã đề xuất không bao giờ tới model; bot nuốt nó trước.
 - Chat Discord không duyệt được. Việc duyệt cần PIN trên trang điện thoại hoặc Desktop.
 - Chưa kiểm: Windows, Linux, host từ xa, Tailscale Funnel thật, whisper.cpp với tiếng Việt, trang web thật trên iOS/Android.
+- Bot trong app: chưa kiểm trên Windows, Linux và host từ xa; thời gian chờ của bộ lọc lúc nguội chưa đo.

@@ -8,7 +8,7 @@ import { CodeBlock } from "@/components/ui/code-block";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
-import { gist, type BotAction } from "@/lib/bot";
+import { gist, hostNote, reposLine, type BotAction } from "@/lib/bot";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
@@ -63,12 +63,14 @@ function Answering() {
 }
 
 /** The bot (Phase 7, B1): ask in plain words; what it proposes waits for the user's approval here. Its words are plain text. */
-function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repos: string[]; focus: number }) {
+type Props = { bot: BotState; fw: Framework; repos: string[]; /** Goes up when this machine's host is replaced. */ epoch: number; focus: number };
+
+function BotChat({ bot, fw, repos, epoch, focus }: Props) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   /** The card whose approval is being made: it is not approved twice. */
   const [approving, setApproving] = useState<string | null>(null);
-  const [running, setRunning] = useState<{ key: string; fixed: FixedRun; workflows: WorkflowSummary[] } | null>(null);
+  const [running, setRunning] = useState<{ key: string; fixed: FixedRun; what: string; workflows: WorkflowSummary[] } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // opened by the user (not kept open from the last launch): the box takes the keys
@@ -78,8 +80,17 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [bot.turns.length, bot.busy]);
+  // each time the panel opens, and when the host is replaced; no timer
+  useEffect(() => bot.look(epoch), [epoch]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** A host that was not ready may be by now: asked again as the user turns to the box, or sends. */
+  const again = () => {
+    if (bot.host === "no_host" || bot.host === "unread") bot.look(epoch);
+  };
+  const note = hostNote(tr, bot.host, error ?? bot.error);
+  const seen = reposLine(tr, repos);
   const send = () => {
     if (bot.busy || !message.trim()) return;
+    again();
     void bot.ask(message, repos);
     setMessage("");
   };
@@ -96,7 +107,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
       } else {
         const workflows = await invoke<WorkflowSummary[]>("workflow_list");
         if (!workflows.some((w) => w.id === a.workflow)) return setError(tr("không có quy trình {id}", { id: a.workflow }));
-        setRunning({ key, workflows, fixed: { workflow: a.workflow, task: a.task, ticket: a.ticket, cwd: a.cwd, from: tr("Bot") } });
+        setRunning({ key, workflows, what: gist(a), fixed: { workflow: a.workflow, task: a.task, ticket: a.ticket, cwd: a.cwd, from: tr("Bot") } });
       }
     } catch (e) {
       setError(String(e));
@@ -106,6 +117,26 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="bot-chat">
+      <div className="grid shrink-0 gap-1.5 border-b px-4 py-2 text-xs [overflow-wrap:anywhere] text-muted-foreground">
+        {bot.host === "loading" && <span role="status">{tr("Đang kiểm tra host…")}</span>}
+        {note && (
+          <Alert variant="warning" className="text-xs text-foreground" data-testid="bot-host-note">
+            {note}
+          </Alert>
+        )}
+        {/* 64 long names stay in a few lines */}
+        {/* the keyboard reaches it to scroll it: WebKit gives a box that scrolls no focus of its own */}
+        <span
+          role="group"
+          aria-label={seen}
+          tabIndex={0}
+          className="max-h-16 overflow-y-auto rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          data-testid="bot-repos"
+        >
+          {seen}
+        </span>
+        <span data-testid="bot-provider-note">{tr("Tiêu đề, tên và các tệp bot mở được gửi tới nhà cung cấp model bằng đăng nhập Claude của bạn.")}</span>
+      </div>
       <div role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-4 text-xs">
         {bot.turns.length === 0 && !bot.busy && (
           <Empty className="m-auto flex-none p-0">
@@ -154,7 +185,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
           <Alert variant="destructive" className="flex items-start gap-2">
             <span className="min-w-0 flex-1 break-words">{error ?? bot.error}</span>
             {bot.error && !error && bot.turns[bot.turns.length - 1]?.from === "user" && (
-              <Button size="xs" variant="outline" disabled={bot.busy} onClick={() => bot.retry(repos)}>
+              <Button size="xs" variant="outline" disabled={bot.busy} onClick={() => (again(), bot.retry(repos))}>
                 {tr("Thử lại")}
               </Button>
             )}
@@ -165,6 +196,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
             ref={input}
             rows={1}
             value={message}
+            onFocus={again}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -208,7 +240,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
               bot.markDone(running.key, tr("Đã chạy {id}", { id: run.id }), {
                 kind: "run",
                 id: run.id,
-                what: `run of ${running.fixed.workflow}: ${running.fixed.task}`.slice(0, 150),
+                what: running.what,
               });
               setRunning(null);
             } catch (e) {
@@ -222,7 +254,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
 }
 
 /** The bot as a side panel on the right (Phase 7, B2; IKE-236), over any view: the top bar's button or ⌘⇧K. */
-export function BotPanel({ bot, fw, repos, focus, onClose }: { bot: BotState; fw: Framework; repos: string[]; focus: number; onClose: () => void }) {
+export function BotPanel({ bot, fw, repos, epoch, focus, onClose }: Props & { onClose: () => void }) {
   const { width, handle } = usePanelWidth("iketerm.botWidth", "right", 400, 320, 720);
   const keys = isMac ? "⌘⇧K" : "Ctrl⇧K";
   return (
@@ -257,7 +289,7 @@ export function BotPanel({ bot, fw, repos, focus, onClose }: { bot: BotState; fw
           <X />
         </Button>
       </div>
-      <BotChat bot={bot} fw={fw} repos={repos} focus={focus} />
+      <BotChat bot={bot} fw={fw} repos={repos} epoch={epoch} focus={focus} />
     </aside>
   );
 }

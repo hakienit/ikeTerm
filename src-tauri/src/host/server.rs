@@ -383,6 +383,7 @@ impl Server {
                         // the engine runs the checks of a stage: only then may a workflow with them be sent here (13.6)
                         caps.push(CAP_WORKFLOW_CHECKS.to_string());
                     }
+                    caps.push(CAP_BOT_READ.to_string());
                     // a retry policy is taken only where the end of what a run started can be confirmed (V5-7)
                     if self.tasks.as_ref().is_ok_and(|t| t.retries_offered()) {
                         caps.push(CAP_RETRIES.to_string());
@@ -803,6 +804,15 @@ impl Server {
             }
             // the audit record (IKE-306, cap "audit"): verify reads the event log and may wait on the key store, so both are off this thread
             Command::AuditList(a) => match self.desk_off(out, id, name, move |t, who| t.audit_list(&a, who)) {
+                None => return,
+                Some(r) => r,
+            },
+            // the bot's read and the filter for its texts (IKE-514): the read may wait for the key store
+            Command::BotRead(a) => match self.item_off(out, id, key, name, move |t, d| t.bot_read(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::BotFilter(a) => match self.item_off(out, id, key, name, move |t, d| t.bot_filter(&a, d)) {
                 None => return,
                 Some(r) => r,
             },

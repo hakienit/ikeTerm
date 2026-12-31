@@ -1,0 +1,481 @@
+//! What the bot is told of this host (IKE-514): which records are in scope, and the rows built from them. Every row is a type of its
+//! own that names each field it gives; none is made from a host type, so a field a record gets later is not given by itself.
+use super::transcripts::text_out;
+use super::{from_store, Tasks};
+use crate::host::redact::{self, Filter};
+use crate::host::repoid::{path_ok, repo_key};
+use crate::host::runtime::drop_cut_words;
+use crate::host_proto::*;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+
+/// The most records looked at for one list.
+const LOOKED: usize = 500;
+/// The most runs the host keeps.
+const RUNS: u32 = 200;
+const RUNS_GIVEN: usize = 20;
+const TASKS_GIVEN: usize = 30;
+const NAME_MAX: usize = 120;
+const UNREADABLE: &str = "unreadable";
+
+/// Where a folder is, found once for each folder of one command.
+#[derive(Clone)]
+enum Folder {
+    Repo(String),
+    Gone,
+    Out,
+}
+
+/// The repos an answer may speak of, asked before a record is projected.
+struct Scope {
+    repos: HashSet<String>,
+    folders: HashMap<String, Folder>,
+}
+
+impl Scope {
+    /// `repos` as the app sent them, each by the path of its main worktree; an entry outside any repo, or on another machine, is
+    /// dropped.
+    fn new(repos: &[String]) -> Scope {
+        Scope { repos: repos.iter().filter_map(|r| repo_key(r)).collect(), folders: HashMap::new() }
+    }
+
+    fn folder(&mut self, path: &str) -> Folder {
+        self.folders
+            .entry(path.to_string())
+            .or_insert_with(|| match repo_key(path) {
+                Some(k) => Folder::Repo(k),
+                None if path_ok(path) && std::fs::metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => Folder::Gone,
+                None => Folder::Out,
+            })
+            .clone()
+    }
+
+    /// A Việc with this stored repo: one with none is in.
+    fn has_item(&self, repo: Option<&str>) -> bool {
+        repo.is_none_or(|r| self.repos.contains(r))
+    }
+
+    /// A Task in `cwd`: the repo of the folder; when the folder is gone, the repo of its Việc; else out.
+    fn has_task(&mut self, cwd: &str, item_repo: Option<&str>) -> bool {
+        match self.folder(cwd) {
+            Folder::Repo(k) => self.repos.contains(&k),
+            Folder::Gone => item_repo.is_some_and(|r| self.repos.contains(r)),
+            Folder::Out => false,
+        }
+    }
+
+    /// A use may be named when it has no folder, or one of its folders is of a repo in scope.
+    fn names(&mut self, folders: &[String]) -> bool {
+        folders.is_empty() || folders.iter().any(|f| matches!(self.folder(f), Folder::Repo(k) if self.repos.contains(&k)))
+    }
+}
+
+/// The Đội, departments and uses that may be named, by id.
+struct Units {
+    teams: HashSet<String>,
+    departments: HashSet<String>,
+    uses: HashSet<String>,
+}
+
+struct Item {
+    id: String,
+    key: String,
+    repo: Option<String>,
+}
+
+fn is_hidden(c: char) -> bool {
+    redact::hidden(c) || c.is_control()
+}
+
+/// `text` with every hidden or control character written as its code, and at most `max` characters long; a code is never cut.
+pub(super) fn coded(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut left = max;
+    for c in text.chars() {
+        let piece = if is_hidden(c) { format!("\\u{{{:x}}}", u32::from(c)) } else { c.to_string() };
+        let Some(rest) = left.checked_sub(if is_hidden(c) { piece.len() } else { 1 }) else { break };
+        left = rest;
+        out.push_str(&piece);
+    }
+    out
+}
+
+/// Letters, digits, `-` and `_`, 1 to 64: the rule for an id a file can choose, and for a turn.
+pub(super) fn is_id(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn id(s: &str) -> String {
+    if is_id(s) { s.into() } else { UNREADABLE.into() }
+}
+
+fn opt_id(s: Option<&str>) -> Option<String> {
+    s.map(id)
+}
+
+/// A tracker's key, or the word `other`.
+fn key_word(s: &str) -> String {
+    let is_key = s.split_once('-').is_some_and(|(p, n)| {
+        p.len() <= 16 && p.starts_with(|c: char| c.is_ascii_alphabetic()) && p.bytes().all(|b| b.is_ascii_alphanumeric()) && (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+    });
+    if is_key { s.into() } else { "other".into() }
+}
+
+/// A stored time; anything that is not the shape of one is left out.
+fn time(s: &str) -> Option<String> {
+    (!s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_digit() || b"-:.+TZ".contains(&b))).then(|| s.into())
+}
+
+/// Who decided, or where it came from, as one word: what follows a colon is not given.
+fn who(s: &str) -> &'static str {
+    match s.split_once(':').map_or(s, |(word, _)| word) {
+        "desktop" => "desktop",
+        "phone" | "phone-web" | "phone-bot" => "phone",
+        "chat" | "discord" => "chat",
+        "api" => "api",
+        "monitor" => "monitor",
+        "rule" => "rule",
+        "extension" => "extension",
+        "plan" => "plan",
+        "agent" => "agent",
+        _ => UNREADABLE,
+    }
+}
+
+/// A name from outside: filtered, coded, cut; the record's id when nothing of it is left.
+fn name(filter: &Filter, text: &str, id: &str) -> String {
+    coded(&text_out(filter, text).unwrap_or_else(|| id.into()), NAME_MAX)
+}
+
+fn seen(out: &mut Vec<BotSeen>, kind: &str, id: Option<&str>) {
+    if let Some(id) = id.filter(|id| *id != UNREADABLE) {
+        out.push(BotSeen { kind: kind.into(), id: id.into() });
+    }
+}
+
+#[derive(Serialize)]
+struct WorkflowRow {
+    id: String,
+    name: String,
+    kind: &'static str,
+    stages: u32,
+    builtin: bool,
+    extension: bool,
+}
+
+#[derive(Serialize)]
+struct ProgressRow {
+    done: u32,
+    total: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RunRow {
+    id: String,
+    workflow_id: String,
+    name: String,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<ProgressRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow_use: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    department: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    team: Option<String>,
+    decided_by: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ItemRefRow {
+    id: String,
+    key: String,
+}
+
+/// A Task is named by its id; its title is not a field here.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskRow {
+    id: String,
+    desired: &'static str,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run: Option<String>,
+    run_root: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decided_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<ItemRefRow>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GateRow {
+    id: String,
+    kind: &'static str,
+    task: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Overview {
+    repos: Vec<String>,
+    workflows: Vec<WorkflowRow>,
+    runs: Vec<RunRow>,
+    tasks: Vec<TaskRow>,
+    gates: Vec<GateRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    needs_you: Option<u32>,
+}
+
+fn size(row: &impl Serialize) -> usize {
+    serde_json::to_string(row).map_or(0, |s| s.len())
+}
+
+impl Overview {
+    /// Takes out the record that goes first when the answer is too long, and gives its size with its comma: the oldest Task, then the
+    /// oldest run, gate and workflow, and only then a repo. `None`: nothing is left to take.
+    pub(super) fn pop(&mut self) -> Option<usize> {
+        let size = None
+            .or_else(|| self.tasks.pop().map(|r| size(&r)))
+            .or_else(|| self.runs.pop().map(|r| size(&r)))
+            .or_else(|| self.gates.pop().map(|r| size(&r)))
+            .or_else(|| self.workflows.pop().map(|r| size(&r)))
+            .or_else(|| self.repos.pop().map(|r| size(&r)))?;
+        Some(size + 1)
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.workflows.len() + self.runs.len() + self.tasks.len() + self.gates.len()
+    }
+
+    /// The keys of the Việc of the records given, each once, at most 10.
+    pub(super) fn keys(&self) -> Vec<String> {
+        let mut once = HashSet::new();
+        self.tasks.iter().filter_map(|t| t.item.as_ref()).map(|i| i.key.clone()).filter(|k| once.insert(k.clone())).take(10).collect()
+    }
+
+    /// The ids of the records given, each once.
+    pub(super) fn seen(&self) -> Vec<BotSeen> {
+        let mut out = vec![];
+        for w in &self.workflows {
+            seen(&mut out, "workflow", Some(&w.id));
+        }
+        for r in &self.runs {
+            seen(&mut out, "run", Some(&r.id));
+            seen(&mut out, "workflow", Some(&r.workflow_id));
+            seen(&mut out, "workflow_use", r.workflow_use.as_deref());
+            seen(&mut out, "team", r.team.as_deref());
+        }
+        for t in &self.tasks {
+            seen(&mut out, "task", Some(&t.id));
+            seen(&mut out, "plan", t.plan.as_deref());
+            seen(&mut out, "run", t.run.as_deref());
+            seen(&mut out, "item", t.item.as_ref().map(|i| i.id.as_str()));
+        }
+        for g in &self.gates {
+            seen(&mut out, "gate", Some(&g.id));
+            seen(&mut out, "task", Some(&g.task));
+            seen(&mut out, "run", g.run.as_deref());
+        }
+        let mut once = HashSet::new();
+        out.retain(|s| once.insert(s.clone()));
+        out
+    }
+}
+
+impl Tasks {
+    fn bot_item_of(&self, task: &str) -> Result<Option<Item>, ErrorBody> {
+        let Some(id) = self.store.item_of_task(task).map_err(from_store)? else { return Ok(None) };
+        Ok(self.store.bot_item(&id).map_err(from_store)?.map(|(key, repo)| Item { id, key, repo }))
+    }
+
+    /// Whether the Task `id` is in scope. One that is not there is not.
+    fn bot_task_in(&self, scope: &mut Scope, id: &str) -> Result<bool, ErrorBody> {
+        let Some(cwd) = self.store.bot_task_cwd(id).map_err(from_store)? else { return Ok(false) };
+        let item = self.bot_item_of(id)?;
+        Ok(scope.has_task(&cwd, item.as_ref().and_then(|i| i.repo.as_deref())))
+    }
+
+    fn bot_units(&self, scope: &mut Scope) -> Result<Units, ErrorBody> {
+        let (teams, departments) = self.units_with_no_repo()?;
+        let uses = self.use_ids_where(|folders| scope.names(folders))?;
+        Ok(Units { teams, departments, uses })
+    }
+
+    fn bot_workflows(&self, filter: &Filter) -> Result<Vec<WorkflowRow>, ErrorBody> {
+        let row = |kind: &'static str| {
+            move |w: WorkflowSummary| {
+                let id = id(&w.id);
+                WorkflowRow { name: name(filter, &w.name, &id), id, kind, stages: w.stages, builtin: w.builtin, extension: w.extension.is_some() }
+            }
+        };
+        let mut all: Vec<WorkflowRow> = self.workflow_list()?.into_iter().map(row("stages")).collect();
+        all.extend(self.graph_list()?.into_iter().filter(|g| g.stages > 0).map(row("graph")));
+        Ok(all)
+    }
+
+    /// How many Việc in scope wait for the owner, and whether one that waits was left out. No number when the board cannot be read,
+    /// or holds more than were looked at.
+    fn bot_needs_you(&self, scope: &Scope) -> (Option<u32>, bool) {
+        let (mut n, mut hidden, mut looked, mut before) = (0, false, 0, None::<String>);
+        loop {
+            let limit = 200.min(LOOKED - looked);
+            let Ok(page) = self.store.item_board(None, None, limit as u32, before.as_deref()) else { return (None, hidden) };
+            for card in page.iter().filter(|c| c.needs_you) {
+                if scope.has_item(card.item.repo.as_deref()) {
+                    n += 1;
+                } else {
+                    hidden = true;
+                }
+            }
+            looked += page.len();
+            if page.len() < limit {
+                return (Some(n), hidden);
+            }
+            before = page.last().map(|c| c.item.id.clone());
+            if looked >= LOOKED {
+                let all = self.store.item_board(None, None, 1, before.as_deref()).is_ok_and(|more| more.is_empty());
+                return (all.then_some(n), hidden);
+            }
+        }
+    }
+
+    /// What `overview` gives, and whether a record was left out by scope.
+    pub(super) fn bot_overview(&self, repos: &[String], filter: &Filter) -> Result<(Overview, bool), ErrorBody> {
+        let mut scope = Scope::new(repos);
+        let mut hidden = false;
+        let workflows = self.bot_workflows(filter)?;
+
+        let mut runs = vec![];
+        let units = self.bot_units(&mut scope)?;
+        for r in self.store.bot_runs(RUNS).map_err(from_store)? {
+            if runs.len() == RUNS_GIVEN {
+                break;
+            }
+            if !self.bot_task_in(&mut scope, &r.task_id)? {
+                hidden = true;
+                continue;
+            }
+            let named = |value: Option<String>, of: &HashSet<String>| value.filter(|v| of.contains(v)).map(|v| id(&v));
+            let run_id = id(&r.id);
+            runs.push(RunRow {
+                workflow_id: id(&r.workflow_id),
+                name: name(filter, &r.name, &run_id),
+                state: RunState::parse(&r.state).map_or(UNREADABLE, RunState::as_str),
+                ticket: (!r.ticket.is_empty()).then(|| key_word(&filter.tail(&drop_cut_words(&r.ticket), 0))),
+                created_at: time(&r.created_at),
+                ended_at: r.ended_at.as_deref().and_then(time),
+                end_reason: r.end_reason.as_deref().map(|w| if w == "stop" { "stop" } else { UNREADABLE }),
+                progress: r.progress.map(|p| ProgressRow { done: p.done, total: p.total }),
+                workflow_use: named(r.workflow_use, &units.uses),
+                department: named(r.department, &units.departments),
+                team: named(r.team, &units.teams),
+                decided_by: who(&r.decided_by),
+                origin: r.origin.as_deref().map(who),
+                id: run_id,
+            });
+        }
+
+        let mut tasks = vec![];
+        for t in self.store.bot_tasks(LOOKED as u32).map_err(from_store)? {
+            if tasks.len() == TASKS_GIVEN {
+                break;
+            }
+            let item = self.bot_item_of(&t.id)?;
+            if !scope.has_task(&t.cwd, item.as_ref().and_then(|i| i.repo.as_deref())) {
+                hidden = true;
+                continue;
+            }
+            // its Việc can be of another repo than its folder
+            let item = item.filter(|i| {
+                let given = scope.has_item(i.repo.as_deref());
+                hidden |= !given;
+                given
+            });
+            tasks.push(TaskRow {
+                id: id(&t.id),
+                desired: TaskDesired::parse(&t.desired).map_or(UNREADABLE, TaskDesired::as_str),
+                state: TaskObserved::parse(&t.observed).map_or(UNREADABLE, TaskObserved::as_str),
+                created_at: time(&t.created_at),
+                updated_at: time(&t.updated_at),
+                plan: opt_id(t.plan.as_deref()),
+                run: opt_id(t.run.as_deref()),
+                run_root: t.run_root,
+                decided_by: t.decided_by.as_deref().map(who),
+                origin: t.origin.as_deref().map(who),
+                item: item.map(|i| ItemRefRow { id: id(&i.id), key: key_word(&i.key) }),
+            });
+        }
+
+        let mut gates = vec![];
+        for g in self.store.bot_pending_gates(LOOKED as u32).map_err(from_store)? {
+            if !self.bot_task_in(&mut scope, &g.task_id)? {
+                hidden = true;
+                continue;
+            }
+            gates.push(GateRow { id: id(&g.id), kind: GateKind::parse(&g.kind).map_or(UNREADABLE, GateKind::as_str), task: id(&g.task_id), run: opt_id(g.run.as_deref()), created_at: time(&g.created_at) });
+        }
+
+        let (needs_you, left_out) = self.bot_needs_you(&scope);
+        let repos = repos.iter().map(|r| coded(&filter.tail(r, 0), usize::MAX)).collect();
+        Ok((Overview { repos, workflows, runs, tasks, gates, needs_you }, hidden || left_out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_a_decider_and_a_code_are_words_of_a_fixed_shape() {
+        for key in ["IKE-1", "a1-999999999"] {
+            assert_eq!(key_word(key), key);
+        }
+        for not in ["", "IKE", "1KE-1", "IKE-", "IKE-1x", "IKE-1234567890", "ABCDEFGHIJKLMNOPQ-1", "I E-1"] {
+            assert_eq!(key_word(not), "other", "{not}");
+        }
+        assert_eq!((who("phone-web:d1"), who("phone-bot"), who("discord"), who("agent:tk-1"), who("host"), who("")), ("phone", "phone", "chat", "agent", UNREADABLE, UNREADABLE));
+        // a code is whole or not there
+        assert_eq!(coded("ab\u{200d}c", 3), "ab");
+        assert_eq!(coded("ab\u{200d}c", 11), "ab\\u{200d}c");
+        assert!(time("2026-03-01T10:00:00Z").is_some() && time("yesterday").is_none());
+    }
+
+    #[test]
+    fn a_use_is_named_only_with_no_folder_or_one_in_scope() {
+        let d = std::env::temp_dir().join(format!("iketerm-botunit-{}", std::process::id()));
+        for repo in ["in", "out"] {
+            std::fs::create_dir_all(d.join(repo).join(".git")).unwrap();
+            std::fs::write(d.join(repo).join(".git").join("config"), "").unwrap();
+        }
+        let (within, without) = (d.join("in").to_string_lossy().into_owned(), d.join("out").to_string_lossy().into_owned());
+        let mut scope = Scope::new(std::slice::from_ref(&within));
+        assert!(scope.names(&[]) && scope.names(&[without.clone(), within]));
+        assert!(!scope.names(&[without]) && !scope.names(&[d.join("gone").to_string_lossy().into_owned()]) && !scope.names(&["relative".into()]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
