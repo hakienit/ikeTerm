@@ -133,7 +133,7 @@ fn write_host_uid(dir: &Path, id: &str) -> std::io::Result<()> {
     f.write_all(format!("{id}\n").as_bytes())?;
     f.sync_all()?;
     drop(f);
-    crate::host_proto::auth::rename_over(&tmp, &dir.join(UID_FILE))
+    std::fs::rename(&tmp, dir.join(UID_FILE))
 }
 
 /// The lock on `host.lock`, the proof that one process acts for a folder. Dropping it releases it by name: a program that another

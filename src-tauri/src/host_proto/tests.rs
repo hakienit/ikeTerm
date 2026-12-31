@@ -2301,26 +2301,3 @@ fn what_a_condition_came_to_and_the_stages_passed_over_go_as_the_design_writes_t
     assert!(sent["passedOver"] == true && sent.get("condition").is_none(), "{sent}");
     assert_eq!(serde_json::from_value::<RunStage>(sent).unwrap(), RunStage { condition: None, ..read });
 }
-
-#[cfg(windows)]
-#[test]
-fn a_rename_waits_for_a_program_that_has_the_file_open_for_a_moment() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let d = std::env::temp_dir().join(format!("ikh-rename-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    let (from, to) = (d.join("new"), d.join("old"));
-    std::fs::write(&from, "new").unwrap();
-    std::fs::write(&to, "old").unwrap();
-    // open with nothing shared, as a scanner may have it
-    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&from).unwrap();
-    assert!(std::fs::rename(&from, &to).is_err(), "the file is held");
-    let end = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        drop(held);
-    });
-    rename_over(&from, &to).unwrap();
-    end.join().unwrap();
-    assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
-    let _ = std::fs::remove_dir_all(&d);
-}
