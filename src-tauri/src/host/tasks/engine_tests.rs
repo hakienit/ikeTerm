@@ -4159,7 +4159,7 @@ fn a_host_answers_a_first_hello_while_its_store_is_held() {
     use crate::host::client::HostClient;
     use crate::host::lifecycle::{start, HostOptions};
     // a short folder name: a Unix socket path may not be long
-    let d = std::env::temp_dir().join(format!("ikh-held-{}", std::process::id() % 100000));
+    let d = std::env::temp_dir().join(format!("ikh-busy-store-{}", std::process::id() % 100000));
     let _ = std::fs::remove_dir_all(&d);
     crate::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
     let mut o = HostOptions::new(&d);
