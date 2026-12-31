@@ -1476,3 +1476,27 @@ fn a_run_names_its_use_department_and_doi_only_where_the_read_may_speak_of_them(
     assert!(["workflowUse", "department", "team"].iter().all(|k| second.get(k).is_none()), "{second}");
     assert!(out.seen.iter().any(|s| s.kind == "team" && s.id == "tm-000000000001") && !out.seen.iter().any(|s| s.id == "tm-000000000002" || s.id == "wu-000000000002"));
 }
+
+#[test]
+fn a_viec_names_what_it_is_given_to_only_where_the_read_may_speak_of_it() {
+    use crate::host::store::db_path;
+    use crate::host::tasks::bot_tests::{called, rig, viec};
+    let r = rig("given-to");
+    let c = rusqlite::Connection::open(db_path(&r.d)).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    let with_repo = format!("[\"{}\"]", "a".repeat(32));
+    for (id, repos) in [("tm-000000000001", "[]"), ("tm-000000000002", with_repo.as_str())] {
+        c.execute("INSERT INTO teams (id, version, name, name_key, description, lead, members, repos, department, created_at, updated_at) VALUES (?1, 1, ?1, ?1, '', 'dev', '[]', ?2, NULL, 'x', 'x')", [id, repos]).unwrap();
+    }
+    for (id, folder) in [("wu-000000000001", &r.a), ("wu-000000000002", &r.b)] {
+        c.execute("INSERT INTO workflow_uses (id, version, department, team, workflow, folders, repo, file_name, created_at, updated_at) VALUES (?1, 1, ?1, '', 'wf-1', ?2, '', '', 'x', 'x')", [id, &serde_json::to_string(&[folder]).unwrap()]).unwrap();
+    }
+    for (n, (kind, of, named)) in [("team", "tm-000000000001", true), ("team", "tm-000000000002", false), ("use", "wu-000000000001", true), ("use", "wu-000000000002", false)].into_iter().enumerate() {
+        let item = viec(&r, &r.a, "t");
+        c.execute("UPDATE work_items SET assignee_kind = ?1, assignee_id = ?2, assignee = 'its name' WHERE id = ?3", [kind, of, &item.id]).unwrap();
+        let out = called(&r, &format!("m{n}"), "item.get", json!({ "id": item.id }));
+        let card = &out.answer["untrusted"]["item"];
+        assert_eq!((card.get("assigneeTarget").is_some(), card.get("assignee").is_some(), &out.answer["hidden"]), (named, named, &json!(!named)), "{of}: {card}");
+        assert_eq!(serde_json::to_string(&out).unwrap().contains(of), named, "{of}");
+    }
+}

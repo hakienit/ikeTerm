@@ -2061,7 +2061,7 @@ fn fn_once(text: &str, name: &str) -> Result<String, String> {
 /// holds none (the list stays what the code is).
 const ASSIGNEE_PINS: [(&str, &[&str]); 3] = [
     ("store/items.rs", &["assignee_now", "cook", "from_text", "get", "item_create", "item_edit", "item_target_check", "items_naming", "list_in", "now_of", "pair_of", "raw", "request_given", "stored_pair_in", "target_in", "text", "unread_now"]),
-    ("tasks/items.rs", &["edit_change", "item_create", "item_edit", "label_each", "target_off", "target_shape", "write_error"]),
+    ("tasks/items.rs", &["bot_given_to", "edit_change", "item_create", "item_edit", "label_each", "target_off", "target_shape", "write_error"]),
     ("host_proto/item.rs", &["agent", "named", "of_use", "team", "unreadable"]),
 ];
 
@@ -2069,7 +2069,9 @@ const ASSIGNEE_PINS: [(&str, &[&str]); 3] = [
 const ASSIGNEE_NO_START: [&str; 12] = ["wfrun_start", "execution_start", "launch(", "start_run", "start_terminal", "column_trigger(", "refuse_", "_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("];
 
 /// The functions the assignee adds, by file: each body is scanned for `ASSIGNEE_NO_START`, and a body that is not there is a finding.
-const ASSIGNEE_FNS: [(&str, &str); 12] = [
+const ASSIGNEE_FNS: [(&str, &str); 14] = [
+    ("tasks/bot_work.rs", "bot_card"),
+    ("tasks/items.rs", "bot_given_to"),
     ("store/items.rs", "target_in"),
     ("store/items.rs", "now_of"),
     ("store/items.rs", "assignee_now"),
@@ -2101,14 +2103,15 @@ const ASSIGNEE_GATE_FNS: [(&str, &str); 11] = [
 
 /// How often each file calls each function that reads or builds the typed value (20.7 scan 4); the constructors of the answer are called by the store of the
 /// Việc only, so a call from the engine, whatever it is named, is a finding.
-const ASSIGNEE_CALLERS: [(&str, &[(&str, usize)]); 12] = [
+const ASSIGNEE_CALLERS: [(&str, &[(&str, usize)]); 13] = [
+    ("bot_given_to", &[("tasks/bot_work.rs", 1)]),
     ("items_naming", &[("store/teams.rs", 2), ("store/workflow_uses.rs", 2)]),
     ("team_name_in", &[("store/items.rs", 2)]),
     ("use_label_in", &[("store/items.rs", 2)]),
     ("assignee_now", &[("tasks/items.rs", 1)]),
     ("role_name_in", &[("store/items.rs", 1)]),
     ("item_target_check", &[("tasks/items.rs", 2)]),
-    ("label_each", &[("tasks/item_view.rs", 2), ("tasks/items.rs", 2)]),
+    ("label_each", &[("tasks/item_view.rs", 2), ("tasks/items.rs", 3)]),
     ("labelled", &[("tasks/items.rs", 7)]),
     ("AssigneeNow::agent", &[("store/items.rs", 3)]),
     ("AssigneeNow::team", &[("store/items.rs", 2)]),

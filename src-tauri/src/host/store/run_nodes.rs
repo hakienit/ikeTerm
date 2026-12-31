@@ -78,7 +78,8 @@ impl Store {
                 execution,
                 attempt: r.get(5).map_err(db_err)?,
                 observed: word(r, 6, ExecutionObserved::parse).map_err(db_err)?,
-                outcome: r.get::<_, Option<String>>(7).map_err(db_err)?.and_then(|o| RunOutcome::parse(&o)),
+                // strict: only a stored NULL is no outcome, for which the exit code is read
+                outcome: r.get::<_, Option<String>>(7).map_err(db_err)?.map(|_| word(r, 7, RunOutcome::parse)).transpose().map_err(db_err)?,
                 exit_code: r.get(8).map_err(db_err)?,
                 started_at: r.get(9).map_err(db_err)?,
                 ended_at: r.get(10).map_err(db_err)?,

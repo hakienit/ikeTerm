@@ -16,6 +16,7 @@ mod bot;
 #[cfg(test)]
 pub(crate) mod bot_tests;
 mod bot_tools;
+mod bot_work;
 mod check_runs;
 mod checks;
 pub(super) use checks::hidden;

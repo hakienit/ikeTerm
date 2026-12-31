@@ -325,6 +325,19 @@ impl Tasks {
         }
     }
 
+    /// What a Việc is given to, as words (kind, id, state), for the bot's read: found by `label_each`, as for every answer.
+    pub(super) fn bot_given_to(&self, item: &mut WorkItem) -> Option<(&'static str, String, &'static str)> {
+        self.label_each(std::iter::once(&mut *item));
+        let n = item.assignee_target.take()?;
+        let state = match () {
+            _ if n.unreadable => "unreadable",
+            _ if n.missing => "missing",
+            _ if n.workflow_missing => "workflow_missing",
+            _ => n.state.map_or("ok", |s| s.as_str()),
+        };
+        Some((n.kind.map_or("unreadable", |k| k.as_str()), n.id.unwrap_or_default(), state))
+    }
+
     /// Who may change a Việc. The Desktop passes only when its id is the fingerprint of a key `desktops.json` lists as accepted now (a key
     /// removed since the connection proved it loses its right at the next command); `phone:<id>` passes only where `phone` is true, and only
     /// when `<id>` is the id in `by` and is a device paired now. Everything else is refused: a rule, an extension, a plan, the chat, an API

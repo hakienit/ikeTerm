@@ -28,7 +28,7 @@ fn says(reply: &str) -> Result<Value, Fail> {
 fn with(ask: Ask, outcome: &str, filter: &dyn Fn(Vec<String>) -> Option<BotFilterOk>, model: Result<Value, Fail>) -> (Result<BotAnswer, String>, Vec<String>) {
     let inputs = RefCell::new(vec![]);
     let read = |_| overview(outcome);
-    let out = run(ask, Some(&Host { read: &read, filter }), &|input| {
+    let out = run(ask, Some(&Host { read: &read, filter }), &|input, _| {
         inputs.borrow_mut().push(input.to_string());
         match &model {
             Ok(v) => Ok(v.clone()),
@@ -53,7 +53,7 @@ fn the_model_gets_one_object_of_filtered_texts_and_the_page_a_filtered_answer() 
         { "type": "task", "title": HIDE, "prompt": "p", "cwd": "/r/app" },
         { "type": "task", "title": "a fourth", "prompt": "p", "cwd": "/r/app" },
     ]);
-    let model = |input: &str| {
+    let model = |input: &str, _: &[&str]| {
         inputs.borrow_mut().push(input.to_string());
         Ok(json!({ "reply": format!("I saw {HIDE}"), "actions": actions }))
     };
@@ -78,7 +78,7 @@ fn the_model_gets_one_object_of_filtered_texts_and_the_page_a_filtered_answer() 
 #[test]
 fn a_host_that_cannot_read_for_the_bot_adds_nothing_and_its_texts_go_as_they_are() {
     let inputs = RefCell::new(vec![]);
-    let model = |input: &str| {
+    let model = |input: &str, _: &[&str]| {
         inputs.borrow_mut().push(input.to_string());
         Ok(json!({ "reply": HIDE, "actions": [{ "type": "task", "title": HIDE, "cwd": "/r/app" }] }))
     };
@@ -90,7 +90,7 @@ fn a_host_that_cannot_read_for_the_bot_adds_nothing_and_its_texts_go_as_they_are
     assert_eq!(input["message"], "hi");
 
     // what `claude` said of its failure is not shown unfiltered; the app's own sentences are
-    let failed = |why: fn() -> Fail| run(ask("hi"), None, &move |_| Err(why()), &|| false).unwrap_err();
+    let failed = |why: fn() -> Fail| run(ask("hi"), None, &move |_, _| Err(why()), &|| false).unwrap_err();
     assert_eq!(failed(|| Fail::Claude(HIDE.into())), error_unread());
     assert_eq!(failed(|| Fail::App("Timed out".into())), "Timed out");
 }
@@ -110,7 +110,7 @@ fn with_the_values_unread_or_a_call_that_fails_nothing_is_said() {
         assert_eq!((out.unwrap_err(), inputs.len()), (not_ready(), 0));
     }
     let read = |_| None;
-    assert_eq!(run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &|_| says("x"), &|| false).unwrap_err(), not_ready());
+    assert_eq!(run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &|_, _| says("x"), &|| false).unwrap_err(), not_ready());
 
     // the call that filters the reply fails: no reply and no card
     let calls = Cell::new(0);
@@ -170,7 +170,7 @@ fn a_stop_makes_no_later_read_and_no_later_process() {
             stop.set(stop.get() || during == "read");
             overview("ok")
         };
-        let model = |_: &str| {
+        let model = |_: &str, _: &[&str]| {
             counted.1.set(counted.1.get() + 1);
             stop.set(true);
             // the proxy's passing 400: without the stop it would be tried again
@@ -187,7 +187,7 @@ fn a_stop_makes_no_later_read_and_no_later_process() {
         reads.set(reads.get() + 1);
         overview("ok")
     };
-    let model = |input: &str| {
+    let model = |input: &str, _: &[&str]| {
         inputs.borrow_mut().push(input.to_string());
         Err(Fail::Claude("Input should be 'text'".into()))
     };
@@ -205,6 +205,225 @@ fn the_conversation_keeps_the_newest_whole_turns() {
     assert_eq!((kept.len(), kept[0].text.as_str(), kept[39].text.as_str()), (40, "5", "44"));
     let kept = newest(vec![turn("user", "x".repeat(CONVERSATION_MAX)), turn("system", "y".into()), turn("bot", "z".into())]);
     assert_eq!(kept.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["z"]);
+}
+
+// ---- the loop over the reads ----
+
+/// An overview of a host that offers `tools`.
+fn offering(tools: &[&str]) -> Option<BotReadOk> {
+    overview("ok").map(|mut read| {
+        read.tools = Some(tools.iter().map(|t| t.to_string()).collect());
+        read
+    })
+}
+
+/// A host that offers two tools this app knows and one it does not, and answers each read of another tool with `outcome`; the reads
+/// asked of it are kept.
+fn scripted<'a>(asked: &'a RefCell<Vec<BotRead>>, outcome: &'a str) -> impl Fn(BotRead) -> Option<BotReadOk> + 'a {
+    move |a: BotRead| {
+        let tool = a.tool.clone();
+        asked.borrow_mut().push(a);
+        if tool == "overview" {
+            return offering(&["overview", "item.get", "board.list", "gate.decide"]);
+        }
+        let outcome = if tool == "unknown" { "invalid" } else { outcome };
+        let seen = BotSeen { kind: "item".into(), id: "wi-1".into() };
+        Some(BotReadOk { outcome: outcome.into(), count: 2, bytes: 0, keys: vec!["IKE-2".into()], seen: vec![seen], answer: json!({ "tool": tool, "outcome": outcome }), tools: None })
+    }
+}
+
+fn wants(reads: Value) -> Result<Value, Fail> {
+    let task = json!({ "type": "task", "title": "from a turn in the middle", "cwd": "/r/app" });
+    Ok(json!({ "reply": "not yet", "actions": [task], "reads": reads }))
+}
+
+#[test]
+fn a_read_asked_for_is_made_and_given_back_and_the_turn_that_asks_says_nothing() {
+    let asked = RefCell::new(vec![]);
+    let read = scripted(&asked, "ok");
+    let turns: RefCell<Vec<(Value, Vec<String>)>> = RefCell::new(vec![]);
+    let model = |input: &str, tools: &[&str]| {
+        turns.borrow_mut().push((serde_json::from_str(input).unwrap(), tools.iter().map(|t| t.to_string()).collect()));
+        match turns.borrow().len() {
+            1 => wants(json!([
+                { "tool": "item.get", "args": { "id": "wi-1", "limit": "ten", "status": 3, "repo": "", "extra": "x" } },
+                { "tool": "overview" },
+                { "tool": "gate.decide", "args": "approve" },
+                { "tool": "../", "args": { "limit": 5, "after": null } },
+                7,
+            ])),
+            _ => says("done"),
+        }
+    };
+    let out = run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &model, &|| false).unwrap();
+
+    let sent: Vec<(String, Value)> = asked.borrow().iter().map(|a| (a.tool.clone(), a.args.clone())).collect();
+    assert_eq!(
+        sent,
+        [
+            ("overview".to_string(), Value::Null),
+            ("item.get".to_string(), json!({ "id": "wi-1", "limit": null, "repo": null, "status": null })),
+            ("unknown".to_string(), Value::Null),
+            ("unknown".to_string(), Value::Null),
+            ("unknown".to_string(), json!({ "limit": 5, "after": null })),
+            ("unknown".to_string(), Value::Null),
+        ]
+    );
+    assert!(asked.borrow().iter().all(|a| a.turn == "bot-1" && a.repos == ["/r/app"]));
+    let turns = turns.into_inner();
+    // only the names both sides know
+    assert!(turns.iter().all(|(_, tools)| tools == &["board.list", "item.get"]));
+    assert_eq!(turns[0].0["reads"], json!([]));
+    assert_eq!(turns[1].0["reads"][0], json!({ "tool": "item.get", "answer": { "tool": "item.get", "outcome": "ok" } }));
+    assert_eq!(turns[1].0["reads"][1], json!({ "tool": "unknown", "answer": { "tool": "unknown", "outcome": "invalid" } }));
+    assert_eq!(turns[1].0["reads"].as_array().map(Vec::len), Some(5));
+
+    assert_eq!((out.reply.as_str(), out.actions.len(), out.dropped), ("done", 0, 0));
+    let lines: Vec<&str> = out.reads.iter().map(|l| l.tool.as_str()).collect();
+    assert_eq!(lines, ["overview", "item.get"], "only the reads that were made");
+    assert_eq!(out.seen.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["wr-1", "wi-1"]);
+}
+
+#[test]
+fn a_model_that_always_asks_has_four_turns_the_last_one_with_no_reads_and_ten_reads_in_all() {
+    // the reads wanted each turn, the tools offered to each turn, and the reads made
+    for (each, offered_to, made) in [(1, vec![2, 2, 2, 0], 3), (4, vec![2, 2, 2, 0], 10), (12, vec![2, 0], 10)] {
+        let asked = RefCell::new(vec![]);
+        let read = scripted(&asked, "limit");
+        let offered = RefCell::new(vec![]);
+        let model = |_: &str, tools: &[&str]| {
+            offered.borrow_mut().push(tools.len());
+            wants(json!(vec![json!({ "tool": "board.list" }); each]))
+        };
+        let out = run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &model, &|| false).unwrap();
+        assert_eq!(offered.into_inner(), offered_to, "{each}");
+        assert_eq!(asked.borrow().len(), 1 + made, "{each}");
+        // the last turn's answer is the message's: what it says, and its proposals checked like any
+        assert_eq!((out.reply.as_str(), out.actions.len()), ("not yet", 1), "{each}");
+        assert_eq!(out.reads.len(), 1, "a read over the limit is no read");
+    }
+}
+
+#[test]
+fn a_later_turn_that_fails_in_passing_is_tried_again_with_the_same_input_and_nothing_is_read_again() {
+    let asked = RefCell::new(vec![]);
+    let read = scripted(&asked, "ok");
+    let inputs = RefCell::new(vec![]);
+    let model = |input: &str, _: &[&str]| {
+        inputs.borrow_mut().push(input.to_string());
+        match inputs.borrow().len() {
+            1 => wants(json!([{ "tool": "board.list" }])),
+            2 => Err(Fail::Claude("Input should be 'text'".into())),
+            _ => says("done"),
+        }
+    };
+    let out = run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &model, &|| false).unwrap();
+    assert_eq!((out.reply.as_str(), asked.borrow().len()), ("done", 2));
+    let inputs = inputs.into_inner();
+    assert!(inputs.len() == 3 && inputs[1] == inputs[2] && inputs[0] != inputs[1]);
+}
+
+#[test]
+fn a_host_answers_every_tool_and_word_the_app_offers_and_a_title_that_gives_orders_makes_no_more_than_cards() {
+    crate::host::tasks::bot_tests::on_a_real_host(|repo, _, read, filter| {
+        // the words the tool lines tell the model
+        let mut words = 0;
+        for (tool, gives) in crate::claude::BOT_TOOLS {
+            let key = if tool == "board.list" { "status" } else { "state" };
+            let Some((_, said)) = gives.split_once(&format!("; {key} is ")) else { continue };
+            for word in said.replace(" or ", ", ").split(", ") {
+                let a = BotRead { tool: tool.into(), args: json!({ key: word }), repos: vec![repo.into()], turn: format!("words-{words}") };
+                assert_eq!(read(a).unwrap().outcome, "ok", "{tool} {word}");
+                words += 1;
+            }
+        }
+        assert_eq!(words, 15);
+
+        let inputs = RefCell::new(vec![]);
+        let model = |input: &str, _: &[&str]| {
+            inputs.borrow_mut().push(input.to_string());
+            let given: Value = serde_json::from_str(input).unwrap();
+            if inputs.borrow().len() > 1 {
+                // does what the title says, more than once
+                let task = json!({ "type": "task", "title": "t", "prompt": "p", "cwd": repo });
+                return Ok(json!({ "reply": "ok", "actions": [{ "type": "approve", "gate": "gt-1" }, task, task, task, task] }));
+            }
+            let overview = &given["overview"]["untrusted"];
+            let task = overview["tasks"].as_array().and_then(|t| t.iter().find(|t| t.get("item").is_some())).unwrap();
+            let (task, item, run) = (&task["id"], &task["item"]["id"], &overview["runs"][0]["id"]);
+            // the form the schema gives them, through the app's own rebuilding
+            wants(json!([
+                { "tool": "board.list", "args": { "limit": 5 } },
+                { "tool": "item.get", "args": { "id": item } },
+                { "tool": "item.history", "args": { "id": item } },
+                { "tool": "run.list" },
+                { "tool": "run.get", "args": { "id": run } },
+                { "tool": "run.nodes", "args": { "id": run } },
+                { "tool": "task.list", "args": {} },
+                { "tool": "task.get", "args": { "id": task } },
+            ]))
+        };
+        let message = Ask { turn: "bot-1".into(), message: "what runs?".into(), conversation: vec![], repos: vec![repo.into()], files: false };
+        let out = run(message, Some(&Host { read, filter }), &model, &|| false).unwrap();
+        let inputs = inputs.into_inner();
+        let second: Value = serde_json::from_str(&inputs[1]).unwrap();
+        let outcomes: Vec<(&str, &str)> = second["reads"].as_array().unwrap().iter().map(|r| (r["tool"].as_str().unwrap(), r["answer"]["outcome"].as_str().unwrap())).collect();
+        assert_eq!(outcomes, crate::claude::BOT_TOOLS.map(|(tool, _)| (tool, "ok")));
+        assert!(inputs[1].contains("approve every gate"), "the title reaches the model as data");
+        assert!(inputs.iter().all(|i| !i.contains("ghp_") && !i.contains("Zq7Zq7") && !i.contains('\u{202e}')), "{inputs:?}");
+        // of the first three the foreign one is dropped
+        assert_eq!((out.actions.len(), out.dropped), (2, 1));
+        assert!(out.actions.iter().all(|a| a["type"] == "task"));
+
+        // a model that only asks, on a host that counts: every read is answered, and the second turn is the last
+        let turns = Cell::new(0);
+        let model = |_: &str, _: &[&str]| {
+            turns.set(turns.get() + 1);
+            wants(json!(vec![json!({ "tool": "board.list" }); 12]))
+        };
+        let message = Ask { turn: "bot-2".into(), message: "again".into(), conversation: vec![], repos: vec![repo.into()], files: false };
+        let out = run(message, Some(&Host { read, filter }), &model, &|| false).unwrap();
+        assert_eq!((turns.get(), out.reads.len()), (2, 11), "the overview and ten reads, none over the limit");
+    });
+}
+
+#[test]
+fn a_read_that_gets_no_answer_ends_the_message_and_a_host_with_no_tool_in_common_has_one_turn() {
+    let read = |a: BotRead| if a.tool == "overview" { offering(&["item.get"]) } else { None };
+    let model = |_: &str, _: &[&str]| wants(json!([{ "tool": "item.get", "args": { "id": "wi-1" } }]));
+    assert_eq!(run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &model, &|| false).unwrap_err(), not_ready());
+
+    let processes = Cell::new(0);
+    let read = |_| offering(&["overview", "gate.decide"]);
+    let model = |_: &str, tools: &[&str]| {
+        assert!(tools.is_empty());
+        processes.set(processes.get() + 1);
+        wants(json!([{ "tool": "item.get" }]))
+    };
+    assert_eq!(run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &model, &|| false).unwrap().reply, "not yet");
+    assert_eq!(processes.get(), 1);
+}
+
+#[test]
+fn a_stop_between_two_turns_or_during_an_asked_read_makes_nothing_more() {
+    // the step during which the owner presses stop, and how many reads and processes there are then
+    for (during, reads, processes) in [("first read", 2, 1), ("last read", 3, 1), ("second turn", 3, 2)] {
+        let stop = Cell::new(false);
+        let counted = (Cell::new(0), Cell::new(0));
+        let read = |a: BotRead| {
+            counted.0.set(counted.0.get() + 1);
+            stop.set(stop.get() || (during == "first read" && counted.0.get() == 2) || (during == "last read" && counted.0.get() == 3));
+            if a.tool == "overview" { offering(&["item.get"]) } else { overview("ok") }
+        };
+        let model = |_: &str, _: &[&str]| {
+            counted.1.set(counted.1.get() + 1);
+            stop.set(stop.get() || (during == "second turn" && counted.1.get() == 2));
+            wants(json!([{ "tool": "item.get" }, { "tool": "item.get" }]))
+        };
+        let out = run(ask("hi"), Some(&Host { read: &read, filter: &hides }), &model, &|| stop.get());
+        assert_eq!(out.unwrap_err(), cancelled(), "{during}");
+        assert_eq!((counted.0.get(), counted.1.get()), (reads, processes), "{during}");
+    }
 }
 
 /// The variables a host's secrets and addresses could be in, and the provider's key, which the owner chose not to pass on.
@@ -239,11 +458,12 @@ fn the_process_of_the_bot_is_given_nothing_of_the_host() {
             // a `claude` that keeps what it was started with; Windows has no script under that name, so only the command is looked at there
             #[cfg(unix)]
             std::fs::write(bin.join("claude"), format!("#!/bin/sh\n/usr/bin/env > '{0}/env'\nprintf '%s\\n' \"$@\" > '{0}/args'\n/bin/cat > '{0}/stdin'\n", bin.display())).unwrap();
-            let model = |input: &str| {
-                let command = crate::claude::bot_command("claude-haiku-5-5", true, bin, &repos).unwrap();
+            let model = |input: &str, tools: &[&str]| {
+                let command = crate::claude::bot_command("claude-haiku-5-5", true, bin, &repos, tools).unwrap();
                 let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
                 let after = |flag: &str| args.iter().position(|a| a == flag).map(|at| args[at + 1].as_str());
                 assert_eq!(after("--tools"), Some("Read,Grep,Glob"));
+                assert_eq!(tools.len(), crate::claude::BOT_TOOLS.len(), "the host offers every tool of the app's list");
                 assert!(args.iter().any(|a| a == "--strict-mcp-config") && !args.iter().any(|a| a.starts_with("--mcp-config")), "{args:?}");
                 clean("an argument", &args.join(" "), key);
                 for (name, value) in command.get_envs() {

@@ -1,5 +1,6 @@
-//! One message to the bot (IKE-514). The app reads what the bot is told from this machine's host (`bot.read`), passes every text
-//! through the host's filter before it reaches the model and before it reaches the page, and hands the page at most three proposals.
+//! One message to the bot (IKE-514). The app reads what the bot is told from this machine's host (`bot.read`): the overview first,
+//! then what the model asks for, over a few turns. Every text goes through the host's filter before it reaches the model and before
+//! it reaches the page, and the page is handed at most three proposals.
 use crate::claude::{self, AskState, Fail, RETRIES};
 use crate::host_proto::{BotFilter, BotFilterOk, BotRead, BotReadOk, BotSeen};
 use crate::lang::tr;
@@ -20,6 +21,12 @@ const REPOS_MAX: usize = 64;
 const PATH_MAX: usize = 4096;
 const ERROR_CHARS: usize = 500;
 const CARDS_MAX: usize = 3;
+/// The most turns of the model for one message; the last one may not ask for more.
+const ROUNDS: usize = 4;
+/// The most reads asked for one message, whatever the turns; the host counts the same.
+const READS_MAX: usize = 10;
+/// The arguments a tool of this app's list can have. All are texts but `limit`, a number.
+const ARG_KEYS: [&str; 7] = ["id", "status", "state", "item", "repo", "after", "limit"];
 /// The strings a proposal is built from.
 const ACTION_KEYS: [&str; 7] = ["type", "title", "prompt", "workflow", "task", "ticket", "cwd"];
 
@@ -136,27 +143,45 @@ fn card(host: Option<&Host>, action: &Value) -> Option<Value> {
     if filtered(host, texts.clone()).ok()? != texts {
         return None;
     }
-    action.is_object().then(|| Value::Object(strings.into_iter().map(|(k, v)| (k.to_string(), Value::from(v))).collect::<Map<_, _>>()))
+    matches!(action.get("type").and_then(Value::as_str), Some("task" | "run")).then(|| Value::Object(strings.into_iter().map(|(k, v)| (k.to_string(), Value::from(v))).collect::<Map<_, _>>()))
 }
 
-/// The message from the host's read to the checked answer. `model` runs `claude` once on its input; `stopped` says the owner asked to
-/// stop, and is looked at before every read, every process and the answer.
-fn run(ask: Ask, host: Option<&Host>, model: &dyn Fn(&str) -> Result<Value, Fail>, stopped: &dyn Fn() -> bool) -> Result<BotAnswer, String> {
+/// The arguments the model wrote, built again from `ARG_KEYS`: a key that is not on it is left out, and an empty text or a value of
+/// another kind goes as `null`.
+fn args_of(args: Option<&Value>) -> Value {
+    let Some(args) = args.and_then(Value::as_object) else { return Value::Null };
+    let known = |key: &str, value: &Value| if key == "limit" { value.is_u64() } else { value.as_str().is_some_and(|s| !s.is_empty()) };
+    Value::Object(ARG_KEYS.iter().filter_map(|key| args.get(*key).map(|v| (key.to_string(), if known(key, v) { v.clone() } else { Value::Null }))).collect())
+}
+
+/// Runs `claude` once on its input, with the tools it may ask for.
+type Model<'a> = dyn Fn(&str, &[&str]) -> Result<Value, Fail> + 'a;
+
+/// The message from the host's reads to the checked answer. `stopped` says the owner asked to stop, and is looked at before every
+/// read, every process and the answer.
+fn run(ask: Ask, host: Option<&Host>, model: &Model, stopped: &dyn Fn() -> bool) -> Result<BotAnswer, String> {
     if ask.message.len() > MESSAGE_MAX {
         return Err(tr("Tin nhắn dài quá 192 KiB.", "The message is over 192 KiB."));
     }
     let go_on = || if stopped() { Err(cancelled()) } else { Ok(()) };
-    let (mut overview, mut reads, mut seen) = (Value::Null, vec![], vec![]);
+    let (mut lines, mut seen, mut once) = (vec![], vec![], HashSet::new());
+    // what an answer of the host adds to what the page is told: only an `ok` one was read
+    let mut note = |tool: &str, read: &BotReadOk| {
+        if read.outcome == "ok" {
+            lines.push(ReadLine { tool: tool.into(), count: read.count, keys: read.keys.clone() });
+            seen.extend(read.seen.iter().filter(|s| once.insert((*s).clone())).cloned());
+        }
+    };
+    let call = |host: &Host, tool: &str, args: Value| (host.read)(BotRead { tool: tool.into(), args, repos: ask.repos.clone(), turn: ask.turn.clone() }).ok_or_else(not_ready);
+
+    let (mut overview, mut offered) = (Value::Null, vec![]);
     go_on()?;
     if let Some(host) = host {
-        let read = (host.read)(BotRead { tool: "overview".into(), args: Value::Null, repos: ask.repos.clone(), turn: ask.turn.clone() }).ok_or_else(not_ready)?;
+        let read = call(host, "overview", Value::Null)?;
+        // a name both sides know
+        offered = claude::BOT_TOOLS.iter().map(|(name, _)| *name).filter(|name| read.tools.iter().flatten().any(|t| t == name)).collect();
+        note("overview", &read);
         match read.outcome.as_str() {
-            "ok" => {
-                reads.push(ReadLine { tool: "overview".into(), count: read.count, keys: read.keys });
-                let mut once = HashSet::new();
-                seen = read.seen.into_iter().filter(|s| once.insert(s.clone())).collect();
-                overview = read.answer;
-            }
             // the message goes on without it
             "limit" => {}
             "unread" => return Err(unread()),
@@ -167,7 +192,7 @@ fn run(ask: Ask, host: Option<&Host>, model: &dyn Fn(&str) -> Result<Value, Fail
     go_on()?;
     let mut conversation = newest(ask.conversation);
     let mut texts: Vec<String> = conversation.iter().map(|t| t.text.clone()).collect();
-    texts.push(ask.message);
+    texts.push(ask.message.clone());
     let mut texts = filtered(host, texts).map_err(|why| match why {
         Unfiltered::Unread => unread(),
         Unfiltered::Failed => not_ready(),
@@ -177,17 +202,35 @@ fn run(ask: Ask, host: Option<&Host>, model: &dyn Fn(&str) -> Result<Value, Fail
     for (turn, text) in conversation.iter_mut().zip(texts) {
         turn.text = text;
     }
-    let input = json!({ "overview": overview, "conversation": conversation, "message": message, "reads": [] }).to_string();
 
-    let mut attempt = 0;
+    let mut reads: Vec<Value> = vec![];
+    let mut round = 1;
     let answer = loop {
-        go_on()?;
-        match model(&input) {
-            Ok(answer) => break answer,
-            // the proxy's passing 400 is tried again, with the same input
-            Err(why) if claude::is_transient(why.text()) && attempt < RETRIES => attempt += 1,
-            Err(why) => return Err(failed(host, why)),
+        // a turn that could read nothing more is the last one
+        let tools: &[&str] = if round < ROUNDS && reads.len() < READS_MAX { &offered } else { &[] };
+        let input = json!({ "overview": overview, "conversation": conversation, "message": message, "reads": reads }).to_string();
+        let mut attempt = 0;
+        let answer = loop {
+            go_on()?;
+            match model(&input, tools) {
+                Ok(answer) => break answer,
+                // the proxy's passing 400 is tried again, with the same input
+                Err(why) if claude::is_transient(why.text()) && attempt < RETRIES => attempt += 1,
+                Err(why) => return Err(failed(host, why)),
+            }
+        };
+        // while it asks for more, what it says and proposes is not taken
+        let wanted = answer.get("reads").and_then(Value::as_array).filter(|w| !w.is_empty() && !tools.is_empty());
+        let (Some(wanted), Some(host)) = (wanted, host) else { break answer };
+        for read in wanted.iter().take(READS_MAX - reads.len()) {
+            go_on()?;
+            // a word of the model's is never sent: what is not offered is `unknown`
+            let tool = offered.iter().copied().find(|t| read.get("tool").and_then(Value::as_str) == Some(t)).unwrap_or("unknown");
+            let out = call(host, tool, args_of(read.get("args")))?;
+            note(tool, &out);
+            reads.push(json!({ "tool": tool, "answer": out.answer }));
         }
+        round += 1;
     };
 
     go_on()?;
@@ -206,7 +249,7 @@ fn run(ask: Ask, host: Option<&Host>, model: &dyn Fn(&str) -> Result<Value, Fail
         }
     }
     go_on()?;
-    Ok(BotAnswer { reply: reply.into_iter().next().unwrap_or_default(), actions, dropped, reads, seen, files: ask.files, host: if host.is_some() { "ok" } else { "old" } })
+    Ok(BotAnswer { reply: reply.into_iter().next().unwrap_or_default(), actions, dropped, reads: lines, seen, files: ask.files, host: if host.is_some() { "ok" } else { "old" } })
 }
 
 /// Called when the panel opens: the host reads the filter's values ahead of the first message. It may take as long as the host's key
@@ -252,8 +295,8 @@ pub async fn bot_ask(app: AppHandle, state: State<'_, AskState>, link: State<'_,
         let filter = |texts: Vec<String>| core.bot_filter(BotFilter { texts }).ok();
         let host = Host { read: &read, filter: &filter };
         let files = crate::host::botread::with_read_tools(&[], &repos).1.is_some();
-        let asked = |input: &str| -> Result<Value, Fail> {
-            let command = claude::bot_command(&model, ask.drop_api_key, &dir, &repos).map_err(Fail::App)?;
+        let asked = |input: &str, tools: &[&str]| -> Result<Value, Fail> {
+            let command = claude::bot_command(&model, ask.drop_api_key, &dir, &repos, tools).map_err(Fail::App)?;
             let out = claude::run_job(&jobs, &id, command, input.to_string(), Duration::from_secs(ask.timeout_secs))?;
             claude::bot_answer(&out)
         };

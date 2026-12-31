@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 /// The chain of each Việc of `?1` (a JSON array of Việc ids): its linked roots and the steps of their runs and of their Plans.
-const CHAIN: &str = "roots AS (SELECT id AS root, work_item_id AS item FROM tasks WHERE work_item_id IN (SELECT value FROM json_each(?1))), \
+pub(super) const CHAIN: &str = "roots AS (SELECT id AS root, work_item_id AS item FROM tasks WHERE work_item_id IN (SELECT value FROM json_each(?1))), \
      chain AS (SELECT root AS task, item FROM roots \
        UNION ALL SELECT s.id, r.item FROM roots r JOIN wf_runs w ON w.task_id = r.root JOIN tasks s ON s.run_id = w.id \
        UNION ALL SELECT s.id, r.item FROM roots r JOIN plans p ON p.task_id = r.root JOIN tasks s ON s.plan_id = p.id)";
@@ -362,6 +362,13 @@ impl Store {
     pub(in crate::host) fn phone_going(&self, item_id: &str) -> Result<bool, String> {
         let ids = serde_json::to_string(&[item_id]).map_err(|e| format!("host.db: {e}"))?;
         Ok(phone_going_in(&self.conn.lock().unwrap(), &ids)?.contains(item_id))
+    }
+
+    /// The card of one Việc, with its repo label and its typed assignee not computed; an error when a row of its chain does not read.
+    pub(in crate::host) fn item_card(&self, id: &str) -> Result<Option<ItemCard>, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(item) = get(&c, id)? else { return Ok(None) };
+        Ok(cards_in(&c, vec![item], false)?.pop())
     }
 
     /// A page of cards, newest change first, from one hold of the store. The Việc's text is left out and its repo label is not computed (the task
