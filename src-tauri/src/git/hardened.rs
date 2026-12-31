@@ -898,6 +898,33 @@ fn index_at(at: &Path) -> Option<SavedIndex> {
     Some((bytes, m.modified().ok()?)).filter(|(b, _)| b.len() <= INDEX_CAP)
 }
 
+/// The settings every git here is given before the command's name, and `extensions.rs` gives its clone. `hooks`: `core.hooksPath=` and
+/// `NO_HOOKS_FILE`.
+pub(crate) fn fixed(hooks: &str) -> Vec<&str> {
+    let mut all: Vec<&str> = vec!["-c", hooks, "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"];
+    // no replace refs: what the gate shows is what the objects are, and what is pushed
+    all.extend(["-c", "protocol.ssh.allow=always", "-c", "push.recurseSubmodules=no", "-c", "commit.gpgSign=false", "--no-optional-locks", "--no-replace-objects"]);
+    // never into a nested repo: its own config (a clean filter) would run. `dirty`, not `all`: a moved nested repo is still listed
+    all.extend(["-c", "diff.ignoreSubmodules=dirty", "-c", "log.showRoot=true", "-c", "submodule.recurse=false"]);
+    // the host needs neither a submodule's log nor automatic maintenance, whatever the user's git config says
+    all.extend(["-c", "diff.submodule=short", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]);
+    all
+}
+
+/// The variables that switch off each filter driver of the config that `list` reads (`git config --list --name-only -z`, run with the
+/// variables it is given): every scope. In the environment, so that a driver's name may hold any character. An older git does not
+/// read them: refused where there is a driver.
+pub(crate) fn filters_off(list: impl FnOnce(&[(String, String)]) -> Result<ExecOutput, String>) -> Result<Vec<(String, String)>, String> {
+    let probe = config_env([("iketerm.probe".to_owned(), "")]);
+    let out = list(&probe)?;
+    let keys = ok_of("git config", out)?;
+    let names: std::collections::BTreeSet<&str> = keys.split('\0').filter_map(|k| Some(k.strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
+    if !names.is_empty() && !keys.split('\0').any(|k| k == "iketerm.probe") {
+        return Err(tr("Git trên máy này quá cũ: ikeTerm cần git 2.31 trở lên cho repo có filter", "This git is too old: ikeTerm needs git 2.31 or newer for a repo with a filter"));
+    }
+    Ok(config_env(names.iter().flat_map(|n| [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")].map(|(k, v)| (format!("filter.{n}.{k}"), v)))))
+}
+
 /// `pairs` as git reads config from its environment.
 fn config_env<'a>(pairs: impl IntoIterator<Item = (String, &'a str)>) -> Vec<(String, String)> {
     let mut env: Vec<_> = pairs.into_iter().enumerate().flat_map(|(i, (k, v))| [(format!("GIT_CONFIG_KEY_{i}"), k), (format!("GIT_CONFIG_VALUE_{i}"), v.to_owned())]).collect();
@@ -1076,13 +1103,8 @@ impl Git {
     /// `git -C dir` with the hardened set; the exit code is the caller's to read.
     pub fn run(&self, dir: &str, args: &[&str], stdin: Option<&str>, secs: u64) -> Result<ExecOutput, String> {
         let hooks = format!("core.hooksPath={}", self.no_hooks.display());
-        let mut all: Vec<&str> = vec!["-C", dir, "-c", &hooks, "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"];
-        // no replace refs: what the gate shows is what the objects are, and what is pushed
-        all.extend(["-c", "protocol.ssh.allow=always", "-c", "push.recurseSubmodules=no", "-c", "commit.gpgSign=false", "--no-optional-locks", "--no-replace-objects"]);
-        // never into a nested repo: its own config (a clean filter) would run. `dirty`, not `all`: a moved nested repo is still listed
-        all.extend(["-c", "diff.ignoreSubmodules=dirty", "-c", "log.showRoot=true", "-c", "submodule.recurse=false"]);
-        // the host needs neither a submodule's log nor automatic maintenance, whatever the user's git config says
-        all.extend(["-c", "diff.submodule=short", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]);
+        let mut all: Vec<&str> = vec!["-C", dir];
+        all.extend(fixed(&hooks));
         if !self.own_ssh() {
             all.extend(["-c", "core.sshCommand=ssh -o BatchMode=yes"]);
         }
@@ -1102,14 +1124,7 @@ impl Git {
     /// Variables that switch off each filter driver of the config git would use in `dir`, of any scope: the host's git runs no filter.
     /// By the environment, as the name of a driver may hold any character. An older git does not read them: refused where there is one.
     fn filters_off(&self, dir: &str) -> Result<Vec<(String, String)>, String> {
-        let probe = config_env([("iketerm.probe".to_owned(), "")]);
-        let out = self.run_env(&self.hooks, "git", &["-C", dir, "config", "--list", "--name-only", "-z"], None, READ_SECS, &probe)?;
-        let keys = ok_of("git config", out)?;
-        let names: std::collections::BTreeSet<&str> = keys.split('\0').filter_map(|k| Some(k.strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
-        if !names.is_empty() && !keys.split('\0').any(|k| k == "iketerm.probe") {
-            return Err(tr("Git trên máy này quá cũ: ikeTerm cần git 2.31 trở lên cho repo có filter", "This git is too old: ikeTerm needs git 2.31 or newer for a repo with a filter"));
-        }
-        Ok(config_env(names.iter().flat_map(|n| [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")].map(|(k, v)| (format!("filter.{n}.{k}"), v)))))
+        filters_off(|probe| self.run_env(&self.hooks, "git", &["-C", dir, "config", "--list", "--name-only", "-z"], None, READ_SECS, probe))
     }
 
     /// The index as it is now, and its time, for `put_index_back`: a plain file of at most `INDEX_CAP`, and no link is followed.
