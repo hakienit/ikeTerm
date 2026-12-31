@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { botConversation, botTurn, ended, readsWorkflows, type BotTurn, type HostState } from "@/lib/bot";
+import { elsewhere, outcomes, tail, type Saved } from "@/lib/botPress";
 import { tr } from "@/lib/i18n";
 
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
@@ -17,15 +18,18 @@ const KEY = "iketerm.bot";
 const KEEP = 40;
 /** What a card made, kept watching until it ends: the Task or run, and the card's gist for the words told then. */
 export type Made = { key: string; kind: "task" | "run"; id: string; what: string };
-function stored(): { turns: BotTurn[]; done: Record<string, string>; watch: Made[] } {
+function stored(): Saved<Made> {
+  const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "");
-    if (Array.isArray(v.turns)) return { turns: v.turns, done: v.done ?? {}, watch: Array.isArray(v.watch) ? v.watch : [] };
+    if (Array.isArray(v.turns)) return { turns: v.turns, done: v.done ?? {}, watch: list(v.watch), pressing: list(v.pressing), declined: list(v.declined) };
   } catch {
     /* none, or not ours */
   }
-  return { turns: [], done: {}, watch: [] };
+  return { turns: [], done: {}, watch: [], pressing: [], declined: [] };
 }
+/** Throws when the disk refuses. */
+const save = (s: Saved<Made>) => localStorage.setItem(KEY, JSON.stringify(tail(s, KEEP)));
 
 export function useBot() {
   const [turns, setTurns] = useState<BotTurn[]>(() => stored().turns);
@@ -38,6 +42,8 @@ export function useBot() {
   /** What approved cards made and has not ended: looked at until it has (IKE-259). */
   const [watch, setWatch] = useState<Made[]>(() => stored().watch);
   const job = useRef<string | null>(null);
+  /** Counts the conversations: what was read for an earlier one is dropped. */
+  const conversation = useRef(0);
   /** What is known of the host: from `look`, then from each answer. */
   const [host, setHost] = useState<HostState | "loading" | null>(null);
   /** The host epoch a `bot_state` is out for. */
@@ -65,11 +71,13 @@ export function useBot() {
   useEffect(() => {
     if (!watch.length) return;
     const timer = setInterval(async () => {
+      // a new conversation during the read: its keys are of cards that are gone
+      const at = conversation.current;
       const [tasks, runs] = await Promise.all([
         invoke<HostTask[]>("task_list", { limit: 30 }).catch(() => null),
         invoke<WorkflowRun[]>("wfrun_list", { limit: 20 }).catch(() => null),
       ]);
-      if (!tasks || !runs) return;
+      if (!tasks || !runs || at !== conversation.current) return;
       const over: { m: Made; text: string | null }[] = [];
       for (const m of watch) {
         const state = m.kind === "task" ? tasks.find((t) => t.id === m.id)?.observed : runs.find((r) => r.id === m.id)?.state;
@@ -89,23 +97,22 @@ export function useBot() {
     }, 5000);
     return () => clearInterval(timer);
   }, [watch]);
-  // kept across restarts; the proposals' keys are turn indexes, so only the whole tail is cut, never the middle
+  /** Cards sent to the host with no result, and those of them whose result will not come (a failed command, a closed app): not known. */
+  const [pressing, setPressing] = useState<string[]>(() => stored().pressing);
+  const [lost, setLost] = useState<string[]>(() => {
+    const s = stored();
+    return s.pressing.filter((k) => !(k in s.done));
+  });
+  const [declined, setDeclined] = useState<string[]>(() => stored().declined);
+  const sent = useRef(new Set(pressing));
+  // kept across restarts
   useEffect(() => {
-    const cut = Math.max(0, turns.length - KEEP);
-    const shift = (k: string) => `${+k.split(":")[0] - cut}:${k.split(":")[1]}`;
-    const keep = (k: string) => +k.split(":")[0] >= cut;
-    const kept = Object.fromEntries(
-      Object.entries(done)
-        .filter(([k]) => keep(k))
-        .map(([k, v]) => [shift(k), v]),
-    );
-    const kw = watch.filter((m) => keep(m.key)).map((m) => ({ ...m, key: shift(m.key) }));
     try {
-      localStorage.setItem(KEY, JSON.stringify({ turns: turns.slice(cut), done: kept, watch: kw }));
+      save({ turns, done, watch, pressing, declined });
     } catch {
       /* full: the conversation stays in memory */
     }
-  }, [turns, done, watch]);
+  }, [turns, done, watch, pressing, declined]);
   async function ask(message: string, repos: string[], base: BotTurn[] = turns) {
     const m = message.trim();
     if (!m || job.current) return;
@@ -118,7 +125,12 @@ export function useBot() {
     // stopped by the user: `job` no longer names this message, and what comes back of it is dropped
     const stopped = () => job.current !== id;
     try {
-      const answer = await invoke<{ host?: HostState }>("bot_ask", { id, message: m, conversation: botConversation(history, done), repos });
+      const answer = await invoke<{ host?: HostState }>("bot_ask", {
+        id,
+        message: m,
+        conversation: botConversation(history, outcomes({ done, declined, pressing, lost })),
+        repos,
+      });
       if (stopped()) return;
       if (answer?.host) setHost(answer.host);
       // null: not read, so a proposed run cannot be checked
@@ -141,6 +153,9 @@ export function useBot() {
     busy,
     error,
     done,
+    declined,
+    pressing,
+    lost,
     names,
     host,
     look,
@@ -158,14 +173,46 @@ export function useBot() {
       setBusy(false);
       void invoke("cancel_claude", { id });
     },
+    /** A card is pressed: that is on disk before anything is sent. False: send nothing, it was pressed or the disk refused. */
+    press: (key: string) => {
+      if (sent.current.has(key)) return false;
+      // read again right before the write: a second copy of the app reads and writes the same place
+      const other = elsewhere(key, turns, stored());
+      const theirs = [...new Set(other.taken ? [...other.sent, key] : other.sent)].filter((k) => !sent.current.has(k) && !(k in done));
+      const next = [...new Set([...pressing, ...theirs, key])];
+      try {
+        save({ turns, done, watch, pressing: next, declined });
+      } catch {
+        return false;
+      }
+      for (const k of [...theirs, key]) sent.current.add(k);
+      setPressing(next);
+      // what the other copy sent has no result here
+      if (theirs.length) setLost((l) => [...l, ...theirs]);
+      return !other.taken;
+    },
+    /** To ask after a read: whether the conversation is still the one it was made for. */
+    here: () => {
+      const at = conversation.current;
+      return () => at === conversation.current;
+    },
+    /** The command of a pressed card failed. The page cannot tell a refusal from a lost answer: the card is not pressed again. */
+    lose: (key: string) => setLost((l) => [...l, key]),
+    decline: (key: string) => setDeclined((d) => [...d, key]),
     markDone: (key: string, what: string, made?: Omit<Made, "key">) => {
       setDone((d) => ({ ...d, [key]: what }));
+      setPressing((p) => p.filter((k) => k !== key));
       if (made) setWatch((w) => [...w, { ...made, key }]);
     },
     clear: () => {
+      conversation.current++;
       setTurns([]);
       setDone({});
       setWatch([]);
+      setPressing([]);
+      setLost([]);
+      setDeclined([]);
+      sent.current.clear();
       setError(null);
     },
   };

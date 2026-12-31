@@ -126,10 +126,11 @@ Ngoài phạm vi:
 - Khi mở panel, app gọi `bot_state` để host đọc trước các giá trị cần che. Lần đầu việc này có thể mất tới 90 giây: chat hiện dòng chờ, ô nhập vẫn dùng được và "Dừng" có tác dụng ngay.
 - Host cũ chưa có `bot.read` (còn chạy từ trước khi cập nhật app): bot vẫn trả lời từ hội thoại và các file của repo đã mở, không có bản tổng quan, và chat nói "Host này chưa có công cụ đọc cho bot. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." Panel ghi rõ rằng trên host đó chữ chưa được lọc.
 - Không có đường nối tới host: không chạy `claude`; chat nói "Host chưa sẵn sàng. Thử lại sau." Host chưa đọc được các giá trị cần che: "Host chưa đọc được các giá trị cần che nên bot chưa trả lời. Thử lại sau." Bot chỉ hỏi host của máy này, không hỏi host từ xa.
+- Bấm thẻ: "Duyệt" và "Bỏ qua" chỉ nhận cú bấm thật của người dùng, sau khi thẻ đứng yên một giây; thẻ có chữ dài phải bấm "Xem hết" trước; ký tự ẩn hiện ra bằng mã. "Bỏ qua" được nhớ cùng hội thoại. Thẻ đã gửi mà không có câu trả lời, hay còn đang gửi lúc app đóng, đọc "Không rõ kết quả" và không bấm lại được: xem danh sách Task hoặc lần chạy trước khi nhờ bot lại (AC28 đến AC30, AC53).
 - Mỗi lần đọc ghi một dòng `agent.tool_read` vào nhật ký sự kiện (giữ 30 ngày), chỉ có tên công cụ, kết quả, số bản ghi và số byte; không có chữ nào của người dùng hay của bot, và không vào sổ kiểm toán. Host đếm: tối đa 10 lần đọc cho một tin nhắn và 120 mỗi giờ; ở đợt này mỗi tin nhắn có một lần đọc, là bản tổng quan.
 - Cạnh panel có ghi chú: bot thấy repo nào, và rằng tên, tiêu đề và các file bot mở đi tới nhà cung cấp model qua đăng nhập của người dùng.
 - Kiểm: các tiêu chí AC3, AC6, AC8 đến AC15, AC18 đến AC20, AC23 đến AC27 của `docs/v6-bot-tools-spec.md`; test của đợt này nằm ở `host/tasks/bot_tests.rs` (Rust) và `e2e/bot.spec.ts` (e2e).
-- Chưa làm ở đợt này: các công cụ đọc khác ngoài `overview`, vòng nhiều lượt hỏi model, dòng "Bot đã đọc", thẻ giao, hủy và lập Plan, các luật mới khi bấm thẻ.
+- Chưa làm ở đợt này: các công cụ đọc khác ngoài `overview`, vòng nhiều lượt hỏi model, dòng "Bot đã đọc", thẻ giao, hủy và lập Plan.
 
 ## Giới hạn
 

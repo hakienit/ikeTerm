@@ -235,5 +235,13 @@ test("api.bot.panel", async ({ page }) => {
   await expect(chat.getByTestId("bot-action")).toHaveCount(2);
   // the frame holds the repos the bot sees and the note on the model provider
   for (const id of ["bot-repos", "bot-provider-note"]) await expect(chat.getByTestId(id)).toBeVisible();
+  // a card's buttons are off for its first second: the frame holds them on
+  for (const n of [0, 1])
+    await expect(
+      chat
+        .getByTestId("bot-action")
+        .nth(n)
+        .getByRole("button", { name: t("Duyệt"), exact: true }),
+    ).toHaveAttribute("aria-disabled", "false");
   await saveFrame(page, "api.bot.panel", { "FR-P6": chat.getByTestId("bot-action").first(), "FR-P9": page.getByTestId("bot-repos") });
 });

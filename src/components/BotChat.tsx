@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { BotMessageSquare, SendHorizontal, Square, SquarePen, X } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
@@ -9,6 +9,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
 import { gist, hostNote, reposLine, type BotAction } from "@/lib/bot";
+import { cardSize, cardState, cardText, settled, SETTLE_MS, type CardState } from "@/lib/botPress";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
@@ -17,28 +18,119 @@ import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
 
 const isMac = navigator.platform.startsWith("Mac");
 
-/** One proposal of the bot: all it would do, and its button. A Task is made, not started; a run opens the Run workflow dialog. */
-function ActionCard({ a, name, done, busy, onApprove }: { a: BotAction; name?: string; done?: string; busy: boolean; onApprove: () => void }) {
+const OFF = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
+/**
+ * One proposal of the bot: all it would do, and its buttons. A Task is made, not started; a run opens the Run workflow dialog. A button does
+ * nothing while the card has just moved (`settling`, `may`), and a text longer than its box must be opened before "Duyệt".
+ */
+function ActionCard({
+  id,
+  a,
+  name,
+  state,
+  done,
+  busy,
+  settling,
+  may,
+  onApprove,
+  onDecline,
+}: {
+  /** The card's key, "turn:proposal". */
+  id: string;
+  a: BotAction;
+  name?: string;
+  state: CardState;
+  done?: string;
+  busy: boolean;
+  settling: boolean;
+  /** A press of the user's own, on a card that has stood still long enough. */
+  may: (e: MouseEvent) => boolean;
+  onApprove: () => void;
+  onDecline: () => void;
+}) {
+  const words = a.type === "run" ? a.task : a.prompt;
+  const box = useRef<HTMLPreElement>(null);
+  const [open, setOpen] = useState(false);
+  /** Whether the box hides a part of the text; null until it is measured. */
+  const [long, setLong] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || open) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [open, words]);
+  const unread = !open && long !== false;
+  /** Said by the size line, which describes "Duyệt" while the text keeps it off. */
+  const why = long && !open;
+  const sizeLine = useId();
+  // a button that goes takes the focus with it: the text takes it from "Xem hết", the card from "Duyệt" and "Bỏ qua"
+  const card = useRef<HTMLDivElement>(null);
+  const keep = () => card.current?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (open) box.current?.focus({ preventScroll: true });
+  }, [open]);
+  const off = busy || settling || state !== "waiting";
   return (
-    <div className="grid min-w-0 gap-1.5 rounded-lg border bg-card p-2.5" data-testid="bot-action">
+    <div
+      ref={card}
+      tabIndex={-1}
+      className="grid min-w-0 gap-1.5 rounded-lg border bg-card p-2.5 [overflow-wrap:anywhere] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      data-testid="bot-action"
+      data-card={id}
+    >
       <span className="flex min-w-0 items-center gap-2">
         <Badge variant="outline" className="shrink-0">
           {a.type === "run" ? tr("Chạy quy trình") : tr("Task")}
         </Badge>
-        <span className="min-w-0 truncate font-semibold">{a.type === "run" ? (name ?? a.workflow) : a.title}</span>
-        {done ? (
-          <span className="ml-auto shrink-0 text-muted-foreground">{done}</span>
+        <span className="min-w-0 font-semibold">{cardText(a.type === "run" ? (name ?? a.workflow) : a.title)}</span>
+        {state === "waiting" || state === "sending" ? (
+          <span className="ml-auto flex shrink-0 gap-1">
+            <Button size="xs" variant="ghost" className={OFF} aria-disabled={off} onClick={(e) => may(e) && !off && (keep(), onDecline())}>
+              {tr("Bỏ qua")}
+            </Button>
+            <Button
+              size="xs"
+              className={OFF}
+              aria-disabled={off || unread}
+              aria-describedby={why ? sizeLine : undefined}
+              onClick={(e) => may(e) && !off && !unread && (keep(), onApprove())}
+            >
+              {tr("Duyệt")}
+            </Button>
+          </span>
         ) : (
-          <Button size="xs" className="ml-auto shrink-0" disabled={busy} onClick={onApprove}>
-            {tr("Duyệt")}
+          <span className="ml-auto shrink-0 text-muted-foreground">
+            {state === "done" ? done : state === "declined" ? tr("Đã bỏ qua đề xuất") : tr("Không rõ kết quả")}
+          </span>
+        )}
+      </span>
+      {state === "unknown" && (
+        <span className="text-state-waiting">
+          {a.type === "run" ? tr("Xem danh sách lần chạy trước khi hỏi bot lại.") : tr("Xem danh sách Task trước khi hỏi bot lại.")}
+        </span>
+      )}
+      <span className="font-mono text-muted-foreground">
+        {cardText(a.cwd)}
+        {a.type === "run" && a.ticket && ` · ${cardText(a.ticket)}`}
+      </span>
+      <CodeBlock ref={box} tabIndex={open ? -1 : undefined} className={open ? "outline-none focus-visible:ring-3 focus-visible:ring-ring/50" : "max-h-40"}>
+        {cardText(words)}
+      </CodeBlock>
+      <span className="flex items-center gap-2 text-muted-foreground">
+        <span id={sizeLine}>
+          {tr("Nội dung: {size}", { size: cardSize(words) })}
+          {why && ` · ${tr("Xem hết rồi mới duyệt được")}`}
+        </span>
+        {why && (
+          <Button size="xs" variant="outline" className="ml-auto" onClick={() => setOpen(true)}>
+            {tr("Xem hết")}
           </Button>
         )}
       </span>
-      <span className="truncate font-mono text-muted-foreground" title={a.cwd}>
-        {a.cwd}
-        {a.type === "run" && a.ticket && ` · ${a.ticket}`}
-      </span>
-      <CodeBlock className="max-h-40">{a.type === "run" ? a.task : a.prompt}</CodeBlock>
     </div>
   );
 }
@@ -68,7 +160,7 @@ type Props = { bot: BotState; fw: Framework; repos: string[]; /** Goes up when t
 function BotChat({ bot, fw, repos, epoch, focus }: Props) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
-  /** The card whose approval is being made: it is not approved twice. */
+  /** The card whose dialog is being made ready: one at a time. */
   const [approving, setApproving] = useState<string | null>(null);
   const [running, setRunning] = useState<{ key: string; fixed: FixedRun; what: string; workflows: WorkflowSummary[] } | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -77,8 +169,42 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
   useEffect(() => {
     if (focus > 0) input.current?.focus();
   }, [focus]);
+  const log = useRef<HTMLDivElement>(null);
+  // the dialog of a run gives the focus to nothing as it closes: back to its card
+  const dialogFor = useRef<string | null>(null);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    if (running) dialogFor.current = running.key;
+    else if (dialogFor.current) {
+      log.current?.querySelector<HTMLElement>(`[data-card="${dialogFor.current}"]`)?.focus({ preventScroll: true });
+      dialogFor.current = null;
+    }
+  }, [running]);
+  const content = useRef<HTMLDivElement>(null);
+  // the cards' buttons are off for a second after anything that may have put another one under the pointer: a new turn, a scroll, a size
+  const moved = useRef(Infinity);
+  const [settling, setSettling] = useState(true);
+  const timer = useRef(0);
+  const hold = useCallback(() => {
+    moved.current = performance.now();
+    setSettling(true);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setSettling(false), SETTLE_MS + 20);
+  }, []);
+  useLayoutEffect(() => {
+    const seen = new ResizeObserver(hold);
+    seen.observe(log.current!);
+    seen.observe(content.current!);
+    return () => {
+      seen.disconnect();
+      clearTimeout(timer.current);
+    };
+  }, [hold]);
+  useLayoutEffect(() => hold(), [bot.turns.length, hold]);
+  const may = (e: MouseEvent) => e.nativeEvent.isTrusted && settled(moved.current, performance.now());
+  const sending = bot.pressing.some((k) => cardState(k, bot) === "sending");
+  useEffect(() => {
+    // the chat does not move under a pointer or a focus that is on a card
+    if (!log.current?.querySelector("[data-card]:hover, [data-card]:focus-within")) end.current?.scrollIntoView({ block: "end" });
   }, [bot.turns.length, bot.busy]);
   // each time the panel opens, and when the host is replaced; no timer
   useEffect(() => bot.look(epoch), [epoch]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -98,19 +224,28 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
     if (approving) return;
     // a card kept from an earlier launch is judged again as it is approved: the folder or the workflow may be gone
     if (!repos.includes(a.cwd)) return setError(tr("thư mục {path} không phải repo bạn đã mở", { path: a.cwd }));
-    setApproving(key);
     setError(null);
-    try {
-      if (a.type === "task") {
+    if (a.type === "task") {
+      if (!bot.press(key)) return setError(tr("Chưa gửi được: thẻ đã được bấm, hoặc không lưu được trạng thái của nó."));
+      try {
         const t = await invoke<{ id: string }>("task_create", { title: a.title, prompt: a.prompt, cwd: a.cwd });
         bot.markDone(key, tr("Đã tạo task {id}", { id: t.id }), { kind: "task", id: t.id, what: gist(a) });
-      } else {
-        const workflows = await invoke<WorkflowSummary[]>("workflow_list");
-        if (!workflows.some((w) => w.id === a.workflow)) return setError(tr("không có quy trình {id}", { id: a.workflow }));
-        setRunning({ key, workflows, what: gist(a), fixed: { workflow: a.workflow, task: a.task, ticket: a.ticket, cwd: a.cwd, from: tr("Bot") } });
+      } catch (e) {
+        bot.lose(key);
+        setError(String(e));
       }
+      return;
+    }
+    // "Cuộc trò chuyện mới" during the read: its answer is for a card that is gone, and another may hold the same key
+    const same = bot.here();
+    setApproving(key);
+    try {
+      const workflows = await invoke<WorkflowSummary[]>("workflow_list");
+      if (!same()) return;
+      if (!workflows.some((w) => w.id === a.workflow)) return setError(tr("không có quy trình {id}", { id: a.workflow }));
+      setRunning({ key, workflows, what: gist(a), fixed: { workflow: a.workflow, task: a.task, ticket: a.ticket, cwd: a.cwd, from: tr("Bot") } });
     } catch (e) {
-      setError(String(e));
+      if (same()) setError(String(e));
     } finally {
       setApproving(null);
     }
@@ -137,48 +272,60 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
         </span>
         <span data-testid="bot-provider-note">{tr("Tiêu đề, tên và các tệp bot mở được gửi tới nhà cung cấp model bằng đăng nhập Claude của bạn.")}</span>
       </div>
-      <div role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-4 text-xs">
-        {bot.turns.length === 0 && !bot.busy && (
-          <Empty className="m-auto flex-none p-0">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <BotMessageSquare />
-              </EmptyMedia>
-              <EmptyTitle>{tr("Hỏi bot về máy này")}</EmptyTitle>
-              <EmptyDescription className="text-xs">
-                {tr("Hỏi về quy trình, lần chạy và task của máy này, hoặc nhờ tạo task, chạy quy trình. Bot đề xuất; bạn duyệt.")}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-        {bot.turns.map((t, i) =>
-          t.from === "user" ? (
-            <div key={i} className="flex max-w-[92%] flex-col items-end self-end" data-testid="bot-turn-user">
-              <p className="min-w-0 rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
-            </div>
-          ) : (
-            <div key={i} className="flex min-w-0 flex-col gap-2 self-stretch" data-testid="bot-turn-bot">
-              <p className="px-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
-              {t.actions?.map((a, j) => (
-                <ActionCard
-                  key={j}
-                  a={a}
-                  name={a.type === "run" ? bot.names[a.workflow] : undefined}
-                  done={bot.done[`${i}:${j}`]}
-                  busy={approving !== null}
-                  onApprove={() => void approve(`${i}:${j}`, a)}
-                />
-              ))}
-              {t.refused?.map((r, j) => (
-                <span key={j} className="px-0.5 [overflow-wrap:anywhere] text-state-waiting">
-                  {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
-                </span>
-              ))}
-            </div>
-          ),
-        )}
-        {bot.busy && <Answering />}
-        <div ref={end} />
+      <div ref={log} role="log" aria-label={tr("Hội thoại")} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto text-xs" onScroll={hold}>
+        {/* the inner box has no minimum height: it changes size whenever what it holds does */}
+        <div className="flex min-h-full flex-col px-4">
+          {bot.turns.length === 0 && !bot.busy && (
+            <Empty className="m-auto flex-none p-0">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <BotMessageSquare />
+                </EmptyMedia>
+                <EmptyTitle>{tr("Hỏi bot về máy này")}</EmptyTitle>
+                <EmptyDescription className="text-xs">
+                  {tr("Hỏi về quy trình, lần chạy và task của máy này, hoặc nhờ tạo task, chạy quy trình. Bot đề xuất; bạn duyệt.")}
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+          <div ref={content} className="flex flex-col gap-3 py-4">
+            {bot.turns.map((t, i) =>
+              t.from === "user" ? (
+                <div key={i} className="flex max-w-[92%] flex-col items-end self-end" data-testid="bot-turn-user">
+                  <p className="min-w-0 rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
+                    {t.text}
+                  </p>
+                </div>
+              ) : (
+                <div key={i} className="flex min-w-0 flex-col gap-2 self-stretch" data-testid="bot-turn-bot">
+                  <p className="px-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
+                  {t.actions?.map((a, j) => (
+                    <ActionCard
+                      key={j}
+                      id={`${i}:${j}`}
+                      a={a}
+                      name={a.type === "run" ? bot.names[a.workflow] : undefined}
+                      state={cardState(`${i}:${j}`, bot)}
+                      done={bot.done[`${i}:${j}`]}
+                      busy={approving !== null || sending}
+                      settling={settling}
+                      may={may}
+                      onApprove={() => void approve(`${i}:${j}`, a)}
+                      onDecline={() => bot.decline(`${i}:${j}`)}
+                    />
+                  ))}
+                  {t.refused?.map((r, j) => (
+                    <span key={j} className="px-0.5 [overflow-wrap:anywhere] text-state-waiting">
+                      {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
+                    </span>
+                  ))}
+                </div>
+              ),
+            )}
+            {bot.busy && <Answering />}
+            <div ref={end} />
+          </div>
+        </div>
       </div>
       <div className="grid shrink-0 gap-2 border-t px-4 py-3">
         {(error ?? bot.error) && (
@@ -233,6 +380,7 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
           onClose={() => setRunning(null)}
           onStart={async (_host, workflow, task, cwd, o) => {
             const w = fw.workflows.find((x) => x.id === workflow) ?? { id: workflow, stages: [] };
+            if (!bot.press(running.key)) return setError(tr("Chưa gửi được: thẻ đã được bấm, hoặc không lưu được trạng thái của nó."));
             try {
               const run = await invoke<{ id: string }>("wfrun_start", {
                 ...runArgs(w, task, cwd, fw, cwd, { ...o, ticket: running.fixed.ticket || undefined }),
@@ -244,6 +392,8 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
               });
               setRunning(null);
             } catch (e) {
+              bot.lose(running.key);
+              setRunning(null);
               setError(String(e));
             }
           }}
@@ -280,7 +430,7 @@ export function BotPanel({ bot, fw, repos, epoch, focus, onClose }: Props & { on
           size="icon-xs"
           aria-label={tr("Cuộc trò chuyện mới")}
           title={tr("Cuộc trò chuyện mới")}
-          disabled={bot.turns.length === 0 || bot.busy}
+          disabled={bot.turns.length === 0 || bot.busy || bot.pressing.some((k) => cardState(k, bot) === "sending")}
           onClick={bot.clear}
         >
           <SquarePen />

@@ -1,6 +1,7 @@
 // The in-app bot's panel on the mocked app (docs/v6-bot-tools-spec.md, docs/p7-bot-spec.md): what the page sends for a message, what it shows
 // of the answer and of the host, and the cards.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { english, t } from "./design-frame";
 import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
 
@@ -362,3 +363,558 @@ test("Bot panel: a host that does not give its facts: the bot answers, the note 
   await expect(panel.getByTestId("bot-action")).toContainText("Fix it");
   expect((await made()).filter((c) => LISTS.includes(c))).toEqual([]);
 });
+
+// The press rules of a card. A button that is off stays in place (`aria-disabled`), and an ordinary click of a test waits until it is on.
+
+const DECLINED = "Đã bỏ qua đề xuất";
+const UNKNOWN = "Không rõ kết quả";
+/** What an unknown card says to do, by the command it was pressed for. */
+const LOOK = { task_create: "Xem danh sách Task trước khi hỏi bot lại.", wfrun_start: "Xem danh sách lần chạy trước khi hỏi bot lại." };
+const NOT_SENT = "Chưa gửi được: thẻ đã được bấm, hoặc không lưu được trạng thái của nó.";
+const TASK = { type: "task", title: "Fix it", prompt: "Look", cwd: "/r/app" };
+const RUN = { type: "run", workflow: "wf-ship", task: "Ship it", cwd: "/r/app" };
+const SECOND = { ...TASK, title: "Second" };
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `dòng ${i + 1}`).join("\n");
+
+const card = (panel: Locator, n = 0) => panel.getByTestId("bot-action").nth(n);
+const yes = (c: Locator) => c.getByRole("button", { name: "Duyệt", exact: true });
+const no = (c: Locator) => c.getByRole("button", { name: "Bỏ qua", exact: true });
+const showAll = (c: Locator) => c.getByRole("button", { name: "Xem hết", exact: true });
+const decisions = (c: Locator) => c.getByRole("button", { name: /^(Duyệt|Bỏ qua)$/ });
+const run = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Duyệt và chạy" });
+/** A real click where the button stands, on or off. */
+const push = (button: Locator) => button.click({ force: true });
+const count = async (page: Page, cmd: string) => (await callsTo(page, cmd)).length;
+/** One frame of the browser's own, which the test's clock does not hold back. */
+const frame = (page: Page) => page.evaluate(() => new Promise<void>((done) => (window as any).__frame(() => (window as any).__frame(() => done()))));
+
+/** Opens the panel on a clock the test moves, asks, and waits for the cards. The clock is stopped from the message on. */
+async function asked(page: Page, actions: object[], fake: Fake = {}) {
+  await page.addInitScript(() => ((window as any).__frame = window.requestAnimationFrame.bind(window)));
+  await page.clock.install();
+  await boot(page, { botAnswer: { reply: "Đề xuất.", actions }, ...fake });
+  const panel = await openBot(page);
+  await expect(box(panel)).toBeVisible();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  await say(panel, "làm gì?");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(actions.length);
+  return panel;
+}
+
+/** Waits out, on the stopped clock, the time a card's button is off; a scroll that brings it into view comes first. */
+async function settle(page: Page, button: Locator) {
+  await button.scrollIntoViewIfNeeded();
+  await frame(page);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1100);
+      return button.getAttribute("aria-disabled");
+    })
+    .toBe("false");
+}
+
+/** A new load of the page over the same storage. */
+async function reload(page: Page) {
+  await page.clock.resume();
+  await page.reload();
+  await expect(page.getByTestId("bot-panel")).toBeVisible();
+}
+
+test("Bot panel: a card's buttons do nothing in its first second, by pointer or by key, and decide after it", async ({ page }) => {
+  const c = card(await asked(page, [TASK]));
+  for (const button of [yes(c), no(c)]) await expect(button).toHaveAttribute("aria-disabled", "true");
+  await push(yes(c));
+  await push(no(c));
+  await yes(c).press("Enter");
+  await page.clock.runFor(500);
+  await push(yes(c));
+  await expect(yes(c)).toHaveAttribute("aria-disabled", "true");
+  await expect(c).not.toContainText(DECLINED);
+  expect(await count(page, "task_create")).toBe(0);
+  await settle(page, yes(c));
+  await push(yes(c));
+  await expect(c).toContainText("Đã tạo task");
+  expect(await count(page, "task_create")).toBe(1);
+});
+
+test("Bot panel: a click made by a script decides nothing, on either button of either card", async ({ page }) => {
+  const panel = await asked(page, [TASK, RUN]);
+  await settle(page, yes(card(panel)));
+  const reads = await count(page, "workflow_list");
+  for (const n of [0, 1])
+    for (const button of [no(card(panel, n)), yes(card(panel, n))]) {
+      await button.evaluate((el: HTMLElement) => el.click());
+      await button.dispatchEvent("click");
+    }
+  expect(await count(page, "task_create")).toBe(0);
+  expect(await count(page, "workflow_list")).toBe(reads);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  for (const n of [0, 1]) await expect(decisions(card(panel, n))).toHaveCount(2);
+  // the same button under a person's pointer decides
+  await push(yes(card(panel)));
+  await expect(card(panel)).toContainText("Đã tạo task");
+});
+
+test("Bot panel: a new card takes no focus, words and Enter in the message box decide nothing, Enter and Space on a card's own button do", async ({ page }) => {
+  await boot(page, { botAnswer: { reply: "Đề xuất.", actions: [TASK, SECOND] }, hostFault: { local: { bot_ask: { delayMs: 1500 } } } });
+  const panel = await openBot(page);
+  await say(panel, "làm gì?");
+  await page.keyboard.type("đang gõ");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(2);
+  await expect(yes(card(panel, 1))).toHaveAttribute("aria-disabled", "false");
+  await expect(box(panel)).toBeFocused();
+  await expect(box(panel)).toHaveValue("đang gõ");
+  await setFake(page, { botAnswer: { reply: "Không có gì." }, hostFault: {} });
+  for (const [turns, words] of ["duyệt", "yes"].entries()) {
+    await say(panel, words);
+    await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(turns + 2);
+    await expect(box(panel)).toBeFocused();
+  }
+  await box(panel).press("Enter");
+  expect(await count(page, "task_create")).toBe(0);
+  for (const n of [0, 1]) await expect(decisions(card(panel, n))).toHaveCount(2);
+  const by = async (button: Locator, key: string) => {
+    await button.focus();
+    await expect(button).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press(key);
+  };
+  await by(yes(card(panel)), "Enter");
+  await expect(card(panel)).toContainText("Đã tạo task");
+  await by(no(card(panel, 1)), "Space");
+  await expect(card(panel, 1)).toContainText(DECLINED);
+  expect(await count(page, "task_create")).toBe(1);
+});
+
+test("Bot panel: in a short chat, an earlier card that grows through Xem hết starts the second again for the card below it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  const panel = await asked(page, [{ ...TASK, prompt: lines(30) }, SECOND]);
+  const [first, second] = [card(panel), card(panel, 1)];
+  await settle(page, yes(second));
+  const log = panel.getByRole("log");
+  const noScroll = () => log.evaluate((el) => el.scrollHeight <= el.clientHeight);
+  expect(await noScroll()).toBe(true);
+  const top = (await second.boundingBox())!.y;
+  await push(showAll(first));
+  await expect.poll(async () => (await second.boundingBox())!.y).toBeGreaterThan(top);
+  expect(await noScroll(), "the chat still does not scroll").toBe(true);
+  await expect(yes(second)).toHaveAttribute("aria-disabled", "true");
+  await push(yes(second));
+  expect(await count(page, "task_create")).toBe(0);
+  await settle(page, yes(second));
+  await push(yes(second));
+  await expect(second).toContainText("Đã tạo task");
+});
+
+test("Bot panel: a scroll of the chat and a new turn each start a card's second again", async ({ page }) => {
+  const panel = await asked(page, [TASK], { botAnswer: { reply: lines(60), actions: [TASK] } });
+  const c = card(panel);
+  await settle(page, yes(c));
+  await panel.getByRole("log").evaluate((el) => (el.scrollTop -= 40));
+  await expect(yes(c)).toHaveAttribute("aria-disabled", "true");
+  await push(yes(c));
+  await settle(page, yes(c));
+  await setFake(page, { botAnswer: { reply: "Thêm." } });
+  await say(panel, "còn gì?");
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(2);
+  await expect(yes(c)).toHaveAttribute("aria-disabled", "true");
+  await push(yes(c));
+  expect(await count(page, "task_create")).toBe(0);
+});
+
+for (const [on, name] of [
+  ["pointer", "a turn that arrives while the pointer is on a card does not move the card"],
+  ["focus", "a turn that arrives while the focus is on a card does not move the card"],
+  ["neither", "a turn that arrives with pointer and focus off the cards is scrolled into view"],
+] as const) {
+  test(`Bot panel: ${name}`, async ({ page }) => {
+    await boot(page, { botAnswer: { reply: "Đề xuất.", actions: [TASK] } });
+    const panel = await openBot(page);
+    await say(panel, "làm gì?");
+    const c = card(panel);
+    await expect(c).toBeVisible();
+    await setFake(page, { botAnswer: { reply: lines(60) }, hostFault: { local: { bot_ask: { delayMs: 2000 } } } });
+    await say(panel, "còn gì?");
+    await expect(panel.getByRole("status", { name: "Bot đang trả lời" })).toBeVisible();
+    if (on === "focus") await yes(c).focus();
+    if (on === "pointer") await c.hover();
+    else await page.mouse.move(0, 0);
+    const top = (await c.boundingBox())!.y;
+    await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(2);
+    if (on === "neither") await expect.poll(async () => (await c.boundingBox())!.y).toBeLessThan(top - 100);
+    else expect((await c.boundingBox())!.y).toBeCloseTo(top, 0);
+  });
+}
+
+test("Bot panel: a 100 KiB prompt says its size and cannot be approved until Xem hết has shown all of it", async ({ page }) => {
+  const prompt = `${"a".repeat(63)}\n`.repeat(1599) + "b".repeat(64);
+  const c = card(await asked(page, [{ ...TASK, prompt }]));
+  await expect(c).toContainText("Nội dung: 100.0 KiB");
+  await settle(page, no(c));
+  await expect(yes(c)).toHaveAttribute("aria-disabled", "true");
+  await push(yes(c));
+  expect(await count(page, "task_create")).toBe(0);
+  await push(showAll(c));
+  await expect(showAll(c)).toHaveCount(0);
+  const text = c.locator("pre");
+  expect(await text.textContent()).toBe(prompt);
+  expect(await text.evaluate((el) => [el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth])).toEqual([0, 0]);
+  await settle(page, yes(c));
+  await push(yes(c));
+  await expect.poll(() => count(page, "task_create")).toBe(1);
+  expect((await callsTo(page, "task_create"))[0].args.prompt).toBe(prompt);
+});
+
+test("Bot panel: a short text needs no Xem hết; one unbroken line and a long run task do, and the run dialog opens only after", async ({ page }) => {
+  const panel = await asked(page, [TASK, { ...TASK, prompt: "x".repeat(8000) }, { ...RUN, task: lines(40) }]);
+  await expect(card(panel)).toContainText("Nội dung: 4 B");
+  await expect(showAll(card(panel))).toHaveCount(0);
+  await settle(page, yes(card(panel)));
+  const reads = await count(page, "workflow_list");
+  for (const n of [1, 2]) {
+    await expect(showAll(card(panel, n))).toBeVisible();
+    await expect(yes(card(panel, n))).toHaveAttribute("aria-disabled", "true");
+    await push(yes(card(panel, n)));
+  }
+  expect(await count(page, "task_create")).toBe(0);
+  expect(await count(page, "workflow_list")).toBe(reads);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await push(showAll(card(panel, 1)));
+  const line = card(panel, 1).locator("pre");
+  expect(await line.evaluate((el) => [el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth])).toEqual([0, 0]);
+  await push(showAll(card(panel, 2)));
+  await settle(page, yes(card(panel, 2)));
+  await push(yes(card(panel, 2)));
+  await expect(run(page)).toBeVisible();
+});
+
+test("Bot panel: two quick clicks on Duyệt give one task_create, and while it is out the card takes no other press", async ({ page }) => {
+  const c = card(await asked(page, [TASK], { hostFault: { local: { task_create: { never: true } } } }));
+  await settle(page, yes(c));
+  await yes(c).dblclick({ force: true });
+  await push(yes(c));
+  await push(no(c));
+  await page.clock.runFor(60_000);
+  await push(yes(c));
+  expect(await count(page, "task_create")).toBe(1);
+  for (const button of [yes(c), no(c)]) await expect(button).toHaveAttribute("aria-disabled", "true");
+  await expect(c).not.toContainText(DECLINED);
+});
+
+test("Bot panel: two quick clicks on a run card open one dialog, and two on its button give one wfrun_start", async ({ page }) => {
+  const c = card(await asked(page, [RUN], { hostFault: { local: { wfrun_start: { never: true } } } }));
+  await settle(page, yes(c));
+  const reads = await count(page, "workflow_list");
+  await yes(c).dblclick({ force: true });
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  expect(await count(page, "workflow_list")).toBe(reads + 1);
+  await run(page).dblclick();
+  await page.clock.runFor(1000);
+  expect(await count(page, "wfrun_start")).toBe(1);
+});
+
+test("Bot panel: a press is on disk before anything is sent, and its result is kept with the card", async ({ page }) => {
+  const panel = await asked(page, [TASK, RUN]);
+  await page.evaluate(() => {
+    const tauri = (window as any).__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    (window as any).__atSend = {};
+    tauri.invoke = (cmd: string, ...rest: unknown[]) => {
+      if (cmd === "task_create" || cmd === "wfrun_start") (window as any).__atSend[cmd] = localStorage.getItem("iketerm.bot");
+      return invoke(cmd, ...rest);
+    };
+  });
+  await settle(page, yes(card(panel)));
+  await push(yes(card(panel)));
+  await expect(card(panel)).toContainText("Đã tạo task");
+  await settle(page, yes(card(panel, 1)));
+  await push(yes(card(panel, 1)));
+  await run(page).click();
+  await expect(card(panel, 1)).toContainText("Đã chạy wr-new");
+  const atSend = await page.evaluate(() => (window as any).__atSend);
+  expect(JSON.parse(atSend.task_create).pressing).toEqual(["1:0"]);
+  expect(JSON.parse(atSend.wfrun_start).pressing).toEqual(["1:1"]);
+  const kept = JSON.parse(await stored(page));
+  expect([Object.keys(kept.done).sort(), kept.pressing]).toEqual([["1:0", "1:1"], []]);
+});
+
+test("Bot panel: when the press cannot be saved, nothing is sent and the panel says so", async ({ page }) => {
+  const panel = await asked(page, [TASK, RUN]);
+  await settle(page, yes(card(panel)));
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === "iketerm.bot") throw new DOMException("full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await push(yes(card(panel)));
+  await expect(panel.getByRole("alert")).toContainText(NOT_SENT);
+  expect(await count(page, "task_create")).toBe(0);
+  await settle(page, yes(card(panel, 1)));
+  await push(yes(card(panel, 1)));
+  await run(page).click();
+  await expect(page.getByRole("dialog")).toContainText(NOT_SENT);
+  expect(await count(page, "wfrun_start")).toBe(0);
+});
+
+for (const [action, cmd] of [
+  [TASK, "task_create"],
+  [RUN, "wfrun_start"],
+] as const) {
+  /** Presses the card to the point where `cmd` is sent. */
+  const send = async (page: Page, c: Locator) => {
+    await settle(page, yes(c));
+    await push(yes(c));
+    if (cmd === "wfrun_start") await run(page).click();
+    await expect.poll(() => count(page, cmd)).toBe(1);
+  };
+
+  test(`Bot panel: a reload while ${cmd} is out leaves the card as unknown, with no button, also after another reload`, async ({ page }) => {
+    const panel = await asked(page, [action], { hostFault: { local: { [cmd]: { never: true } } } });
+    const c = card(panel);
+    await send(page, c);
+    await expect(c).not.toContainText(UNKNOWN);
+    await expect(c).not.toContainText(LOOK[cmd]);
+    for (let load = 0; load < 2; load++) {
+      await reload(page);
+      await expect(c).toContainText(UNKNOWN);
+      await expect(c).toContainText(LOOK[cmd]);
+      await expect(decisions(c)).toHaveCount(0);
+      expect(await count(page, cmd)).toBe(0);
+    }
+    await say(panel, "sao rồi?");
+    await expect.poll(() => count(page, "bot_ask")).toBe(1);
+    expect((await callsTo(page, "bot_ask"))[0].args.conversation[1].text).not.toContain("waiting for the user");
+  });
+}
+
+test("Bot panel: Bỏ qua sends nothing and still reads so after a reload", async ({ page }) => {
+  const panel = await asked(page, [TASK, RUN]);
+  for (const n of [0, 1]) {
+    await settle(page, no(card(panel, n)));
+    await push(no(card(panel, n)));
+    await expect(card(panel, n)).toContainText(DECLINED);
+    await expect(decisions(card(panel, n))).toHaveCount(0);
+  }
+  for (const cmd of ["task_create", "wfrun_start"]) expect(await count(page, cmd)).toBe(0);
+  await reload(page);
+  for (const n of [0, 1]) {
+    await expect(card(panel, n)).toContainText(DECLINED);
+    await expect(decisions(card(panel, n))).toHaveCount(0);
+  }
+  await say(panel, "sao rồi?");
+  await expect.poll(() => count(page, "bot_ask")).toBe(1);
+  expect((await callsTo(page, "bot_ask"))[0].args.conversation[1].text).not.toContain("waiting for the user");
+});
+
+test("Bot panel: the turn the app adds when a watched task ends carries no card", async ({ page }) => {
+  const panel = await asked(page, [TASK]);
+  await settle(page, yes(card(panel)));
+  await push(yes(card(panel)));
+  await expect(card(panel)).toContainText("Đã tạo task tk-000000000001");
+  await setFake(page, { hostTasks: [{ id: "tk-000000000001", title: "Fix it", observed: "succeeded" }] } as any);
+  await page.clock.runFor(5100);
+  const turns = panel.getByTestId("bot-turn-bot");
+  await expect(turns).toHaveCount(2);
+  await expect(turns.nth(1)).toContainText("xong");
+  await expect(turns.nth(1).getByTestId("bot-action")).toHaveCount(0);
+  await expect(panel.getByTestId("bot-action")).toHaveCount(1);
+  expect(await count(page, "bot_ask")).toBe(1);
+});
+
+test("Bot panel: a new conversation while a watched task is read: nothing of the earlier one is told or kept", async ({ page }) => {
+  const panel = await asked(page, [TASK]);
+  await settle(page, yes(card(panel)));
+  await push(yes(card(panel)));
+  await expect(card(panel)).toContainText("Đã tạo task tk-000000000001");
+  await setFake(page, {
+    hostTasks: [{ id: "tk-000000000001", title: "Fix it", observed: "succeeded" }],
+    hostFault: { local: { task_list: { delayMs: 3000 } } },
+  } as any);
+  const reads = await count(page, "task_list");
+  await page.clock.runFor(5100);
+  await expect.poll(() => count(page, "task_list")).toBe(reads + 1);
+  await panel.getByRole("button", { name: "Cuộc trò chuyện mới" }).click();
+  await setFake(page, { hostFault: {} });
+  await say(panel, "lại đi");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(1);
+  await page.clock.runFor(4000);
+  await settle(page, yes(card(panel)));
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(1);
+  await expect(decisions(card(panel))).toHaveCount(2);
+  expect(JSON.parse(await stored(page)).done).toEqual({});
+});
+
+test("Bot panel: hidden and control characters in a card's texts are shown as their codes, never as they are", async ({ page }) => {
+  const mixed = (w: string) => `${w}\u202e\u200b\u200d\u200c\ufe0f\u0007${w}`;
+  const codes = (w: string) => `${w}⟨U+202E⟩⟨U+200B⟩⟨U+200D⟩⟨U+200C⟩⟨U+FE0F⟩⟨U+0007⟩${w}`;
+  const panel = await asked(
+    page,
+    [
+      { ...TASK, title: mixed("t"), prompt: mixed("p") },
+      { ...RUN, task: mixed("v"), ticket: mixed("K") },
+    ],
+    { wfWorkflows: [{ ...SHIP, name: mixed("n") }] },
+  );
+  for (const [n, words] of [
+    [0, ["t", "p"]],
+    [1, ["v", "K", "n"]],
+  ] as const) {
+    const shown = (await card(panel, n).textContent())!;
+    expect([...shown].filter((c) => "\u0007\u200b\u200c\u200d\u202e\ufe0f".includes(c))).toEqual([]);
+    for (const w of words) expect(shown).toContain(codes(w));
+  }
+});
+
+test("Bot panel: the focus goes to the text or the card when Xem hết, Duyệt, Bỏ qua or the run dialog is gone", async ({ page }) => {
+  const panel = await asked(page, [{ ...TASK, prompt: lines(40) }, SECOND, RUN]);
+  const [first, second, third] = [card(panel), card(panel, 1), card(panel, 2)];
+  await settle(page, no(first));
+  await expect(yes(first)).toHaveAccessibleDescription("Nội dung: 350 B · Xem hết rồi mới duyệt được");
+  await showAll(first).press("Enter");
+  await expect(first.locator("pre")).toBeFocused();
+  await expect(yes(first)).toHaveAccessibleDescription("");
+  await settle(page, yes(first));
+  await yes(first).press("Enter");
+  await expect(first).toContainText("Đã tạo task");
+  await expect(first).toBeFocused();
+  await settle(page, no(second));
+  await no(second).press("Space");
+  await expect(second).toContainText(DECLINED);
+  await expect(second).toBeFocused();
+  // the run dialog, dismissed and then used
+  await settle(page, yes(third));
+  await yes(third).press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(third).toBeFocused();
+  await settle(page, yes(third));
+  await yes(third).press("Enter");
+  await run(page).press("Enter");
+  await expect(third).toContainText("Đã chạy");
+  await expect(third).toBeFocused();
+});
+
+test("Bot panel: a new conversation while a run card reads the workflows: the late answer opens no dialog and marks no card", async ({ page }) => {
+  const panel = await asked(page, [RUN]);
+  await settle(page, yes(card(panel)));
+  await setFake(page, { hostFault: { local: { workflow_list: { delayMs: 3000 } } } });
+  const reads = await count(page, "workflow_list");
+  await push(yes(card(panel)));
+  await expect.poll(() => count(page, "workflow_list")).toBe(reads + 1);
+  await panel.getByRole("button", { name: "Cuộc trò chuyện mới" }).click();
+  await setFake(page, { hostFault: {} });
+  await say(panel, "lại đi");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(1);
+  await page.clock.runFor(4000);
+  await settle(page, yes(card(panel)));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(decisions(card(panel))).toHaveCount(2);
+  expect(await count(page, "wfrun_start")).toBe(0);
+});
+
+/** What a second copy of the app writes, over the same storage, as it sends the card `key`. */
+const otherCopySends = (page: Page, key: string) =>
+  page.evaluate((k) => {
+    const s = JSON.parse(localStorage.getItem("iketerm.bot")!);
+    localStorage.setItem("iketerm.bot", JSON.stringify({ ...s, pressing: [...s.pressing, k] }));
+  }, key);
+
+test("Bot panel: a card that a second copy of the app has sent is not sent again", async ({ page }) => {
+  const panel = await asked(page, [TASK]);
+  await settle(page, yes(card(panel)));
+  await otherCopySends(page, "1:0");
+  await push(yes(card(panel)));
+  await expect(panel.getByRole("alert")).toContainText(NOT_SENT);
+  await expect(card(panel)).toContainText(UNKNOWN);
+  expect(await count(page, "task_create")).toBe(0);
+  expect(JSON.parse(await stored(page)).pressing).toEqual(["1:0"]);
+});
+
+test("Bot panel: a press keeps on disk what a second copy of the app holds as sent", async ({ page }) => {
+  const panel = await asked(page, [TASK, SECOND]);
+  await settle(page, yes(card(panel)));
+  await otherCopySends(page, "1:1");
+  await push(yes(card(panel)));
+  await expect(card(panel)).toContainText("Đã tạo task");
+  await expect(card(panel, 1)).toContainText(UNKNOWN);
+  expect(JSON.parse(await stored(page)).pressing).toEqual(["1:1"]);
+  expect(await count(page, "task_create")).toBe(1);
+});
+
+test("Bot panel: source scan: approve is called from one onClick, and the bot's page files send these commands only", () => {
+  const files = ["components/BotChat.tsx", "lib/useBot.ts", "lib/bot.ts", "lib/botPress.ts"].map((f) => readFileSync(`src/${f}`, "utf8"));
+  const all = files.join("\n");
+  const named = [...all.matchAll(/\binvoke(?:<[^()]*?>)?\(\s*"(\w+)"/g)].map((m) => m[1]);
+  // every call names its command in place
+  expect(named).toHaveLength(all.match(/\binvoke(?=[<(])/g)!.length);
+  expect([...new Set(named)].sort()).toEqual([
+    "bot_ask",
+    "bot_state",
+    "cancel_claude",
+    "task_create",
+    "task_list",
+    "wfrun_list",
+    "wfrun_start",
+    "workflow_list",
+  ]);
+  const panel = files[0];
+  // the declaration and one call
+  expect(panel.match(/\bapprove\(/g)).toHaveLength(2);
+  expect(panel.match(/onApprove=\{\(\) => void approve\(/g)).toHaveLength(1);
+  expect(panel.match(/\bonApprove\(\)/g)).toHaveLength(1);
+  expect(panel.match(/onClick=\{[^\n]*\bonApprove\(\)/g)).toHaveLength(1);
+});
+
+test("Bot panel: in English, the words of a dismissed, an unknown and a long card are English", async ({ page }) => {
+  const actions = [TASK, RUN, TASK, { ...TASK, prompt: lines(40) }];
+  const turns = [
+    { from: "user", text: "q" },
+    { from: "bot", text: "a", actions },
+  ];
+  const kept = { turns, done: {}, watch: [], declined: ["1:0"], pressing: ["1:1", "1:2"] };
+  await english(page);
+  await page.addInitScript((v) => localStorage.setItem("iketerm.bot", v), JSON.stringify(kept));
+  await boot(page);
+  await page.keyboard.press("Meta+Shift+KeyK");
+  const panel = page.getByTestId("bot-panel");
+  await expect(card(panel)).toContainText("Dismissed");
+  for (const [n, cmd] of [
+    [1, "wfrun_start"],
+    [2, "task_create"],
+  ] as const) {
+    await expect(card(panel, n)).toContainText("Result unknown");
+    await expect(card(panel, n)).toContainText(t(LOOK[cmd]));
+    await expect(card(panel, n)).not.toContainText(/[À-ỹ]/);
+  }
+  await expect(card(panel, 3).getByRole("button", { name: "Show all" })).toBeVisible();
+  await expect(card(panel, 3)).toContainText("Text: ");
+});
+
+// A send that fails after the press: the host may or may not have done it.
+for (const [action, cmd] of [
+  [TASK, "task_create"],
+  [RUN, "wfrun_start"],
+] as const) {
+  test(`Bot panel: ${cmd} that fails after the press leaves the card as unknown, with no button, also after a reload`, async ({ page }) => {
+    const error = "mất kết nối tới host";
+    const panel = await asked(page, [action, SECOND], { hostFault: { local: { [cmd]: { error } } } });
+    const c = card(panel);
+    await settle(page, yes(c));
+    await push(yes(c));
+    if (cmd === "wfrun_start") await run(page).click();
+    await expect(c).toContainText(UNKNOWN);
+    await expect(c).toContainText(LOOK[cmd]);
+    await expect(decisions(c)).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(panel.getByRole("alert")).toContainText(error);
+    expect(await count(page, cmd)).toBe(1);
+    // the other card is not held by the failed one
+    await settle(page, no(card(panel, 1)));
+    await reload(page);
+    await expect(c).toContainText(UNKNOWN);
+    await expect(decisions(c)).toHaveCount(0);
+    expect(await count(page, cmd)).toBe(0);
+  });
+}
