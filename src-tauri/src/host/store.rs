@@ -1305,6 +1305,9 @@ impl Store {
         let mut conn = Connection::open(&path).map_err(db_err)?;
         conn.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
         conn.pragma_update(None, "secure_delete", true).map_err(db_err)?;
+        // Test stores are thrown away, and their thousands of writes must not each wait for the disk: that wait made the tests slow.
+        #[cfg(test)]
+        conn.pragma_update(None, "synchronous", "OFF").map_err(db_err)?;
         conn.pragma_update(None, "foreign_keys", true).map_err(db_err)?;
         let done: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db_err)?;
         let known = steps.len();
