@@ -1,8 +1,8 @@
 import { expect } from "chai";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
-import { alive, closeApp, dataDir, invoke, openApp, reset, stopHost, until } from "./session.ts";
+import { alive, closeApp, dataDir, invoke, openApp, removeFolder, reset, stopHost, until } from "./session.ts";
 import { click, exists, labelled, removeTempFolders, tempFolder, useVietnamese } from "./v2.ts";
 /**
  * A remote host from the real app (Phase 5, docs/p5-remote-host-spec.md): the app talks to `iketerm-host` on "another machine" through the
@@ -27,7 +27,7 @@ describe("ikeTerm remote host in the real app", function () {
     browser = null;
     await reset();
     await stopHost(remoteDir);
-    rmSync(remoteDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    removeFolder(remoteDir);
     mkdirSync(remoteDir, { recursive: true });
     if (!preset) process.env.IKETERM_TEST_SSH = JSON.stringify([hostBinary, "proxy", "--data-dir", remoteDir]);
   });
@@ -37,7 +37,7 @@ describe("ikeTerm remote host in the real app", function () {
     await stopHost();
     await stopHost(remoteDir);
   });
-  after(() => rmSync(remoteDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+  after(() => removeFolder(remoteDir));
 
   const remotePid = (): number | null => {
     try {

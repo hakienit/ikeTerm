@@ -190,6 +190,15 @@ jobs:
           }
           exit $result
 
+      # The runner ends what is left without saying whose it was (IKE-512).
+      - name: Shells left by the tests (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $names = "powershell.exe", "cmd.exe", "conhost.exe", "OpenConsole.exe", "iketerm.exe", "iketerm-host.exe"
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -in $names } | Sort-Object CreationDate |
+            Format-List Name, ProcessId, ParentProcessId, CreationDate, CommandLine
+
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

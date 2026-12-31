@@ -241,6 +241,26 @@ function descendantGroups(pid: number): number[] {
 }
 
 /**
+ * Removes a folder, asking again for 20 s while a program that is ending still has it open (Windows). `maxRetries` of `rmSync` does not cover
+ * this: a folder that is busy at the first try is thrown at once.
+ */
+export function removeFolder(path: string) {
+  const began = Date.now();
+  let busy = "";
+  for (;;) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      if (busy) console.log(`${path} was busy (${busy}) for ${Date.now() - began} ms`);
+      return;
+    } catch (e: any) {
+      if (!["EBUSY", "ENOTEMPTY", "EPERM"].includes(e.code) || Date.now() - began > 20000) throw e;
+      busy = e.code;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+}
+
+/**
  * Ends the host of `dir` by its pid (host.json). It no longer sends the token `shutdown`: since H5 (IKE-277, AC23) a host refuses `shutdown`
  * to a connection that has not proven itself as a Desktop, and this harness holds no Desktop key and signs nothing, so the command would
  * be refused and every call would wait for its answer before the kill. The host's terminals end with it (their pty closes).
@@ -303,7 +323,7 @@ export async function reset() {
     }
     await until("the old host to end", 10000, () => !alive(host.pid)).catch(() => {});
   }
-  rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  removeFolder(dataDir);
   mkdirSync(dataDir, { recursive: true });
 }
 

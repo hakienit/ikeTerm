@@ -1,8 +1,8 @@
 import { execFileSync } from "child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "fs";
 import { homedir, userInfo } from "os";
 import { join } from "path";
-import { until } from "./session.ts";
+import { removeFolder, until } from "./session.ts";
 
 /**
  * Helpers of the V2 specs (`definitions.spec.ts`, `org.spec.ts`, `qa/v2-local.qa.ts`; IKE-354). The V2 commands answer a refusal as an object
@@ -50,7 +50,7 @@ export function tempFolder(name: string): string {
 
 /** Removes the folders `tempFolder` made (call it in an `after`). */
 export function removeTempFolders() {
-  rmSync(join(homedir(), "ikt-e2e-v2"), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  removeFolder(join(homedir(), "ikt-e2e-v2"));
 }
 
 /**
