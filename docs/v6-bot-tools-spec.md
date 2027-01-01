@@ -207,7 +207,7 @@ Each criterion has one check. `manual` means the QA round (V6-5).
 
 ### V6-3: `cancel`
 
-- **AC43.** Approving `cancel` calls the existing cancel of the target and gives the same result. A Task is offered only while it runs or waits; the run of an agent is cancelled with `execution.cancel`, which does nothing when the attempt has ended; a target that ended already answers "đã kết thúc rồi" and not an error; the card, before the click, says that work committed, pushed or written is not undone. Check: a Rust test with the fake adapter, a table of states; Playwright for the words.
+- **AC43.** Approving `cancel` calls the existing cancel of the target and gives the same result. A Task is offered only while it runs or waits; the run of an agent is cancelled with `execution.cancel`, which does nothing when the attempt has ended; a target that ended already answers "đã kết thúc rồi" and not an error; the card, before the click, says that work committed, pushed or written is not undone. A target that changed state since the card was made is not cancelled and the card says it is old (V6-D10). After the cancel the card shows the result and a button that opens the Việc or the run, with no undo (V6-D11). Check: a Rust test with the fake adapter, a table of states; Playwright for the words.
 - **AC44.** Approving `cancel` or `assign` is not refused by "Dừng mọi việc tự động" (they start nothing). Check: a Rust test, one line each.
 
 ### V6-4: `plan`
@@ -251,8 +251,10 @@ Each criterion has one check. `manual` means the QA round (V6-5).
 | V6-D7 | The bot may propose another assignee for a Việc that has one. The card shows from whom to whom, and says when a start that waits for a place will be dropped. Not taken: only a Việc without an assignee | section 6, AC34, AC41 |
 | V6-D8 | After an approved `assign` the card has a button that opens the Việc, and no undo. Not taken: an undo on the card | section 6, AC41 |
 | V6-D9 | V6-2 also names a Đội that is limited to repos, when every one of them is open in the app (IKE-520). A Đội with any other repo stays left out, with "một số mục không hiện" and no count | section 5, AC12, AC42 |
+| V6-D10 | A `cancel` card whose target has changed state since the card was made (it waited, now it runs) cancels nothing at the click and says "Đã cũ. Hỏi bot lại." Not taken: cancel it anyway | section 6, AC36, AC43 |
+| V6-D11 | After an approved `cancel` the card shows the result and a button that opens the Việc or the run, and no undo. Not taken: the result alone | section 6, AC43 |
 
-**Open questions for the PM:** none. V6-D7 to V6-D9 were answered on 2027-01-01, at the gate of V6-2. The point that came up while the facts were checked (an `assign` with an unusable key store) was answered on 2026-12-31 (V6-D6). The second item of section 13 is for the design.
+**Open questions for the PM:** none. V6-D7 to V6-D9 were answered on 2027-01-01, at the gate of V6-2. The point that came up while the facts were checked (an `assign` with an unusable key store) was answered on 2026-12-31 (V6-D6). The second item of section 13 is for the design. V6-D10 and V6-D11 were answered on 2027-01-02, at the gate of V6-3.
 
 ## 13. Not established
 
