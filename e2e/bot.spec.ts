@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { english, t } from "./design-frame";
 import { callsTo, emit, installTauri, setFake, type Fake } from "./mock";
+import { AG, HOST_ROLES, ID, PATH, REPO, STATUS_WORD, card as viecCard, ikeUse, ownName, team, world } from "./org";
 
 // The page's words.
 const EMPTY = "Hỏi bot về máy này";
@@ -853,6 +854,14 @@ test("Bot panel: source scan: approve is called from one onClick, and the bot's 
     "bot_ask",
     "bot_state",
     "cancel_claude",
+    "host_agent_def_list",
+    "host_department_list",
+    "host_item_detail",
+    "host_item_edit",
+    "host_place_list",
+    "host_team_list",
+    "host_workflow_use_list",
+    "role_list",
     "task_create",
     "task_list",
     "wfrun_list",
@@ -865,6 +874,10 @@ test("Bot panel: source scan: approve is called from one onClick, and the bot's 
   expect(panel.match(/onApprove=\{\(\) => void approve\(/g)).toHaveLength(1);
   expect(panel.match(/\bonApprove\(\)/g)).toHaveLength(1);
   expect(panel.match(/onClick=\{[^\n]*\bonApprove\(\)/g)).toHaveLength(1);
+  // the function that sends an assign is declared once and called once, and its command is named once
+  expect(panel.match(/\bgive\(/g)).toHaveLength(2);
+  expect(panel.match(/return give\(/g)).toHaveLength(1);
+  expect(all.match(/"host_item_edit"/g)).toHaveLength(1);
 });
 
 test("Bot panel: in English, the words of a dismissed, an unknown and a long card are English", async ({ page }) => {
@@ -1014,4 +1027,716 @@ test("Bot panel: the timeline says which tool the bot read, how it went and how 
   await expect(rows.nth(0)).toContainText("Bot đọc tổng quan · được · 46 mục");
   await expect(rows.nth(1)).toContainText("Bot đọc công cụ khác · yêu cầu không hợp lệ");
   await expect(rows.nth(1)).not.toContainText("0 mục");
+});
+
+// The card that assigns a Việc (docs/v6-bot-tools-spec.md, section 6). The bot names ids and a reason; every other word of
+// the card is the page's, from its own read of the host. `assignee` and the "from" side of a card come in three shapes: nobody, a typed name, a target.
+const NOT_READ = "Bot nhắc tới một mục mà nó chưa đọc";
+const NOT_ALLOWED = "Bot đề xuất việc mà bot không được đề xuất";
+const REASON = "Lý do của bot, chỉ để tham khảo";
+const ASSIGNED = "Đã giao VIEC-A";
+const STALE = "Đã cũ";
+const STALE_ASK = "Đã cũ. Hỏi bot lại.";
+const WAITS = "Lượt giao đang chờ chỗ chạy của Việc này sẽ bị bỏ.";
+const QUEUE_UNREAD = "Không đọc được hàng chờ chỗ chạy. Lượt giao nào của Việc này đang chờ sẽ bị bỏ.";
+const LOOK_ITEM = "Mở Việc để xem trước khi hỏi bot lại.";
+const DROPPED_LINE = "Bỏ một đề xuất: ";
+const REFUSED = "Không giao được: ";
+
+const TO = { kind: "agent", id: AG.avail };
+const toAgent = (id: string) => `Agent ${ownName(id)} (${id})`;
+const SEEN = [
+  { kind: "item", id: "wi-a" },
+  { kind: "item", id: "wi-w" },
+  { kind: "item", id: "wi-c" },
+  { kind: "agent", id: AG.avail },
+  { kind: "agent", id: AG.avail2 },
+  { kind: "agent", id: AG.paused },
+  { kind: "team", id: ID.team },
+  { kind: "workflow_use", id: ID.use },
+];
+const assign = (over: object = {}) => ({ type: "assign", item: "wi-a", to: TO, reason: "Đang rảnh.", ...over });
+const CORE = team({ name: "Nhóm lõi" });
+
+const line = (waiting: object[] = []) => ({ limit: 2, going: 0, waiting, removed: [] });
+const waiting = (task: string) => ({ request: "pr-1", task, askedAt: "2026-12-30T09:00:00Z" });
+const itemA = (over: object = {}) => viecCard("wi-a", "todo", { repo: PATH.app, repoId: REPO.app, ...over });
+const itemW = (over: object = {}) => viecCard("wi-w", "todo", { repo: PATH.web, repoId: REPO.web, ...over });
+/** The host behind a card: agents, Đội, uses, two Việc and a limit of runs with nothing waiting. */
+const desk = (a: object = {}, over: Record<string, unknown> = {}) => ({
+  ...world({ teams: [CORE] }),
+  viec: { cards: [itemA(a), itemW()] },
+  places: { local: line() },
+  ...over,
+});
+/** A Việc with one Lượt giao, `tk-1`, as its detail says. */
+const detail = () => ({
+  "wi-a": {
+    card: itemA(),
+    tasks: [{ id: "tk-1", title: "t", desired: "active", state: "queued", createdAt: "2026-12-30T09:00:00Z", updatedAt: "2026-12-30T09:00:00Z" }],
+    runs: [],
+    plans: [],
+    gates: [],
+    wfruns: [],
+    prs: [],
+    diffTask: null,
+    cut: [],
+  },
+});
+
+const offer = (page: Page, actions: object[], fake: object = desk()) =>
+  asked(page, actions, { ...fake, botAnswer: { reply: "Đề xuất.", actions, seen: SEEN } } as any);
+const approve = async (page: Page, c: Locator) => {
+  await settle(page, yes(c));
+  await push(yes(c));
+};
+const openIt = (c: Locator) => c.getByRole("button", { name: "Mở Việc", exact: true });
+/** A card that is over: no decision, no undo, and the one button that opens the Việc. */
+async function over(c: Locator, words: string) {
+  await expect(c).toContainText(words);
+  await expect(openIt(c)).toBeVisible();
+  await expect(c.getByRole("button")).toHaveCount(1);
+}
+const edits = (page: Page) => callsTo(page, "host_item_edit");
+const change = (c: Locator) => c.getByTestId("bot-assign-change");
+const waitsLine = (c: Locator) => c.getByTestId("bot-assign-waits");
+const reasonBox = (c: Locator) => c.getByTestId("bot-assign-reason");
+const changeItem = (page: Page, patch: object) => page.evaluate((p) => Object.assign((window as any).__fake.state.viec.cards[0].item, p), patch);
+const storedItem = (page: Page) => page.evaluate(() => (window as any).__fake.state.viec.cards[0].item);
+
+for (const [shape, item, from, shown] of [
+  ["nobody", {}, "không có người nhận", { assignee: null, assigneeKind: null, assigneeId: null }],
+  ["a typed name without an id", { assignee: "Lan" }, "Người Lan", { assignee: "Lan", assigneeKind: null, assigneeId: null }],
+  [
+    "a target",
+    { assignee: "Nhóm lõi", assigneeTarget: { kind: "team", id: ID.team } },
+    `Đội Nhóm lõi (${ID.team})`,
+    { assignee: "Nhóm lõi", assigneeKind: "team", assigneeId: ID.team },
+  ],
+] as const) {
+  test(`Bot assign card: from ${shape}: the page's own line, and only ids and what it showed reach the host`, async ({ page }) => {
+    const c = card(await offer(page, [assign()], desk(item)));
+    for (const words of ["VIEC-A", "Title a", PATH.app, STATUS_WORD.todo]) await expect(c).toContainText(words);
+    await expect(change(c)).toHaveText(`Từ ${from} sang ${toAgent(AG.avail)}`);
+    await expect(reasonBox(c)).toHaveText(`${REASON}Đang rảnh.`);
+    await expect(c).not.toContainText(/null|undefined|\(\)/);
+    await expect(waitsLine(c)).toHaveCount(0);
+    await expect(decisions(c)).toHaveCount(2);
+    const before = await page.evaluate(() => (window as any).__fake.calls.length as number);
+    await approve(page, c);
+    await over(c, ASSIGNED);
+    const shownCard = { shown: { status: "todo", rev: 1, title: "Title a", repo: PATH.app, ...shown } };
+    expect((await edits(page)).map((call) => call.args)).toEqual([{ args: { id: "wi-a", assigneeTarget: TO, card: shownCard } }]);
+    // it assigns, and starts, moves or decides nothing
+    const sent = await page.evaluate((n) => (window as any).__fake.calls.slice(n).map((call: any) => call.cmd as string), before);
+    expect(sent.filter((cmd: string) => /_(create|start|move|close|edit|cancel|decide|link|block|propose)$/.test(cmd))).toEqual(["host_item_edit"]);
+    expect((await storedItem(page)).assigneeTarget).toEqual(TO);
+  });
+}
+
+test("Bot assign card: a person, an agent and a Đội of one name are told apart, and a use of a workflow says its kind and id", async ({ page }) => {
+  const held = { assignee: "Trang", assigneeTarget: TO };
+  const fake = desk(
+    {},
+    {
+      hostRoles: HOST_ROLES.map((r) => (r.id === AG.avail ? { ...r, name: "Trang" } : r)),
+      teams: [team({ name: "Trang" })],
+      uses: [ikeUse()],
+      viec: { cards: [itemA({ assignee: "Trang" }), itemW(held), viecCard("wi-c", "todo")] },
+    },
+  );
+  const panel = await offer(
+    page,
+    [assign(), assign({ item: "wi-w", to: { kind: "team", id: ID.team } }), assign({ item: "wi-c", to: { kind: "use", id: ID.use } })],
+    fake,
+  );
+  await expect(change(card(panel))).toHaveText(`Từ Người Trang sang Agent Trang (${AG.avail})`);
+  await expect(change(card(panel, 1))).toHaveText(`Từ Agent Trang (${AG.avail}) sang Đội Trang (${ID.team})`);
+  await expect(change(card(panel, 2))).toHaveText(`Từ không có người nhận sang Cách dùng quy trình Giao tính năng · Kỹ thuật · Trang (${ID.use})`);
+});
+
+test("Bot assign card: the reason and the title are plain text apart from the page's line, and the card names what the host holds", async ({ page }) => {
+  const reason = '<b>gấp</b> [xem](http://x.example/a) <a href="http://x.example/a">đây</a>';
+  await boot(page, {
+    ...desk({ title: "<i>T</i>" }),
+    // the reply names another Việc than the card
+    botAnswer: { reply: "Mình đề xuất giao VIEC-W.", actions: [assign({ reason: `${reason}\u202e\u0007` })], seen: SEEN },
+  } as any);
+  const panel = await openBot(page);
+  await say(panel, "giao giúp");
+  const c = card(panel);
+  await expect(c).toContainText("<i>T</i>");
+  await expect(reasonBox(c)).toHaveText(`${REASON}${reason}⟨U+202E⟩⟨U+0007⟩`);
+  await expect(c).toContainText("VIEC-A");
+  await expect(c).not.toContainText("VIEC-W");
+  await expect(c.locator("a, b, i, img")).toHaveCount(0);
+  const words = (await c.textContent())!;
+  expect([...words].filter((ch) => "\u0007\u202e".includes(ch))).toEqual([]);
+  expect(words.indexOf("sang ")).toBeGreaterThan(-1);
+  expect(words.indexOf(REASON)).toBeGreaterThan(words.indexOf("sang "));
+  expect(words.indexOf(reason)).toBeGreaterThan(words.indexOf(REASON));
+});
+
+// A proposal that is no card. A good card for another Việc comes in the same answer: once it shows, the whole answer was judged.
+const GOOD = assign({ item: "wi-w", to: { kind: "team", id: ID.team } });
+const without = (id: string) => SEEN.filter((s) => s.id !== id);
+for (const [why, bad, fake, seen, words] of [
+  ["a Việc the bot did not read", assign(), desk(), without("wi-a"), NOT_READ],
+  ["a target the bot did not read", assign(), desk(), without(AG.avail), NOT_READ],
+  [
+    "an agent that is paused",
+    assign({ to: { kind: "agent", id: AG.paused } }),
+    desk(),
+    SEEN,
+    `${ownName(AG.paused)} không chọn được: Đang tạm dừng · chưa Sẵn sàng`,
+  ],
+  ["the target the Việc already has", assign(), desk({ assignee: ownName(AG.avail), assigneeTarget: TO }), SEEN, `VIEC-A đã giao cho ${ownName(AG.avail)} rồi`],
+  [
+    "a current assignee whose pair cannot be read",
+    assign(),
+    desk({ assigneeTarget: { unreadable: true } }),
+    SEEN,
+    "không đọc được người nhận hiện tại của VIEC-A",
+  ],
+  [
+    "a target that is gone from the host",
+    assign({ to: { kind: "team", id: ID.team2 } }),
+    desk(),
+    [...SEEN, { kind: "team", id: ID.team2 }],
+    "người nhận không còn trên host",
+  ],
+  [
+    "a list of agents that cannot be read",
+    assign(),
+    desk({}, { agentDefsError: { code: "internal", message: "boom" } }),
+    SEEN,
+    "không đọc được Việc hoặc người nhận: boom",
+  ],
+] as const) {
+  test(`Bot assign card: ${why} makes no card, and the line says why`, async ({ page }) => {
+    await boot(page, { ...fake, botAnswer: { reply: "Đề xuất.", actions: [bad, GOOD], seen } } as any);
+    const panel = await openBot(page);
+    await say(panel, "giao giúp");
+    await expect(card(panel)).toContainText("VIEC-W");
+    await expect(panel.getByTestId("bot-action")).toHaveCount(1);
+    await expect(panel.getByTestId("bot-chat")).toContainText(`${DROPPED_LINE}${words}`);
+  });
+}
+
+test("Bot assign card: an id read for an earlier answer counts, and a proposal of a kind that is not allowed is one line", async ({ page }) => {
+  await boot(page, { ...desk(), botAnswer: { reply: "Đã đọc.", seen: SEEN } } as any);
+  const panel = await openBot(page);
+  await say(panel, "xem VIEC-A");
+  await expect(panel.getByTestId("bot-turn-bot")).toContainText("Đã đọc.");
+  await setFake(page, { botAnswer: { reply: "Đề xuất.", actions: [assign()], seen: [], unknown: 1 } });
+  await say(panel, "giao đi");
+  await expect(card(panel)).toContainText(`sang ${toAgent(AG.avail)}`);
+  await expect(panel.getByTestId("bot-chat")).toContainText(NOT_ALLOWED);
+  await expect(panel.getByTestId("bot-chat")).not.toContainText(NOT_READ);
+});
+
+test("Bot assign card: a start that waits for a place is said, and approving still assigns", async ({ page }) => {
+  const viec = { cards: [itemA(), itemW()], details: detail() };
+  const c = card(await offer(page, [assign()], desk({}, { viec, places: { local: line([waiting("tk-1")]) } })));
+  await expect(waitsLine(c)).toHaveText(WAITS);
+  await approve(page, c);
+  await over(c, ASSIGNED);
+  await expect(waitsLine(c)).toHaveCount(0);
+});
+
+test("Bot assign card: a start that waits is said on an open card only, not on a replaced or a dismissed one", async ({ page }) => {
+  const viec = { cards: [itemA(), itemW()], details: detail() };
+  const panel = await offer(page, [assign()], desk({}, { viec, places: { local: line([waiting("tk-1")]) } }));
+  await setFake(page, { botAnswer: { reply: "Đề xuất khác.", actions: [assign({ to: { kind: "agent", id: AG.avail2 } })], seen: SEEN } });
+  await say(panel, "người khác đi");
+  await expect(waitsLine(card(panel, 1))).toHaveText(WAITS);
+  await expect(card(panel)).toContainText(STALE);
+  await expect(waitsLine(card(panel))).toHaveCount(0);
+  await settle(page, no(card(panel, 1)));
+  await push(no(card(panel, 1)));
+  await expect(card(panel, 1)).toContainText(DECLINED);
+  await expect(waitsLine(card(panel, 1))).toHaveCount(0);
+});
+
+test("Bot assign card: a start that waits for another Việc is not said", async ({ page }) => {
+  const viec = { cards: [itemA(), itemW()], details: detail() };
+  const c = card(await offer(page, [assign()], desk({}, { viec, places: { local: line([waiting("tk-9")]) } })));
+  await expect(change(c)).toBeVisible();
+  await expect(waitsLine(c)).toHaveCount(0);
+});
+
+for (const [why, over_] of [
+  ["a host with no queue to read", { places: undefined }],
+  [
+    "a list of the Việc's Lượt giao that was cut",
+    { viec: { cards: [itemA(), itemW()], details: { "wi-a": { ...detail()["wi-a"], tasks: [], cut: ["tasks"] } } } },
+  ],
+] as const) {
+  test(`Bot assign card: ${why} is said as a queue not read, and approving still assigns`, async ({ page }) => {
+    const c = card(await offer(page, [assign()], desk({}, over_ as any)));
+    await expect(waitsLine(c)).toHaveText(QUEUE_UNREAD);
+    await approve(page, c);
+    await over(c, ASSIGNED);
+  });
+}
+
+// The click reads again, and judges the card against what it showed.
+/** Changes what the fake holds, in the page. */
+const onState = async (page: Page, change: (state: any) => unknown) => (await page.evaluateHandle(() => (window as any).__fake.state)).evaluate(change);
+for (const [what, change] of [
+  ["its title changed", (s: any) => (s.viec.cards[0].item.title = "Title a2")],
+  ["its state changed", (s: any) => (s.viec.cards[0].item.status = "doing")],
+  ["a name was typed as its assignee", (s: any) => (s.viec.cards[0].item.assignee = "Lan")],
+  ["its target changed", (s: any) => (s.viec.cards[0].item.assigneeTarget = { kind: "agent", id: "ba" })],
+  ["its repo changed", (s: any) => (s.viec.cards[0].item.repo = "/r/web")],
+  ["the target got another name", (s: any) => (s.hostRoles = s.hostRoles.map((r: any) => (r.id === "po" ? { ...r, name: "Khác" } : r)))],
+] as const) {
+  test(`Bot assign card: the click finds that ${what}: the card is old and nothing is sent`, async ({ page }) => {
+    const c = card(await offer(page, [assign()]));
+    await onState(page, change);
+    await approve(page, c);
+    await over(c, STALE);
+    expect(await edits(page)).toHaveLength(0);
+  });
+}
+
+for (const [what, change] of [
+  ["a start now waits", (s: any) => (s.places.local.waiting = [{ request: "pr-1", task: "tk-1", askedAt: "2026-12-30T09:00:00Z" }])],
+  ["the queue cannot be read any more", (s: any) => (s.hostFault = { local: { host_place_list: { error: "mất kết nối tới host" } } })],
+] as const) {
+  test(`Bot assign card: the click finds that ${what}: nothing is sent`, async ({ page }) => {
+    const c = card(await offer(page, [assign()], desk({}, { viec: { cards: [itemA(), itemW()], details: detail() } })));
+    await expect(c).not.toContainText(WAITS);
+    await onState(page, change);
+    await approve(page, c);
+    await over(c, STALE);
+    expect(await edits(page)).toHaveLength(0);
+  });
+}
+
+test("Bot assign card: the click finds that the target was paused: nothing is sent", async ({ page }) => {
+  const c = card(await offer(page, [assign()]));
+  await onState(page, (s) => (s.agentDefs.agents.find((a: any) => a.role === "po").state = "paused"));
+  await approve(page, c);
+  await over(c, STALE);
+  expect(await edits(page)).toHaveLength(0);
+});
+
+test("Bot assign card: a Việc that changes while the command is out is refused by the host: old, and not sent again", async ({ page }) => {
+  const c = card(await offer(page, [assign()], desk({}, { hostFault: { local: { host_item_edit: { delayMs: 5000 } } } })));
+  await approve(page, c);
+  await expect.poll(async () => (await edits(page)).length).toBe(1);
+  await changeItem(page, { title: "Title a2" });
+  await page.clock.runFor(6000);
+  await over(c, STALE_ASK);
+  await expect(c).not.toContainText("not as shown");
+  expect((await storedItem(page)).assigneeTarget).toBeUndefined();
+  expect(await edits(page)).toHaveLength(1);
+});
+
+const SAID = "lời của host";
+for (const [name, error, words] of [
+  ...["invalid_args", "not_found", "forbidden", "host_too_old", "not_local"].map((code) => [code, { code, message: SAID }, `${REFUSED}${SAID}`] as const),
+  ["an internal error", { code: "internal", message: SAID }, UNKNOWN],
+  ["no host", { code: "no_host", message: SAID }, UNKNOWN],
+  ["a lost link", "mất kết nối tới host", UNKNOWN],
+] as const) {
+  test(`Bot assign card: the command answers ${name}: the card says so, is over, and stays so after a reload`, async ({ page }) => {
+    const c = card(await offer(page, [assign()]));
+    await setFake(page, { hostFault: { local: { host_item_edit: { error: error as any } } } });
+    await approve(page, c);
+    await over(c, words);
+    await expect(c.getByText(LOOK_ITEM)).toHaveCount(words === UNKNOWN ? 1 : 0);
+    await reload(page);
+    await over(c, words);
+    await expect(c.getByText(LOOK_ITEM)).toHaveCount(words === UNKNOWN ? 1 : 0);
+    expect(await edits(page)).toHaveLength(0);
+  });
+}
+
+test("Bot assign card: off in its first second, then two quick clicks give one command, marked on disk before it is sent", async ({ page }) => {
+  const panel = await offer(page, [assign()], desk({}, { hostFault: { local: { host_item_edit: { never: true } } } }));
+  const c = card(panel);
+  await expect(yes(c)).toHaveAttribute("aria-disabled", "true");
+  await push(yes(c));
+  expect(await edits(page)).toHaveLength(0);
+  await page.evaluate(() => {
+    const tauri = (window as any).__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = (cmd: string, ...rest: unknown[]) => {
+      if (cmd === "host_item_edit") (window as any).__atSend = localStorage.getItem("iketerm.bot");
+      return invoke(cmd, ...rest);
+    };
+  });
+  await settle(page, yes(c));
+  await yes(c).dblclick({ force: true });
+  await push(yes(c));
+  await page.clock.runFor(60_000);
+  expect(await edits(page)).toHaveLength(1);
+  expect(JSON.parse(await page.evaluate(() => (window as any).__atSend)).pressing).toEqual(["1:0"]);
+  await reload(page);
+  await over(c, UNKNOWN);
+  expect(await edits(page)).toHaveLength(0);
+});
+
+for (const changed of [false, true]) {
+  test(`Bot assign card: a card kept from an earlier launch is judged again at the click${changed ? ", and is old if the Việc changed" : ""}`, async ({
+    page,
+  }) => {
+    const viec = { cards: [itemA(), itemW()], details: detail() };
+    const c = card(await offer(page, [assign()], desk({}, { viec, places: { local: line([waiting("tk-1")]) } })));
+    await reload(page);
+    await expect(change(c)).toHaveText(`Từ không có người nhận sang ${toAgent(AG.avail)}`);
+    await expect(waitsLine(c)).toHaveText(WAITS);
+    await expect(reasonBox(c)).toHaveText(`${REASON}Đang rảnh.`);
+    if (changed) {
+      // the detail the fixture holds is a copy of the Việc: drop it, so that the click reads the Việc as it is now
+      await onState(page, (state) => delete state.viec.details);
+      await changeItem(page, { title: "Title a2" });
+    }
+    await approve(page, c);
+    await over(c, changed ? STALE : ASSIGNED);
+    expect(await edits(page)).toHaveLength(changed ? 0 : 1);
+  });
+}
+
+test("Bot assign card: Bỏ qua sends nothing, and the same card proposed again is folded, also when it was dismissed while the bot answered", async ({
+  page,
+}) => {
+  const panel = await offer(page, [assign()]);
+  await setFake(page, { hostFault: { local: { bot_ask: { delayMs: 30_000 } } } });
+  await say(panel, "nữa đi");
+  await settle(page, no(card(panel)));
+  await push(no(card(panel)));
+  await expect(card(panel)).toContainText(DECLINED);
+  await page.clock.runFor(31_000);
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(2);
+  await expect(panel.getByTestId("bot-action")).toHaveCount(1);
+  await expect(panel.getByTestId("bot-chat")).toContainText(`${DROPPED_LINE}bạn đã bỏ qua đề xuất giao VIEC-A này`);
+  expect(await edits(page)).toHaveLength(0);
+});
+
+test("Bot assign card: one Việc has one open card: the earlier one is old and has no button", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  await setFake(page, { botAnswer: { reply: "Đề xuất khác.", actions: [assign({ to: { kind: "agent", id: AG.avail2 } })], seen: SEEN } });
+  await say(panel, "người khác đi");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(2);
+  await expect(card(panel)).toContainText(STALE);
+  await expect(card(panel).getByRole("button")).toHaveCount(0);
+  await approve(page, card(panel, 1));
+  await over(card(panel, 1), ASSIGNED);
+});
+
+test("Bot assign card: a new conversation started while the click reads sends nothing", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  await onState(page, (s) => (s.viec.detailDelayMs = 3000));
+  const reads = await count(page, "host_item_detail");
+  await approve(page, card(panel));
+  await expect.poll(() => count(page, "host_item_detail")).toBeGreaterThan(reads);
+  await panel.getByRole("button", { name: "Cuộc trò chuyện mới" }).click();
+  await page.clock.runFor(10_000);
+  await expect(panel.getByTestId("bot-action")).toHaveCount(0);
+  expect(await edits(page)).toHaveLength(0);
+});
+
+for (const open of [false, true]) {
+  test(`Bot assign card: Mở Việc opens the Việc ${open ? "with the Agents view already open" : "from the terminal"}, and again after it is closed`, async ({
+    page,
+  }) => {
+    const panel = await offer(page, [assign()]);
+    if (open) {
+      await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+      await page.clock.runFor(1000);
+    }
+    const c = card(panel);
+    await approve(page, c);
+    await over(c, ASSIGNED);
+    const opened = page.getByTestId("viec-detail");
+    for (let time = 0; time < 2; time++) {
+      await page.clock.runFor(1100);
+      await openIt(c).click();
+      await page.clock.runFor(1000);
+      await expect(opened).toContainText("VIEC-A");
+      await page.keyboard.press("Escape");
+      await page.clock.runFor(1000);
+      await expect(opened).toHaveCount(0);
+    }
+    expect(await edits(page)).toHaveLength(1);
+  });
+}
+
+test("Bot assign card: what the model is told later of the card holds ids only, no title and no reason", async ({ page }) => {
+  const toTeam = assign({ to: { kind: "team", id: ID.team }, reason: "LY-DO-RIENG" });
+  const panel = await offer(page, [toTeam], desk({ title: "TIEU-DE-RIENG" }));
+  await approve(page, card(panel));
+  await over(card(panel), ASSIGNED);
+  await setFake(page, { botAnswer: { reply: "Rồi." } });
+  await say(panel, "xong chưa?");
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(2);
+  const told = JSON.stringify((await callsTo(page, "bot_ask"))[1].args.conversation);
+  for (const id of ["wi-a", ID.team]) expect(told).toContain(id);
+  for (const word of ["TIEU-DE-RIENG", "LY-DO-RIENG"]) expect(told).not.toContain(word);
+});
+
+test("Bot assign card: a later card that arrives while the click reads takes the place of the one pressed: nothing is sent", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  await onState(page, (s) => (s.viec.detailDelayMs = 30_000));
+  const reads = await count(page, "host_item_detail");
+  await approve(page, card(panel));
+  await expect.poll(() => count(page, "host_item_detail")).toBeGreaterThan(reads);
+  await onState(page, (s) => (s.viec.detailDelayMs = 0));
+  await setFake(page, { botAnswer: { reply: "Đề xuất khác.", actions: [assign({ to: { kind: "agent", id: AG.avail2 } })], seen: SEEN } });
+  await say(panel, "người khác đi");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(2);
+  await page.clock.runFor(31_000);
+  await expect(card(panel)).toContainText(STALE);
+  expect(await edits(page)).toHaveLength(0);
+  await approve(page, card(panel, 1));
+  await over(card(panel, 1), ASSIGNED);
+});
+
+test("Bot assign card: a read that fails at the click sends nothing and keeps the card to be pressed again", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  const c = card(panel);
+  await setFake(page, { hostFault: { local: { host_item_detail: { error: "mất kết nối tới host" } } } });
+  await approve(page, c);
+  await expect(panel).toContainText("mất kết nối tới host");
+  await expect(decisions(c)).toHaveCount(2);
+  expect(await edits(page)).toHaveLength(0);
+  await setFake(page, { hostFault: {} });
+  await approve(page, c);
+  await over(c, ASSIGNED);
+});
+
+test("Bot assign card: Dừng while the card's reads are out shows no answer and no card", async ({ page }) => {
+  await page.clock.install();
+  const viec = { cards: [itemA(), itemW()], detailDelayMs: 30_000 };
+  await boot(page, { ...desk({}, { viec }), botAnswer: { reply: "Đề xuất.", actions: [assign()], seen: SEEN } } as any);
+  const panel = await openBot(page);
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  await say(panel, "giao giúp");
+  await expect.poll(() => count(page, "host_item_detail")).toBeGreaterThan(0);
+  await panel.getByRole("button", { name: "Dừng" }).click();
+  await page.clock.runFor(31_000);
+  await expect(panel.getByRole("button", { name: "Dừng" })).toHaveCount(0);
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(0);
+  await expect(panel.getByTestId("bot-action")).toHaveCount(0);
+});
+
+test("Bot assign card: Bỏ qua by keyboard, not in the first second, then Enter on one card and Space on the next", async ({ page }) => {
+  const panel = await offer(page, [assign(), GOOD]);
+  await no(card(panel)).focus();
+  await page.keyboard.press("Enter");
+  await expect(decisions(card(panel))).toHaveCount(2);
+  for (const [n, key] of [
+    [0, "Enter"],
+    [1, "Space"],
+  ] as const) {
+    await settle(page, no(card(panel, n)));
+    await no(card(panel, n)).focus();
+    await page.keyboard.press(key);
+    await expect(card(panel, n)).toContainText(DECLINED);
+    // the button is gone: the focus stays on the card
+    await expect(card(panel, n)).toBeFocused();
+    await expect(openIt(card(panel, n))).toBeVisible();
+  }
+  expect(await edits(page)).toHaveLength(0);
+});
+
+test("Bot assign card: Mở Việc that cannot read the Việc says why and stays where it was", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  await approve(page, card(panel));
+  await over(card(panel), ASSIGNED);
+  await setFake(page, { hostFault: { local: { host_item_detail: { error: "mất kết nối tới host" } } } });
+  await page.clock.runFor(1100);
+  await openIt(card(panel)).click();
+  await expect(panel).toContainText("mất kết nối tới host");
+  await expect(page.getByTestId("viec-detail")).toHaveCount(0);
+});
+
+test("Bot assign card: in English, every word of a card is English, also of cards kept from an earlier launch and of how they end", async ({ page }) => {
+  const shown = (key: string, over_: object = {}) => ({
+    status: "todo",
+    rev: 1,
+    title: `Title ${key}`,
+    assignee: null,
+    assigneeKind: null,
+    assigneeId: null,
+    repo: PATH.app,
+    ...over_,
+  });
+  const stored_ = (key: string, over_: object = {}) => ({
+    type: "assign",
+    item: `wi-${key}`,
+    to: TO,
+    reason: "Is free.",
+    key: `VIEC-${key.toUpperCase()}`,
+    toName: ownName(AG.avail),
+    waits: false,
+    shown: shown(key),
+    ...over_,
+  });
+  const keys = ["a", "b", "c", "d", "e", "f", "g"];
+  const actions = keys.map((k) => stored_(k));
+  actions[1] = stored_("b", { waits: true });
+  actions[2] = stored_("c", { waits: null });
+  actions[4] = stored_("e", { waits: true, shown: shown("e", { assignee: "Lan", repo: null }) });
+  actions[5] = stored_("f", { waits: null, shown: shown("f", { assignee: "Core", assigneeKind: "team", assigneeId: ID.team }) });
+  const turns = [
+    { from: "user", text: "q" },
+    {
+      from: "bot",
+      text: "a",
+      actions,
+      refused: [
+        { text: "bạn đã bỏ qua đề xuất giao {key} này", params: { key: "VIEC-A" } },
+        { text: "Bot đề xuất việc mà bot không được đề xuất" },
+        { text: "Bot nhắc tới một mục mà nó chưa đọc" },
+      ],
+    },
+  ];
+  const kept = { turns, done: {}, watch: [], declined: ["1:4"], pressing: ["1:5"] };
+  await english(page);
+  // the clock of `asked`: a press waits out the second a card is off after it moved
+  await page.addInitScript(() => ((window as any).__frame = window.requestAnimationFrame.bind(window)));
+  await page.clock.install();
+  await page.addInitScript((v) => localStorage.setItem("iketerm.bot", v), JSON.stringify(kept));
+  await boot(page, desk({}, { viec: { cards: keys.map((k) => viecCard(`wi-${k}`, "todo", { repo: PATH.app, repoId: REPO.app })) } }) as any);
+  await page.keyboard.press("Meta+Shift+KeyK");
+  const panel = page.getByTestId("bot-panel");
+  const chat = panel.getByTestId("bot-chat");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(keys.length);
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  const press = async (n: number, name: string) => {
+    const button = card(panel, n).getByRole("button", { name, exact: true });
+    await settle(page, button);
+    await push(button);
+  };
+  for (const words of [
+    "you dismissed this proposal to assign VIEC-A",
+    "The bot proposed something it is not allowed to propose",
+    "The bot named an item it has not read",
+  ])
+    await expect(chat).toContainText(words);
+  await expect(card(panel)).toContainText("Assign a Task");
+  await expect(card(panel)).toContainText("To do");
+  await expect(change(card(panel))).toHaveText(`From no assignee to Agent ${ownName(AG.avail)} (${AG.avail})`);
+  await expect(reasonBox(card(panel))).toHaveText("The bot's reason, for reference onlyIs free.");
+  await expect(card(panel, 4)).toContainText("No repo");
+  await expect(card(panel, 4)).toContainText("Dismissed");
+  await expect(change(card(panel, 4))).toContainText("From Person Lan to Agent ");
+  await expect(change(card(panel, 5))).toContainText(`From Team Core (${ID.team}) to Agent `);
+  await expect(card(panel, 5)).toContainText("Result unknown");
+  await expect(card(panel, 5)).toContainText("Open the Task and look before you ask the bot again.");
+  await expect(waitsLine(card(panel, 1))).toHaveText("The agent task of this Task that waits for a place to run will be dropped.");
+  await expect(waitsLine(card(panel, 2))).toHaveText(
+    "The queue for a place to run could not be read. Any agent task of this Task that waits in it will be dropped.",
+  );
+  for (const n of [4, 5]) await expect(waitsLine(card(panel, n))).toHaveCount(0);
+  // how a card ends is said in English too
+  const approveAt = async (n: number, words: string) => {
+    await press(n, "Approve");
+    await expect(card(panel, n)).toContainText(words);
+    await expect(card(panel, n).getByRole("button", { name: "Open Task" })).toBeVisible();
+  };
+  await approveAt(0, "Assigned VIEC-A");
+  await onState(page, (s) => (s.viec.cards[1].item.title = "Other"));
+  await approveAt(1, "Out of date");
+  await setFake(page, { hostFault: { local: { host_item_edit: { error: { code: "changed", message: "x" } as any } } } });
+  await approveAt(2, "Out of date. Ask the bot again.");
+  await setFake(page, { hostFault: { local: { host_item_edit: { error: { code: "forbidden", message: "host says" } as any } } } });
+  await approveAt(3, "Could not assign: host says");
+  await press(6, "Dismiss");
+  await expect(card(panel, 6)).toContainText("Dismissed");
+  await expect(chat).not.toContainText(/[À-ỹĐđ]/);
+});
+
+test("Bot assign card: a panel closed while the click reads sends nothing and the card stays open, also when a newer card came after", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  const clickThenClose = async () => {
+    await onState(page, (state) => (state.viec.detailDelayMs = 5000));
+    const reads = await count(page, "host_item_detail");
+    await approve(page, card(panel));
+    await expect.poll(() => count(page, "host_item_detail")).toBeGreaterThan(reads);
+    await panel.getByRole("button", { name: "Đóng panel Bot" }).click();
+    await expect(panel).toHaveCount(0);
+    await onState(page, (state) => (state.viec.detailDelayMs = 0));
+    await openBot(page);
+  };
+  await clickThenClose();
+  await page.clock.runFor(6000);
+  await expect(decisions(card(panel))).toHaveCount(2);
+  expect(await edits(page)).toHaveLength(0);
+  expect(JSON.parse(await stored(page)).pressing).toEqual([]);
+  // again, and before the reads end the bot proposes another assignee for the Việc
+  await clickThenClose();
+  await setFake(page, { botAnswer: { reply: "Đề xuất khác.", actions: [assign({ to: { kind: "agent", id: AG.avail2 } })], seen: SEEN } });
+  await say(panel, "người khác đi");
+  await expect(panel.getByTestId("bot-action")).toHaveCount(2);
+  await page.clock.runFor(6000);
+  await expect(card(panel)).toContainText(STALE);
+  expect(await edits(page)).toHaveLength(0);
+  await approve(page, card(panel, 1));
+  await over(card(panel, 1), ASSIGNED);
+  expect((await edits(page)).map((call) => (call.args as any).args.assigneeTarget.id)).toEqual([AG.avail2]);
+});
+
+test("Bot assign card: a card made in Vietnamese is still true after the language is changed, and is sent", async ({ page }) => {
+  // a use for the whole department: its name holds words of the app
+  const fake = desk({}, { uses: [ikeUse({ team: null })] });
+  const c = card(await offer(page, [assign({ to: { kind: "use", id: ID.use } })], fake));
+  await expect(change(c)).toContainText("cả phòng ban");
+  await page.evaluate(() => localStorage.setItem("iketerm.lang", "en"));
+  await reload(page);
+  const approveButton = c.getByRole("button", { name: "Approve", exact: true });
+  await settle(page, approveButton);
+  await push(approveButton);
+  await expect(c).toContainText("Assigned VIEC-A");
+  expect(await edits(page)).toHaveLength(1);
+});
+
+test("Bot assign card: a read that does not answer in 10 seconds gives the reply without the card", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, {
+    ...desk({}, { hostFault: { local: { host_item_detail: { never: true } } } }),
+    botAnswer: { reply: "Đề xuất.", actions: [assign()], seen: SEEN },
+  } as any);
+  const panel = await openBot(page);
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  await say(panel, "giao giúp");
+  await expect.poll(() => count(page, "host_item_detail")).toBeGreaterThan(0);
+  await page.clock.runFor(9000);
+  await expect(panel.getByTestId("bot-turn-bot")).toHaveCount(0);
+  await page.clock.runFor(2000);
+  await expect(panel.getByTestId("bot-turn-bot")).toContainText("Đề xuất.");
+  await expect(panel.getByTestId("bot-chat")).toContainText(`${DROPPED_LINE}không đọc được Việc hoặc người nhận: ${NOT_READY}`);
+  await expect(panel.getByTestId("bot-action")).toHaveCount(0);
+});
+
+test("Bot assign card: a click whose reads do not answer in 10 seconds says the host is not ready and keeps the card open", async ({ page }) => {
+  const panel = await offer(page, [assign()]);
+  const c = card(panel);
+  await setFake(page, { hostFault: { local: { host_item_detail: { never: true } } } });
+  await approve(page, c);
+  await page.clock.runFor(11_000);
+  await expect(panel).toContainText(NOT_READY);
+  await expect(decisions(c)).toHaveCount(2);
+  expect(await edits(page)).toHaveLength(0);
+  await setFake(page, { hostFault: {} });
+  await approve(page, c);
+  await over(c, ASSIGNED);
+});
+
+test("Bot assign card: a card already decided in a second copy of the app is not written over by the click's own read", async ({ page }) => {
+  const c = card(await offer(page, [assign()]));
+  // the second copy assigned the Việc and stored how its card ended
+  await page.evaluate((words) => {
+    const kept = JSON.parse(localStorage.getItem("iketerm.bot")!);
+    localStorage.setItem("iketerm.bot", JSON.stringify({ ...kept, done: { ...kept.done, "1:0": words } }));
+  }, ASSIGNED);
+  await changeItem(page, { assignee: ownName(AG.avail), assigneeTarget: TO });
+  await approve(page, c);
+  await expect(page.getByTestId("bot-panel")).toContainText(NOT_SENT);
+  expect(JSON.parse(await stored(page)).done).toEqual({ "1:0": ASSIGNED });
+  expect(await edits(page)).toHaveLength(0);
 });

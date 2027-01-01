@@ -172,6 +172,8 @@ export default function App() {
   const [view, setView] = useState<View>("terminal");
   /** What "Trang chủ" asked "Agents" to open. Dropped on leaving Agents or picking a layout, so it is not opened again. */
   const [agentsTarget, setAgentsTarget] = useState<AgentsTarget | null>(null);
+  /** Goes up when the bot's panel opens a Việc: the Agents view reads what to open only as it is made. */
+  const [viecAsked, setViecAsked] = useState(0);
   useEffect(() => {
     if (view !== "agents") setAgentsTarget(null);
   }, [view]);
@@ -1542,6 +1544,7 @@ export default function App() {
               )}
               {view === "agents" && (
                 <AgentsBoard
+                  key={viecAsked}
                   initialLayout={agentsTarget?.layout}
                   onLayoutPicked={() => setAgentsTarget(null)}
                   ticketCount={ticketCount}
@@ -1700,7 +1703,24 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
-          {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} epoch={hostEpoch} focus={botAsked} onClose={toggleBot} />}
+          {botOpen && (
+            <BotPanel
+              bot={bot}
+              fw={framework}
+              repos={recent}
+              epoch={hostEpoch}
+              focus={botAsked}
+              onClose={toggleBot}
+              onOpenItem={(card) => {
+                // a terminal keeps keyboard focus under the board otherwise; WebKit leaves it there on a click of a button
+                const held = document.activeElement as HTMLElement | null;
+                if (!held?.closest('[data-testid="bot-panel"]')) held?.blur();
+                setAgentsTarget({ layout: "tasks", card });
+                setViecAsked((n) => n + 1);
+                setView("agents");
+              }}
+            />
+          )}
           {previewOpen && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
           {quickOpen && !settingsOpen && (
             <QuickActionsPanel

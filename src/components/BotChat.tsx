@@ -8,17 +8,58 @@ import { CodeBlock } from "@/components/ui/code-block";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
-import { gist, hostNote, readsLine, reposLine, type BotAction } from "@/lib/bot";
+import {
+  assignArgs,
+  assignChange,
+  assignedWords,
+  assignEnd,
+  gist,
+  hostNote,
+  readsLine,
+  replaced,
+  reposLine,
+  stillTrue,
+  type AssignAction,
+  type BotAction,
+} from "@/lib/bot";
 import { cardSize, cardState, cardText, settled, SETTLE_MS, type CardState } from "@/lib/botPress";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
-import type { BotState } from "@/lib/useBot";
+import { readAssign, type BotState } from "@/lib/useBot";
+import { asHostError, STATUS_WORD, type ItemCard, type ItemDetailOk, type ItemStatus } from "@/lib/viec";
 import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
 
 const isMac = navigator.platform.startsWith("Mac");
 
 const OFF = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
+/** What an `assign` would change, as the page read it, and the bot's reason apart. Every text is plain text. */
+/** `open`: the card can still be sent, or is being sent. */
+function AssignBody({ a, open }: { a: AssignAction; open: boolean }) {
+  const { shown } = a;
+  return (
+    <>
+      <span className="text-muted-foreground">
+        {cardText(shown.repo ?? tr("Không gắn repo"))} · {tr(STATUS_WORD[shown.status as ItemStatus] ?? shown.status)}
+      </span>
+      <span data-testid="bot-assign-change">{cardText(assignChange(tr, a))}</span>
+      {open && a.waits !== false && (
+        <span className="text-state-waiting" data-testid="bot-assign-waits">
+          {a.waits
+            ? tr("Lượt giao đang chờ chỗ chạy của Việc này sẽ bị bỏ.")
+            : tr("Không đọc được hàng chờ chỗ chạy. Lượt giao nào của Việc này đang chờ sẽ bị bỏ.")}
+        </span>
+      )}
+      {a.reason && (
+        <span className="grid gap-0.5 rounded-md border border-dashed p-1.5" data-testid="bot-assign-reason">
+          <span className="text-muted-foreground">{tr("Lý do của bot, chỉ để tham khảo")}</span>
+          <span className="whitespace-pre-wrap">{cardText(a.reason)}</span>
+        </span>
+      )}
+    </>
+  );
+}
 
 /**
  * One proposal of the bot: all it would do, and its buttons. A Task is made, not started; a run opens the Run workflow dialog. A button does
@@ -30,11 +71,13 @@ function ActionCard({
   name,
   state,
   done,
+  old,
   busy,
   settling,
   may,
   onApprove,
   onDecline,
+  onOpen,
 }: {
   /** The card's key, "turn:proposal". */
   id: string;
@@ -42,14 +85,18 @@ function ActionCard({
   name?: string;
   state: CardState;
   done?: string;
+  /** Waiting, and a later card of the same Việc has taken its place. */
+  old: boolean;
   busy: boolean;
   settling: boolean;
   /** A press of the user's own, on a card that has stood still long enough. */
   may: (e: MouseEvent) => boolean;
   onApprove: () => void;
   onDecline: () => void;
+  /** "Mở Việc" of an `assign` that has ended. */
+  onOpen: () => void;
 }) {
-  const words = a.type === "run" ? a.task : a.prompt;
+  const words = a.type === "run" ? a.task : a.type === "task" ? a.prompt : "";
   const box = useRef<HTMLPreElement>(null);
   const [open, setOpen] = useState(false);
   /** Whether the box hides a part of the text; null until it is measured. */
@@ -63,7 +110,8 @@ function ActionCard({
     seen.observe(el);
     return () => seen.disconnect();
   }, [open, words]);
-  const unread = !open && long !== false;
+  // an `assign` shows all it says: nothing to open first
+  const unread = a.type !== "assign" && !open && long !== false;
   /** Said by the size line, which describes "Duyệt" while the text keeps it off. */
   const why = long && !open;
   const sizeLine = useId();
@@ -82,12 +130,15 @@ function ActionCard({
       data-testid="bot-action"
       data-card={id}
     >
-      <span className="flex min-w-0 items-center gap-2">
+      {/* how an `assign` ended can be long: it takes a line of its own */}
+      <span className={a.type === "assign" ? "flex min-w-0 flex-wrap items-center gap-2" : "flex min-w-0 items-center gap-2"}>
         <Badge variant="outline" className="shrink-0">
-          {a.type === "run" ? tr("Chạy quy trình") : tr("Task")}
+          {a.type === "run" ? tr("Chạy quy trình") : a.type === "task" ? tr("Task") : tr("Giao Việc")}
         </Badge>
-        <span className="min-w-0 font-semibold">{cardText(a.type === "run" ? (name ?? a.workflow) : a.title)}</span>
-        {state === "waiting" || state === "sending" ? (
+        <span className="min-w-0 font-semibold">
+          {cardText(a.type === "run" ? (name ?? a.workflow) : a.type === "task" ? a.title : `${a.key} · ${a.shown.title}`)}
+        </span>
+        {!old && (state === "waiting" || state === "sending") ? (
           <span className="ml-auto flex shrink-0 gap-1">
             <Button size="xs" variant="ghost" className={OFF} aria-disabled={off} onClick={(e) => may(e) && !off && (keep(), onDecline())}>
               {tr("Bỏ qua")}
@@ -103,34 +154,51 @@ function ActionCard({
             </Button>
           </span>
         ) : (
-          <span className="ml-auto shrink-0 text-muted-foreground">
-            {state === "done" ? done : state === "declined" ? tr("Đã bỏ qua đề xuất") : tr("Không rõ kết quả")}
+          <span className="ml-auto min-w-0 text-right text-muted-foreground">
+            {old ? tr("Đã cũ") : state === "done" ? cardText(done ?? "") : state === "declined" ? tr("Đã bỏ qua đề xuất") : tr("Không rõ kết quả")}
           </span>
         )}
       </span>
       {state === "unknown" && (
         <span className="text-state-waiting">
-          {a.type === "run" ? tr("Xem danh sách lần chạy trước khi hỏi bot lại.") : tr("Xem danh sách Task trước khi hỏi bot lại.")}
+          {a.type === "run"
+            ? tr("Xem danh sách lần chạy trước khi hỏi bot lại.")
+            : a.type === "task"
+              ? tr("Xem danh sách Task trước khi hỏi bot lại.")
+              : tr("Mở Việc để xem trước khi hỏi bot lại.")}
         </span>
       )}
-      <span className="font-mono text-muted-foreground">
-        {cardText(a.cwd)}
-        {a.type === "run" && a.ticket && ` · ${cardText(a.ticket)}`}
-      </span>
-      <CodeBlock ref={box} tabIndex={open ? -1 : undefined} className={open ? "outline-none focus-visible:ring-3 focus-visible:ring-ring/50" : "max-h-40"}>
-        {cardText(words)}
-      </CodeBlock>
-      <span className="flex items-center gap-2 text-muted-foreground">
-        <span id={sizeLine}>
-          {tr("Nội dung: {size}", { size: cardSize(words) })}
-          {why && ` · ${tr("Xem hết rồi mới duyệt được")}`}
-        </span>
-        {why && (
-          <Button size="xs" variant="outline" className="ml-auto" onClick={() => setOpen(true)}>
-            {tr("Xem hết")}
-          </Button>
-        )}
-      </span>
+      {a.type === "assign" ? (
+        <>
+          <AssignBody a={a} open={!old && (state === "waiting" || state === "sending")} />
+          {!old && state !== "waiting" && state !== "sending" && (
+            <Button size="xs" variant="outline" className="w-fit" onClick={onOpen}>
+              {tr("Mở Việc")}
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <span className="font-mono text-muted-foreground">
+            {cardText(a.cwd)}
+            {a.type === "run" && a.ticket && ` · ${cardText(a.ticket)}`}
+          </span>
+          <CodeBlock ref={box} tabIndex={open ? -1 : undefined} className={open ? "outline-none focus-visible:ring-3 focus-visible:ring-ring/50" : "max-h-40"}>
+            {cardText(words)}
+          </CodeBlock>
+          <span className="flex items-center gap-2 text-muted-foreground">
+            <span id={sizeLine}>
+              {tr("Nội dung: {size}", { size: cardSize(words) })}
+              {why && ` · ${tr("Xem hết rồi mới duyệt được")}`}
+            </span>
+            {why && (
+              <Button size="xs" variant="outline" className="ml-auto" onClick={() => setOpen(true)}>
+                {tr("Xem hết")}
+              </Button>
+            )}
+          </span>
+        </>
+      )}
     </div>
   );
 }
@@ -155,7 +223,14 @@ function Answering() {
 }
 
 /** The bot (Phase 7, B1): ask in plain words; what it proposes waits for the user's approval here. Its words are plain text. */
-type Props = { bot: BotState; fw: Framework; repos: string[]; /** Goes up when this machine's host is replaced. */ epoch: number; focus: number };
+type Props = {
+  bot: BotState;
+  fw: Framework;
+  repos: string[];
+  /** Goes up when this machine's host is replaced. */ epoch: number;
+  focus: number;
+  /** Opens a Việc on the Agents view. */ onOpenItem: (card: ItemCard) => void;
+};
 
 /** What was read for one answer; nothing when nothing was. */
 const BotReads = ({ line }: { line: string | null }) =>
@@ -165,7 +240,20 @@ const BotReads = ({ line }: { line: string | null }) =>
     </span>
   );
 
-function BotChat({ bot, fw, repos, epoch, focus }: Props) {
+function BotChat({ bot, fw, repos, epoch, focus, onOpenItem }: Props) {
+  // the bot as it is now, for what a click does after its reads
+  const live = useRef(bot);
+  useLayoutEffect(() => {
+    live.current = bot;
+  });
+  // a panel closed during the reads of a click is not told what changes after that: the click sends nothing
+  const shut = useRef(false);
+  useEffect(() => {
+    shut.current = false;
+    return () => {
+      shut.current = true;
+    };
+  }, []);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   /** The card whose dialog is being made ready: one at a time. */
@@ -228,8 +316,50 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
     void bot.ask(message, repos);
     setMessage("");
   };
+  /** Reads the Việc again, and sends the `assign` only while the card still says what is true. Every end after the press is stored. */
+  async function give(key: string, a: AssignAction) {
+    const same = bot.here();
+    setApproving(key);
+    try {
+      const read = await readAssign(a.item, a.to.kind);
+      const now = live.current;
+      // a new conversation, another card in its place or a decision made during the reads
+      if (shut.current || !same() || replaced(now.turns, key) || cardState(key, now) !== "waiting") return;
+      if ("error" in read) return setError(read.error);
+      // the mark on disk first: a second copy of the app that gave the Việc has its own there, and its outcome is not written over
+      if (!now.press(key)) return setError(tr("Chưa gửi được: thẻ đã được bấm, hoặc không lưu được trạng thái của nó."));
+      if (!stillTrue(a, read)) return now.markDone(key, tr("Đã cũ. Hỏi bot lại."));
+      try {
+        await invoke("host_item_edit", { args: assignArgs(a) });
+        live.current.markDone(key, assignedWords(tr, a.key));
+      } catch (e) {
+        const end = assignEnd(tr, e);
+        if (end) live.current.markDone(key, end);
+        else {
+          live.current.lose(key);
+          setError(asHostError(e).message);
+        }
+      }
+    } finally {
+      setApproving(null);
+    }
+  }
+  async function openItem(a: AssignAction) {
+    setError(null);
+    try {
+      const detail = await invoke<ItemDetailOk | null>("host_item_detail", { args: { id: a.item } });
+      if (!detail) return setError(tr("Host này không có bảng Việc."));
+      onOpenItem(detail.card);
+    } catch (e) {
+      setError(asHostError(e).message);
+    }
+  }
   async function approve(key: string, a: BotAction) {
     if (approving) return;
+    if (a.type === "assign") {
+      setError(null);
+      return give(key, a);
+    }
     // a card kept from an earlier launch is judged again as it is approved: the folder or the workflow may be gone
     if (!repos.includes(a.cwd)) return setError(tr("thư mục {path} không phải repo bạn đã mở", { path: a.cwd }));
     setError(null);
@@ -316,16 +446,18 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
                       name={a.type === "run" ? bot.names[a.workflow] : undefined}
                       state={cardState(`${i}:${j}`, bot)}
                       done={bot.done[`${i}:${j}`]}
+                      old={cardState(`${i}:${j}`, bot) === "waiting" && replaced(bot.turns, `${i}:${j}`)}
                       busy={approving !== null || sending}
                       settling={settling}
                       may={may}
                       onApprove={() => void approve(`${i}:${j}`, a)}
                       onDecline={() => bot.decline(`${i}:${j}`)}
+                      onOpen={() => a.type === "assign" && void openItem(a)}
                     />
                   ))}
                   {t.refused?.map((r, j) => (
                     <span key={j} className="px-0.5 [overflow-wrap:anywhere] text-state-waiting">
-                      {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
+                      {cardText(tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) }))}
                     </span>
                   ))}
                 </div>
@@ -339,7 +471,7 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
       <div className="grid shrink-0 gap-2 border-t px-4 py-3">
         {(error ?? bot.error) && (
           <Alert variant="destructive" className="flex items-start gap-2">
-            <span className="min-w-0 flex-1 break-words">{error ?? bot.error}</span>
+            <span className="min-w-0 flex-1 break-words">{cardText(error ?? bot.error ?? "")}</span>
             {bot.error && !error && bot.turns[bot.turns.length - 1]?.from === "user" && (
               <Button size="xs" variant="outline" disabled={bot.busy} onClick={() => (again(), bot.retry(repos))}>
                 {tr("Thử lại")}
@@ -413,7 +545,7 @@ function BotChat({ bot, fw, repos, epoch, focus }: Props) {
 }
 
 /** The bot as a side panel on the right (Phase 7, B2; IKE-236), over any view: the top bar's button or ⌘⇧K. */
-export function BotPanel({ bot, fw, repos, epoch, focus, onClose }: Props & { onClose: () => void }) {
+export function BotPanel({ bot, fw, repos, epoch, focus, onOpenItem, onClose }: Props & { onClose: () => void }) {
   const { width, handle } = usePanelWidth("iketerm.botWidth", "right", 400, 320, 720);
   const keys = isMac ? "⌘⇧K" : "Ctrl⇧K";
   return (
@@ -448,7 +580,7 @@ export function BotPanel({ bot, fw, repos, epoch, focus, onClose }: Props & { on
           <X />
         </Button>
       </div>
-      <BotChat bot={bot} fw={fw} repos={repos} epoch={epoch} focus={focus} />
+      <BotChat bot={bot} fw={fw} repos={repos} epoch={epoch} focus={focus} onOpenItem={onOpenItem} />
     </aside>
   );
 }

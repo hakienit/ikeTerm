@@ -64,4 +64,13 @@ eq(from([ask, one, ask, two], earlier), { done: {}, theirs: ["1:0"], declined: [
 // sent by one copy and dismissed in another: unknown, for the page and for the bot
 const both = { done: {}, declined: ["1:0"], pressing: ["1:0"], lost: ["1:0"] };
 eq([cardState("1:0", both), outcomes(both)["1:0"]], ["unknown", "the result is unknown"], "never dismissed");
+// another copy gave the Việc while this one read it: its mark is there before this one can call the card out of date
+const given = { turns: card, done: {}, watch: [], pressing: ["1:0"], declined: [] };
+const join = (there: Saved<{ key: string }>) => {
+  const m = theirMarks(card, none, there, nobody, nobody);
+  return { done: m.done, declined: m.declined, pressing: m.theirs, lost: m.theirs };
+};
+eq(cardState("1:0", join(given)), "unknown", "sent there: a press here is refused");
+const ended = join({ ...given, pressing: [], done: { "1:0": "given" } });
+eq([cardState("1:0", ended), ended.done["1:0"]], ["done", "given"], "given there: its words stay");
 console.log("botPress.check: ok");

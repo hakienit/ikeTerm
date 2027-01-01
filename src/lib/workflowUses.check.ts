@@ -340,6 +340,12 @@ const SIBLINGS = [
   "@/components/viec/AssigneePick",
 ];
 
+/**
+ * `bot.ts` takes the picker's words for its `assign` card, so the walk finds it. It is held as a strict file, with these pure libs of its own
+ * besides: it still gets no `invoke`.
+ */
+const BOT_LIBS = ["automaticStop", "places", "translate", "workflows", "worktrees"];
+
 type Tier = "wrapper" | "strict" | "mount" | "sibling";
 
 /** The reasons a file of this step is not allowed; none means it is clean. */
@@ -364,7 +370,7 @@ function scan(source: string, file: string, tier: Tier = "strict"): string[] {
       else if (clause.replace(/\s+/g, " ").trim() !== "{ invoke }") out.push(`${file}: ${CORE} may give only { invoke }, unaliased`);
     } else if (loose) continue;
     else if (lib) {
-      if (!LIBS.includes(lib[1])) out.push(`${file}: import not allowed: ${from}`);
+      if (!LIBS.includes(lib[1]) && !(file === "bot.ts" && BOT_LIBS.includes(lib[1]))) out.push(`${file}: import not allowed: ${from}`);
       else if (lib[1] === "useViec") {
         for (const n of clause
           .replace(/[{}]/g, "")
@@ -420,6 +426,10 @@ function scan(source: string, file: string, tier: Tier = "strict"): string[] {
   const hits = (src: string, tier: Tier = "strict") => scan(src, "x.ts", tier).length > 0;
   const WRAP = 'type OrgCmd = "role_list" | "library_list";\nconst ask = (cmd: OrgCmd, args?: Record<string, unknown>) => invoke<unknown>(cmd, args);\n';
   const CORE_IMPORT = 'import { invoke } from "@tauri-apps/api/core";\n';
+  const places = 'import { fillPlaces } from "./places.ts";';
+  yes(hits(places), "self-test: a lib of bot.ts's own is not for another file");
+  yes(scan(places, "bot.ts").length === 0, "self-test: bot.ts reads it");
+  yes(scan(`${places}\nawait invoke("x");`, "bot.ts").length > 0, "self-test: bot.ts gets no invoke");
   // commands
   yes(hits('await ask("wfrun_start")'), "self-test: a banned literal through the wrapper");
   yes(hits("await ask(name)"), "self-test: a non-literal call of the wrapper");
@@ -541,13 +551,37 @@ const found = ["./", "../components/settings/", "../components/viec/"]
   .flatMap(walk)
   .filter((f) => /from\s*["'](?:@\/lib\/|(?:\.\.?\/)+)(?:lib\/)?(?:useOrg|teams|workflowUses|assignee)(?:\.ts)?["']/.test(read(f)));
 const norm = (f: string) => f.replace(/^\.\//, "");
-const named = new Set([...STRICT, WRAPPER, ...SIBLING_FILES, ...MOUNTS]);
+const named = new Set([...STRICT, "bot.ts", WRAPPER, ...SIBLING_FILES, ...MOUNTS]);
 // the walk finds every file that imports an org lib (teams.ts is one of them, so it imports none)
 for (const f of [...STRICT.filter((f) => f !== "teams.ts"), WRAPPER, ...MOUNTS]) yes(found.map(norm).includes(f), `the walk finds ${f}`);
 for (const f of found.map(norm).filter((f) => !named.has(f)))
   eq(scan(read(f), f, "strict"), [], `Gate C scan of ${f} (found by the walk: it imports an org lib)`);
-for (const f of STRICT) eq(scan(read(f), f, "strict"), [], `Gate C scan of ${f}`);
+for (const f of [...STRICT, "bot.ts"]) eq(scan(read(f), f, "strict"), [], `Gate C scan of ${f}`);
 eq(scan(read(WRAPPER), WRAPPER, "wrapper"), [], `Gate C scan of ${WRAPPER}`);
+// useBot.ts calls the org lists for a card of the bot, and the walk does not reach it: the commands it calls, each by name
+{
+  const HOOK_COMMANDS = [
+    "bot_ask",
+    "bot_state",
+    "cancel_claude",
+    "host_agent_def_list",
+    "host_department_list",
+    "host_item_detail",
+    "host_place_list",
+    "host_team_list",
+    "host_workflow_use_list",
+    "role_list",
+    "task_list",
+    "wfrun_list",
+    "workflow_list",
+  ];
+  const hook = code(read("useBot.ts"));
+  yes(hook.includes('import { invoke } from "@tauri-apps/api/core";'), "useBot.ts: invoke under its own name");
+  eq(hook.split("@tauri-apps/api/core").length, 2, "useBot.ts: one import of the Tauri core");
+  yes(!/__TAURI|\bimport\s*\(|\bconsole\b/.test(hook), "useBot.ts: no other way to the host, and nothing logged");
+  const calls = uses(hook.replace(/\bimport\s+[^"';]*?\s*from\s*"[^"]+";/g, ""), "invoke").map((a) => /^"(\w+)"$/.exec(a ?? "")?.[1] ?? a);
+  eq([...new Set(calls)].sort(), HOOK_COMMANDS, "Gate C scan of useBot.ts: the commands it calls, each literal");
+}
 for (const f of MOUNTS) eq(scan(read(f), f, "mount"), [], `Gate C scan of ${f}`);
 for (const f of SIBLING_FILES) eq(scan(read(f), f, "sibling"), [], `Gate C scan of ${f}`);
 

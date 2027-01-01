@@ -1,8 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { botConversation, botTurn, ended, readsWorkflows, type BotTurn, type HostState } from "@/lib/bot";
+import {
+  assignCards,
+  botConversation,
+  botTurn,
+  ended,
+  READ_LIMIT_MS,
+  readsWorkflows,
+  within,
+  type AssignRead,
+  type BotTurn,
+  type HostState,
+  type Target,
+} from "@/lib/bot";
 import { cardState, outcomes, tail, theirMarks, type Saved } from "@/lib/botPress";
 import { tr } from "@/lib/i18n";
+import { asHostError } from "@/lib/viec";
 
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
 import { readable } from "./framework.ts";
@@ -30,6 +43,36 @@ function stored(): Saved<Made> {
 }
 /** Throws when the disk refuses. */
 const save = (s: Saved<Made>) => localStorage.setItem(KEY, JSON.stringify(tail(s, KEEP)));
+
+/** The cards of `s` that the owner dismissed, by the keys as stored. */
+const dismissed = (s: Saved<Made>) =>
+  s.declined.flatMap((k) => {
+    const [i, j] = k.split(":").map(Number);
+    return s.turns[i]?.actions?.[j] ?? [];
+  });
+
+/** The host's reads for one `assign`, for its card and again at the click: the Việc, the queue, and the lists that name such a target. */
+export const readAssign = (item: string, kind: Target["kind"]) =>
+  within(readHost(item, kind), READ_LIMIT_MS, { error: tr("Host chưa sẵn sàng. Thử lại sau.") });
+
+async function readHost(item: string, kind: Target["kind"]): Promise<AssignRead> {
+  const none = Promise.resolve(undefined);
+  try {
+    const [detail, places, defs, roles, teams, uses, departments, workflows] = await Promise.all([
+      invoke("host_item_detail", { args: { id: item } }),
+      invoke("host_place_list").catch(() => null),
+      kind === "agent" ? invoke("host_agent_def_list") : none,
+      kind === "agent" ? invoke("role_list") : none,
+      kind === "agent" ? none : invoke("host_team_list"),
+      kind === "use" ? invoke("host_workflow_use_list") : none,
+      kind === "use" ? invoke("host_department_list") : none,
+      kind === "use" ? invoke("workflow_list") : none,
+    ]);
+    return { detail, places: places ?? null, defs, roles, teams, uses, departments, workflows };
+  } catch (e) {
+    return { error: asHostError(e).message };
+  }
+}
 
 export function useBot() {
   const [turns, setTurns] = useState<BotTurn[]>(() => stored().turns);
@@ -163,8 +206,12 @@ export function useBot() {
       // null: not read, so a proposed run cannot be checked
       const workflows = readsWorkflows(answer) ? await invoke<WorkflowSummary[]>("workflow_list").then(readable, () => null) : null;
       if (stopped()) return;
+      const seen = history.flatMap((t) => t.seen ?? []);
+      // read from storage: what was dismissed while the answer was on its way counts
+      const assigned = await assignCards(tr, answer, seen, readAssign, () => dismissed(stored()));
+      if (stopped()) return;
       setNames((n) => ({ ...n, ...Object.fromEntries((workflows ?? []).map((w) => [w.id, w.name])) }));
-      setTurns((t) => [...t, { ...botTurn(answer, { repos, workflows: workflows && workflows.map((w) => w.id) }), id }]);
+      setTurns((t) => [...t, { ...botTurn(answer, { repos, workflows: workflows && workflows.map((w) => w.id), assigned }), id }]);
     } catch (e) {
       if (!stopped()) setError(String(e));
     } finally {

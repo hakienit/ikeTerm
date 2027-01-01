@@ -928,10 +928,38 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           return { item: withNow(clone(item)) };
         },
         host_item_edit: (a) => {
-          const { id, clear, assigneeTarget, ...f } = A(a);
+          const { id, clear, assigneeTarget, card: bot, ...f } = A(a);
           typedGate("host_item_edit", { assigneeTarget });
           viecGate("host_item_edit");
           const card = cardOf(id);
+          // an edit made from a card of the bot (docs/v6-bot-tools-spec.md, section 6): the assignee alone, and only while the Việc is as the card showed it
+          if (bot !== undefined) {
+            const d = decoder("host_item_edit", "args");
+            d.map(bot, "card", ["shown"], ["shown"]);
+            d.map(bot.shown, "card.shown", SHOWN, SHOWN);
+            if (clear || Object.keys(f).length || !assigneeTarget) throw err("invalid_args", "thẻ của bot chỉ đổi người nhận");
+            const target = targetDecode(assigneeTarget, "host_item_edit");
+            const name = targetCheck(target);
+            const it = card.item;
+            const pair = it.assigneeTarget;
+            const stored: any = { ...it, assigneeKind: pair?.kind, assigneeId: pair?.id };
+            const held = pair?.kind === target.kind && pair?.id === target.id;
+            if (held || SHOWN.some((k) => (stored[k] ?? null) !== bot.shown[k])) throw err("changed", "host: the record is not as shown");
+            it.assignee = name;
+            it.assigneeTarget = target;
+            // the starts that wait for a place for one of its Tasks go in the same write; `rev` stays, as on the host
+            const tasks = new Set((state.viec.details?.[id]?.tasks ?? []).map((t: any) => t.id));
+            const line = state.places?.local;
+            if (line) {
+              const mine = (w: any) => w.request !== undefined && tasks.has(w.task);
+              const gone = (line.waiting ?? [])
+                .filter(mine)
+                .map((w: any) => ({ request: w.request, task: w.task, askedAt: w.askedAt, removedAt: new Date().toISOString(), reason: "assignee" }));
+              line.removed = [...gone, ...(line.removed ?? [])];
+              line.waiting = (line.waiting ?? []).filter((w: any) => !mine(w));
+            }
+            return touched(card);
+          }
           for (const k of clear ?? []) {
             if (!["parent", "assignee", "source", "repo"].includes(k) || f[k] != null)
               throw err("invalid_args", "chỉ xóa được parent, assignee, source hoặc repo, và không cùng lúc đặt giá trị");
@@ -1653,6 +1681,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       const TYPED_OFF = "host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới";
       const BOTH_SET = "đặt người nhận bằng tên hoặc bằng mục có kiểu, không cùng lúc";
       /** The forward's order for a typed write (`pty_host.rs:656-675`): the link and `down` first, then the cap `item_assignee`, then the rest of `viecGate`. */
+      /** What `card.shown` of `item.edit` holds: every key is there, `null` is a value, no other key is taken. */
+      const SHOWN = ["status", "rev", "title", "assignee", "assigneeKind", "assigneeId", "repo"];
       const typedGate = (cmd: string, f: any) => {
         if (f.assigneeTarget == null) return;
         viecUp(cmd);
@@ -2813,7 +2843,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           if (typeof a.id !== "string" || typeof a.message !== "string" || !Array.isArray(a.conversation) || !Array.isArray(a.repos))
             throw "bot_ask: wrong arguments";
           if (typeof state.botAnswer === "string") throw state.botAnswer;
-          return clone({ reply: "", actions: [], dropped: 0, reads: [], seen: [], files: false, host: "ok", ...state.botAnswer });
+          return clone({ reply: "", actions: [], dropped: 0, unknown: 0, reads: [], seen: [], files: false, host: "ok", ...state.botAnswer });
         },
         phone_status: () => {
           const p = state.phone;

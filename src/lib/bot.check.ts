@@ -3,6 +3,15 @@
 import { readFileSync } from "node:fs";
 import {
   botConversation,
+  stillTrue,
+  replaced,
+  assignEnd,
+  assignCards,
+  assignedWords,
+  assignChange,
+  assignCard,
+  assignArgs,
+  askedAssign,
   botTurn,
   checkProposal,
   ended,
@@ -13,8 +22,12 @@ import {
   readsLine,
   readsWorkflows,
   toolReadLine,
+  within,
   reposLine,
   REPOS_SEEN,
+  type AssignAction,
+  type AssignRead,
+  type BotAction,
   type BotTurn,
 } from "./bot.ts";
 import { translate } from "./translate.ts";
@@ -280,4 +293,175 @@ for (const tool of [
   const words = [readsLine(inEnglish, [{ tool, count: 2, keys: ["APP-1"] }]), toolReadLine(inEnglish, { tool, outcome: "ok", count: 2 })].join();
   if (/[À-ỹ]/.test(words)) throw new Error(`not English: ${words}`);
 }
+// `assign` (AC32 to AC35, AC37): ids a read gave, a card made from the page's own read, and what the model is told of it
+const seenIds = [
+  { kind: "item", id: "wi-1" },
+  { kind: "agent", id: "dev" },
+  { kind: "workflow_use", id: "wu-1" },
+];
+const proposal = { type: "assign", item: "wi-1", to: { kind: "agent", id: "dev", name: "made up" }, reason: "vì Vậy", shown: { title: "made up" }, cwd: "/x" };
+const asked = { item: "wi-1", to: { kind: "agent" as const, id: "dev" }, reason: "vì Vậy" };
+eq(askedAssign(proposal, seenIds), asked, "ids and the reason alone");
+const why = (p: object) => (askedAssign(p, seenIds) as { text?: string }).text ?? null;
+eq(
+  [
+    why({ ...proposal, item: "wi-2" }),
+    why({ ...proposal, to: { kind: "agent", id: "qa" } }),
+    why({ ...proposal, to: { kind: "team", id: "dev" } }),
+    why({ ...proposal, item: "dev" }),
+    why({ ...proposal, to: { kind: "use", id: "wu-1" } }),
+    why({ ...proposal, to: { kind: "policy", id: "dev" } }),
+    why({ ...proposal, to: null }),
+  ],
+  [...Array(4).fill("Bot nhắc tới một mục mà nó chưa đọc"), null, ...Array(2).fill("Bot đề xuất việc mà bot không được đề xuất")],
+  "an id no read gave, and a target that is none",
+);
+const item = { id: "wi-1", key: "APP-1", title: "Sửa lỗi", status: "todo", rev: 3, assignee: null, repo: "/r/app" };
+const detail = (more: object = {}, rest: object = {}) => ({ card: { item: { ...item, ...more } }, tasks: [{ id: "tk-1" }], cut: [], ...rest });
+const idle = { going: 0, waiting: [], removed: [] };
+const waiting = { going: 1, waiting: [{ task: "tk-1", askedAt: "x" }], removed: [] };
+const dev = { role: "dev", state: "available" };
+const reads = (d: unknown = detail(), places: unknown = idle, defs: object[] = [dev]) => ({
+  detail: d,
+  places,
+  defs: { agents: defs },
+  roles: [{ id: "dev", name: "Lập trình viên" }],
+});
+const made = (r: AssignRead = reads(), a: Parameters<typeof assignCard>[1] = asked) => assignCard(vi, a, r);
+const ready = made() as AssignAction;
+const shown = { status: "todo", rev: 3, title: "Sửa lỗi", assignee: null, assigneeKind: null, assigneeId: null, repo: "/r/app" };
+eq(ready, { type: "assign", ...asked, key: "APP-1", toName: "Lập trình viên", waits: false, shown }, "the card is the page's read");
+// the host ends the link on a missing key: all seven go, as null
+eq(Object.keys((made(reads(detail({ assignee: undefined, repo: undefined }))) as AssignAction).shown), Object.keys(shown), "seven keys");
+eq(
+  assignArgs(ready),
+  { id: "wi-1", assigneeTarget: { kind: "agent", id: "dev" }, card: { shown } },
+  "what is sent holds ids and what was shown, no text of the bot's",
+);
+const refusal = (r: AssignRead) => (made(r) as { text?: string }).text ?? null;
+eq(
+  [
+    refusal({ error: "mất kết nối" }),
+    refusal(reads(null)),
+    refusal(reads(detail({ assigneeTarget: { unreadable: true } }))),
+    refusal(reads(detail({ assigneeTarget: { kind: "agent", id: "dev", state: "available" } }))),
+    refusal(reads(detail(), idle, [])),
+    refusal(reads(detail(), idle, [{ ...dev, state: "paused" }])),
+  ],
+  [
+    "không đọc được Việc hoặc người nhận: {why}",
+    "không đọc được Việc hoặc người nhận: {why}",
+    "không đọc được người nhận hiện tại của {key}",
+    "{key} đã giao cho {name} rồi",
+    // a Role of the host with no definition is listed, and cannot be chosen
+    "{name} không chọn được: {why}",
+    "{name} không chọn được: {why}",
+  ],
+  "no card",
+);
+const team = { item: "wi-1", to: { kind: "team" as const, id: "tm-1" }, reason: "" };
+const teamRead = { detail: detail(), places: idle, teams: { teams: [{ id: "tm-1", name: "Web", lead: "dev", states: {}, repos: [], members: [] }] } };
+eq((made(teamRead, team) as AssignAction).toName, "Web", "a Đội by its name");
+const queue = (places: unknown, d: unknown = detail()) => (made(reads(d, places)) as AssignAction).waits;
+eq(
+  [queue(waiting), queue(idle), queue(null), queue(idle, detail({}, { cut: ["tasks"] })), queue(waiting, detail({}, { cut: ["tasks"] }))],
+  [true, false, null, null, true],
+  "a waiting start",
+);
+const changeFrom = (more: Partial<typeof shown>) => assignChange(vi, { ...ready, shown: { ...shown, ...more } as AssignAction["shown"] });
+const to = "sang Agent Lập trình viên (dev)";
+eq(
+  [changeFrom({}), changeFrom({ assignee: "An" } as never), changeFrom({ assignee: "Web", assigneeKind: "team", assigneeId: "tm-1" } as never)],
+  [`Từ không có người nhận ${to}`, `Từ Người An ${to}`, `Từ Đội Web (tm-1) ${to}`],
+  "the three shapes of from",
+);
+// at the click: any change of what was shown, a renamed target or one that went off, and a start that waits only now
+const holds = (card: AssignAction, r: AssignRead) => stillTrue(card, r);
+eq(holds(ready, reads()), true, "nothing changed");
+eq(
+  [{ title: "Khác" }, { status: "doing" }, { rev: 4 }, { assignee: "An" }, { repo: null }, { assignee: "x", assigneeTarget: { kind: "team", id: "tm-1" } }].map(
+    (more) => holds(ready, reads(detail(more))),
+  ),
+  Array(6).fill(false),
+  "one field changed",
+);
+eq(
+  [
+    holds(ready, reads(detail(), idle, [{ ...dev, state: "paused" }])),
+    holds(ready, { ...reads(), roles: [{ id: "dev", name: "Tên mới" }] }),
+    holds(ready, reads(detail(), waiting)),
+    holds(ready, reads(detail(), null)),
+    holds({ ...ready, waits: true }, reads(detail(), null)),
+    holds({ ...ready, waits: null }, reads(detail(), waiting)),
+  ],
+  [false, false, false, false, true, true],
+  "the target and the queue",
+);
+// a use of the whole department has words of the app in its name: a card made in one language holds at a click in the other
+const use = { item: "wi-1", to: { kind: "use" as const, id: "wu-1" }, reason: "" };
+const useRead = {
+  detail: detail(),
+  places: idle,
+  uses: { uses: [{ id: "wu-1", workflow: "wf-ship", department: "dp-1", team: null, folders: [], repoId: null, fileName: null, workflowGone: false }] },
+  departments: { departments: [{ id: "dp-1", name: "Web" }] },
+  teams: { teams: [] },
+  workflows: [{ id: "wf-ship", name: "Ship", stages: 1 }],
+};
+const [inVi, inEn] = [vi, (key: string, p?: Record<string, string | number>) => translate("en", key, p)].map(
+  (t) => assignCard(t, use, useRead) as AssignAction,
+);
+if (inVi.toName === inEn.toName) throw new Error(`the name should differ by language: ${inVi.toName}`);
+eq([holds(inVi, useRead), holds(inEn, useRead), holds({ ...inVi, toName: "Khác" }, useRead)], [true, true, false], "a name of either language");
+// a read that does not come back does not hold the card
+eq([await within(new Promise<string>(() => {}), 5, "late"), await within(Promise.resolve("read"), 5, "late")], ["late", "read"], "the limit");
+const refusedBy = (code: string) => assignEnd(vi, { code, message: "lời của host" });
+eq(refusedBy("changed"), "Đã cũ. Hỏi bot lại.", "changed");
+eq(["invalid_args", "not_found", "forbidden", "host_too_old", "not_local"].map(refusedBy), Array(5).fill("Không giao được: lời của host"), "the host said no");
+eq([refusedBy("internal"), refusedBy("no_host"), assignEnd(vi, "timeout"), assignEnd(vi, undefined)], [null, null, null, null], "not known");
+
+// an answer: at most three proposals, a dismissed one folded, and a read only for ids that were given
+const readLog: string[] = [];
+const read = async (id: string, kind: string) => (readLog.push(`${id} ${kind}`), reads());
+const answer = (actions: object[], more: object = {}) => ({ reply: "r", actions, seen: seenIds, ...more });
+const cardsOf = (a: object, declined: BotAction[] = []) => assignCards(vi, a, [], read, () => declined);
+const turnOf = async (a: object, declined: BotAction[] = []) => botTurn(a, { repos: [], workflows: [], assigned: await cardsOf(a, declined) });
+const four = await turnOf(answer([proposal, proposal, { ...proposal, item: "wi-9" }, proposal], { unknown: 1 }));
+eq(
+  [four.actions!.length, four.refused!.map((r) => r.text)],
+  [2, ["Bot nhắc tới một mục mà nó chưa đọc", "Bot đề xuất việc mà bot không được đề xuất"]],
+  "three at most, and the kinds the app took out",
+);
+eq(readLog, ["wi-1 agent", "wi-1 agent"], "no read for an id that was not given");
+const folded = await turnOf(answer([proposal]), [ready]);
+eq([folded.actions, folded.refused], [[], [{ text: "bạn đã bỏ qua đề xuất giao {key} này", params: { key: "APP-1" } }]], "a dismissed one");
+eq((await turnOf(answer([proposal]), [{ ...ready, to: { kind: "team", id: "dev" } }])).actions!.length, 1, "another target is another card");
+eq((await cardsOf({ reply: "r", actions: [proposal] }))[0], { text: "Bot nhắc tới một mục mà nó chưa đọc" }, "nothing seen");
+eq((await assignCards(vi, { reply: "r", actions: [proposal] }, seenIds, read, () => []))[0], ready, "seen in an earlier turn");
+
+// one open card per Việc: a later one replaces it, in the same answer or a later one
+const other = { ...ready, item: "wi-2" };
+const chat: BotTurn[] = [
+  { from: "bot", text: "a", actions: [ready, ready, other] },
+  { from: "user", text: "b" },
+  { from: "bot", text: "c", actions: [ready] },
+];
+eq(
+  ["0:0", "0:1", "0:2", "2:0"].map((k) => replaced(chat, k)),
+  [true, true, false, false],
+  "the newest card of a Việc is the open one",
+);
+// the model is told ids and a fixed word: never the title, a name, the reason or the host's words
+const told = (done: Record<string, string>) =>
+  botConversation(chat, done)
+    .map((t) => t.text)
+    .join("");
+const line = (what: string) => `\n[Proposed assign wi-1 to agent dev - ${what}]`;
+eq(
+  told({ "0:0": assignedWords(vi, "APP-1"), "0:1": "Không giao được: Sửa lỗi của Lập trình viên", "2:0": "dismissed by the user" }),
+  `a${line("approved")}${line("not assigned")}\n[Proposed assign wi-2 to agent dev - waiting for the user]bc${line("dismissed by the user")}`,
+  "ids and a fixed word",
+);
+eq(told({}).includes(line("replaced by a later proposal")), true, "a replaced one");
+if (/Sửa lỗi|Lập trình|vì Vậy|APP-1/.test(told({ "0:0": "Assigned APP-1", "0:1": "Đã cũ. Hỏi bot lại." }))) throw new Error("a text went to the model");
+
 console.log("bot.check: ok");

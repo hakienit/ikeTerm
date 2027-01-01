@@ -314,7 +314,12 @@ export function ViecView({
   const caps = useViecCaps();
   const off = caps !== "ready";
   const board = useViecBoard({ mode: prefs.mode, backlogOn: prefs.backlogOn, cancelledOn: prefs.cancelledOn, listStatus: prefs.listStatus });
-  const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(() => (openCard ? { d: { kind: "detail", card: openCard }, back: null } : null));
+  // opened from outside the board (the bot's card): the button that asked, when it is still there, gets the focus back
+  const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(() =>
+    openCard
+      ? { d: { kind: "detail", card: openCard }, back: document.activeElement === document.body ? null : (document.activeElement as HTMLElement | null) }
+      : null,
+  );
   const [refusal, setRefusal] = useState<string | null>(null);
   const [ruleDlg, setRuleDlg] = useState<{ status: RuleStatus; back: HTMLElement | null } | null>(null);
   const [converting, setConverting] = useState<{ back: HTMLElement | null } | null>(null);
