@@ -573,7 +573,8 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 19 (AC153 đến AC186) và 20. 
 - Câu trả lời của Việc mang tình trạng hiện tại của mục (trạng thái agent, không còn bản ghi, quy trình không còn), tính lúc đọc, không lưu.
 - Giao Việc không bắt đầu gì ở bất kỳ trạng thái nào và không cho mục quyền nào; không đường bắt đầu nào đọc người nhận.
 - Không xóa được một Đội hoặc một cách dùng khi còn Việc giao cho nó, bất kể trạng thái của Việc.
-- Không thêm loại sự kiện; `item.edited` chỉ nêu tên trường; đổi người nhận không ghi dòng kiểm toán.
+- Không thêm loại sự kiện; `item.edited` chỉ nêu tên trường; đổi người nhận bằng tay không ghi dòng kiểm toán.
+- `item.edit` nhận thêm khóa tùy chọn `card` dưới năng lực `bot.cards` (V6-2, FR-P9): bảy trường của Việc như thẻ đang hiện. Host so trong giao dịch ghi, khác thì trả `changed`; khớp thì đổi người nhận, bỏ các Lượt giao đang chờ chỗ của Việc và ghi dòng kiểm toán `bot_card.approved`. Không có bước kho mới.
 - Lớp chuyển tiếp Tauri (`host_item_create`, `host_item_edit`): trả `host_too_old` mà không gửi khung khi yêu cầu có `assigneeTarget` mà host không có năng lực `item_assignee`.
 
 ### FR-H18. Ngôn ngữ của host (IKE-368)

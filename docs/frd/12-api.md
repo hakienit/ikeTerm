@@ -134,9 +134,12 @@ Ngoài phạm vi:
 - Mỗi tin nhắn: tối đa 4 lượt hỏi model và 10 lần đọc, nên câu trả lời có thể chậm hơn và tốn hạn mức hơn.
 - Từ mà host không hiểu thì bot nhận "không đọc được", không đoán là đã xong. Sơ đồ, chữ của một bước và màn so sánh trên Desktop cũng từ chối một lần chạy có kết quả ghi bằng từ lạ.
 - Dưới mỗi câu trả lời có một dòng "Bot đã đọc", lập từ câu trả lời của host, không từ lời của bot. Timeline ghi tên công cụ, kết quả và số lượng.
-- Năm công cụ đọc nữa: `workflow.list` (quy trình), `assignee.options` (người nhận: agent, Đội, Cách dùng quy trình), `audit.list` (nhật ký của Việc, Task, lần chạy, Plan và cổng), `check.results` (kết quả kiểm tra của một repo, chỉ khi host có chạy kiểm tra), `queue.get` (giới hạn, hàng đợi và "Dừng mọi việc tự động"). Mục ngoài các repo đang mở bị bỏ ra và bot chỉ được biết là có mục không hiện. Đội có gắn repo chưa được nêu tên (IKE-520).
+- Năm công cụ đọc nữa: `workflow.list` (quy trình), `assignee.options` (người nhận: agent, Đội, Cách dùng quy trình), `audit.list` (nhật ký của Việc, Task, lần chạy, Plan và cổng), `check.results` (kết quả kiểm tra của một repo, chỉ khi host có chạy kiểm tra), `queue.get` (giới hạn, hàng đợi và "Dừng mọi việc tự động"). Mục ngoài các repo đang mở bị bỏ ra và bot chỉ được biết là có mục không hiện. Đội có gắn repo chỉ được nêu tên khi mọi repo của Đội đang mở trong app (IKE-520).
 - `check.results` có thể chạy `git` tối đa 30 giây để biết kết quả còn đúng với code trong thư mục không; việc này chỉ đọc repo.
-- Chưa làm ở đợt này: thẻ giao, hủy và lập Plan.
+- Thẻ "Giao Việc" (V6-2, IKE-521): bot đề xuất người nhận (agent, Đội hoặc Cách dùng quy trình) cho một Việc; mỗi Việc chỉ có một thẻ mở. Thẻ hiện Việc, repo, trạng thái và "Từ … sang …" theo dữ liệu app tự đọc từ host; lý do của bot để riêng, chỉ là chữ thường. Bấm "Duyệt" chỉ đổi người nhận, không chạy gì. Nếu có Lượt giao của Việc đang chờ chỗ chạy, thẻ báo trước và cú bấm bỏ hẳn lượt đó.
+- Khi bấm, app đọc lại rồi host so Việc với những gì thẻ đang hiện, ngay trong giao dịch ghi. Khác thì thẻ thành "Đã cũ. Hỏi bot lại." và không ghi gì. Kho khóa của host không ký được thì từ chối và nói lý do. Mỗi lần giao ghi một dòng sổ kiểm toán `bot_card.approved`, không có chữ nào của thẻ. Sau khi xong, thẻ có nút "Mở Việc" và không có hoàn tác.
+- Kiểm thẻ giao: AC32 đến AC42 của `docs/v6-bot-tools-spec.md`; test nằm ở `host/tasks/assignee_tests.rs`, `src-tauri/src/bot/tests.rs`, `src/lib/bot.check.ts` và `e2e/bot.spec.ts` ("Bot assign card").
+- Chưa làm ở đợt này: thẻ hủy và lập Plan.
 
 ## Giới hạn
 
