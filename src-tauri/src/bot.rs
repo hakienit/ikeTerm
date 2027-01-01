@@ -27,7 +27,9 @@ const ROUNDS: usize = 4;
 const READS_MAX: usize = 10;
 /// The arguments a tool of this app's list can have. All are texts but `limit`, a number.
 const ARG_KEYS: [&str; 7] = ["id", "status", "state", "item", "repo", "after", "limit"];
-/// The strings a proposal is built from.
+/// The bytes of the reason of an `assign` that the page gets.
+const REASON_MAX: usize = 500;
+/// The strings a `task` or a `run` is built from. The keys are per kind: these two take none of an `assign`'s.
 const ACTION_KEYS: [&str; 7] = ["type", "title", "prompt", "workflow", "task", "ticket", "cwd"];
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -49,6 +51,8 @@ pub struct BotAnswer {
     pub reply: String,
     pub actions: Vec<Value>,
     pub dropped: u32,
+    /// Proposals of a kind that is not allowed here.
+    pub unknown: u32,
     pub reads: Vec<ReadLine>,
     pub seen: Vec<BotSeen>,
     pub files: bool,
@@ -72,6 +76,8 @@ struct Ask {
     conversation: Vec<Turn>,
     repos: Vec<String>,
     files: bool,
+    /// Whether the host takes a card of the bot, so that an `assign` may be proposed.
+    cards: bool,
 }
 
 /// Why the texts did not come back filtered.
@@ -136,14 +142,39 @@ fn failed(host: Option<&Host>, why: Fail) -> String {
     }
 }
 
-/// The proposal built again from `ACTION_KEYS`, or `None` when the filter does not give every string back as it was.
-fn card(host: Option<&Host>, action: &Value) -> Option<Value> {
-    let strings: Vec<(&str, String)> = ACTION_KEYS.iter().filter_map(|k| Some((*k, action.get(k)?.as_str()?.to_string()))).collect();
-    let texts: Vec<String> = strings.iter().map(|(_, v)| v.clone()).collect();
-    if filtered(host, texts.clone()).ok()? != texts {
-        return None;
+/// Why a proposal is no card.
+#[derive(Debug, PartialEq)]
+enum NoCard {
+    /// The filter does not give every string back as it was.
+    Dropped,
+    /// A kind, or a kind of target, that is not allowed here.
+    Unknown,
+}
+
+/// The proposal built again from the keys of its kind. The kind is judged first, and then every string of it goes through the filter.
+fn card(host: Option<&Host>, cards: bool, action: &Value) -> Result<Value, NoCard> {
+    let word = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or_default().to_string();
+    let unchanged = |texts: Vec<String>| filtered(host, texts.clone()).ok().filter(|out| *out == texts).ok_or(NoCard::Dropped);
+    match action.get("type").and_then(Value::as_str) {
+        Some("task" | "run") => {
+            let strings: Vec<(&str, String)> = ACTION_KEYS.iter().filter_map(|k| Some((*k, action.get(k)?.as_str()?.to_string()))).collect();
+            unchanged(strings.iter().map(|(_, v)| v.clone()).collect())?;
+            Ok(Value::Object(strings.into_iter().map(|(k, v)| (k.to_string(), Value::from(v))).collect::<Map<_, _>>()))
+        }
+        // an id that is missing goes as an empty text: the page has read no such record
+        Some("assign") if cards => {
+            let to = action.get("to");
+            let kind = word(to.and_then(|t| t.get("kind")));
+            if !["agent", "team", "use"].contains(&kind.as_str()) {
+                return Err(NoCard::Unknown);
+            }
+            let (item, id, mut reason) = (word(action.get("item")), word(to.and_then(|t| t.get("id"))), word(action.get("reason")));
+            unchanged(vec![item.clone(), kind.clone(), id.clone(), reason.clone()])?;
+            reason.truncate(reason.floor_char_boundary(REASON_MAX));
+            Ok(json!({ "type": "assign", "item": item, "to": { "kind": kind, "id": id }, "reason": reason }))
+        }
+        _ => Err(NoCard::Unknown),
     }
-    matches!(action.get("type").and_then(Value::as_str), Some("task" | "run")).then(|| Value::Object(strings.into_iter().map(|(k, v)| (k.to_string(), Value::from(v))).collect::<Map<_, _>>()))
 }
 
 /// The arguments the model wrote, built again from `ARG_KEYS`: a key that is not on it is left out, and an empty text or a value of
@@ -241,15 +272,16 @@ fn run(ask: Ask, host: Option<&Host>, model: &Model, stopped: &dyn Fn() -> bool)
         Unfiltered::TooLarge => tr("Câu trả lời của bot quá dài để kiểm tra.", "The bot's answer is too long to check."),
     })?;
     let proposed = answer.get("actions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let (mut actions, mut dropped) = (vec![], 0);
+    let (mut actions, mut dropped, mut unknown) = (vec![], 0, 0);
     for action in proposed.iter().take(CARDS_MAX) {
-        match card(host, action) {
-            Some(card) => actions.push(card),
-            None => dropped += 1,
+        match card(host, ask.cards, action) {
+            Ok(card) => actions.push(card),
+            Err(NoCard::Dropped) => dropped += 1,
+            Err(NoCard::Unknown) => unknown += 1,
         }
     }
     go_on()?;
-    Ok(BotAnswer { reply: reply.into_iter().next().unwrap_or_default(), actions, dropped, reads: lines, seen, files: ask.files, host: if host.is_some() { "ok" } else { "old" } })
+    Ok(BotAnswer { reply: reply.into_iter().next().unwrap_or_default(), actions, dropped, unknown, reads: lines, seen, files: ask.files, host: if host.is_some() { "ok" } else { "old" } })
 }
 
 /// Called when the panel opens: the host reads the filter's values ahead of the first message. It may take as long as the host's key
@@ -287,6 +319,7 @@ pub async fn bot_ask(app: AppHandle, state: State<'_, AskState>, link: State<'_,
         Err(e) if e.code == "host_too_old" => true,
         Err(_) => return Err(not_ready()),
     };
+    let cards = !old && core.bot_cards();
     repos.retain(|r| r.len() <= PATH_MAX);
     repos.truncate(REPOS_MAX);
     tauri::async_runtime::spawn_blocking(move || {
@@ -296,11 +329,11 @@ pub async fn bot_ask(app: AppHandle, state: State<'_, AskState>, link: State<'_,
         let host = Host { read: &read, filter: &filter };
         let files = crate::host::botread::with_read_tools(&[], &repos).1.is_some();
         let asked = |input: &str, tools: &[&str]| -> Result<Value, Fail> {
-            let command = claude::bot_command(&model, ask.drop_api_key, &dir, &repos, tools).map_err(Fail::App)?;
+            let command = claude::bot_command(&model, ask.drop_api_key, &dir, &repos, tools, cards).map_err(Fail::App)?;
             let out = claude::run_job(&jobs, &id, command, input.to_string(), Duration::from_secs(ask.timeout_secs))?;
             claude::bot_answer(&out)
         };
-        let message = Ask { turn: id.clone(), message, conversation, repos: repos.clone(), files };
+        let message = Ask { turn: id.clone(), message, conversation, repos: repos.clone(), files, cards };
         run(message, (!old).then_some(&host), &asked, &|| jobs.stopped(&id))
     })
     .await

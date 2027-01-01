@@ -4,7 +4,7 @@
 use super::team::{agent_id, hidden, MemberState};
 use super::task::{text_enum, ExecutionDesired, ExecutionObserved, GateKind, GateState, PlanState, RunMode, RunOutcome, RunPhase, RunState, StepState, TaskDesired, TaskObserved};
 use super::workflow_use::is_false;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 text_enum!(
     /// Where a Việc stands: Chờ xếp, Chưa giao, Đang làm, Chờ duyệt, Xong, Đã hủy.
@@ -222,6 +222,38 @@ pub struct ItemEdit {
     /// A typed assignee (V2-5); skipped when absent, as on `ItemCreate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee_target: Option<AssigneeRef>,
+    /// The edit is a press on a card of the bot (IKE-521), under the cap `bot.cards`: only `assigneeTarget` beside `id`, and it is written
+    /// only over the Việc as `shown`. Skipped when absent, and `null` is refused: it must not be read as an edit without a card.
+    #[serde(default, deserialize_with = "card_there", skip_serializing_if = "Option::is_none")]
+    pub card: Option<EditCard>,
+}
+
+fn card_there<'de, D: Deserializer<'de>>(d: D) -> Result<Option<EditCard>, D::Error> {
+    EditCard::deserialize(d).map(Some)
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditCard {
+    pub shown: ItemShown,
+}
+
+/// The Việc as the page read it when it made the card. Every field is there and `null` is a value: each is compared with the stored
+/// column, `assigneeKind` and `assigneeId` with the raw pair.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ItemShown {
+    pub status: String,
+    pub rev: u32,
+    pub title: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub assignee: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub assignee_kind: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub assignee_id: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub repo: Option<String>,
 }
 
 /// A page, newest change first. `limit` is 50 when absent and at most 200; `before` is the id of the last Việc of the page before.

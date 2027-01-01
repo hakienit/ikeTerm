@@ -626,6 +626,8 @@ pub const CAP_WORKFLOW_CHECKS: &str = "workflow.checks";
 pub const CAP_ITEM_CLOSE_UNMET: &str = "item.close_unmet";
 /// `bot.read` and `bot.filter` (IKE-514). Without it the app gives its bot nothing of this host.
 pub const CAP_BOT_READ: &str = "bot.read";
+/// `card` on `item.edit` (IKE-521): the press on a card of the bot. A host without it drops the link on that field, so it is never sent one.
+pub const CAP_BOT_CARDS: &str = "bot.cards";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
@@ -1323,6 +1325,8 @@ pub enum ErrorCode {
     GateRequired,
     /// The client may not do this (a Gate is decided by the Desktop only).
     Forbidden,
+    /// The record is no longer what the card was made from. Answered only to an `item.edit` with `card`: an older Desktop cannot read it.
+    Changed,
 }
 
 /// An error. `message` is for people and never holds a secret; `hostProto` is set with `proto_mismatch`.

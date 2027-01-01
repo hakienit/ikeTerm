@@ -552,11 +552,12 @@ impl Tasks {
         let _ = self.log.append_linked(None, "place.removed", json!({ "request": request, "task": task, "reason": reason }), corr.as_deref(), None);
     }
 
-    /// The requests a stop, a re-arm or a stopped host's start removed: their entries go and each gets its line. After the store's lock.
-    pub(super) fn places_removed(&self, removed: &[Removed]) {
+    /// The requests removed in one write (a stop, a re-arm, a stopped host's start, a card of the bot): their entries go and each gets its
+    /// line with `reason`. After the store's lock.
+    pub(super) fn places_removed(&self, removed: &[Removed], reason: &str) {
         for (request, task) in removed {
             self.place_forget(&Of::Request(request.clone()));
-            self.request_event(request, task, "stopped", self.corr_of(task));
+            self.request_event(request, task, reason, self.corr_of(task));
         }
     }
 
@@ -612,7 +613,7 @@ impl Tasks {
         let _ = self.store.requests_purge();
         if self.store.guard_stopped().is_ok_and(|stopped| stopped) {
             // one that cannot be removed now is loaded, and its turn removes it
-            self.places_removed(&self.store.requests_remove_stopped().unwrap_or_default());
+            self.places_removed(&self.store.requests_remove_stopped().unwrap_or_default(), "stopped");
         }
         let Ok(waiting) = self.store.requests_waiting() else {
             self.places.unloaded.store(true, Ordering::SeqCst);

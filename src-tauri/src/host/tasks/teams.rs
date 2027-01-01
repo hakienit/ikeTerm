@@ -132,9 +132,9 @@ fn department_of(row: DepartmentRow, reads: &[AgentRead]) -> Department {
 }
 
 impl Tasks {
-    /// The ids of the Đội and of the departments that list no repo: what one lists are repo ids, which say nothing of where they are.
-    pub(super) fn units_with_no_repo(&self) -> Result<(HashSet<String>, HashSet<String>), ErrorBody> {
-        let teams = self.store.teams_read().map_err(from_store)?.rows.into_iter().filter(|t| t.repos.is_empty()).map(|t| t.id).collect();
+    /// The ids of the Đội that `team` takes by the repo ids they list, and of the departments that list no repo.
+    pub(super) fn unit_ids(&self, mut team: impl FnMut(&[String]) -> bool) -> Result<(HashSet<String>, HashSet<String>), ErrorBody> {
+        let teams = self.store.teams_read().map_err(from_store)?.rows.into_iter().filter(|t| team(&t.repos)).map(|t| t.id).collect();
         let departments = self.store.departments_read().map_err(from_store)?.rows.into_iter().filter(|d| d.repos.is_empty()).map(|d| d.id).collect();
         Ok((teams, departments))
     }

@@ -32,7 +32,7 @@ pub const DECISION_KINDS: &[&str] = &[
     "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
     "team.saved", "team.deleted", "department.saved", "department.deleted",
     "workflow_use.saved", "workflow_use.deleted",
-    "workflow.checks_removed", "item.closed_unmet",
+    "workflow.checks_removed", "item.closed_unmet", "bot_card.approved",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -1330,7 +1330,7 @@ mod tests {
         for (k, o) in [("item.cancelled", None), ("item.blocked", None), ("item.unblocked", None), ("item.unlinked", None), ("gate.decided", Some("rejected")), ("plan.rejected", None), ("plan.cancelled", None), ("wfrun.cancelled", None), ("wfrun.stage_done", Some("failed")), ("wfrun.cancelled", Some("stop")), ("automatic.stopped", None), ("monitor.rule_voided", Some("fence"))] {
             assert!(stop_class(k, o), "{k}");
         }
-        for (k, o) in [("item.created", None), ("item.moved", None), ("item.reopened", None), ("item.linked", None), ("item.edited", None), ("gate.decided", Some("approved")), ("plan.approved", None), ("wfrun.started", None), ("wfrun.resumed", None), ("wfrun.deleted", None), ("wfrun.stage_done", Some("succeeded")), ("audit.checkpoint", None), ("key.created", None), ("automatic.rearmed", None)] {
+        for (k, o) in [("item.created", None), ("item.moved", None), ("item.reopened", None), ("item.linked", None), ("item.edited", None), ("bot_card.approved", Some("assign")), ("gate.decided", Some("approved")), ("plan.approved", None), ("wfrun.started", None), ("wfrun.resumed", None), ("wfrun.deleted", None), ("wfrun.stage_done", Some("succeeded")), ("audit.checkpoint", None), ("key.created", None), ("automatic.rearmed", None)] {
             assert!(!stop_class(k, o), "{k}");
         }
     }

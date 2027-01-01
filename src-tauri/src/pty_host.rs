@@ -775,6 +775,11 @@ impl LinkCore {
                         "host này chưa có bản ghi quyết định; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no record of decisions yet; stop the terminals and open ikeTerm again to run a new host",
                     )
+                } else if cap == CAP_BOT_CARDS {
+                    crate::lang::tr(
+                        "host này chưa nhận thẻ của bot; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host does not take a card of the bot yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
                 } else if cap == CAP_AGENT_ACTIVITY {
                     crate::lang::tr(
                         "host này chưa cho biết agent đang chạy gì; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
@@ -827,7 +832,18 @@ impl LinkCore {
     pub fn item_list(&self, a: ItemList) -> Result<ItemListOk, HostError> {
         self.viec(CAP_WORK_ITEMS, Command::ItemList(a))
     }
+    /// Whether this host takes a card of the bot: this machine's, with both caps.
+    pub fn bot_cards(&self) -> bool {
+        self.viec_ready(CAP_BOT_CARDS).and_then(|()| self.viec_ready(CAP_ITEM_ASSIGNEE)).is_ok()
+    }
     pub fn item_edit(&self, a: ItemEdit) -> Result<ItemOk, HostError> {
+        // a card of the bot: no frame to a host that cannot read it, and the wait of a write that may need the key store, so that one which
+        // went through is not read as lost
+        if a.card.is_some() {
+            self.viec_ready(CAP_BOT_CARDS)?;
+            self.viec_ready(CAP_ITEM_ASSIGNEE)?;
+            return self.client.call_within::<ItemOk>(Command::ItemEdit(a), BOT_WAIT).map_err(coded);
+        }
         if a.assignee_target.is_some() {
             self.viec_ready(CAP_ITEM_ASSIGNEE)?;
         }
@@ -5537,6 +5553,53 @@ mod tests {
 
     fn typed_create() -> ItemCreate {
         ItemCreate { title: "t".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: Some(AssigneeRef { kind: AssigneeKind::Team, id: "tm-0123456789ab".into() }) }
+    }
+
+    /// IKE-521: an edit with `card` goes only to this machine's host and only to one that lists `bot.cards` and `item_assignee`, and it
+    /// carries the card as given. Else no frame is sent, and the link stays.
+    #[test]
+    fn a_card_of_the_bot_is_sent_only_to_a_host_that_lists_both_caps() {
+        let card = || {
+            let shown = ItemShown { status: "todo".into(), rev: 1, title: "x".into(), assignee: None, assignee_kind: None, assignee_id: None, repo: None };
+            ItemEdit { card: Some(EditCard { shown }), ..typed_edit() }
+        };
+        let sent = |heard: &Mutex<Vec<Value>>| heard.lock().unwrap().iter().filter(|f| f["cmd"] == "item.edit").cloned().collect::<Vec<_>>();
+        let (d, heard) = fake_host("card-new", &[CAP_WORK_ITEMS, CAP_ITEM_ASSIGNEE, CAP_BOT_CARDS], viec_answers);
+        let core = linked_to(&d);
+        assert!(core.bot_cards());
+        // the fake answers what a host would; only the frame is looked at
+        let _ = core.item_edit(card());
+        let frames = sent(&heard);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["args"]["card"]["shown"], json!({ "status": "todo", "rev": 1, "title": "x", "assignee": null, "assigneeKind": null, "assigneeId": null, "repo": null }));
+
+        let (far, far_heard) = fake_host("card-far", &[CAP_WORK_ITEMS, CAP_ITEM_ASSIGNEE, CAP_BOT_CARDS], viec_answers);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&far).unwrap()), "host-2", Arc::new(Page::default()));
+        assert!(!remote.bot_cards());
+        assert_eq!(remote.item_edit(card()).unwrap_err().code, "not_local");
+        assert!(sent(&far_heard).is_empty());
+
+        for (name, caps) in [("card-old", [CAP_WORK_ITEMS, CAP_ITEM_ASSIGNEE]), ("card-half", [CAP_WORK_ITEMS, CAP_BOT_CARDS])] {
+            let (old, old_heard) = fake_host(name, &caps, viec_answers);
+            let core = linked_to(&old);
+            assert!(!core.bot_cards(), "{name}");
+            assert_eq!(core.item_edit(card()).unwrap_err().code, "host_too_old", "{name}");
+            assert!(sent(&old_heard).is_empty(), "{name}");
+            // the link lives
+            let _ = core.item_get(ItemGet { id: "wi-1".into() });
+            assert_eq!(old_heard.lock().unwrap().last().unwrap()["cmd"], "item.get", "{name}");
+            let _ = std::fs::remove_dir_all(&old);
+        }
+        let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&far));
+    }
+
+    /// The press on a card may wait for the host's key store: one that went through must not be read as lost, so its call waits longer.
+    #[test]
+    fn a_card_of_the_bot_keeps_the_longer_wait() {
+        let src = include_str!("pty_host.rs").replace("\r\n", "\n");
+        let body = src.split_once("pub fn item_edit(&self").unwrap().1.split_once("\n    }\n").unwrap().0;
+        let card = body.split_once("if a.card.is_some() {").unwrap().1.split_once("\n        }\n").unwrap().0;
+        assert!(card.contains("return self.client.call_within::<ItemOk>(Command::ItemEdit(a), BOT_WAIT)"), "{card}");
     }
 
     fn typed_edit() -> ItemEdit {

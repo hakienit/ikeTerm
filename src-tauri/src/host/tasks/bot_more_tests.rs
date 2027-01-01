@@ -249,7 +249,7 @@ fn a_unit_that_may_not_be_named_is_left_out_and_only_hidden_says_so() {
         assert_eq!((after.count, &after.seen), (before.count, &before.seen), "{what}");
     };
 
-    // a Đội that lists a repo: what it lists is a repo id, which says nothing of where that repo is, so it is not named
+    // a Đội that lists a repo which is not open in the app
     let listed = team(&r, "OUT-TEAM", &[&"ab12".repeat(8)]);
     only_hidden("a Đội that lists a repo");
     drop_unit(&r.t, &listed);
@@ -611,4 +611,127 @@ fn the_log_of_one_viec_and_of_all_are_read_through_an_index_or_the_row_numbers()
         let plan: Vec<String> = st.query_map(rusqlite::params_from_iter(values), |x| x.get(3)).unwrap().map(Result::unwrap).collect();
         assert!(plan.iter().all(|line| line.starts_with("SEARCH")) && plan.iter().any(|line| line.contains(uses)), "{plan:?}");
     }
+}
+
+/// A repo with an `origin` of its own (`None`: no `origin`, so its id is that of its path), and the id of it.
+fn repo_of(d: &std::path::Path, name: &str, origin: Option<&str>) -> (String, String) {
+    let at = repo(d, name);
+    let config = origin.map_or(String::new(), |o| format!("[remote \"origin\"]\n\turl = https://example.invalid/one/{o}.git\n"));
+    std::fs::write(std::path::Path::new(&at).join(".git").join("config"), config).unwrap();
+    let id = crate::host::repoid::repo_id(std::path::Path::new(&at)).unwrap();
+    (at, id)
+}
+
+/// `tool` for an app with the repos `open`.
+fn open_in(r: &Rig, tool: &str, args: Value, open: &[&str]) -> BotReadOk {
+    static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let turn = format!("open{}", TURN.fetch_add(1, Ordering::SeqCst));
+    let repos = open.iter().map(|s| s.to_string()).collect();
+    r.t.bot_read(&BotRead { tool: tool.into(), args, repos, turn: turn.clone() }, &r.desk).unwrap()
+}
+
+/// IKE-520: a Đội keeps repo ids. Its id and name are given when every repo it lists is open in the app, and only then.
+#[test]
+fn a_doi_that_lists_repos_is_named_only_when_each_of_them_is_open() {
+    let r = rig("doi-repos");
+    agent(&r, "dev");
+    let (mine, mine_id) = repo_of(&r.d, "mine", Some("mine"));
+    let (plain, plain_id) = repo_of(&r.d, "plain", None);
+    let (other, other_id) = repo_of(&r.d, "other", Some("other"));
+    let (clone, _) = repo_of(&r.d, "clone", Some("other"));
+    let all = team(&r, "ALL-OPEN", &[&mine_id, &plain_id]);
+    let one = team(&r, "ONE-OPEN", &[&mine_id, &other_id]);
+    let none = team(&r, "NONE-OPEN", &[&other_id]);
+    let item = viec(&r, &mine, "A");
+    r.t.item_edit(&ItemEdit { id: item.id.clone(), assignee_target: Some(super::items::assignee_tests::team_target(&one)), ..Default::default() }, &r.desk).unwrap();
+    let root = task(&r, &mine, "root");
+    let started = super::bot_tests::run(&r, &root, "R", "t");
+    sql(&r, "UPDATE wf_runs SET team_id = ?1 WHERE id = ?2", &one, &started.id);
+
+    let named = |open: &[&str]| {
+        let out = open_in(&r, "assignee.options", Value::Null, open);
+        let teams: Vec<bool> = [&all, &one, &none].iter().map(|t| list(&out, "options").iter().any(|o| o["id"] == t.as_str())).collect();
+        (teams, out.answer["hidden"].as_bool().unwrap())
+    };
+    let open = [mine.as_str(), plain.as_str()];
+    assert_eq!(named(&open), (vec![true, false, false], true), "every one, one of two, none");
+    assert_eq!(named(&[&mine, &plain, &other]), (vec![true, true, true], false));
+    // another clone of the same origin has the same id
+    assert_eq!(named(&[&mine, &plain, &clone]), (vec![true, true, true], false), "a clone");
+    // a linked worktree of an open repo stands for that repo
+    let tree = r.d.join("tree");
+    super::bot_tests::linked_tree(&mine, &tree);
+    assert_eq!(named(&[tree.to_str().unwrap(), &plain]).0, [true, false, false], "a worktree");
+
+    let text = |tool: &str, args: Value, open: &[&str]| serde_json::to_string(&open_in(&r, tool, args, open).answer).unwrap();
+    for (tool, args) in [("item.get", serde_json::json!({ "id": item.id })), ("run.list", Value::Null)] {
+        assert!(!text(tool, args.clone(), &open).contains(&one), "{tool}");
+        assert!(text(tool, args, &[&mine, &other]).contains(&one), "{tool}");
+    }
+}
+
+/// No repo id is read while no Đội lists a repo.
+#[test]
+fn a_repo_id_is_read_only_when_a_doi_lists_a_repo() {
+    let r = rig("doi-no-id");
+    agent(&r, "dev");
+    team(&r, "Free", &[]);
+    let mut scope = super::bot_tools::Scope::new(std::slice::from_ref(&r.a));
+    r.t.bot_units(&mut scope).unwrap();
+    assert!(!scope.ids_read());
+    team(&r, "Bound", &[&"ab12".repeat(8)]);
+    r.t.bot_units(&mut scope).unwrap();
+    assert!(scope.ids_read());
+}
+
+/// The one use of a repo id on this path is the name of a Đội: the set is made and read in one function of the scope.
+#[test]
+fn the_repo_ids_of_the_scope_are_read_only_to_name_a_doi() {
+    let text = include_str!("bot_tools.rs");
+    let count = |word: &str| text.matches(word).count();
+    assert_eq!((count("names_team("), count("self.ids")), (2, 2));
+    assert_eq!(count("scope.names_team(repos)"), 1);
+    assert!(text.replace("\r\n", "\n").contains("#[cfg(test)]\n    pub(super) fn ids_read(&self) -> bool {\n        self.ids.is_some()"));
+    // one read of a repo id in all of the bot's files
+    let host = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("host");
+    let mut reads = Vec::new();
+    for dir in [host.clone(), host.join("store"), host.join("tasks")] {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("bot") || !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                continue;
+            }
+            let n = std::fs::read_to_string(e.path()).unwrap().matches("repo_id(").count();
+            reads.extend((n > 0).then_some((name, n)));
+        }
+    }
+    assert_eq!(reads, [("bot_tools.rs".to_string(), 1)]);
+}
+
+/// A repo whose id cannot be read matches nothing, so a Đội that lists it is not named.
+#[test]
+fn a_repo_with_no_id_matches_no_doi() {
+    let r = rig("doi-none-id");
+    agent(&r, "dev");
+    let (gone, id) = repo_of(&r.d, "gone", Some("gone"));
+    let bound = team(&r, "Bound", &[&id]);
+    let free = team(&r, "Free", &[]);
+    let mut scope = super::bot_tools::Scope::new(std::slice::from_ref(&gone));
+    // in scope when the scope was made, and no longer a repo when its id is read
+    std::fs::remove_dir_all(std::path::Path::new(&gone).join(".git")).unwrap();
+    let units = r.t.bot_units(&mut scope).unwrap();
+    assert_eq!((units.teams.contains(&bound), units.teams.contains(&free)), (false, true));
+}
+
+#[test]
+fn the_bot_reads_the_row_of_a_card_with_its_outcome() {
+    use super::items::assignee_tests::{card_edit, shown_of, team_target};
+    let r = rig("card-log");
+    agent(&r, "dev");
+    let target = team_target(&team(&r, "T", &[]));
+    let item = viec(&r, &r.a, "A");
+    r.t.item_edit(&card_edit(&item.id, target, shown_of(&r.t, &r.desk, &item.id)), &r.desk).unwrap();
+    let out = of(&r, "audit.list");
+    let row = list(&out, "rows").iter().find(|x| x["kind"] == "bot_card.approved").unwrap_or_else(|| panic!("{}", out.answer));
+    assert_eq!(row["outcome"], "assign");
 }

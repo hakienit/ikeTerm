@@ -9,7 +9,8 @@ use crate::host::audit::{NewRow, Signer};
 use super::agent_defs::{available_in, reads_in, Off};
 use super::teams::team_name_in;
 use super::workflow_uses::{use_label_in, UseLabel};
-use crate::host_proto::{assignee_text, AssigneeKind, AssigneeNow, AssigneeRef, ItemSource, ItemStatus, ItemType, WorkItem};
+use super::places::{self, Removed};
+use crate::host_proto::{assignee_text, AssigneeKind, AssigneeNow, AssigneeRef, ItemShown, ItemSource, ItemStatus, ItemType, WorkItem};
 use std::collections::{BTreeMap, BTreeSet};
 use crate::lang::tr;
 
@@ -377,6 +378,14 @@ pub(super) fn target_in(c: &Connection, t: &AssigneeRef, check: bool) -> Result<
     Ok(Ok(name))
 }
 
+/// The columns a card of the bot is compared with, as they are stored.
+fn shown_in(c: &Connection, id: &str) -> Result<ItemShown, String> {
+    c.query_row("SELECT status, rev, title, assignee, assignee_kind, assignee_id, repo FROM work_items WHERE id = ?1", [id], |r| {
+        Ok(ItemShown { status: r.get(0)?, rev: r.get(1)?, title: r.get(2)?, assignee: r.get(3)?, assignee_kind: r.get(4)?, assignee_id: r.get(5)?, repo: r.get(6)? })
+    })
+    .map_err(db_err)
+}
+
 /// Whether a Việc names the record `id` of `kind` ("team" or "use") as its typed assignee: the guard of the two deletes. A pair that does not read names
 /// nothing.
 pub(super) fn items_naming(c: &Connection, kind: &str, id: &str) -> Result<bool, String> {
@@ -495,12 +504,16 @@ impl Store {
         list_in(&self.conn.lock().unwrap(), status, parent, limit, before)
     }
 
-    /// Changes the fields given and never the status or the revision (AC31 a). `None`: no such Việc. The labels are written only when the edit
-    /// sets them: a Việc whose stored labels do not read keeps that text, and is not made `[]` by an edit of another field.
-    pub(in crate::host) fn item_edit(&self, id: &str, ch: &ItemChange, by: &str, decider_id: &str, s: Option<&Signer>) -> Result<Option<WorkItem>, String> {
+    /// Changes the fields given and never the status or the revision (AC31 a). The labels are written only when the edit sets them: a Việc
+    /// whose stored labels do not read keeps that text, and is not made `[]` by an edit of another field.
+    ///
+    /// `shown`: the edit is a card of the bot. It is written only when the Việc is still as shown and does not hold the target, else the
+    /// answer is `Changed`. In the same transaction the waiting starts of its Tasks go (they are the second answer) and the card gets its
+    /// audit row.
+    pub(in crate::host) fn item_edit(&self, id: &str, ch: &ItemChange, by: &str, decider_id: &str, s: Option<&Signer>, shown: Option<&ItemShown>) -> Result<(StatusWrite, Vec<Removed>), String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
-        let Some(mut it) = get(&tx, id)? else { return Ok(None) };
+        let Some(mut it) = get(&tx, id)? else { return Ok((StatusWrite::Missing, vec![])) };
         if let Some(Some(p)) = &ch.parent {
             check_parent(&tx, Some(id), p)?;
         }
@@ -508,6 +521,12 @@ impl Store {
         // V2-5: what the two typed columns become. `None` leaves them as they are, byte for byte (a pair that does not read stays so)
         let stored_pair = stored_pair_in(&tx, id)?;
         let stored_text = it.assignee.clone();
+        if let Some(shown) = shown {
+            let held = ch.target.as_ref().is_some_and(|t| stored_pair == (Some(t.kind.as_str().to_string()), Some(t.id.clone())));
+            if held || shown_in(&tx, id)? != *shown {
+                return Ok((StatusWrite::Changed, vec![]));
+            }
+        }
         let mut pair: Option<(Option<&str>, Option<&str>)> = None;
         match (&ch.target, &ch.assignee) {
             (Some(t), _) => {
@@ -553,11 +572,18 @@ impl Store {
             let s = s.ok_or("host.db: a change of the repo has no audit signer")?;
             append(&tx, &NewRow { outcome: Some(outcome.into()), ..item_row("item.edited", by, decider_id, id) }, s)?;
         }
+        let mut removed = vec![];
+        if shown.is_some() {
+            let s = s.ok_or("host.db: a card of the bot has no audit signer")?;
+            removed = places::remove_of_item(&tx, id)?;
+            append(&tx, &NewRow { outcome: Some("assign".into()), ..item_row("bot_card.approved", by, decider_id, id) }, s)?;
+        }
+        let item = item.ok_or("host.db: the Việc just written is not there")?;
         tx.commit().map_err(db_err)?;
         if let Some(s) = s {
             s.settle();
         }
-        Ok(item)
+        Ok((StatusWrite::Written(Box::new(item)), removed))
     }
 
     /// THE status write (G5): one statement in one transaction. `kind` is the audit row's kind, from `tasks/items.rs`'s `move_kind`. It holds only if the status and the revision are the ones the client saw, and

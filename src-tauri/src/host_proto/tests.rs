@@ -2326,3 +2326,70 @@ fn the_bot_commands_have_their_wire_shape_and_their_answers_come_back_equal() {
     assert_eq!(serde_json::to_value(&unread).unwrap(), json!({ "state": "unread" }));
     assert_eq!(serde_json::from_value::<BotFilterOk>(json!({ "state": "ok", "texts": [] })).unwrap().texts, Some(vec![]));
 }
+
+/// IKE-521: `card` is skipped when absent, so an edit without it has the bytes it had; with it, `card` and `shown` take their keys only,
+/// every field of `shown` is there and `null` is a value.
+#[test]
+fn a_card_of_the_bot_is_skipped_when_absent_and_decodes_only_whole() {
+    let plain = ItemEdit { id: "wi-1".into(), assignee_target: Some(typed(AssigneeKind::Team, "t-1")), ..Default::default() };
+    assert!(serde_json::to_value(&plain).unwrap().get("card").is_none());
+    let shown = json!({ "status": "todo", "rev": 2, "title": "x", "assignee": null, "assigneeKind": null, "assigneeId": null, "repo": null });
+    let edit = |card: serde_json::Value| serde_json::from_value::<ItemEdit>(json!({ "id": "wi-1", "assigneeTarget": { "kind": "team", "id": "t-1" }, "card": card }));
+    let with = edit(json!({ "shown": shown })).unwrap();
+    let got = &with.card.as_ref().unwrap().shown;
+    assert_eq!((got.rev, got.assignee.as_deref(), got.repo.as_deref()), (2, None, None));
+    assert_eq!(serde_json::to_value(&with).unwrap()["card"], json!({ "shown": shown }));
+    for key in ["status", "rev", "title", "assignee", "assigneeKind", "assigneeId", "repo"] {
+        let mut missing = shown.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert!(edit(json!({ "shown": missing })).is_err(), "without {key}");
+    }
+    let mut more = shown.clone();
+    more["description"] = json!("x");
+    assert!(edit(json!({ "shown": more })).is_err(), "an unknown key of shown");
+    assert!(edit(json!({ "shown": shown, "force": true })).is_err(), "an unknown key of card");
+    assert!(edit(json!({})).is_err(), "no shown");
+    assert!(edit(json!(null)).is_err(), "a null card is not a plain edit");
+}
+
+/// A host of 0.0.22 decodes `item.edit` into these keys and no other, and a frame it cannot decode ends its link: the edit of a card never
+/// reaches it as an edit without the check.
+#[test]
+fn a_released_host_cannot_decode_an_edit_with_a_card() {
+    #[derive(serde::Deserialize, Debug)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Released {
+        id: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(rename = "type", default)]
+        item_type: Option<ItemType>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        criteria: Option<String>,
+        #[serde(default)]
+        parent: Option<String>,
+        #[serde(default)]
+        priority: Option<u8>,
+        #[serde(default)]
+        labels: Option<Vec<String>>,
+        #[serde(default)]
+        assignee: Option<String>,
+        #[serde(default)]
+        source: Option<ItemSource>,
+        #[serde(default)]
+        repo: Option<String>,
+        #[serde(default)]
+        clear: Vec<String>,
+        #[serde(default)]
+        assignee_target: Option<AssigneeRef>,
+    }
+    let shown = ItemShown { status: "todo".into(), rev: 1, title: "x".into(), assignee: None, assignee_kind: None, assignee_id: None, repo: None };
+    let mut edit = ItemEdit { id: "wi-1".into(), assignee_target: Some(typed(AssigneeKind::Team, "t-1")), ..Default::default() };
+    assert!(serde_json::from_value::<Released>(serde_json::to_value(&edit).unwrap()).is_ok(), "the edit it knows");
+    edit.card = Some(EditCard { shown });
+    let e = serde_json::from_value::<Released>(serde_json::to_value(&edit).unwrap()).unwrap_err();
+    assert!(e.to_string().contains("unknown field `card`"), "{e}");
+}

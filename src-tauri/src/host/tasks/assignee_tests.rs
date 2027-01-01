@@ -635,8 +635,9 @@ fn a_change_of_the_target_in_the_window_refuses_the_write_and_leaves_the_viec_as
     // (the cause, what it does to the target of the write, the refusal the write gets)
     let causes = [("agent paused", ErrorCode::InvalidArgs), ("agent terminated", ErrorCode::InvalidArgs), ("team deleted", ErrorCode::NotFound), ("use deleted", ErrorCode::NotFound), ("workflow deleted", ErrorCode::InvalidArgs)];
     for (cause, want) in causes {
-        for on_create in [false, true] {
-            let r = rig(&format!("a161-{}-{on_create}", cause.replace(' ', "-")));
+        // `card`: an edit with a card of the bot (IKE-521)
+        for way in ["create", "edit", "card"] {
+            let r = rig(&format!("a161-{}-{way}", cause.replace(' ', "-")));
             let w = world(&r);
             let made = viec(&r, None);
             let target = match cause {
@@ -655,12 +656,17 @@ fn a_change_of_the_target_in_the_window_refuses_the_write_and_leaves_the_viec_as
                 "use deleted" => tasks.workflow_use_delete(&RecordDelete { id: ids.1.clone(), version: 1 }, &d).unwrap(),
                 _ => tasks.workflow_delete("wf-a").unwrap(),
             });
+            let shown = shown_of(&r.t, &r.desk, &made.id);
             let before = dump(&r, "work_items");
             r.t.items.set_after_check(Some(hook));
-            let out = if on_create { create(&r, None, Some(target)).map(|_| ()) } else { set_target(&r, &made.id, target).map(|_| ()) };
+            let out = match way {
+                "create" => create(&r, None, Some(target)),
+                "edit" => set_target(&r, &made.id, target),
+                _ => press(&r, &made.id, &target, &shown),
+            };
             r.t.items.set_after_check(None);
-            assert_eq!(out.unwrap_err().code, want, "{cause}, on a create: {on_create}");
-            assert_eq!(dump(&r, "work_items"), before, "{cause}, on a create: {on_create}: the Việc is as it was and none was made");
+            assert_eq!(out.unwrap_err().code, want, "{cause}, {way}");
+            assert_eq!(dump(&r, "work_items"), before, "{cause}, {way}: the Việc is as it was and none was made");
         }
     }
     // nothing in the window: the same write passes, and the hook did run between the two checks
@@ -1702,4 +1708,235 @@ pub(in crate::host::tasks) fn spoil_team(t: &Tasks, id: &str) {
 /// Makes the stored state of the agent `id` a word the host does not know.
 pub(in crate::host::tasks) fn spoil_agent(t: &Tasks, id: &str) {
     assert_eq!(t.store.conn_for_tests().execute("UPDATE agent_defs SET state = 'zz' WHERE role_id = ?1", [id]).unwrap(), 1);
+}
+
+// ----- a card of the bot (IKE-521) -----
+
+/// What a card keeps of a Việc, taken as the page takes it: from the answer of `item_detail`.
+pub(in crate::host) fn shown_of(t: &Tasks, by: &ItemDecider, id: &str) -> ItemShown {
+    let v = serde_json::to_value(t.item_detail(id, by).unwrap()).unwrap();
+    let item = &v["card"]["item"];
+    serde_json::from_value(json!({ "status": item["status"], "rev": item["rev"], "title": item["title"], "assignee": item["assignee"], "repo": item["repo"], "assigneeKind": item["assigneeTarget"]["kind"], "assigneeId": item["assigneeTarget"]["id"] })).unwrap()
+}
+
+/// The Đội `id` as a target.
+pub(in crate::host::tasks) fn team_target(id: &str) -> AssigneeRef {
+    tgt(AssigneeKind::Team, id)
+}
+
+pub(in crate::host) fn card_edit(id: &str, target: AssigneeRef, shown: ItemShown) -> ItemEdit {
+    ItemEdit { id: id.into(), assignee_target: Some(target), card: Some(EditCard { shown }), ..Default::default() }
+}
+
+fn press(r: &Rig, id: &str, target: &AssigneeRef, shown: &ItemShown) -> Result<WorkItem, ErrorBody> {
+    r.t.item_edit(&card_edit(id, target.clone(), shown.clone()), &r.desk)
+}
+
+/// Every column of the row of a Việc, as text.
+fn columns(r: &Rig, id: &str) -> std::collections::BTreeMap<String, String> {
+    let c = r.t.store.conn_for_tests();
+    let mut st = c.prepare("SELECT * FROM work_items WHERE id = ?1").unwrap();
+    let names: Vec<String> = st.column_names().iter().map(|n| n.to_string()).collect();
+    st.query_row([id], |x| names.iter().enumerate().map(|(i, n)| Ok((n.clone(), format!("{:?}", x.get_ref(i)?)))).collect()).unwrap()
+}
+
+fn cards(r: &Rig) -> i64 {
+    r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM audit_log WHERE kind = 'bot_card.approved'", [], |x| x.get(0)).unwrap()
+}
+
+fn counts(r: &Rig) -> (i64, i64) {
+    r.t.store.conn_for_tests().query_row("SELECT (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM executions)", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap()
+}
+
+/// Nothing of the Việc changed, and neither a row nor an event says a card was taken.
+fn nothing_written(r: &Rig, id: &str, before: &std::collections::BTreeMap<String, String>, edits: usize) {
+    assert_eq!((&columns(r, id), cards(r), events(r, "item.edited").len()), (before, 0, edits));
+}
+
+#[test]
+fn a_card_is_written_only_over_the_viec_as_shown_and_each_of_the_seven_fields_is_compared() {
+    let r = rig("card-shown");
+    agent(&r, "dev");
+    let (held, next) = (tgt(AssigneeKind::Team, &mk_team(&r, "One").id), tgt(AssigneeKind::Team, &mk_team(&r, "Two").id));
+    let id = viec(&r, Some(held.clone())).id;
+    let shown = shown_of(&r.t, &r.desk, &id);
+    assert_eq!((shown.status.as_str(), shown.assignee.as_deref(), shown.assignee_kind.as_deref(), shown.repo.as_deref()), ("todo", Some("One"), Some("team"), Some(r.repo.as_str())));
+    let (before, edits) = (columns(&r, &id), events(&r, "item.edited").len());
+    let others: [(&str, ItemShown); 10] = [
+        ("status", ItemShown { status: "in_progress".into(), ..shown.clone() }),
+        ("rev", ItemShown { rev: shown.rev + 1, ..shown.clone() }),
+        ("title", ItemShown { title: "Another".into(), ..shown.clone() }),
+        ("assignee", ItemShown { assignee: Some("Two".into()), ..shown.clone() }),
+        ("no assignee", ItemShown { assignee: None, ..shown.clone() }),
+        ("assigneeKind", ItemShown { assignee_kind: Some("agent".into()), ..shown.clone() }),
+        ("no assigneeKind", ItemShown { assignee_kind: None, ..shown.clone() }),
+        ("assigneeId", ItemShown { assignee_id: Some(next.id.clone()), ..shown.clone() }),
+        ("repo", ItemShown { repo: Some("/elsewhere".into()), ..shown.clone() }),
+        ("no repo", ItemShown { repo: None, ..shown.clone() }),
+    ];
+    for (what, other) in others {
+        let e = press(&r, &id, &next, &other).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Changed, "{what}");
+        nothing_written(&r, &id, &before, edits);
+    }
+    // the Việc holds the target already: the card has nothing to do
+    assert_eq!(code(press(&r, &id, &held, &shown)), ErrorCode::Changed);
+    nothing_written(&r, &id, &before, edits);
+    // a change between the check and the write
+    let (hook, weak) = (id.clone(), Arc::downgrade(&r.t));
+    r.t.items.set_after_check(Some(Arc::new(move || {
+        weak.upgrade().unwrap().store.conn_for_tests().execute("UPDATE work_items SET title = 'Late' WHERE id = ?1", [&hook]).unwrap();
+    })));
+    assert_eq!(code(press(&r, &id, &next, &shown)), ErrorCode::Changed);
+    r.t.items.set_after_check(None);
+    assert_eq!((columns(&r, &id)["assignee_id"].clone(), cards(&r)), (before["assignee_id"].clone(), 0));
+    sql(&r, "UPDATE work_items SET title = 'A Viec'");
+    // unchanged: written once
+    let got = press(&r, &id, &next, &shown).unwrap();
+    assert_eq!((got.assignee.as_deref(), target_of(&got), cards(&r), events(&r, "item.edited").len()), (Some("Two"), Some((next.kind, next.id.clone())), 1, edits + 1));
+    // and a Việc with no assignee and no repo, both shown as null
+    let bare = viec(&r, None).id;
+    sql_params(&r, "UPDATE work_items SET repo = NULL WHERE id = ?1", &[&bare]);
+    let shown = shown_of(&r.t, &r.desk, &bare);
+    assert_eq!((&shown.assignee, &shown.assignee_kind, &shown.assignee_id, &shown.repo), (&None, &None, &None, &None));
+    press(&r, &bare, &next, &shown).unwrap();
+}
+
+#[test]
+fn a_card_assigns_and_does_nothing_else() {
+    let r = rig("card-only");
+    agent(&r, "dev");
+    let next = tgt(AssigneeKind::Team, &mk_team(&r, "Two").id);
+    let id = viec(&r, None).id;
+    let card = card_edit(&id, next, shown_of(&r.t, &r.desk, &id));
+    let (before, edits) = (columns(&r, &id), events(&r, "item.edited").len());
+    for (what, bad) in [
+        ("a title", ItemEdit { title: Some("x".into()), ..card.clone() }),
+        ("a repo", ItemEdit { repo: Some(r.repo.clone()), ..card.clone() }),
+        ("a text", ItemEdit { assignee: Some("x".into()), ..card.clone() }),
+        ("a clear", ItemEdit { clear: vec!["parent".into()], ..card.clone() }),
+        ("no target", ItemEdit { assignee_target: None, ..card.clone() }),
+    ] {
+        assert_eq!(code(r.t.item_edit(&bad, &r.desk)), ErrorCode::InvalidArgs, "{what}");
+        nothing_written(&r, &id, &before, edits);
+    }
+    assert_eq!(code(r.t.item_edit(&card, &ItemDecider::raw("phone:dev1", "dev1"))), ErrorCode::Forbidden, "only an accepted Desktop");
+    let gone = ItemEdit { id: "wi-none".into(), ..card.clone() };
+    assert_eq!(code(r.t.item_edit(&gone, &r.desk)), ErrorCode::NotFound);
+    nothing_written(&r, &id, &before, edits);
+}
+
+#[test]
+fn a_card_has_one_audit_row_and_changes_the_assignee_and_nothing_else() {
+    let r = rig("card-row");
+    agent(&r, "dev");
+    let next = tgt(AssigneeKind::Team, &mk_team(&r, "Two").id);
+    let id = create(&r, Some("CANARY-text"), None).unwrap().id;
+    let shown = shown_of(&r.t, &r.desk, &id);
+    let (before, edits, had) = (columns(&r, &id), events(&r, "item.edited").len(), counts(&r));
+    // no row, no assignment: the two are one transaction
+    sql(&r, "CREATE TRIGGER no_card BEFORE INSERT ON audit_log WHEN NEW.kind = 'bot_card.approved' BEGIN SELECT RAISE(ABORT, 'no'); END");
+    assert_eq!(press(&r, &id, &next, &shown).unwrap_err().code, ErrorCode::Internal);
+    nothing_written(&r, &id, &before, edits);
+    sql(&r, "DROP TRIGGER no_card");
+    // a key store that cannot sign refuses, and nothing changes: a host started again, so no key is held from before
+    let locked = MemKeys::new();
+    locked.answer(crate::host::audit::KeyMode::Locked);
+    let again = Tasks::with_registry(Store::open(&r.d).unwrap(), r.log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), crate::host::runtime::Registry::new());
+    again.audit_source_for_tests(KeySource::Mem(locked));
+    let e = again.item_edit(&card_edit(&id, next.clone(), shown.clone()), &r.desk).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden, "{}", e.message);
+    // the refusal of the locked key store and no other
+    assert_eq!(e.message, crate::host::audit::Refusal::Locked.text());
+    nothing_written(&r, &id, &before, edits);
+    // "Dừng mọi việc tự động" does not refuse an assignment
+    r.t.automatic_stop_and_wait(&crate::host::tasks::switch::Stopper::Desktop).unwrap();
+    press(&r, &id, &next, &shown).unwrap();
+    let after = columns(&r, &id);
+    let changed: Vec<&str> = after.iter().filter(|(k, v)| before[*k] != **v).map(|(k, _)| k.as_str()).collect();
+    assert_eq!(changed.iter().filter(|c| **c != "updated_at").collect::<Vec<_>>(), [&"assignee", &"assignee_id", &"assignee_kind"]);
+    assert_eq!(counts(&r), had, "no Task and no lần chạy");
+    assert_eq!(cards(&r), 1);
+    let c = r.t.store.conn_for_tests();
+    let mut st = c.prepare("SELECT * FROM audit_log WHERE kind = 'bot_card.approved'").unwrap();
+    let n = st.column_count();
+    let row: Vec<String> = st.query_row([], |x| (0..n).map(|i| Ok(format!("{:?}", x.get_ref(i)?))).collect()).unwrap();
+    drop(st);
+    assert!(!row.join(" ").contains("CANARY"), "{row:?}");
+    let got: (String, String, String) = c.query_row("SELECT outcome, actor, decider_id FROM audit_log WHERE kind = 'bot_card.approved'", [], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap();
+    assert_eq!(got, ("assign".to_string(), crate::host::audit::actor(r.desk.by()).to_string(), r.desk.id().to_string()));
+    drop(c);
+    let list = r.t.audit_list(&crate::host_proto::audit::AuditList::default(), "desktop").unwrap();
+    let mine = serde_json::to_value(&list).unwrap().to_string();
+    assert!(mine.contains("bot_card.approved") && mine.contains(&id), "{mine}");
+}
+
+#[test]
+fn a_card_is_refused_for_a_target_the_plain_edit_refuses_and_in_the_same_words() {
+    let r = rig("card-off");
+    agent(&r, "dev");
+    agent(&r, "qa");
+    move_agent(&r, "qa", AgentState::Paused);
+    // saved and never made available, and one that was terminated
+    for id in ["draft", "ended"] {
+        r.t.role_save(&Role { id: id.into(), name: id.into(), instruction: "x".into(), ..Default::default() }).unwrap();
+        r.t.agent_def_save(&AgentDefSave { role: id.into(), version: 0, limits: limits(), notes: AgentNotes::default() }, &r.desk).unwrap();
+    }
+    move_agent(&r, "ended", AgentState::Available);
+    move_agent(&r, "ended", AgentState::Terminated);
+    // a use whose workflow is gone
+    let dept = mk_dept(&r, "Eng");
+    flow(&r, "wf-gone");
+    let used = mk_use(&r, &dept.id, "wf-gone");
+    r.t.workflow_delete("wf-gone").unwrap();
+    let team = mk_team(&r, "Gone team").id;
+    r.t.team_delete(&RecordDelete { id: team.clone(), version: 1 }, &r.desk).unwrap();
+    let id = viec(&r, None).id;
+    let shown = shown_of(&r.t, &r.desk, &id);
+    let (before, edits) = (columns(&r, &id), events(&r, "item.edited").len());
+    let refused = [("draft", tgt(AssigneeKind::Agent, "draft")), ("terminated", tgt(AssigneeKind::Agent, "ended")), ("a workflow gone", tgt(AssigneeKind::Use, &used.id))];
+    for (what, target) in refused.into_iter().chain([("paused", tgt(AssigneeKind::Agent, "qa")), ("no such agent", tgt(AssigneeKind::Agent, "nobody")), ("a Đội gone", tgt(AssigneeKind::Team, &team)), ("a use gone", tgt(AssigneeKind::Use, "wu-0123456789ab"))]) {
+        let plain = set_target(&r, &id, target.clone()).unwrap_err();
+        let card = press(&r, &id, &target, &shown).unwrap_err();
+        assert_eq!((card.code, &card.message), (plain.code, &plain.message), "{what}");
+        nothing_written(&r, &id, &before, edits);
+    }
+}
+
+/// What the page read stays comparable with the stored Việc whatever became of the target it holds, and in every status.
+#[test]
+fn what_a_card_showed_still_compares_after_the_held_target_changed_and_in_every_status() {
+    let r = rig("card-held");
+    agent(&r, "dev");
+    agent(&r, "qa");
+    let next = tgt(AssigneeKind::Agent, "qa");
+    let dept = mk_dept(&r, "Eng");
+    flow(&r, "wf-a");
+    let (one, two) = (mk_team(&r, "One"), mk_team(&r, "Two"));
+    let (first, second) = (mk_use(&r, &dept.id, "wf-a"), mk_repo_use(&r, &dept.id, "file.md"));
+    let held = [
+        ("a Role renamed", tgt(AssigneeKind::Agent, "dev")),
+        ("a Đội renamed", tgt(AssigneeKind::Team, &one.id)),
+        ("a Đội gone", tgt(AssigneeKind::Team, &two.id)),
+        ("a use gone", tgt(AssigneeKind::Use, &first.id)),
+        ("a use of a repo's file gone", tgt(AssigneeKind::Use, &second.id)),
+    ];
+    let items: Vec<WorkItem> = held.iter().map(|(_, t)| viec(&r, Some(t.clone()))).collect();
+    set_role_name(&r, "dev", "Renamed");
+    sql_params(&r, "UPDATE teams SET name = 'Renamed' WHERE id = ?1", &[&one.id]);
+    for gone in [&two.id, &first.id, &second.id] {
+        drop_unit(&r.t, gone);
+    }
+    for ((what, _), item) in held.iter().zip(&items) {
+        let shown = shown_of(&r.t, &r.desk, &item.id);
+        press(&r, &item.id, &next, &shown).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+    }
+    // every status: the word the page reads is the stored one, and an unchanged card never reads as changed
+    let id = viec(&r, None).id;
+    for status in [ItemStatus::Backlog, ItemStatus::Todo, ItemStatus::Doing, ItemStatus::Review, ItemStatus::Done, ItemStatus::Cancelled] {
+        sql_params(&r, "UPDATE work_items SET status = ?1, assignee = NULL, assignee_kind = NULL, assignee_id = NULL WHERE id = ?2", &[&status.as_str(), &id]);
+        let shown = shown_of(&r.t, &r.desk, &id);
+        assert_eq!(shown.status, status.as_str());
+        press(&r, &id, &next, &shown).unwrap_or_else(|e| panic!("{status:?}: {e:?}"));
+    }
 }

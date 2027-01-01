@@ -18,7 +18,7 @@ const TARGET_KINDS: [&str; 10] = ["item", "task", "execution", "run", "run_node"
 /// The kinds of target whose id is given.
 const TARGET_IDS: [&str; 6] = ["item", "task", "execution", "run", "gate", "plan"];
 /// The words of `outcome` besides the states of a gate.
-const OUTCOMES: [&str; 9] = ["repo_set", "repo_cleared", "repo_changed", "succeeded", "failed", "stop", "fence", "restarted", "unverified"];
+const OUTCOMES: [&str; 10] = ["assign", "repo_set", "repo_cleared", "repo_changed", "succeeded", "failed", "stop", "fence", "restarted", "unverified"];
 const CHECK_STATES: [&str; 8] = ["waiting", "running", "passed", "failed", "timeout", "stopped", "lost", "refused"];
 const STALE: [&str; 6] = ["approval", "command", "self", "run", "unmeasured", "content"];
 

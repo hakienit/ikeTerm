@@ -377,7 +377,7 @@ impl Tasks {
             let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": who.channel() }));
         }
         // after the store's lock is released: a line that fails to be logged changes nothing of the stop
-        self.places_removed(&w.removed);
+        self.places_removed(&w.removed, "stopped");
         for row in &w.checks {
             self.check_ended(row);
         }
@@ -523,7 +523,7 @@ impl Tasks {
                     self.check_ended(row);
                 }
                 // V3-4: what still waited is from before the stop and went in the re-arm's write
-                self.places_removed(&removed);
+                self.places_removed(&removed, "stopped");
                 let _ = self.log.append(None, "automatic.rearmed", json!({}));
                 // ids only: a row that does not read must not stop the kick of the others
                 for id in self.store.wfruns_open().unwrap_or_default() {

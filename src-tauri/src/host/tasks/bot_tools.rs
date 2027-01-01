@@ -3,7 +3,7 @@
 use super::transcripts::text_out;
 use super::{from_store, Tasks};
 use crate::host::redact::{self, Filter};
-use crate::host::repoid::{path_ok, repo_key};
+use crate::host::repoid::{path_ok, repo_id, repo_key};
 use crate::host::runtime::drop_cut_words;
 use crate::host::store::bot::{BotRun, BotTask};
 use crate::host_proto::*;
@@ -32,6 +32,8 @@ pub(super) struct Scope {
     /// The key of each repo, and the string the app named it by.
     repos: HashMap<String, String>,
     folders: HashMap<String, Folder>,
+    /// The repo id of each repo in scope, read on the first Đội that lists one.
+    ids: Option<HashSet<String>>,
 }
 
 impl Scope {
@@ -44,7 +46,22 @@ impl Scope {
                 keys.entry(key).or_insert_with(|| repo.clone());
             }
         }
-        Scope { repos: keys, folders: HashMap::new() }
+        Scope { repos: keys, folders: HashMap::new(), ids: None }
+    }
+
+    /// A Đội may be named when it lists no repo, or every repo it lists is open in the app. A Đội keeps repo ids, so the ids are compared,
+    /// for this one thing: whether its id and name are given, never whether a record is in scope (`repoid`). A repo with no id matches nothing.
+    fn names_team(&mut self, listed: &[String]) -> bool {
+        if listed.is_empty() {
+            return true;
+        }
+        let ids = self.ids.get_or_insert_with(|| self.repos.keys().filter_map(|key| repo_id(std::path::Path::new(key))).collect());
+        listed.iter().all(|id| ids.contains(id))
+    }
+
+    #[cfg(test)]
+    pub(super) fn ids_read(&self) -> bool {
+        self.ids.is_some()
     }
 
     /// The app's own string for a stored repo in scope.
@@ -427,7 +444,7 @@ impl Tasks {
     }
 
     pub(super) fn bot_units(&self, scope: &mut Scope) -> Result<Units, ErrorBody> {
-        let (teams, departments) = self.units_with_no_repo()?;
+        let (teams, departments) = self.unit_ids(|repos| scope.names_team(repos))?;
         let uses = self.use_ids_where(|folders| scope.names(folders))?;
         Ok(Units { teams, departments, uses })
     }

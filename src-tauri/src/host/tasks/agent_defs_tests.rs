@@ -2060,7 +2060,7 @@ fn fn_once(text: &str, name: &str) -> Result<String, String> {
 /// that check, derive or label it, and the constructors of its answer. A function that holds a word of it and is not here is a finding; so is one here that
 /// holds none (the list stays what the code is).
 const ASSIGNEE_PINS: [(&str, &[&str]); 3] = [
-    ("store/items.rs", &["assignee_now", "bot_target", "cook", "from_text", "get", "item_create", "item_edit", "item_target_check", "items_naming", "list_in", "now_of", "pair_of", "raw", "request_given", "stored_pair_in", "target_in", "text", "unread_now"]),
+    ("store/items.rs", &["assignee_now", "bot_target", "cook", "from_text", "get", "item_create", "item_edit", "item_target_check", "items_naming", "list_in", "now_of", "pair_of", "raw", "request_given", "shown_in", "stored_pair_in", "target_in", "text", "unread_now"]),
     ("tasks/items.rs", &["bot_given_to", "edit_change", "item_create", "item_edit", "label_each", "target_off", "target_shape", "write_error"]),
     ("host_proto/item.rs", &["agent", "named", "of_use", "team", "unreadable"]),
 ];
@@ -2069,7 +2069,7 @@ const ASSIGNEE_PINS: [(&str, &[&str]); 3] = [
 const ASSIGNEE_NO_START: [&str; 12] = ["wfrun_start", "execution_start", "launch(", "start_run", "start_terminal", "column_trigger(", "refuse_", "_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("];
 
 /// The functions the assignee adds, by file: each body is scanned for `ASSIGNEE_NO_START`, and a body that is not there is a finding.
-const ASSIGNEE_FNS: [(&str, &str); 15] = [
+const ASSIGNEE_FNS: [(&str, &str); 16] = [
     ("store/items.rs", "bot_target"),
     ("tasks/bot_work.rs", "bot_card"),
     ("tasks/items.rs", "bot_given_to"),
@@ -2080,6 +2080,7 @@ const ASSIGNEE_FNS: [(&str, &str); 15] = [
     ("store/items.rs", "item_create"),
     ("store/items.rs", "item_edit"),
     ("store/items.rs", "item_target_check"),
+    ("store/items.rs", "shown_in"),
     ("store/teams.rs", "team_name_in"),
     ("store/workflow_uses.rs", "use_label_in"),
     ("store.rs", "role_name_in"),
@@ -2104,12 +2105,13 @@ const ASSIGNEE_GATE_FNS: [(&str, &str); 11] = [
 
 /// How often each file calls each function that reads or builds the typed value (20.7 scan 4); the constructors of the answer are called by the store of the
 /// Việc only, so a call from the engine, whatever it is named, is a finding.
-const ASSIGNEE_CALLERS: [(&str, &[(&str, usize)]); 14] = [
+const ASSIGNEE_CALLERS: [(&str, &[(&str, usize)]); 15] = [
     ("bot_target", &[("tasks/bot_more.rs", 1)]),
     ("bot_given_to", &[("tasks/bot_work.rs", 1)]),
     ("items_naming", &[("store/teams.rs", 2), ("store/workflow_uses.rs", 2)]),
     ("team_name_in", &[("store/items.rs", 2)]),
     ("use_label_in", &[("store/items.rs", 2)]),
+    ("shown_in", &[("store/items.rs", 1)]),
     ("assignee_now", &[("tasks/items.rs", 1)]),
     ("role_name_in", &[("store/items.rs", 1)]),
     ("item_target_check", &[("tasks/items.rs", 2)]),
@@ -2140,6 +2142,8 @@ fn assignee_scan_findings(prod: &[(String, String)]) -> Vec<String> {
             if (kind_col, id_col) != (1, 1) {
                 out.push(format!("store.rs names the columns of the typed assignee {kind_col} and {id_col} times, not in the two lines of the step"));
             }
+        } else if path == "host_proto/item.rs" && (kind_col, id_col) == (1, 1) {
+            // the two fields of `ItemShown`, what a card of the bot showed: compared in the store, read nowhere else
         } else if (kind_col + id_col > 0) && path != "store/items.rs" {
             out.push(format!("{path} names a column of the typed assignee"));
         }
@@ -2383,4 +2387,17 @@ fn the_assignee_scan_catches_a_fake_offending_line_of_each_kind() {
     assert_eq!(through(format!("#[cfg(test)]\nmod x;\n{offending}")).len(), 1, "a one-line declaration does not hide the rest of the file");
     assert_eq!(through(format!("#[cfg(test)]\nmod t {{\n    {offending}\n}}\nfn kept() {{}}")).len(), 0, "an inline test module is cut");
     assert_eq!(through(format!("#[cfg(test)]\nmod t {{\n    let r = r#\"\n}}\n    \"#;\n    {offending}\n}}\n{offending}")).len(), 1, "a `}}` at the start of a line inside the module does not close it, and the code after it is read");
+}
+
+/// IKE-521: `changed` is answered only to an edit with a card of the bot, which an older Desktop never sends: it could not read the code.
+/// The code is made in one place, and the one write that leads there is the compare of a card.
+#[test]
+fn the_code_changed_is_made_only_for_an_edit_with_a_card() {
+    let files = host_files();
+    let made: Vec<(String, usize)> = production(&files).iter().map(|(p, t)| (p.clone(), t.matches("ErrorCode::Changed").count())).filter(|(_, n)| *n > 0).collect();
+    assert_eq!(made, [("tasks/items.rs".to_string(), 1)]);
+    let store = without_test_module(&files.iter().find(|(p, _)| p == "store/items.rs").unwrap().1);
+    let write = fn_once(&store, "item_edit").unwrap();
+    assert_eq!((store.matches("StatusWrite::Changed, vec").count(), write.matches("if let Some(shown) = shown {").count()), (1, 1));
+    assert!(write.find("if let Some(shown) = shown {").unwrap() < write.find("StatusWrite::Changed, vec").unwrap());
 }

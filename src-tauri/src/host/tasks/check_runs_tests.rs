@@ -3666,7 +3666,7 @@ fn a_repo_given_to_the_viec_while_the_close_measures_refuses_it() {
         let r = rig.upgrade().unwrap();
         // the edit looks at the same hook
         r.t.items.set_after_check(None);
-        let edit = ItemEdit { id: at.clone(), title: None, item_type: None, description: None, criteria: None, parent: None, priority: None, labels: None, assignee: None, source: None, repo: Some(r.repo.clone()), clear: vec![], assignee_target: None };
+        let edit = ItemEdit { id: at.clone(), title: None, item_type: None, description: None, criteria: None, parent: None, priority: None, labels: None, assignee: None, source: None, repo: Some(r.repo.clone()), clear: vec![], assignee_target: None, card: None };
         r.t.item_edit(&edit, &r.desk).unwrap();
     })));
     assert_eq!(refused(&r, &item, None), (ErrorCode::Exists, "Việc đã đổi; hãy xem lại".to_string()));

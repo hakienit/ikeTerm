@@ -95,6 +95,16 @@ pub(super) fn remove_all_stopped(c: &Connection) -> Result<Vec<Removed>, String>
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
+/// Removes every waiting request of a Task of the Việc `item`, with `assignee`, in the caller's transaction: the card that assigns the
+/// Việc. A request made for an earlier assignee must not start when that one is given the Việc again.
+pub(super) fn remove_of_item(c: &Connection, item: &str) -> Result<Vec<Removed>, String> {
+    let mut st = c
+        .prepare("UPDATE run_requests SET removed_at = ?1, reason = 'assignee', settings = NULL WHERE removed_at IS NULL AND task_id IN (SELECT id FROM tasks WHERE work_item_id = ?2) RETURNING id, task_id")
+        .map_err(db_err)?;
+    let rows = st.query_map([now_iso().as_str(), item], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
 fn purge(c: &Connection) -> Result<(), String> {
     let old = crate::host::time::iso(std::time::SystemTime::now() - REQUEST_AGE);
     c.execute("DELETE FROM run_requests WHERE removed_at < ?1", [old]).map_err(db_err)?;

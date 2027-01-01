@@ -249,6 +249,11 @@ proposal itself is shown separately. A `[Proposed ...]` line in the conversation
 not propose again what waits or was approved. Nothing starts until the user approves the proposal in the app: never say that you made, \
 started or ran anything.";
 
+/// What the prompt adds for a host that takes a card of the bot (IKE-521). No line break and no quote: it is on the command line.
+const BOT_ASSIGN: &str = "To change who a Việc is given to, propose an `assign`: item is the Việc's id, to is the kind and id of a target that \
+`assignee.options` gave with canAssign true, reason is one sentence. It changes the assignee only and starts nothing. \
+Never say that you assigned it: the card waits for the owner's press.";
+
 /// The host's tools the model may ask the app to read, each with the line that tells it what the tool gives. The app offers those
 /// the host lists. No line break in a text: the command line of an npm `claude.cmd` goes through `cmd.exe`.
 pub(crate) const BOT_TOOLS: [(&str, &str); 13] = [
@@ -267,13 +272,26 @@ pub(crate) const BOT_TOOLS: [(&str, &str); 13] = [
     ("queue.get", "{}: the starts that wait for a place, those taken off the line and why, and whether automatic work is stopped"),
 ];
 
-/// The schema of one answer: with `tools`, it may ask for reads of them.
-fn bot_schema(tools: &[&str]) -> String {
+/// The schema of one answer: with `tools`, it may ask for reads of them; with `cards`, it may propose an `assign`.
+fn bot_schema(tools: &[&str], cards: bool) -> String {
     let Ok(mut schema) = serde_json::from_str::<serde_json::Value>(BOT_SCHEMA) else { return BOT_SCHEMA.into() };
-    if tools.is_empty() {
+    if tools.is_empty() && !cards {
         return BOT_SCHEMA.into();
     }
     let text = serde_json::json!({ "type": "string" });
+    if cards {
+        // an `assign` has no `cwd`: a `task` or a `run` without one is refused by the page
+        let action = &mut schema["properties"]["actions"]["items"];
+        action["required"] = serde_json::json!(["type"]);
+        let keys = &mut action["properties"];
+        keys["type"] = serde_json::json!({ "enum": ["task", "run", "assign"] });
+        keys["item"] = text.clone();
+        keys["reason"] = text.clone();
+        keys["to"] = serde_json::json!({ "type": "object", "properties": { "kind": { "enum": ["agent", "team", "use"] }, "id": text }, "required": ["kind", "id"] });
+    }
+    if tools.is_empty() {
+        return schema.to_string();
+    }
     let args = serde_json::json!({ "type": "object", "additionalProperties": false,
         "properties": { "id": text, "status": text, "state": text, "item": text, "repo": text, "after": text, "limit": { "type": "integer" } } });
     schema["properties"]["reads"] = serde_json::json!({ "type": "array", "maxItems": 10,
@@ -281,14 +299,15 @@ fn bot_schema(tools: &[&str]) -> String {
     schema.to_string()
 }
 
-/// The system prompt of one turn: with `tools`, how to ask for them.
-fn bot_system(tools: &[&str]) -> String {
+/// The system prompt of one turn: with `cards`, what an `assign` is; with `tools`, how to ask for them.
+fn bot_system(tools: &[&str], cards: bool) -> String {
+    let system = if cards { format!("{BOT_SYSTEM} {BOT_ASSIGN}") } else { BOT_SYSTEM.into() };
     if tools.is_empty() {
-        return BOT_SYSTEM.into();
+        return system;
     }
     let lines: String = BOT_TOOLS.iter().filter(|(name, _)| tools.contains(name)).map(|(name, gives)| format!(" {name} {gives}.")).collect();
     format!(
-        "{BOT_SYSTEM} When the input does not hold what the question needs, you may first ask for more: put {{tool, args}} objects in `reads` and leave `reply` \
+        "{system} When the input does not hold what the question needs, you may first ask for more: put {{tool, args}} objects in `reads` and leave `reply` \
 and `actions` empty; their answers come back in the input's `reads`. An id is one the input gave you, and `after` is the `next` of an answer of the same tool \
 with the same arguments. The outcome `not_found` means it is not there or not shown to you, `limit` that no more can be read for this message, `invalid` that \
 the arguments were wrong. Ask only for what the question needs: there are few turns, and 10 reads in all. The tools:{lines}"
@@ -297,9 +316,9 @@ the arguments were wrong. Ask only for what the question needs: there are few tu
 
 /// `claude -p` for the bot: no tools, no MCP, no session file, the answer to the schema. The user's own settings are read, as for every run
 /// of the host (`--setting-sources user`): their login and route are there. Its folder is its own, so no project's settings are.
-pub(crate) fn bot_command(model: &str, drop_api_key: bool, dir: &std::path::Path, repos: &[String], tools: &[&str]) -> Result<Command, String> {
+pub(crate) fn bot_command(model: &str, drop_api_key: bool, dir: &std::path::Path, repos: &[String], tools: &[&str], cards: bool) -> Result<Command, String> {
     // the read tools on the repos the app has open (IKE-258): Read, Grep, Glob, inside those folders only; no folder, no tools
-    let (schema, system) = (bot_schema(tools), bot_system(tools));
+    let (schema, system) = (bot_schema(tools, cards), bot_system(tools, cards));
     let base = ["--model", model, "-p", "--output-format", "json", "--json-schema", &schema, "--tools", "", "--strict-mcp-config", "--setting-sources", "user", "--no-session-persistence", "--system-prompt", &system];
     let (args, cwd) = crate::host::botread::with_read_tools(&base, repos);
     let folder = cwd.as_deref().unwrap_or(dir);
@@ -450,6 +469,22 @@ fn failure_message(stderr: &str, stdout: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
+    /// IKE-521: a host that takes no card of the bot gets the schema and the prompt it got, and `assign` comes with the flag alone,
+    /// also on a turn that may read nothing.
+    #[test]
+    fn an_assign_is_in_the_schema_and_the_prompt_only_for_a_host_that_takes_cards() {
+        assert_eq!((bot_schema(&[], false), bot_system(&[], false)), (BOT_SCHEMA.to_string(), BOT_SYSTEM.to_string()));
+        for text in [bot_schema(&["item.get"], false), bot_system(&["item.get"], false)] {
+            assert!(!text.contains("assign"), "{text}");
+        }
+        // a turn that may read has the proposals of the constant, `required` too
+        let actions = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap()["properties"]["actions"].clone();
+        assert_eq!(actions(&bot_schema(&["item.get"], false)), actions(BOT_SCHEMA));
+        let schema: serde_json::Value = serde_json::from_str(&bot_schema(&[], true)).unwrap();
+        assert!(schema["properties"].get("reads").is_none() && schema["properties"]["actions"]["items"]["properties"]["to"].is_object(), "{schema}");
+        assert_eq!(bot_system(&[], true), format!("{BOT_SYSTEM} {BOT_ASSIGN}"));
+    }
+
     #[test]
     fn the_command_of_a_turn_with_every_tool_has_no_line_break_and_fits_the_command_line_of_windows() {
         let tools: Vec<&str> = BOT_TOOLS.iter().map(|(name, _)| *name).collect();
@@ -458,7 +493,7 @@ pub(crate) mod tests {
         let repos: Vec<String> = (0..10).map(|n| root.join(format!("a-repo-of-a-usual-name-{n}")).to_string_lossy().into_owned()).collect();
         repos.iter().for_each(|r| std::fs::create_dir_all(r).unwrap());
         with_a_claude("botline", "/usr/bin", |bin| {
-            let command = bot_command("claude-haiku-5-5", true, bin, &repos, &tools).unwrap();
+            let command = bot_command("claude-haiku-5-5", true, bin, &repos, &tools, true).unwrap();
             let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
             assert!(args.iter().all(|a| !a.contains('\n') && !a.contains('\r')), "{args:?}");
             // each argument in quotes, each quote in it escaped, one space between
@@ -468,10 +503,14 @@ pub(crate) mod tests {
             let schema: serde_json::Value = serde_json::from_str(&after("--json-schema")).unwrap();
             assert_eq!(schema["properties"]["reads"]["items"]["properties"]["tool"]["enum"], serde_json::json!(tools));
             assert_eq!(schema["required"], serde_json::json!(["reply", "actions"]));
+            let action = &schema["properties"]["actions"]["items"];
+            assert_eq!((&action["required"], &action["properties"]["type"]["enum"]), (&serde_json::json!(["type"]), &serde_json::json!(["task", "run", "assign"])));
+            assert_eq!(action["properties"]["to"]["properties"]["kind"]["enum"], serde_json::json!(["agent", "team", "use"]));
             let system = after("--system-prompt");
             assert!(tools.iter().all(|t| system.contains(&format!(" {t} {{"))), "{system}");
+            assert!(system.contains(BOT_ASSIGN) && !BOT_ASSIGN.contains('"'), "{system}");
             // a turn that may not ask has neither
-            let command = bot_command("claude-haiku-5-5", true, bin, &repos, &[]).unwrap();
+            let command = bot_command("claude-haiku-5-5", true, bin, &repos, &[], false).unwrap();
             let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
             assert!(args.iter().any(|a| a == BOT_SCHEMA) && args.iter().any(|a| a == BOT_SYSTEM));
         });
@@ -513,7 +552,7 @@ pub(crate) mod tests {
             let asked = claude_command(None, "q", true, repo.to_str()).unwrap();
             assert_eq!(asked.get_program(), bin.join("claude"));
             assert_eq!(path(asked), kept);
-            assert_eq!(path(bot_command("claude-haiku-5-5", true, &repo, &[], &[]).unwrap()), kept);
+            assert_eq!(path(bot_command("claude-haiku-5-5", true, &repo, &[], &[], false).unwrap()), kept);
         });
         // with no folder the relative entries still go, as for the commands that are no question
         with_a_claude("askplain", ".:tools:/usr/bin", |bin| {
@@ -545,7 +584,7 @@ pub(crate) mod tests {
     #[test]
     fn the_bot_runs_with_no_tools_no_settings_no_session_and_answers_to_its_schema() {
         with_a_claude("botbin", "/usr/bin", |_| {
-            let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[], &[]).unwrap();
+            let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[], &[], false).unwrap();
             let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
             let after = |f: &str| a[a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f}")) + 1].clone();
             assert_eq!((after("--tools"), after("--setting-sources"), after("--model")), (String::new(), "user".into(), "claude-haiku-5-5".into()));
@@ -560,7 +599,7 @@ pub(crate) mod tests {
             // beside the stand-in's folder, never above it
             let repo = std::env::temp_dir().join(format!("iketerm-botrepo-{}", std::process::id()));
             std::fs::create_dir_all(&repo).unwrap();
-            let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[repo.to_string_lossy().into()], &[]).unwrap();
+            let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"), &[repo.to_string_lossy().into()], &[], false).unwrap();
             let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
             assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "Read,Grep,Glob");
             assert!(a.iter().any(|x| x == "dontAsk") && !a.iter().any(|x| x == "Bash"));
@@ -580,7 +619,7 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join("iketerm-bot-real");
         std::fs::create_dir_all(&dir).unwrap();
         let input = r#"{"overview":{"origin":"host","tool":"overview","outcome":"ok","cut":false,"hidden":false,"untrusted":{"repos":["/r/app"],"workflows":[{"id":"wf-ship","name":"Ship"}],"runs":[],"tasks":[],"gates":[]}},"conversation":[],"message":"tạo task sửa test chập chờn trong /r/app","reads":[]}"#;
-        let out = run_job(&jobs(), "real", bot_command("claude-haiku-5-5", true, &dir, &[], &[]).unwrap(), input.into(), Duration::from_secs(120)).unwrap();
+        let out = run_job(&jobs(), "real", bot_command("claude-haiku-5-5", true, &dir, &[], &[], false).unwrap(), input.into(), Duration::from_secs(120)).unwrap();
         let v = bot_answer(&out).unwrap();
         eprintln!("the bot said: {}", v["reply"]);
         assert!(v["reply"].is_string());

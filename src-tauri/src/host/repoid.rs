@@ -1,6 +1,9 @@
 //! The id of a repository (V0-3, IKE-280): the same for every worktree of one repo. Since V1-1 (IKE-305) it is answered on a Việc, computed
 //! on each read and never stored; it is not a field of `Task`, not in `hello`, and not in an event. It is a label: no right comes from it.
 //!
+//! One exception, and one only: the bot's read names a Đội, which keeps repo ids, when each of them is the id of a repo open in the app
+//! (IKE-520). It decides whether the Đội's id and name are given, and nothing else.
+//!
 //! The id is the SHA-256 digest of the normalised `origin` URL; with no `origin` it is the digest of the path of the common git folder
 //! (the main worktree's `.git`). It is computed each time and never stored. It reads the repo's `config` file as text and runs no git
 //! and no program, so a hostile config (`core.fsmonitor`, an include whose path is a pipe) cannot make the read run or wait.
@@ -18,7 +21,8 @@ const CONFIG_CAP: u64 = 64 * 1024;
 /// whose `.git` cannot be read as a plain file or folder.
 ///
 /// It is an identifier of owner-written, copy-able text, not a proof of anything: the scheme, port, user and `.git` are dropped, and any
-/// repo can set its `origin` to another's URL and so claim the same id. No consumer may grant a right or a scope on it.
+/// repo can set its `origin` to another's URL and so claim the same id. No consumer may grant a right or a scope on it (the one exception
+/// is in the module's header).
 pub fn repo_id(folder: &Path) -> Option<String> {
     // canonical first: the search for `.git` walks the names of `folder.ancestors()`, so a link to a subfolder would miss the repo
     let folder = canonical_local(folder)?;

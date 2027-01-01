@@ -384,6 +384,7 @@ impl Server {
                         caps.push(CAP_WORKFLOW_CHECKS.to_string());
                     }
                     caps.push(CAP_BOT_READ.to_string());
+                    caps.push(CAP_BOT_CARDS.to_string());
                     // a retry policy is taken only where the end of what a run started can be confirmed (V5-7)
                     if self.tasks.as_ref().is_ok_and(|t| t.retries_offered()) {
                         caps.push(CAP_RETRIES.to_string());

@@ -529,6 +529,11 @@ impl Tasks {
     pub fn item_edit(&self, a: &ItemEdit, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
         self.item_check(by, false)?;
         id_ok(&a.id)?;
+        // a card of the bot assigns and does nothing else
+        if a.card.is_some() && (a.assignee_target.is_none() || *a != ItemEdit { id: a.id.clone(), assignee_target: a.assignee_target.clone(), card: a.card.clone(), ..Default::default() }) {
+            return Err(invalid("thẻ của bot chỉ giao Việc cho một mục, không đổi gì khác", "a card of the bot only assigns the Việc to a target and changes nothing else"));
+        }
+        let shown = a.card.as_ref().map(|c| &c.shown);
         let (ch, fields) = Self::edit_change(a)?;
         // a target the Việc holds already is not checked again (AC160); the store checks a new one again in its transaction
         if let Some(t) = &ch.target
@@ -538,9 +543,19 @@ impl Tasks {
         }
         #[cfg(test)]
         self.items.run_after_check();
-        // only an edit that sets or clears the repo is a decision (A change of where a start may work), so only it needs the key
-        let s = if ch.repo.is_some() { Some(self.audit_signer(Class::Refused)?) } else { None };
-        let item = self.under_start_lock(by, false, || self.store.item_edit(&a.id, &ch, by.by(), by.id(), s.as_ref()).map_err(write_error)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))))?;
+        // an edit that sets or clears the repo is a decision (a change of where a start may work), and so is a card of the bot: they need the key
+        let s = if ch.repo.is_some() || shown.is_some() { Some(self.audit_signer(Class::Refused)?) } else { None };
+        let written = self.under_start_lock(by, false, || {
+            let (written, removed) = self.store.item_edit(&a.id, &ch, by.by(), by.id(), s.as_ref(), shown).map_err(write_error)?;
+            // the starts that waited are gone: their entries and their lines, before another start can be asked
+            self.places_removed(&removed, "assignee");
+            Ok(written)
+        })?;
+        let item = match written {
+            StatusWrite::Written(item) => *item,
+            StatusWrite::Changed => return Err(err(ErrorCode::Changed, tr("Việc đã đổi từ lúc bot đọc", "the Việc has changed since the bot read it"))),
+            StatusWrite::Missing => return Err(err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))),
+        };
         if let Some(s) = &s {
             self.audit_flush(s);
         }

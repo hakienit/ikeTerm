@@ -1727,3 +1727,49 @@ fn the_end_of_a_run_leaves_no_task_of_it_open_and_no_place_waited_for() {
         assert_eq!(r.started(), 1, "{name}: what waited never started");
     }
 }
+
+/// IKE-521: a card of the bot that assigns the Việc removes the waiting starts of its Tasks in its own write, so one asked for an
+/// earlier assignee does not start when the Việc is given that assignee again. An edit without a card leaves the line as it is.
+#[test]
+fn a_card_removes_the_waiting_starts_of_the_viec_and_they_do_not_come_back() {
+    use super::items::assignee_tests::{card_edit, shown_of};
+    let r = rig("card");
+    let desk = super::items::test_desktop(&r.d);
+    use super::items::assignee_tests::{made_agent, made_team, team_target};
+    made_agent(&r.t, &desk, "dev");
+    let (x, y) = (team_target(&made_team(&r.t, &desk, "X", &[])), team_target(&made_team(&r.t, &desk, "Y", &[])));
+    std::fs::create_dir_all(r.d.join("repo").join(".git")).unwrap();
+    std::fs::write(r.d.join("repo").join(".git").join("config"), "").unwrap();
+    let repo = crate::host::repoid::main_worktree(&r.d.join("repo")).unwrap();
+    let new: ItemCreate = serde_json::from_value(serde_json::json!({ "title": "A Viec", "type": "task", "status": "todo", "repo": repo, "assigneeTarget": x })).unwrap();
+    let item = r.t.item_create(&new, &desk).unwrap().id;
+    r.limit(Some(1));
+    let busy = r.own();
+    let linked = r.task("waits");
+    r.t.item_link(&ItemLink { item: item.clone(), task: linked.id.clone() }, &desk).unwrap();
+    let free = r.task("of no Viec");
+    let ask = |task: &str| r.t.start_or_wait(&ExecutionStart { task: task.into(), runtime: Some("fake".into()), can_wait: true, ..Default::default() }, Some(&desk));
+    assert!(matches!(ask(&linked.id), Ok(Started::Waits { .. })));
+    assert!(matches!(ask(&free.id), Ok(Started::Waits { .. })));
+    let waiting = || r.t.store.requests_waiting().unwrap().into_iter().map(|w| w.task).collect::<Vec<_>>();
+    assert_eq!(waiting(), [linked.id.clone(), free.id.clone()]);
+    // an edit without a card takes nothing out of the line
+    r.t.item_edit(&ItemEdit { id: item.clone(), title: Some("Renamed".into()), ..Default::default() }, &desk).unwrap();
+    assert_eq!(waiting().len(), 2);
+    let press = |target: &AssigneeRef| r.t.item_edit(&card_edit(&item, target.clone(), shown_of(&r.t, &desk, &item)), &desk);
+    // a card that is not written removes nothing
+    r.t.store.conn_for_tests().execute_batch("CREATE TRIGGER no_card BEFORE INSERT ON audit_log WHEN NEW.kind = 'bot_card.approved' BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+    press(&y).unwrap_err();
+    r.t.store.conn_for_tests().execute_batch("DROP TRIGGER no_card").unwrap();
+    assert_eq!((waiting().len(), r.line().len()), (2, 2));
+    press(&y).unwrap();
+    assert_eq!((waiting(), r.line().len()), (vec![free.id.clone()], 1));
+    let said: Vec<(String, String)> = r.log.tail(0, 5000).into_iter().filter(|e| e["type"] == "place.removed").map(|e| (e["data"]["task"].as_str().unwrap().into(), e["data"]["reason"].as_str().unwrap().into())).collect();
+    assert_eq!(said, [(linked.id.clone(), "assignee".to_string())]);
+    press(&x).unwrap();
+    r.end(&busy.id);
+    // the place goes to the start that still waits, and none is made for the Task of the Việc
+    r.nth(1);
+    r.quiet();
+    assert_eq!((r.started(), r.t.get(&linked.id).unwrap().executions.len(), r.t.get(&free.id).unwrap().executions.len()), (2, 0, 1));
+}
