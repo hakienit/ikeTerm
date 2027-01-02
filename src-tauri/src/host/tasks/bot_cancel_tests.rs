@@ -147,12 +147,8 @@ impl Rig {
     /// Nothing of the host is still at work: every told run has ended and no pass over the line or a run is asked for.
     fn quiet(&self) {
         wait_for("every told run to end", || self.held.deaf.load(Ordering::SeqCst) || self.told().iter().all(|e| self.t.execution(e).unwrap().ended_at.is_some()));
-        wait_for("the passes to end", || {
-            drop(self.t.sched.lock().unwrap());
-            self.t.places.pending.load(Ordering::SeqCst) == 0
-        });
-        std::thread::sleep(Duration::from_millis(100));
-        drop(self.t.sched.lock().unwrap());
+        // a thread of the host holds its own `Arc` while it works, from the moment it is spawned: a pass, the line, what follows a run's end
+        wait_for("the host's threads to end", || Arc::strong_count(&self.t) == 1);
     }
     /// `quiet`, and for a scene that stops a step also the end of its run, which comes after the step's on a thread of the host's.
     fn settled(&self, scene: &str) {
@@ -188,6 +184,7 @@ impl Rig {
         let before = self.started();
         self.t.decide_plan(&PlanDecide { id: id.clone(), approve: true, runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
         wait_for("the step to start", || !self.texts("SELECT key FROM plan_steps WHERE state = 'running'").is_empty() && self.started() > before);
+        self.quiet();
         id
     }
     fn flow(&self, arrangement: Arrangement, steps: &[&str], retry: Option<(u32, u32)>) {
@@ -209,6 +206,7 @@ impl Rig {
         wait_for("the step to start", || !self.texts("SELECT step FROM wf_run_steps WHERE state = 'running'").is_empty() && self.started() > before);
         let execution = self.held.started.lock().unwrap()[before].0.clone();
         let task = self.t.execution(&execution).unwrap().task_id;
+        self.quiet();
         (run, task)
     }
 
