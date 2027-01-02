@@ -212,8 +212,8 @@ Each criterion has one check. `manual` means the QA round (V6-5).
 
 ### V6-4: `plan`
 
-- **AC45.** Approving `plan` starts the planner as the Desktop's Plan button does and leaves the Plan `proposed`; no step Task is made until the owner decides the Plan. Check: a Rust test that counts Task rows and the Plan's state.
-- **AC46.** (V6-D5) A `plan` card names a Task that exists; for a Việc with no Lượt giao the bot says so and offers the old `task` card first. At the click the card is refused when the Task runs, is cancelled, or already has a Plan that waits or runs. The card shows the Task's origin and, on request, its prompt, and says when the kill switch is on or the host cannot fence; the click is refused or allowed exactly as a hand start of a Plan is. Check: a Rust test, a table of the Task's state and of the kill switch and the fence; Playwright for the card's words.
+- **AC45.** Approving `plan` starts the planner as the Desktop's Plan button does and leaves the Plan `proposed`; no step Task is made until the owner decides the Plan. After the click the card follows the planner by itself to the waiting Plan or to the failure, and opens the Task (V6-D12). Check: a Rust test that counts Task rows and the Plan's state.
+- **AC46.** (V6-D5) A `plan` card names a Task that exists; for a Việc with no Lượt giao the bot says so and offers the old `task` card first. At the click the card is refused when the Task runs, is cancelled, or already has a Plan that waits or runs. The card shows the Task's origin and, on request, its prompt, and says when the kill switch is on or the host cannot fence; the click is refused or allowed exactly as a hand start of a Plan is. The card states the limits of the planner before the click, and the click starts it with the same settings as the button (V6-D13). Check: a Rust test, a table of the Task's state and of the kill switch and the fence; Playwright for the card's words.
 - **AC47.** What the click made (a Plan) carries the origin the row of AC40 names and the Desktop as decider. Check: a Rust test.
 
 ### V6-5: the QA round
@@ -253,8 +253,10 @@ Each criterion has one check. `manual` means the QA round (V6-5).
 | V6-D9 | V6-2 also names a Đội that is limited to repos, when every one of them is open in the app (IKE-520). A Đội with any other repo stays left out, with "một số mục không hiện" and no count | section 5, AC12, AC42 |
 | V6-D10 | A `cancel` card whose target has changed state since the card was made (it waited, now it runs) cancels nothing at the click and says "Đã cũ. Hỏi bot lại." Not taken: cancel it anyway | section 6, AC36, AC43 |
 | V6-D11 | After an approved `cancel` the card shows the result and a button that opens the Việc or the run, and no undo. Not taken: the result alone | section 6, AC43 |
+| V6-D12 | After an approved `plan` the card follows the planner by itself: it says that the Plan is being made, then that it waits for the owner, or why it failed, and it has a button that opens the Task. It never decides the Plan. Not taken: only a line that the planner started | section 6, AC45 |
+| V6-D13 | The planner of a `plan` card runs as the existing button starts it: the machine's default model, 10 turns, 10 minutes. The card states the limits before the click. Not taken: a choice of model on the card | section 6, AC46 |
 
-**Open questions for the PM:** none. V6-D7 to V6-D9 were answered on 2027-01-01, at the gate of V6-2. The point that came up while the facts were checked (an `assign` with an unusable key store) was answered on 2026-12-31 (V6-D6). The second item of section 13 is for the design. V6-D10 and V6-D11 were answered on 2027-01-02, at the gate of V6-3.
+**Open questions for the PM:** none. V6-D7 to V6-D9 were answered on 2027-01-01, at the gate of V6-2. The point that came up while the facts were checked (an `assign` with an unusable key store) was answered on 2026-12-31 (V6-D6). The second item of section 13 is for the design. V6-D10 and V6-D11 were answered on 2027-01-02, at the gate of V6-3. V6-D12 and V6-D13 were answered on 2027-01-02, at the gate of V6-4.
 
 ## 13. Not established
 
