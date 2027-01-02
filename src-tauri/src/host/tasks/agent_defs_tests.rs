@@ -2394,9 +2394,11 @@ fn the_assignee_scan_catches_a_fake_offending_line_of_each_kind() {
 #[test]
 fn the_code_changed_is_made_only_for_an_edit_with_a_card() {
     let files = host_files();
-    let made: Vec<(String, usize)> = production(&files).iter().map(|(p, t)| (p.clone(), t.matches("ErrorCode::Changed").count())).filter(|(_, n)| *n > 0).collect();
+    let mut made: Vec<(String, usize)> = production(&files).iter().map(|(p, t)| (p.clone(), t.matches("ErrorCode::Changed").count())).filter(|(_, n)| *n > 0).collect();
+    // a folder lists its files in an order of the system's own
+    made.sort();
     // and `bot.cancel`, for what a card showed as live (IKE-524)
-    assert_eq!(made, [("tasks/items.rs".to_string(), 1), ("tasks/bot_cancel.rs".to_string(), 1)]);
+    assert_eq!(made, [("tasks/bot_cancel.rs".to_string(), 1), ("tasks/items.rs".to_string(), 1)]);
     let store = without_test_module(&files.iter().find(|(p, _)| p == "store/items.rs").unwrap().1);
     let write = fn_once(&store, "item_edit").unwrap();
     assert_eq!((store.matches("StatusWrite::Changed, vec").count(), write.matches("if let Some(shown) = shown {").count()), (1, 1));
