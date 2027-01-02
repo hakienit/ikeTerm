@@ -575,6 +575,7 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 19 (AC153 đến AC186) và 20. 
 - Không xóa được một Đội hoặc một cách dùng khi còn Việc giao cho nó, bất kể trạng thái của Việc.
 - Không thêm loại sự kiện; `item.edited` chỉ nêu tên trường; đổi người nhận bằng tay không ghi dòng kiểm toán.
 - `item.edit` nhận thêm khóa tùy chọn `card` dưới năng lực `bot.cards` (V6-2, FR-P9): bảy trường của Việc như thẻ đang hiện. Host so trong giao dịch ghi, khác thì trả `changed`; khớp thì đổi người nhận, bỏ các Lượt giao đang chờ chỗ của Việc và ghi dòng kiểm toán `bot_card.approved`. Không có bước kho mới.
+- `bot.cancel` dưới năng lực `bot.cancel` (V6-3, FR-P9): nhận loại (`task`, `execution`, `place`, `plan`, `run`), id và thứ thẻ đang hiện là còn chạy hoặc đang chờ (`shown`). Chỉ Desktop đã chứng minh khóa gửi được. Host so, dừng và ghi dòng kiểm toán `bot_card.approved` (kết cục `cancel`) trong một giao dịch: không còn gì để dừng thì trả `ended`, thứ khác đang chạy thì trả `changed` và không dừng gì, lỗi trước khi ghi thì trả `not_stopped`. Là lệnh dừng nên "Dừng việc tự chạy" và kho khóa không dùng được đều không chặn. `task.get` trả thêm `item` (id của Việc) cho Desktop đã chứng minh khóa. Không có bước kho mới.
 - Lớp chuyển tiếp Tauri (`host_item_create`, `host_item_edit`): trả `host_too_old` mà không gửi khung khi yêu cầu có `assigneeTarget` mà host không có năng lực `item_assignee`.
 
 ### FR-H18. Ngôn ngữ của host (IKE-368)

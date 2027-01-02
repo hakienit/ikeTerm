@@ -14,6 +14,10 @@
 //!
 //! Lock order: `sched` is taken before `starting`, always.
 use super::*;
+use super::bot_cancel::{nothing_stopped, PlanEnd};
+use super::items::ItemDecider;
+use crate::host::store::bot_cancel::{Card, PlanStop};
+use crate::lang::tr;
 use crate::host::audit::Class;
 use std::collections::BTreeMap;
 
@@ -178,40 +182,75 @@ impl Tasks {
     /// Stops a Plan (the Desktop's command on the wire, `roles.rs`): its steps that have not started will not, and the runs that are going are
     /// cancelled. A Plan that has ended stays as it ended.
     pub fn cancel_plan_by(&self, id: &str, by: &str) -> Result<Plan, ErrorBody> {
+        match self.plan_end(id, by, None)? {
+            PlanEnd::Done(Some(plan)) => Ok(*plan),
+            PlanEnd::Ended(state) => Err(err(ErrorCode::Exists, format!("plan {id} has ended already ({})", state.as_str()))),
+            // neither comes without a card
+            PlanEnd::Done(None) | PlanEnd::Changed => self.plan_get(id),
+        }
+    }
+
+    /// The one end of a Plan by a cancel, of the owner's command and of a card of the bot (`card`: what it showed, and who pressed). With
+    /// a card the Plan is cancelled only as shown, a step that could not be stopped is an error with their number, and once the cancel is
+    /// written nothing else fails it.
+    pub(super) fn plan_end(&self, id: &str, by: &str, card: Option<(&str, &ItemDecider)>) -> Result<PlanEnd, ErrorBody> {
         // a stop is written even with the key unusable (unchained); the key is asked before `sched`
-        let s = self.audit_signer(Class::Stop)?;
+        let s = if card.is_some() { self.stop_signer() } else { self.audit_signer(Class::Stop)? };
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
-        let plan = self.plan_get(id)?;
-        if !self.store.plan_cancel(id, by, &s).map_err(from_store)? {
-            return Err(err(ErrorCode::Exists, format!("plan {id} has ended already ({})", plan.state.as_str())));
+        // asked again once the lock is held: a key removed while this waited must not write
+        if let Some((_, desktop)) = card {
+            self.item_check(desktop, false)?;
+        }
+        let held = |e: ErrorBody| if card.is_some() { nothing_stopped(e) } else { e };
+        let plan = self.plan_get(id).map_err(held)?;
+        let pressed = card.map(|(shown, desktop)| Card { shown, decider_id: desktop.id() });
+        match self.store.plan_cancel(id, by, &s, pressed.as_ref()).map_err(|m| held(from_store(m)))? {
+            PlanStop::Done => {}
+            PlanStop::Ended => return Ok(PlanEnd::Ended(plan.state)),
+            PlanStop::Changed => return Ok(PlanEnd::Changed),
         }
         self.audit_flush(&s);
         self.plan_runs.lock().unwrap().remove(id);
+        let mut left = 0u32;
         for s in plan.steps.iter().filter(|s| !done(s.state)) {
             // a step whose Task has ended already stays as it ended
             let mut state = StepState::Cancelled;
-            if let Some(tid) = &s.task
-                && let Ok(t) = self.task(tid)
-            {
-                match t.observed {
-                    TaskObserved::Succeeded => state = StepState::Succeeded,
-                    TaskObserved::Failed => state = StepState::Failed,
-                    TaskObserved::Cancelled => {}
-                    _ => {
+            if let Some(tid) = &s.task {
+                match self.task(tid) {
+                    Ok(t) => match t.observed {
+                        TaskObserved::Succeeded => state = StepState::Succeeded,
+                        TaskObserved::Failed => state = StepState::Failed,
+                        TaskObserved::Cancelled => {}
                         // its run may have ended with success after the Task was read
-                        if let Ok(false) = self.cancel_task(&t.id) {
-                            state = StepState::Succeeded;
-                        }
-                    }
+                        _ => match self.cancel_task(&t.id) {
+                            Ok(true) => {}
+                            Ok(false) => state = StepState::Succeeded,
+                            Err(_) => left += 1,
+                        },
+                    },
+                    Err(_) => left += 1,
                 }
             }
             let _ = self.store.step_set(id, &s.key, state, None);
         }
-        let plan = self.plan_get(id)?;
-        if let Ok(root) = self.task(&plan.task_id) {
-            self.announce_plan("plan.cancelled", &root, &plan, None);
+        let plan = match self.plan_get(id) {
+            Ok(plan) => Some(plan),
+            Err(e) if card.is_none() => return Err(e),
+            Err(_) => None,
+        };
+        if let Some(plan) = &plan
+            && let Ok(root) = self.task(&plan.task_id)
+        {
+            self.announce_plan("plan.cancelled", &root, plan, None);
         }
-        Ok(plan)
+        if card.is_some() && left > 0 {
+            let text = tr(
+                format!("{left} bước của Plan chưa dừng được. Bấm “Hủy” ở Task của từng bước đó."),
+                format!("{left} steps of the Plan could not be stopped. Press “Cancel” on the Task of each such step."),
+            );
+            return Err(err(ErrorCode::Internal, text));
+        }
+        Ok(PlanEnd::Done(plan.map(Box::new)))
     }
 
     /// Asks for a pass over the Plan, on a thread of its own (see the module).

@@ -20,6 +20,9 @@
 //!
 //! Lock order: `sched` is taken before `starting`, always (the Plan engine's rule).
 use super::*;
+use super::bot_cancel::nothing_stopped;
+use super::items::ItemDecider;
+use crate::host::store::bot_cancel::Card;
 use crate::host::audit::{Class, Signer};
 use crate::host::graph;
 use crate::host::run_nodes::node_at;
@@ -751,25 +754,38 @@ impl Tasks {
     /// `Ok(false)` is a run the sweep must leave (it ended meanwhile, was linked or the host was re-armed). The mark takes the stop-class
     /// signer, which goes through an unusable key.
     pub(super) fn wfrun_end(&self, id: &str, by: &str, mark: Option<StopMark<'_>>) -> Result<bool, ErrorBody> {
+        self.wfrun_end_of(id, by, mark, None)
+    }
+
+    /// `wfrun_end`, also for a card of the bot (`card`: what it showed, and who pressed; never with a mark). With a card a run that is not
+    /// going is `Ok(false)`, after the stop of the open steps of a cancelled one was asked once more, and no row is written for it.
+    pub(super) fn wfrun_end_of(&self, id: &str, by: &str, mark: Option<StopMark<'_>>, card: Option<(&str, &ItemDecider)>) -> Result<bool, ErrorBody> {
         // a stop is written even with the key unusable (unchained); the key is asked before `sched` (9.9)
         let by_stop = mark.is_some();
-        let s = if by_stop { self.stop_signer() } else { self.audit_signer(Class::Stop)? };
+        let s = if by_stop || card.is_some() { self.stop_signer() } else { self.audit_signer(Class::Stop)? };
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        // asked again once the lock is held: a key removed while this waited must not write
+        if let Some((_, desktop)) = card {
+            self.item_check(desktop, false)?;
+        }
+        let held = |e: ErrorBody| if card.is_some() { nothing_stopped(e) } else { e };
         let before = if mark.is_some() {
             None
         } else {
-            let run = self.wfrun_get(id)?;
+            let run = self.wfrun_get(id).map_err(held)?;
             Some(run)
         };
-        let done = self.store.wfrun_cancel_marked(id, by, mark, &s).map_err(from_store)?;
+        let pressed = card.map(|(shown, desktop)| Card { shown, decider_id: desktop.id() });
+        let done = self.store.wfrun_cancel_marked(id, by, mark, &s, pressed.as_ref()).map_err(|m| held(from_store(m)))?;
         if !done.ended {
             return match before {
-                // the owner's cancel again, on a cancelled run that still has an agent: its stop is asked once more
+                // a cancel again, on a cancelled run that still has an agent: its stop is asked once more
                 Some(run) if run.state == WfState::Cancelled && !self.store.task_ids_open_of_run(id).is_ok_and(|open| open.is_empty()) => {
-                    self.cleanup_result(self.cancel_open_of_run(id, &[]))
+                    // for a card nothing of the run was stopped by this press: it had ended
+                    self.cleanup_result(self.cancel_open_of_run(id, &[])).map(|asked| asked && card.is_none())
                 }
-                Some(run) => Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str()))),
-                None => Ok(false),
+                Some(run) if card.is_none() => Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str()))),
+                _ => Ok(false),
             };
         }
         self.audit_flush(&s);

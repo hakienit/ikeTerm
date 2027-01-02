@@ -13,6 +13,7 @@ use std::sync::Mutex;
 mod agent_defs;
 mod audit;
 pub(in crate::host) mod bot;
+pub(in crate::host) mod bot_cancel;
 mod checks;
 mod column_rules;
 mod graphs;
@@ -929,6 +930,16 @@ fn b_row(tx: &Connection, kind: &str, by: &str, target_kind: &str, target: &str,
     Ok(NewRow { task_id: task.map(String::from), item_id, ..NewRow::new(kind, &crate::host::audit::actor(by), None, target_kind, target) })
 }
 
+/// Whether the latest run of the Task of the row `tasks` has ended with success, as `observe` reads it. A column of a query on `tasks`.
+const LATEST_SUCCEEDED: &str = "COALESCE((SELECT e.observed = 'exited' AND (e.outcome = 'succeeded' OR (e.outcome IS NULL AND e.exit_code = 0)) \
+    FROM executions e WHERE e.task_id = tasks.id ORDER BY e.attempt DESC LIMIT 1), 0)";
+
+/// `task_cancel_unless_succeeded` on a connection the caller holds.
+fn cancel_unless_succeeded_in(c: &Connection, id: &str) -> Result<bool, String> {
+    let sql = format!("UPDATE tasks SET desired = 'cancelled', observed = 'cancelled', updated_at = ?2 WHERE id = ?1 AND NOT {LATEST_SUCCEEDED}");
+    Ok(c.execute(&sql, params![id, now_iso()]).map_err(db_err)? > 0)
+}
+
 /// The row of a gate decided (GT2, GT3): the outcome is the state it went to.
 fn gate_audit(tx: &rusqlite::Transaction, id: &str, state: GateState, by: &str, s: &Signer) -> Result<(), String> {
     let (task, execution): (String, Option<String>) = tx.query_row("SELECT task_id, execution_id FROM gates WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
@@ -1510,18 +1521,7 @@ impl Store {
     /// before it, and the Task stays, or after it, and the Task is cancelled. It reads the run and not `tasks.observed`, which follows the run a
     /// moment later. False when nothing changed.
     pub fn task_cancel_unless_succeeded(&self, id: &str) -> Result<bool, String> {
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE tasks SET desired = 'cancelled', observed = 'cancelled', updated_at = ?2 WHERE id = ?1 AND NOT COALESCE(
-                   (SELECT e.observed = 'exited' AND (e.outcome = 'succeeded' OR (e.outcome IS NULL AND e.exit_code = 0))
-                    FROM executions e WHERE e.task_id = tasks.id ORDER BY e.attempt DESC LIMIT 1), 0)",
-                params![id, now_iso()],
-            )
-            .map_err(db_err)?;
-        Ok(n > 0)
+        cancel_unless_succeeded_in(&self.conn.lock().unwrap(), id)
     }
 
     /// Sets what the Task's runs say it is, unless the user cancelled it meanwhile: a cancelled Task stays cancelled, whatever order a
@@ -1900,17 +1900,30 @@ impl Store {
 
     /// The user cancels a Plan that has not ended (P7): `proposed`, `approved` or `running` to `cancelled`, with its row. False when it has ended
     /// (it stays as it ended) or is not there. The host's own moves of a Plan (P4 to P6, P8) stay in `plan_move`.
-    pub fn plan_cancel(&self, id: &str, by: &str, s: &Signer) -> Result<bool, String> {
+    ///
+    /// `card`: the press on a card of the bot. It is taken only over the Plan as shown, `proposed` or going (`approved` and `running`: the
+    /// host moves from the one to the other by itself), and gets its own row beside the cancel's.
+    pub(in crate::host) fn plan_cancel(&self, id: &str, by: &str, s: &Signer, card: Option<&bot_cancel::Card>) -> Result<bot_cancel::PlanStop, String> {
+        use bot_cancel::PlanStop;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let was: Option<(String, String)> = tx.query_row("SELECT state, task_id FROM plans WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
+        if let (Some(card), Some((state, _))) = (card, &was)
+            && matches!(state.as_str(), "proposed" | "approved" | "running")
+            && (card.shown == "proposed") != (state == "proposed")
+        {
+            return Ok(PlanStop::Changed);
+        }
         let n = tx.execute("UPDATE plans SET state = 'cancelled' WHERE id = ?1 AND state IN ('proposed', 'approved', 'running')", [id]).map_err(db_err)?;
         if n > 0 {
             let (state, task) = was.ok_or("host.db: the Plan just cancelled is not there")?;
             append(&tx, &NewRow { from_state: Some(state), to_state: Some("cancelled".into()), ..b_row(&tx, "plan.cancelled", by, "plan", id, Some(&task))? }, s)?;
+            if let Some(card) = card {
+                append(&tx, &bot_cancel::card_row(&tx, by, card.decider_id, "plan", id, &task)?, s)?;
+            }
         }
         commit(tx, s)?;
-        Ok(n > 0)
+        Ok(if n > 0 { PlanStop::Done } else { PlanStop::Ended })
     }
 
     /// Moves a Plan to `to` when it is in one of the states `from`; false when it is not (a Plan that ended stays as it ended). These are the host's
@@ -2050,7 +2063,7 @@ impl Store {
     /// The user cancels a run that is going (W4): `running` to `cancelled`, stamped, with its row. False when it was not `running`. The host's own
     /// moves of a run (W2, W3) stay in `wfrun_move`. The stop's sweep ends runs through `wfrun_cancel_marked` (V1-7).
     pub fn wfrun_cancel(&self, id: &str, by: &str, s: &Signer) -> Result<bool, String> {
-        Ok(self.wfrun_cancel_marked(id, by, None, s)?.ended)
+        Ok(self.wfrun_cancel_marked(id, by, None, s, None)?.ended)
     }
 
     /// The Desktop says a manual stage of a run is done or failed (S8): every step of the stage is set to `state` with `note`, in one transaction

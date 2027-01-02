@@ -2393,3 +2393,34 @@ fn a_released_host_cannot_decode_an_edit_with_a_card() {
     let e = serde_json::from_value::<Released>(serde_json::to_value(&edit).unwrap()).unwrap_err();
     assert!(e.to_string().contains("unknown field `card`"), "{e}");
 }
+
+/// `bot.cancel` (IKE-524): the frame and its answer, and no key missing or added.
+#[test]
+fn the_card_that_stops_has_its_wire_shape_and_takes_no_other() {
+    assert_eq!(CAP_BOT_CANCEL, "bot.cancel");
+    for (kind, shown) in [("task", "ex-1"), ("execution", "ex-1"), ("place", "rq-1"), ("plan", "going"), ("run", "running")] {
+        let c = json!({ "cmd": "bot.cancel", "args": { "kind": kind, "id": "x-1", "shown": shown } });
+        let cmd: Command = serde_json::from_value(c.clone()).unwrap_or_else(|e| panic!("{c}: {e}"));
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), c);
+        roundtrip(req(1, cmd));
+    }
+    let whole = json!({ "kind": "task", "id": "tk-1", "shown": "ex-1" });
+    let decodes = |args: &serde_json::Value| serde_json::from_value::<Command>(json!({ "cmd": "bot.cancel", "args": args })).is_ok();
+    for key in ["kind", "id", "shown"] {
+        let mut missing = whole.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert!(!decodes(&missing), "without {key}");
+    }
+    let mut more = whole.clone();
+    more["force"] = json!(true);
+    assert!(!decodes(&more), "an unknown key");
+    let mut other = whole;
+    other["kind"] = json!("gate");
+    assert!(!decodes(&other), "an unknown kind");
+    // the commands that stop with no check ignore what they do not know, so no card is ever sent as one of them
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "task.cancel", "args": { "id": "tk-1", "card": {} } })).is_ok());
+    for (outcome, word) in [(CancelOutcome::Cancelled, "cancelled"), (CancelOutcome::Ended, "ended")] {
+        assert_eq!(serde_json::to_value(BotCancelOk { outcome }).unwrap(), json!({ "outcome": word }));
+    }
+    assert_eq!(serde_json::to_value(ErrorCode::NotStopped).unwrap(), json!("not_stopped"));
+}

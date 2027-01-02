@@ -14,11 +14,11 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 /// What a row of the decision log may be about.
-const TARGET_KINDS: [&str; 10] = ["item", "task", "execution", "run", "run_node", "gate", "plan", "check", "check_list", "agent_def"];
+const TARGET_KINDS: [&str; 11] = ["place", "item", "task", "execution", "run", "run_node", "gate", "plan", "check", "check_list", "agent_def"];
 /// The kinds of target whose id is given.
 const TARGET_IDS: [&str; 6] = ["item", "task", "execution", "run", "gate", "plan"];
 /// The words of `outcome` besides the states of a gate.
-const OUTCOMES: [&str; 10] = ["assign", "repo_set", "repo_cleared", "repo_changed", "succeeded", "failed", "stop", "fence", "restarted", "unverified"];
+const OUTCOMES: [&str; 11] = ["cancel", "assign", "repo_set", "repo_cleared", "repo_changed", "succeeded", "failed", "stop", "fence", "restarted", "unverified"];
 const CHECK_STATES: [&str; 8] = ["waiting", "running", "passed", "failed", "timeout", "stopped", "lost", "refused"];
 const STALE: [&str; 6] = ["approval", "command", "self", "run", "unmeasured", "content"];
 

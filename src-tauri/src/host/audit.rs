@@ -267,6 +267,8 @@ pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
         "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "check_list.removed" | "check_list.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" | "team.saved" | "team.deleted" | "department.saved" | "department.deleted" | "workflow_use.saved" | "workflow_use.deleted" => true,
         "gate.decided" => outcome == Some("rejected"),
+        // a card of the bot that stops; one that assigns opens
+        "bot_card.approved" => outcome == Some("cancel"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
     }
@@ -1327,7 +1329,7 @@ mod tests {
 
     #[test]
     fn the_stop_class_is_cancel_reject_block_unblock_unlink_and_a_failed_stage() {
-        for (k, o) in [("item.cancelled", None), ("item.blocked", None), ("item.unblocked", None), ("item.unlinked", None), ("gate.decided", Some("rejected")), ("plan.rejected", None), ("plan.cancelled", None), ("wfrun.cancelled", None), ("wfrun.stage_done", Some("failed")), ("wfrun.cancelled", Some("stop")), ("automatic.stopped", None), ("monitor.rule_voided", Some("fence"))] {
+        for (k, o) in [("item.cancelled", None), ("item.blocked", None), ("item.unblocked", None), ("item.unlinked", None), ("gate.decided", Some("rejected")), ("plan.rejected", None), ("plan.cancelled", None), ("wfrun.cancelled", None), ("wfrun.stage_done", Some("failed")), ("wfrun.cancelled", Some("stop")), ("automatic.stopped", None), ("monitor.rule_voided", Some("fence")), ("bot_card.approved", Some("cancel"))] {
             assert!(stop_class(k, o), "{k}");
         }
         for (k, o) in [("item.created", None), ("item.moved", None), ("item.reopened", None), ("item.linked", None), ("item.edited", None), ("bot_card.approved", Some("assign")), ("gate.decided", Some("approved")), ("plan.approved", None), ("wfrun.started", None), ("wfrun.resumed", None), ("wfrun.deleted", None), ("wfrun.stage_done", Some("succeeded")), ("audit.checkpoint", None), ("key.created", None), ("automatic.rearmed", None)] {

@@ -13,6 +13,9 @@ mod agent_defs;
 mod api;
 mod audit;
 mod bot;
+mod bot_cancel;
+#[cfg(test)]
+mod bot_cancel_tests;
 mod bot_more;
 #[cfg(test)]
 mod bot_more_tests;
@@ -441,7 +444,7 @@ impl Tasks {
                 left -= n;
             }
         }
-        Ok(TaskWithExecutions { task: self.task(id)?, executions })
+        Ok(TaskWithExecutions { task: self.task(id)?, executions, item: None })
     }
 
     pub fn list(&self, q: &TaskList) -> Result<Vec<Task>, ErrorBody> {
@@ -506,13 +509,22 @@ impl Tasks {
         }
         let task = self.task(id)?;
         self.announce("task.cancelled", &task, None);
-        for e in self.store.executions_of(id).map_err(from_store)? {
-            if matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) {
-                self.stop(&task, &e)?;
-            }
-        }
-        self.kick_for(&task);
+        let mut going = self.store.executions_of(id).map_err(from_store)?;
+        going.retain(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running));
+        self.stop_going(&task, &going)?;
         Ok(true)
+    }
+
+    /// The stop of each attempt that goes of a Task, and a pass for its run or Plan, for a cancel of a Task and for a card of the bot. A
+    /// stop that failed does not keep the others from theirs, and is returned after the rest is done.
+    fn stop_going(&self, task: &Task, going: &[Execution]) -> Result<(), ErrorBody> {
+        let mut out = Ok(());
+        for e in going {
+            let stopped = self.stop(task, e);
+            out = out.and(stopped);
+        }
+        self.kick_for(task);
+        out
     }
 
     /// Asks one Execution to stop. It stays `running` until its session is confirmed gone (W4 reports that).
@@ -527,17 +539,28 @@ impl Tasks {
 
     fn stop(&self, task: &Task, e: &Execution) -> Result<(), ErrorBody> {
         self.store.execution_update(&e.id, &ExecutionPatch { desired: Some(ExecutionDesired::Stopped), ..Default::default() }).map_err(from_store)?;
-        // The session may be gone already (it ended, or the host restarted): then there is nothing to kill, and the next start settles it.
-        // A run of a runtime is cancelled through its adapter, and ends when the adapter says so. The kill comes before the read that only the
-        // announcement needs, so a failed read cannot leave an agent going with its Execution already marked as stopped.
-        if e.runtime == "terminal" {
-            let _ = self.host.kill(&e.session);
-        } else if let Some(h) = self.runs.lock().unwrap().get(&e.id) {
-            h.cancel();
-        }
+        // The kill comes before the read that only the announcement needs, so a failed read cannot leave an agent going with its Execution
+        // already marked as stopped.
+        self.kill(e);
         let stopping = self.execution(&e.id)?;
         self.announce("execution.stop_requested", task, Some(&stopping));
         Ok(())
+    }
+
+    /// Ends what runs one attempt. It reads and writes nothing of the store and cannot fail. The session may be gone already (it ended,
+    /// or the host restarted): then there is nothing to kill, and the next start settles it. A run of a runtime is cancelled through its
+    /// adapter, and ends when the adapter says so.
+    fn kill(&self, e: &Execution) {
+        if e.runtime == "terminal" {
+            let _ = self.host.kill(&e.session);
+        } else if let Some(h) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&e.id) {
+            h.cancel();
+        }
+    }
+
+    /// The Việc of a Task, for the Desktop's `task.get`; `None` also when it cannot be read.
+    pub(super) fn item_of(&self, task: &str) -> Option<String> {
+        self.store.item_of_task(task).ok().flatten()
     }
 
     /// Runs a Task: a new Execution on a new host session, made from what the Desktop built (`argv`, `cwd`, `env`) as `spawn` takes it.
@@ -1920,7 +1943,7 @@ mod tests {
         assert!(got.last().unwrap().result.is_some(), "the latest run is whole");
         assert!(got.first().unwrap().result.is_none(), "the oldest gave way");
         let kept: usize = got.iter().map(|e| e.result.as_ref().map_or(0, String::len)).sum();
-        assert!(kept <= RESULTS_BUDGET && encode(&Frame::Res(Response::ok(1, &TaskWithExecutions { task: t.get(&task.id).unwrap().task, executions: got }))).is_ok(), "one frame holds it");
+        assert!(kept <= RESULTS_BUDGET && encode(&Frame::Res(Response::ok(1, &TaskWithExecutions { task: t.get(&task.id).unwrap().task, executions: got, item: None }))).is_ok(), "one frame holds it");
         let _ = std::fs::remove_dir_all(&d);
     }
 

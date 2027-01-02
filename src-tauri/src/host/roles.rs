@@ -178,7 +178,8 @@ pub fn need(cmd: &Command) -> Need {
         | Command::AuditList(_)
         | Command::AuditVerify(_)
         | Command::BotRead(_)
-        | Command::BotFilter(_) => Need::Desktop,
+        | Command::BotFilter(_)
+        | Command::BotCancel(_) => Need::Desktop,
     }
 }
 
@@ -377,10 +378,10 @@ mod tests {
         }
     }
 
-    /// `bot.read` and `bot.filter` (IKE-514) are the proven Desktop's alone.
+    /// `bot.read`, `bot.filter` (IKE-514) and `bot.cancel` (IKE-524) are the proven Desktop's alone.
     #[test]
     fn the_bot_commands_are_the_desktops_only() {
-        for c in [cmd(serde_json::json!({ "cmd": "bot.read", "args": { "tool": "overview" } })), cmd(serde_json::json!({ "cmd": "bot.filter", "args": { "texts": [] } }))] {
+        for c in [cmd(serde_json::json!({ "cmd": "bot.read", "args": { "tool": "overview" } })), cmd(serde_json::json!({ "cmd": "bot.filter", "args": { "texts": [] } })), cmd(serde_json::json!({ "cmd": "bot.cancel", "args": { "kind": "run", "id": "wr-1", "shown": "running" } }))] {
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
             assert_eq!(refusal(&Role::Desktop, &c), None);
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));

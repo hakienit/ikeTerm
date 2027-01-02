@@ -421,6 +421,9 @@ pub enum Command {
     BotRead(BotRead),
     #[serde(rename = "bot.filter")]
     BotFilter(BotFilter),
+    // the press on a card of the bot that stops one thing (IKE-524, cap "bot.cancel"), the Desktop's only
+    #[serde(rename = "bot.cancel")]
+    BotCancel(BotCancel),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -628,6 +631,8 @@ pub const CAP_ITEM_CLOSE_UNMET: &str = "item.close_unmet";
 pub const CAP_BOT_READ: &str = "bot.read";
 /// `card` on `item.edit` (IKE-521): the press on a card of the bot. A host without it drops the link on that field, so it is never sent one.
 pub const CAP_BOT_CARDS: &str = "bot.cards";
+/// `bot.cancel` (IKE-524). A host without it drops the link on that command, so it is never sent one.
+pub const CAP_BOT_CANCEL: &str = "bot.cancel";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
@@ -1249,6 +1254,44 @@ pub struct TaskOk {
 pub struct TaskWithExecutions {
     pub task: Task,
     pub executions: Vec<Execution>,
+    /// The Việc of the Task, for the proven Desktop only (IKE-524); left out when it has none or it cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+}
+
+/// What `bot.cancel` stops: a Task, the attempt of it that goes, its start that waits for a place, a Plan or a run.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum CancelKind {
+    Task,
+    Execution,
+    Place,
+    Plan,
+    Run,
+}
+
+/// `bot.cancel`. `id` is the Task for the first three kinds, else the Plan or the run. `shown` is what the card showed as live: the
+/// waiting request or the going attempt of the Task, `proposed` or `going` for a Plan, `running` for a run. Every key is required and
+/// no other is taken: a host that ignored one would stop with no check.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BotCancel {
+    pub kind: CancelKind,
+    pub id: String,
+    pub shown: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum CancelOutcome {
+    Cancelled,
+    /// Nothing of it was live: nothing was written.
+    Ended,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BotCancelOk {
+    pub outcome: CancelOutcome,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1325,8 +1368,11 @@ pub enum ErrorCode {
     GateRequired,
     /// The client may not do this (a Gate is decided by the Desktop only).
     Forbidden,
-    /// The record is no longer what the card was made from. Answered only to an `item.edit` with `card`: an older Desktop cannot read it.
+    /// The record is no longer what the card was made from. Answered only to an `item.edit` with `card` and to `bot.cancel`: an older
+    /// Desktop cannot read it, and sends neither.
     Changed,
+    /// `bot.cancel` only: the host could not do it and nothing was stopped.
+    NotStopped,
 }
 
 /// An error. `message` is for people and never holds a secret; `hostProto` is set with `proto_mismatch`.

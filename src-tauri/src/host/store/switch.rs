@@ -303,7 +303,10 @@ impl Store {
     /// re-armed, resumed or linked meanwhile. It writes `end_reason = 'stop'` in that statement (no window where the state is set and the code is
     /// not) and the row has the channel as its actor, the device id and `outcome = 'stop'`; if the row cannot be written the run still ends, and
     /// `audit_failed` says so.
-    pub(in crate::host) fn wfrun_cancel_marked(&self, id: &str, by: &str, mark: Option<StopMark>, s: &Signer) -> Result<Cancelled, String> {
+    ///
+    /// `card`: the press on a card of the bot, with no mark. The compare is the statement's own `running`; the card's row comes beside the
+    /// cancel's, and one that cannot be written fails the cancel.
+    pub(in crate::host) fn wfrun_cancel_marked(&self, id: &str, by: &str, mark: Option<StopMark>, s: &Signer, card: Option<&super::bot_cancel::Card>) -> Result<Cancelled, String> {
         let mut c = self.conn.lock().unwrap();
         let mut audit_failed = false;
         loop {
@@ -325,7 +328,11 @@ impl Store {
                     None => base,
                 };
                 let row = NewRow { from_state: Some("running".into()), to_state: Some("cancelled".into()), ..row };
-                if let Err(e) = append(&tx, &row, s) {
+                let written = append(&tx, &row, s).and_then(|()| match card {
+                    Some(card) => append(&tx, &super::bot_cancel::card_row(&tx, by, card.decider_id, "run", id, &task)?, s),
+                    None => Ok(()),
+                });
+                if let Err(e) = written {
                     drop(tx);
                     s.abandon();
                     if mark.is_none() {
@@ -638,7 +645,7 @@ mod tests {
         // the marked UPDATE is the third copy of the rule: it ends exactly the runs the list holds
         let mark = StopMark { channel: "cli", decider_id: None };
         for (by, linked, run) in &made {
-            let ended = s.wfrun_cancel_marked(&run.id, "cli", Some(mark), &Signer::test()).unwrap().ended;
+            let ended = s.wfrun_cancel_marked(&run.id, "cli", Some(mark), &Signer::test(), None).unwrap().ended;
             assert_eq!(ended, w.runs.contains(&run.id), "marked cancel: {by:?} linked {linked}");
         }
         // a host that is running lists nothing and writes nothing
@@ -695,16 +702,16 @@ mod tests {
         let (blocked, by_hand_run, linked, owners) = (running_run(&s, "rule:x", false), running_run(&s, "desktop", false), running_run(&s, "rule:y", true), running_run(&s, "rule:z", false));
         let mark = StopMark { channel: "phone", decider_id: Some("ph-1") };
         // not stopped: the marked statement takes no row (S4)
-        assert_eq!(s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k).unwrap(), Cancelled { ended: false, audit_failed: false });
+        assert_eq!(s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k, None).unwrap(), Cancelled { ended: false, audit_failed: false });
         s.set_stopped_for_tests(true);
         // stopped: a run that is by hand or linked is left too
         for id in [&by_hand_run.id, &linked.id] {
-            assert!(!s.wfrun_cancel_marked(id, "phone:ph-1", Some(mark), &k).unwrap().ended, "{id}");
+            assert!(!s.wfrun_cancel_marked(id, "phone:ph-1", Some(mark), &k, None).unwrap().ended, "{id}");
         }
-        assert!(s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k).unwrap().ended);
+        assert!(s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k, None).unwrap().ended);
         let got = s.wfrun_get(&blocked.id).unwrap().unwrap();
         assert_eq!((got.state, got.end_reason.as_deref(), got.ended_at.is_some()), (RunState::Cancelled, Some("stop"), true));
-        assert!(!s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k).unwrap().ended, "once");
+        assert!(!s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k, None).unwrap().ended, "once");
         // the owner's own cancel: no code, the actor of the path
         assert!(s.wfrun_cancel(&owners.id, "desktop", &k).unwrap());
         let owned = s.wfrun_get(&owners.id).unwrap().unwrap();
@@ -727,7 +734,7 @@ mod tests {
         let (a, b) = (running_run(&s, "rule:x", false), running_run(&s, "rule:y", false));
         s.set_stopped_for_tests(true);
         s.fail_audit_for_tests(true);
-        let done = s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap();
+        let done = s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k, None).unwrap();
         assert_eq!(done, Cancelled { ended: true, audit_failed: true });
         assert!(s.wfrun_cancel(&b.id, "desktop", &k).is_err(), "the owner's decision is refused without its record");
         s.fail_audit_for_tests(false);
@@ -743,7 +750,7 @@ mod tests {
         let k = Signer::test();
         let a = running_run(&s, "rule:x", false);
         s.set_stopped_for_tests(true);
-        assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
+        assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k, None).unwrap().ended);
         assert_eq!(s.wfrun_get(&a.id).unwrap().unwrap().end_reason.as_deref(), Some("stop"));
         assert!(s.wfrun_resume(&a.id, &[RunState::Cancelled], &[], "desktop", &[], &k).unwrap());
         let got = s.wfrun_get(&a.id).unwrap().unwrap();
@@ -765,7 +772,7 @@ mod tests {
         assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Left(1));
         assert!(s.automatic_guard().unwrap().stopped, "nothing was written");
         // the marked cancel needs no read of the row
-        assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
+        assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k, None).unwrap().ended);
         assert_eq!(s.automatic_rearm(&k, &[]).unwrap(), Rearmed::Lifted(vec![], vec![]));
         assert_eq!(s.automatic_guard().unwrap(), Guard::default(), "the state and its counts are cleared");
         let kinds: Vec<_> = s.audit_rows().unwrap().into_iter().map(|r| r.kind).collect();

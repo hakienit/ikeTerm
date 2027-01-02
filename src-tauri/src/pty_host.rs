@@ -775,6 +775,11 @@ impl LinkCore {
                         "host này chưa có bản ghi quyết định; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no record of decisions yet; stop the terminals and open ikeTerm again to run a new host",
                     )
+                } else if cap == CAP_BOT_CANCEL {
+                    crate::lang::tr(
+                        "host này chưa nhận thẻ dừng của bot; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host does not take a card of the bot that stops yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
                 } else if cap == CAP_BOT_CARDS {
                     crate::lang::tr(
                         "host này chưa nhận thẻ của bot; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
@@ -835,6 +840,16 @@ impl LinkCore {
     /// Whether this host takes a card of the bot: this machine's, with both caps.
     pub fn bot_cards(&self) -> bool {
         self.viec_ready(CAP_BOT_CARDS).and_then(|()| self.viec_ready(CAP_ITEM_ASSIGNEE)).is_ok()
+    }
+    /// Whether this host takes the press on a card that stops something: this machine's, with the cap.
+    pub fn bot_cancels(&self) -> bool {
+        self.viec_ready(CAP_BOT_CANCEL).is_ok()
+    }
+    /// The press on that card. No frame goes to a host that cannot read it. The wait is the one of a write that may need the key store,
+    /// so that a stop which went through is not read as lost.
+    pub fn bot_cancel(&self, a: BotCancel) -> Result<BotCancelOk, HostError> {
+        self.viec_ready(CAP_BOT_CANCEL)?;
+        self.client.call_within::<BotCancelOk>(Command::BotCancel(a), BOT_WAIT).map_err(coded)
     }
     pub fn item_edit(&self, a: ItemEdit) -> Result<ItemOk, HostError> {
         // a card of the bot: no frame to a host that cannot read it, and the wait of a write that may need the key store, so that one which
@@ -2823,6 +2838,10 @@ pub fn host_item_list(link: State<HostLink>, host_id: Option<String>, args: Item
 #[tauri::command(async)]
 pub fn host_item_edit(link: State<HostLink>, host_id: Option<String>, args: ItemEdit) -> Result<ItemOk, HostError> {
     local(&link, host_id.as_deref())?.item_edit(args)
+}
+#[tauri::command(async)]
+pub fn host_bot_cancel(link: State<HostLink>, host_id: Option<String>, args: BotCancel) -> Result<BotCancelOk, HostError> {
+    local(&link, host_id.as_deref())?.bot_cancel(args)
 }
 #[tauri::command(async)]
 pub fn host_item_move(link: State<HostLink>, host_id: Option<String>, args: ItemMove) -> Result<ItemOk, HostError> {
@@ -5606,6 +5625,34 @@ mod tests {
         ItemEdit { id: "wi-1".into(), assignee_target: Some(AssigneeRef { kind: AssigneeKind::Use, id: "wu-0123456789ab".into() }), ..Default::default() }
     }
 
+    /// IKE-524: the press on a card that stops goes to this machine's host with the cap, and else no frame is sent and the link stays.
+    #[test]
+    fn a_card_that_stops_is_sent_only_to_a_host_that_lists_its_cap() {
+        let press = || BotCancel { kind: CancelKind::Run, id: "wr-1".into(), shown: "running".into() };
+        let sent = |heard: &Mutex<Vec<Value>>| heard.lock().unwrap().iter().filter(|f| f["cmd"] == "bot.cancel").cloned().collect::<Vec<_>>();
+        let (d, heard) = fake_host("stop-new", &[CAP_WORK_ITEMS, CAP_BOT_CANCEL], viec_answers);
+        let core = linked_to(&d);
+        assert!(core.bot_cancels());
+        // the fake answers what the host would not: only the frame is looked at
+        let _ = core.bot_cancel(press());
+        assert_eq!(sent(&heard).iter().map(|f| f["args"].clone()).collect::<Vec<_>>(), [json!({ "kind": "run", "id": "wr-1", "shown": "running" })]);
+        let (far, far_heard) = fake_host("stop-far", &[CAP_WORK_ITEMS, CAP_BOT_CANCEL], viec_answers);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&far).unwrap()), "host-2", Arc::new(Page::default()));
+        assert!(!remote.bot_cancels());
+        assert_eq!(remote.bot_cancel(press()).unwrap_err().code, "not_local");
+        assert!(sent(&far_heard).is_empty());
+        let (old, old_heard) = fake_host("stop-old", &[CAP_WORK_ITEMS, CAP_BOT_CARDS], viec_answers);
+        let core = linked_to(&old);
+        assert!(!core.bot_cancels());
+        assert_eq!(core.bot_cancel(press()).unwrap_err().code, "host_too_old");
+        assert!(sent(&old_heard).is_empty());
+        core.item_get(ItemGet { id: "wi-1".into() }).ok();
+        assert_eq!(old_heard.lock().unwrap().last().unwrap()["cmd"], "item.get", "the link stays");
+        for d in [d, far, old] {
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
     /// V2-5 (AC180): a typed assignee goes to this machine's host only, and only to one whose `hello` lists `item_assignee`; the frame carries the key exactly
     /// as given, and a request with no typed assignee leaves it out. A host without the cap and a remote host get no frame.
     #[test]
@@ -5694,7 +5741,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    const VIEC_COMMANDS: [&str; 32] = [
+    const VIEC_COMMANDS: [&str; 33] = [
         "host_workflow_use_list",
         "host_workflow_use_save",
         "host_workflow_use_delete",
@@ -5717,6 +5764,7 @@ mod tests {
         "host_item_get",
         "host_item_list",
         "host_item_edit",
+        "host_bot_cancel",
         "host_item_move",
         "host_item_close",
         "host_item_block",
@@ -5738,7 +5786,7 @@ mod tests {
             assert!(lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
             assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
         }
-        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 32);
+        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 33);
     }
 
     // ---- the language a host is told (docs/host-language-spec.md) ----

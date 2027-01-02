@@ -390,6 +390,7 @@ pub fn run() {
             pty_host::host_item_get,
             pty_host::host_item_list,
             pty_host::host_item_edit,
+            pty_host::host_bot_cancel,
             pty_host::host_item_move,
             pty_host::host_item_close,
             pty_host::host_item_block,

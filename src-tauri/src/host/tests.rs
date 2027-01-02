@@ -2159,7 +2159,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        let mut all = vec![CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_GRAPHS, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_BOT_READ, CAP_BOT_CARDS, CAP_LANGUAGE];
+        let mut all = vec![CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_WFRUN_NODES, CAP_WFRUN_COMPARE, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_CHECKS, CAP_WORKFLOW_PUT, CAP_GRAPHS, CAP_ITEM_CLOSE_UNMET, CAP_CHECKS_RUN, CAP_WORKFLOW_CHECKS, CAP_BOT_READ, CAP_BOT_CARDS, CAP_BOT_CANCEL, CAP_LANGUAGE];
         // a retry policy is taken only where this system confirms the ends of a run
         if crate::host::runtime::Registry::standard(Default::default()).confirms_ends("claude") {
             all.insert(all.len() - 1, CAP_RETRIES);
@@ -3722,6 +3722,7 @@ mod service {
         before.push(CAP_WORKFLOW_CHECKS);
         before.push(CAP_BOT_READ);
         before.push(CAP_BOT_CARDS);
+    before.push(CAP_BOT_CANCEL);
         before.push(CAP_LANGUAGE);
         if crate::host::runtime::Registry::standard(Default::default()).confirms_ends("claude") {
             before.push(CAP_RETRIES);
@@ -5426,6 +5427,53 @@ mod service {
                 assert_eq!(tokens, std::slice::from_ref(&old.token), "asked once");
             }
             let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// `bot.cancel` (IKE-524) over the wire, and the Việc `task.get` says: both are for the proven Desktop only (no other connection is
+    /// given a Task at all).
+    #[test]
+    fn the_card_that_stops_and_the_item_of_a_task_are_the_proven_desktops() {
+        use super::super::eventlog::EventLog;
+        use super::super::store::Store;
+        let d = dir("card-stop-wire");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("sandbox.json"), r#"{"off":true,"domains":[]}"#).unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let log = EventLog::open(&d.join("events"), std::process::id()).unwrap();
+        let tasks = super::super::tasks::Tasks::new(Store::open(&d).unwrap(), log.clone(), host.clone());
+        tasks.audit_source_for_tests(crate::host::audit::KeySource::Mem(crate::host::audit::MemKeys::new()));
+        let _rig = rig_serving(d.clone(), host, log, tasks.clone());
+        let task = tasks.create(&NewTask { title: "Owner".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        let get = serde_json::json!({ "cmd": "task.get", "args": { "id": task.id } });
+        let (mut desk, hello) = Raw::open(&d, "desktop", &host_token(&d));
+        let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let proof = desk.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "first" } }));
+        assert_eq!(proof.data.unwrap()["accepted"], true);
+        assert!(desk.send_json(get.clone()).data.unwrap().get("item").is_none(), "a Task of no Việc");
+        std::fs::create_dir_all(d.join("work").join(".git")).unwrap();
+        let made = desk.send_json(serde_json::json!({ "cmd": "item.create", "args": { "title": "A", "type": "task", "repo": d.join("work").to_string_lossy(), "status": "todo" } }));
+        assert!(made.ok, "{:?}", made.error);
+        let item = made.data.unwrap()["item"]["id"].as_str().unwrap().to_string();
+        assert!(desk.send_json(serde_json::json!({ "cmd": "item.link", "args": { "item": item, "task": task.id } })).ok);
+        assert_eq!(desk.send_json(get.clone()).data.unwrap()["item"], item.as_str());
+
+        // a Việc that cannot be read is left out, and the Task is still answered
+        let db = rusqlite::Connection::open(d.join("host.db")).unwrap();
+        assert_eq!(db.execute("UPDATE tasks SET work_item_id = x'00' WHERE id = ?1", [&task.id]).unwrap(), 1);
+        let got = desk.send_json(get.clone()).data.unwrap();
+        assert_eq!((got["task"]["id"].as_str(), got.get("item")), (Some(task.id.as_str()), None));
+
+        let press = serde_json::json!({ "cmd": "bot.cancel", "args": { "kind": "task", "id": task.id, "shown": "ex-none" } });
+        let said = desk.send_json(press.clone());
+        assert_eq!(said.data.unwrap(), serde_json::json!({ "outcome": "ended" }));
+
+        for client in ["desktop", "cli"] {
+            let (mut other, _) = Raw::open(&d, client, &host_token(&d));
+            for refused in [&get, &press] {
+                assert_eq!(other.send_json(refused.clone()).error.unwrap().code, ErrorCode::Forbidden, "{client} {refused}");
+            }
         }
     }
 }

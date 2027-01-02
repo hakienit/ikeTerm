@@ -385,6 +385,7 @@ impl Server {
                     }
                     caps.push(CAP_BOT_READ.to_string());
                     caps.push(CAP_BOT_CARDS.to_string());
+                    caps.push(CAP_BOT_CANCEL.to_string());
                     // a retry policy is taken only where the end of what a run started can be confirmed (V5-7)
                     if self.tasks.as_ref().is_ok_and(|t| t.retries_offered()) {
                         caps.push(CAP_RETRIES.to_string());
@@ -508,7 +509,12 @@ impl Server {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             // what starts an agent's work is the proven Desktop's, and the Task records it (IKE-223)
             Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.create_by(&a, &Decider::desktop()))).map(|task| TaskOk { task })),
-            Command::TaskGet(a) => answer(id, self.tasks().and_then(|t| t.get(&a.id))),
+            Command::TaskGet(a) => {
+                // the Việc of the Task is the proven Desktop's to know; one that cannot be read is left out
+                let desktop = Self::item_decider(key).is_ok();
+                let got = self.tasks().and_then(|t| t.get(&a.id).map(|got| TaskWithExecutions { item: desktop.then(|| t.item_of(&a.id)).flatten(), ..got }));
+                answer(id, got)
+            }
             Command::TaskList(a) => answer(id, self.tasks().and_then(|t| t.list(&a)).map(|tasks| TaskListOk { tasks })),
             Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_asked(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
@@ -816,6 +822,18 @@ impl Server {
             Command::BotFilter(a) => match self.item_off(out, id, key, name, move |t, d| t.bot_filter(&a, d)) {
                 None => return,
                 Some(r) => r,
+            },
+            Command::BotCancel(a) => match self.item_off(out, id, key, name, move |t, d| t.bot_cancel(&a, d)) {
+                None => return,
+                // answered here, so no thread was made for it: nothing was stopped
+                Some(mut r) => {
+                    if let Some(e) = &mut r.error
+                        && e.code == ErrorCode::Internal
+                    {
+                        e.code = ErrorCode::NotStopped;
+                    }
+                    r
+                }
             },
             Command::AuditVerify(_) => match self.desk_off(out, id, name, move |t, who| t.audit_verify(who)) {
                 None => return,

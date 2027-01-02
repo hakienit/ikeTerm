@@ -105,13 +105,19 @@ pub(super) fn remove_of_item(c: &Connection, item: &str) -> Result<Vec<Removed>,
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
+/// `request_remove` on a connection the caller holds.
+pub(super) fn remove_in(c: &Connection, id: &str, reason: &str) -> Result<bool, String> {
+    let n = c.execute("UPDATE run_requests SET removed_at = ?2, reason = ?3, settings = NULL WHERE id = ?1 AND removed_at IS NULL", params![id, now_iso(), reason]).map_err(db_err)?;
+    Ok(n > 0)
+}
+
 fn purge(c: &Connection) -> Result<(), String> {
     let old = crate::host::time::iso(std::time::SystemTime::now() - REQUEST_AGE);
     c.execute("DELETE FROM run_requests WHERE removed_at < ?1", [old]).map_err(db_err)?;
     Ok(())
 }
 
-const WAITING: &str = "SELECT id, task_id, settings, asked_at FROM run_requests WHERE removed_at IS NULL";
+pub(super) const WAITING: &str = "SELECT id, task_id, settings, asked_at FROM run_requests WHERE removed_at IS NULL";
 
 fn request_row(r: &rusqlite::Row) -> rusqlite::Result<PlaceRequest> {
     Ok(PlaceRequest { id: r.get(0)?, task: r.get(1)?, settings: r.get(2)?, asked_at: r.get(3)? })
@@ -183,13 +189,7 @@ impl Store {
 
     /// Removes a waiting request with its reason word. False when it waits no more.
     pub(in crate::host) fn request_remove(&self, id: &str, reason: &str) -> Result<bool, String> {
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute("UPDATE run_requests SET removed_at = ?2, reason = ?3, settings = NULL WHERE id = ?1 AND removed_at IS NULL", params![id, now_iso(), reason])
-            .map_err(db_err)?;
-        Ok(n > 0)
+        remove_in(&self.conn.lock().unwrap(), id, reason)
     }
 
     /// A host that starts while stopped.
