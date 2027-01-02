@@ -62,6 +62,7 @@ fn rig_in(d: PathBuf, keys: Arc<MemKeys>) -> Rig {
 
 /// The same folder, a new process: a new `Tasks` (new in-memory key, new marks) over the same store and the same key store.
 fn restarted(r: &Rig) -> Rig {
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let log = EventLog::open(&r.d.join("events"), 2).unwrap();
     let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
     let t = Tasks::new(Store::open(&r.d).unwrap(), log.clone(), host);

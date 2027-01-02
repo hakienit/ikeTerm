@@ -2875,6 +2875,7 @@ mod tests {
             let plan = plan_of(&t, &root, &[("a", HANG, &[], false), ("b", OK, &["a"], false)]);
             approve(&t, &plan, None);
             wait_for("a to run", || step(&t, &plan.id, "a").state == StepState::Running);
+            super::engine_tests::host_ended(&t);
             // the next host: the same database, no memory of how the steps ran
             let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
             let log = EventLog::open(&d.join("events2"), 1).unwrap();

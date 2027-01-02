@@ -531,6 +531,7 @@ fn off_takes_every_record_with_it_once_in_the_log_and_on_brings_nothing_back() {
     assert_eq!(r.count("audit_log"), audited, "no audit row");
     // one setting for the host: the next one reads it
     r.keep(Some(false));
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (next, _) = tasks_over(&r.d);
     assert!(!next.transcript_keep(&TranscriptKeep { keep: None }, &by()).unwrap().keep);
 }
@@ -698,6 +699,7 @@ fn a_token_name_is_kept_before_its_token_and_a_known_one_never_depends_on_the_ta
     let requests = vec![MonitorRequest { secret: Some(known.clone()), ..Default::default() }];
     r.t.store.monitor_put(&HostMonitor { id: "mon-names".into(), requests, created_at: "x".into(), ..Default::default() }, true).unwrap();
     r.t.monitor_delete("mon-names", CLIENT_DESKTOP).unwrap();
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (next, _) = tasks_over(&r.d);
     assert_eq!(next.store.token_names().unwrap(), std::slice::from_ref(&known));
 }
@@ -1354,6 +1356,7 @@ fn a_record_of_a_host_that_is_gone_is_incomplete_for_the_next_one() {
     let (id, rec) = r.recorder();
     rec.said(text("one"));
     until("an entry", || r.says(&id).2 == 1);
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (next, _) = tasks_over(&r.d);
     next.reconcile();
     let got = next.transcript_get(&TranscriptGet { execution: id.clone(), after: None }).unwrap();
@@ -1426,6 +1429,7 @@ fn rig_with(name: &str, adapter: Arc<dyn RuntimeAdapter>) -> Rig {
     let mut registry = Registry::new();
     registry.register(adapter);
     registry.register(Arc::new(crate::host::runtime::fake::FakeAdapter));
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let log = EventLog::open(&r.d.join("events"), 1).unwrap();
     r.t = Tasks::with_registry(Store::open(&r.d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
     r.log = log;
@@ -1731,6 +1735,7 @@ fn a_token_a_save_named_is_still_matched_by_the_next_host() {
     let value = ["zq", "canary", "namedsite", "91b7"].join("-");
     r.t.monitor_secret_set(&MonitorSecret { name: format!("sentry:{value}.example"), value: value.clone() }, CLIENT_DESKTOP).unwrap();
     let id = r.execution(RunMode::Headless);
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (next, _) = tasks_over(&r.d);
     next.records_token("the-token-of-a-test-host");
     let recorder = next.record_begin(&id);

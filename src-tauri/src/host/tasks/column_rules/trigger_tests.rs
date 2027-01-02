@@ -747,6 +747,7 @@ fn an_unusable_audit_key_refuses_audit_key_and_makes_no_task() {
     let rule = arm(&r, ItemStatus::Doing, 5);
     // the host started again, the key store locked: nothing of the key is in memory
     r.keys.answer(KeyMode::Locked);
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (t, log) = boot(&r.d, &r.keys, &r.held);
     (r.t, r.log) = (t, log);
     let before = tasks(&r);

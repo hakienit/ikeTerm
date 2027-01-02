@@ -1901,6 +1901,7 @@ fn a_required_check_that_goes_away_is_recorded_without_its_name() {
     // with a key that cannot be used, what takes a check away is refused and nothing changes
     store();
     // a host that starts with the store locked has no key from before
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let log = EventLog::open(&r.d.join("events-locked"), 1).unwrap();
     let next = Tasks::new(Store::open(&r.d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     let locked = MemKeys::new();
@@ -3711,6 +3712,7 @@ fn a_close_whose_checks_cannot_be_read_or_whose_key_cannot_be_used_closes_nothin
     assert_eq!(r.t.check_unmet(&CheckUnmetArgs { item: item.clone() }, &r.desk).unwrap_err().code, ErrorCode::Internal);
     sql(&r, "ALTER TABLE check_lists_away RENAME TO check_lists");
     // a host that starts with the key store locked
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let log = EventLog::open(&r.d.join("events-locked"), 1).unwrap();
     let next = Tasks::new(Store::open(&r.d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     let locked = MemKeys::new();

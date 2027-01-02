@@ -2817,6 +2817,7 @@ mod tests {
         let todo = a.item_create(&new_item("Doing", ItemStatus::Todo), &desk).unwrap();
         let it = a.item_move_by(&ItemMove { id: todo.id.clone(), to: ItemTarget::Doing, shown_status: todo.status, shown_rev: todo.rev }, &desk).unwrap();
         let device = a.store.phone_device_add("Pixel", &sha256_hex("iktp_x")).unwrap();
+        crate::host::tasks::engine_tests::host_ended(&a);
         let b = open(2);
         keys.answer(KeyMode::Locked);
         (b, device, it, dir)

@@ -213,6 +213,7 @@ mod tests {
     /// The same host started again over the same folder and key store: nothing of the key is in memory.
     fn restart(r: Rig) -> Rig {
         let (d, mem) = (r.d.clone(), r.mem.clone());
+        crate::host::tasks::engine_tests::host_ended(&r.t);
         drop(r);
         open(&d, mem)
     }

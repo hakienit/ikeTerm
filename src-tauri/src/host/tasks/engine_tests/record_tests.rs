@@ -320,6 +320,7 @@ fn record_a_restart_while_a_stage_gate_waits() {
     }
     // the next host: the same store, no memory of how the steps ran
     rec.before = rec.lines();
+    host_ended(&r.t);
     let next = hosted(&r.d, "events2", &r.held, &r.keys);
     rec.watched = next.watch();
     rec.t = next.clone();

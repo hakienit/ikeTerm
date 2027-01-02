@@ -469,6 +469,7 @@ fn a_wait_that_a_new_host_finds_ends_the_run_and_it_can_be_run_again() {
     let run = begin(&t, &d, "wf-r");
     wait_for("the wait", || step_of(&t, &run.id, "s1", "a").retry.is_some());
     let task = step_of(&t, &run.id, "s1", "a").task.unwrap();
+    host_ended(&t);
     drop(t);
     let next = host_on(&d, FailsOnce { asked: asked.clone(), confirmed, fenced: false, yes_once: false }, "events2");
     next.reconcile();

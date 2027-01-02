@@ -1150,6 +1150,7 @@ mod tests {
         }
         assert!(matches!(t.rule_start(&now(), "x", ""), Some(Ok(_))));
         // the host ends with it going: the next host ends it, and the folder is free again
+        crate::host::tasks::engine_tests::host_ended(&t);
         let t2 = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host(), registry());
         t2.reconcile();
         assert_eq!(t2.store.runs_going_in(&now().repo).unwrap(), 0);
@@ -1536,6 +1537,7 @@ mod tests {
         off(true);
         t.fence_look("pass");
         assert_eq!(t.store.fence_get().unwrap(), "unfenced");
+        crate::host::tasks::engine_tests::host_ended(&t);
         drop(t);
         off(false);
         let again = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 2).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
@@ -1768,6 +1770,7 @@ mod tests {
         assert!(body["ruleVoid"].is_null() && body["ruleHash"].is_null(), "ruleVoid is never stored in the body: {body}");
         assert!(!t.monitor_list(CLIENT_DESKTOP).unwrap().iter().any(|x| x.id == waiting.id && x.rule_on), "a rule never approved stays waiting");
         // a restart keeps the void
+        crate::host::tasks::engine_tests::host_ended(&t);
         drop(t);
         let (t, _log, _d) = {
             let log = EventLog::open(&d.join("events"), 3).unwrap();

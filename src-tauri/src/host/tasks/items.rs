@@ -901,6 +901,7 @@ mod tests {
         }
         // a host restart: the store and the Tasks over it are made again
         let (d, log) = (r.d.clone(), r.log.clone());
+        crate::host::tasks::engine_tests::host_ended(&r.t);
         drop(r);
         let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
         let r = Rig { t, log, by: test_desktop(&d), d };

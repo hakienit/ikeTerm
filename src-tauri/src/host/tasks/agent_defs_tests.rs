@@ -49,6 +49,7 @@ fn host_over(d: PathBuf, keys: Arc<MemKeys>, desk: ItemDecider) -> Rig {
 
 /// A restarted host over the same folder and the same key store: a new in-memory key, so a key store that is locked now is met at once.
 fn restarted(r: &Rig) -> Rig {
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let log = EventLog::open(&r.d.join("events"), 2).unwrap();
     let t = Tasks::new(Store::open(&r.d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     t.audit_source_for_tests(KeySource::Mem(r.keys.clone()));

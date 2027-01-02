@@ -45,7 +45,7 @@ type Hook = (&'static str, Box<dyn FnOnce() + Send>);
 #[derive(Default)]
 pub(super) struct Work {
     wake: Mutex<Option<Sender<()>>>,
-    halt: AtomicBool,
+    pub(super) halt: AtomicBool,
     now: Mutex<Option<Now>>,
     /// What held a waiting row when it was last looked at.
     waits: Mutex<HashMap<String, &'static str>>,

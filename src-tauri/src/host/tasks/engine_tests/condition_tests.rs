@@ -562,6 +562,7 @@ fn a_host_that_starts_again_judges_nothing_it_had_judged() {
     assert_eq!(judged, [None, said(false, "ran"), said(true, "passed")]);
     // the facts are others now
     std::fs::write(c.repo.join("a.txt"), "two\n").unwrap();
+    host_ended(&c.t);
     let next = host_over(&c.d, "events2", &c.shared);
     next.reconcile();
     assert_eq!(run_state(&next, &r.id), WfState::Failed);

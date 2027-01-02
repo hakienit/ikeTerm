@@ -89,6 +89,7 @@ fn an_approval_waits_and_a_no_says_who_said_it() {
     let r = begin(&t, &d, "wf-g");
     open_gate(&t, &r.task_id);
     settle(&t);
+    host_ended(&t);
     let next = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events2"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     next.reconcile();
     until(&next, &r.id, "s1:a succeeded, s1:.gate failed restarted, s2:b skipped restarted");
@@ -119,6 +120,7 @@ fn a_run_lost_to_a_restart_says_so_and_its_attempt_has_no_end() {
     let r = begin(&t, &d, "wf-r");
     wait_for("a to run", || node(&t, &r.id, "s1:a").state == "running");
     settle(&t);
+    host_ended(&t);
     let next = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events2"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     next.reconcile();
     until(&next, &r.id, "s1:a failed restarted, s1:b skipped restarted");
@@ -139,6 +141,7 @@ fn a_restart_is_the_reason_of_what_ran_and_of_the_steps_only() {
     let r = begin(&t, &d, "wf-r");
     wait_for("a to run and b to end", || node(&t, &r.id, "s1:a").state == "running" && node(&t, &r.id, "s1:b").state == "succeeded");
     settle(&t);
+    host_ended(&t);
     let next = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events2"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
     next.reconcile();
     until(

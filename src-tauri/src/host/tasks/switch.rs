@@ -1239,6 +1239,7 @@ mod tests {
         // a save, and a restart: still void
         let RuleSaved::Saved(saved) = t.store.column_rule_save(Some(&id), "/r", "doing", "{\"x\":1}", 50).unwrap() else { panic!("not saved") };
         assert_eq!((saved.rule_hash, saved.fence_void.is_some()), (None, true));
+        crate::host::tasks::engine_tests::host_ended(&t);
         drop(t);
         let again = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
         let r = again.store.column_rule_get(&id).unwrap().unwrap();

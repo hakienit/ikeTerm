@@ -1091,6 +1091,7 @@ fn a_host_that_restarts_starts_what_waits_once_and_never_sends_a_taken_request_a
     let again = r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first), None);
     assert_eq!((again.unwrap_err().as_str(), r.runs_of(&taken).len()), (crate::host::store::places::TAKE_GONE, 1));
 
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (next, held, _) = open(&r.d, "events2");
     next.reconcile();
     assert_eq!(held.runs.lock().unwrap().len(), 0, "no start before the last host's runs are settled");
@@ -1246,6 +1247,7 @@ fn a_host_that_starts_while_stopped_removes_the_requests_and_starts_none() {
     let _gone = r.t.places.hold_passes();
     let (task, request) = r.asks("w");
     r.t.store.set_stopped_for_tests(true);
+    crate::host::tasks::engine_tests::host_ended(&r.t);
     let (next, held, log) = open(&r.d, "events2");
     next.reconcile();
     next.places_load();
@@ -1666,6 +1668,7 @@ fn the_steps_of_a_run_resumed_after_a_restart_hold_each_other_back_from_nothing(
             r.quiet();
         }
 
+        crate::host::tasks::engine_tests::host_ended(&r.t);
         let (next, held, _) = open(&r.d, "events2");
         next.reconcile();
         next.wfrun_resume(&run, "desktop").unwrap();

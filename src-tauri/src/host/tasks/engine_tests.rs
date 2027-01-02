@@ -39,6 +39,15 @@ pub(super) fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
+/// Called before a test opens the next host on the same store: the first one takes no further step over its runs and plans, as a
+/// process that has ended takes none. Its passes look for the stop under the scheduler's lock, so the one under way is over too.
+pub(super) fn host_ended(t: &Tasks) {
+    t.host.set_stopping();
+    // its check worker, which would call the next host's check lost; a check that runs goes on, as it does when a host dies
+    t.check_work.halt.store(true, Ordering::SeqCst);
+    drop(t.sched.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+}
+
 /// A step's script: starts, waits `ms`, finishes as `outcome` with `result` as its answer.
 fn script(ms: u64, outcome: &str, result: &str) -> String {
     json!([{ "event": "started" }, { "after_ms": ms, "event": "finished", "outcome": outcome, "result": result }]).to_string()
@@ -334,6 +343,7 @@ fn a_run_that_was_going_when_the_host_stopped_is_failed_by_the_next_host_and_doe
     save(&t, "wf-restart", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", HANG), ("b", "qa", &fine)])]);
     let r = begin(&t, &d, "wf-restart");
     wait_for("a to run", || step_of(&t, &r.id, "s1", "a").state == StepState::Running);
+    host_ended(&t);
     // the next host: the same database, no memory of how the steps ran
     let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
     let log = EventLog::open(&d.join("events2"), 1).unwrap();
@@ -1573,6 +1583,7 @@ fn a_run_lost_to_a_restart_or_cancelled_goes_on_and_its_cancelled_step_is_the_us
     let r = begin(&t, &d, "wf-h");
     wait_for("a to run", || step_of(&t, &r.id, "s1", "a").state == StepState::Running);
     // the next host: the same database, what was asked of the adapter kept so the step does not hang again
+    host_ended(&t);
     let next = flaky_on(&d, &seen, "events2");
     next.reconcile();
     wait_for("the run to be lost", || next.wfrun_get(&r.id).unwrap().state == WfState::Failed);
@@ -2168,6 +2179,7 @@ fn after_a_restart_while_stopped_the_host_is_stopped_and_every_open_run_is_lost_
     wait_going(&t, &linked.id);
     t.store.set_stopped_for_tests(true);
     t.cancel_all_runs();
+    host_ended(&t);
     drop(t);
     let log = EventLog::open(&d.join("events"), 2).unwrap();
     let t2 = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
@@ -3835,6 +3847,7 @@ fn a_restart_fails_the_run_that_was_in_its_checks_and_going_on_asks_them_again()
     c.wait_states(&r.id, &[("test", "running"), ("lint", "waiting")]);
     let mut next_shared = c.shared.clone();
     next_shared.hold_checks = Default::default();
+    host_ended(&c.t);
     let next = host_over(&c.d, "events2", &next_shared);
     next.reconcile();
     next.checks_take_over();
@@ -3855,6 +3868,7 @@ fn a_restart_during_a_check_fixer_fails_the_run_and_going_on_asks_the_checks_aga
     c.hold_fixer.store(true, Ordering::SeqCst);
     let r = c.begin("wf", "desktop");
     wait_for("the check fixer to go", || c.held.lock().unwrap().len() == 1);
+    host_ended(&c.t);
     let next = host_over(&c.d, "events2", &c.shared);
     next.reconcile();
     next.checks_take_over();

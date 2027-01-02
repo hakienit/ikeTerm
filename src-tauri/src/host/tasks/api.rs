@@ -858,6 +858,7 @@ mod tests {
         // a waiting request outlives the host; one approved and never made is failed by the next host
         let keep = left[0].id.clone();
         t.store.api_request_move(&id, "approved", "approved", None, None).unwrap();
+        crate::host::tasks::engine_tests::host_ended(&t);
         drop(t);
         let store = Store::open(&d).unwrap();
         store.api_request_move(&keep, "pending", "approved", None, None).unwrap();
